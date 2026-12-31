@@ -1,10 +1,26 @@
 ; Only the clone return boundary, indirect C calls and nonreturning exits
 ; need adapters. Ownership and decisions live in the Nitpick modules.
-declare i64 @__npk_launch(ptr, ptr, ptr)
+declare i64 @__npk_launch(ptr, ptr, ptr, i32)
 declare void @__npk_end(i32) noreturn
 declare void @exit(i32) noreturn
 
+@thrd_current = alias i64 (), ptr @pthread_self
+@thrd_equal = alias i32 (i64, i64), ptr @pthread_equal
+@tss_get = alias ptr (i32), ptr @pthread_getspecific
+
 define i32 @pthread_create(ptr %out, ptr %attr, ptr %fn, ptr %arg) "split-stack" {
+  %rc = tail call i32 @create_worker(ptr %out, ptr %attr, ptr %fn, ptr %arg, i32 0)
+  ret i32 %rc
+}
+
+define i32 @thrd_create(ptr %out, ptr %fn, ptr %arg) "split-stack" {
+  %rc = call i32 @create_worker(ptr %out, ptr null, ptr %fn, ptr %arg, i32 1)
+  %ok = icmp eq i32 %rc, 0
+  %result = select i1 %ok, i32 0, i32 2
+  ret i32 %result
+}
+
+define internal i32 @create_worker(ptr %out, ptr %attr, ptr %fn, ptr %arg, i32 %c11) "split-stack" {
 entry:
   %tp = call ptr @__npk_prepare(ptr %attr)
   %failed = icmp eq ptr %tp, null
@@ -12,12 +28,12 @@ entry:
 again:
   ret i32 11
 launch:
-  %tid = call i64 @__npk_launch(ptr %tp, ptr %fn, ptr %arg)
+  %tid = call i64 @__npk_launch(ptr %tp, ptr %fn, ptr %arg, i32 %c11)
   %status = call i32 @__npk_publish(ptr %tp, i64 %tid, ptr %attr, ptr %out)
   ret i32 %status
 }
 
-define void @__npk_start(ptr %fn, ptr %arg) noreturn "split-stack" {
+define void @__npk_start(ptr %fn, ptr %arg, i32 %c11) noreturn "split-stack" {
 entry:
   %rc = call i32 @__npk_begin()
   %ok = icmp eq i32 %rc, 0
@@ -26,9 +42,28 @@ cancel:
   call void @__npk_end(i32 0)
   unreachable
 run:
+  %integer = icmp ne i32 %c11, 0
+  br i1 %integer, label %thread, label %pthread
+thread:
+  %result = call i32 %fn(ptr %arg)
+  call void @thrd_exit(i32 %result)
+  unreachable
+pthread:
   %value = call ptr %fn(ptr %arg)
   call void @pthread_exit(ptr %value)
   unreachable
+}
+
+define void @thrd_exit(i32 %result) noreturn "split-stack" {
+  %wide = sext i32 %result to i64
+  %value = inttoptr i64 %wide to ptr
+  call void @pthread_exit(ptr %value)
+  unreachable
+}
+
+define void @call_once(ptr %control, ptr %fn) "split-stack" {
+  %rc = call i32 @pthread_once(ptr %control, ptr %fn)
+  ret void
 }
 
 ; The frame links nested pending initializers until the callback returns.

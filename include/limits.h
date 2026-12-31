@@ -31,6 +31,7 @@
 #if defined(_GNU_SOURCE) || _POSIX_C_SOURCE >= 199506L || _XOPEN_SOURCE >= 500
 #include <bits/pthread.h>
 #endif
+#define SEM_VALUE_MAX INT_MAX
 #define NAME_MAX 255
 #define PATH_MAX 4096
 #define PIPE_BUF 4096

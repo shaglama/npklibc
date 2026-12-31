@@ -92,6 +92,7 @@ long sysconf(int);
 #define _SC_VERSION 29
 #define _SC_PAGESIZE 30
 #define _SC_PAGE_SIZE _SC_PAGESIZE
+#define _SC_SEM_VALUE_MAX 33
 #define _SC_THREAD_DESTRUCTOR_ITERATIONS 73
 #define _SC_THREAD_KEYS_MAX 74
 #define _SC_THREAD_STACK_MIN 75

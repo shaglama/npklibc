@@ -9,7 +9,7 @@ fixed int32:ROBUST = 4i32;
 fixed int32:DEAD = 130i32;
 fixed int32:POISON = 131i32;
 
-struct:MutexState = {
+pub struct:MutexState = {
     int64:state; int32:kind; int32:depth;
     int64:prev; int64:next; int32:recovery;
 };
@@ -94,19 +94,24 @@ pub func:valid_time = bool(wild Deadline->:d) never fails {
 
 // FUTEX_WAIT_BITSET with MATCH_ANY takes an absolute deadline. Never
 // restart a relative interval after a signal or an unrelated wakeup.
-pub func:park = int32(wild int32->:word, int32:value, int32:clock,
-                      wild Deadline->:d, wild Thread->:t) never fails {
-    if (d == NULL) {
-        discard(sys(202i64, word, 128i64, value, 0i64) ?| 0i64);
-        pass 0i32;
+pub func:wait_word = int32(wild int32->:word, int32:value, int32:clock,
+                           wild Deadline->:d, wild Thread->:t, int32:shared, bool:interruptible) never fails {
+    int64:op = is (shared == 0i32) : 128i64 : 0i64;
+    if (d != NULL) {
+        if (d.sec < 0i64) { pass 110i32; }
+        op = op + 9i64;
+        if (clock == 0i32) { op = op + 256i64; }
     }
-    if (d.sec < 0i64) { pass 110i32; }
-    int64:op = 137i64;
-    if (clock == 0i32) { op = 393i64; }
     if ((sys(202i64, word, op, value, d, 0i64, -1i64) ?| -1i64) < 0i64) {
-        if (t.kernel != 4i32 && t.kernel != 11i32) { pass t.kernel; }
+        int32:rc = t.kernel;
+        if (rc != 11i32 && (rc != 4i32 || interruptible)) { pass rc; }
     }
     pass 0i32;
+};
+
+pub func:park = int32(wild int32->:word, int32:value, int32:clock,
+                      wild Deadline->:d, wild Thread->:t) never fails {
+    pass raw wait_word(word, value, clock, d, t, 0i32, false);
 };
 
 // Only this owner edits its list. Removal precedes the releasing swap.

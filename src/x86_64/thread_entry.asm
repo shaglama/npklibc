@@ -5,14 +5,15 @@ global __npk_launch:function, __npk_end:function
 extern __npk_start
 
 section .text.__npk_launch progbits alloc exec nowrite
-; (thread pointer, function, argument). The child inherits the caller's
+; (thread pointer, function, argument, returns int). The child inherits the caller's
 ; registers but has its own stack. Return only on the parent stack.
 __npk_launch:
     mov r8, rdi                 ; CLONE_SETTLS
     mov rax, [rdi + 72]         ; usable low address
     add rax, [rdi + 80]         ; usable length
     and rax, -16
-    sub rax, 16
+    sub rax, 32
+    mov [rax + 16], ecx
     mov [rax], rsi
     mov [rax + 8], rdx
     mov rsi, rax
@@ -27,6 +28,8 @@ __npk_launch:
     xor ebp, ebp
     pop rdi
     pop rsi
+    mov edx, [rsp]
+    add rsp, 16
     call __npk_start
     ud2
 .parent:

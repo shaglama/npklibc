@@ -5,7 +5,7 @@ use "./thread_mutex.npk".*;
 
 // Each waiting call lends the queue one node from its own stack. The
 // queue lock covers membership and every signaler's last use of a node.
-struct:Condition = {
+pub struct:Condition = {
     int32:gate; int32:clock; int64:head; int64:tail;
     int32:active; int32:draining;
 };

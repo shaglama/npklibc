@@ -1,0 +1,81 @@
+mod:thread_sem;
+use "./tls.npk".*;
+use "./thread_mutex.npk".*;
+use "./thread_rw.npk".*;
+
+// Count tokens in the low word and registered waiters in the high word.
+// Posting publishes a token and observes the waiter count in one CAS.
+// A consumer may destroy the semaphore as soon as it takes that token.
+struct:Semaphore = { int64:state; int32:shared; };
+fixed int64:UNIT = 4294967296i64;
+fixed int64:MAXIMUM = 2147483647i64;
+
+func:failure = int32(wild Thread->:t, int32:code) never fails {
+    t.code = code;
+    pass -1i32;
+};
+
+pub func:c_sem_init = int32(wild Semaphore->:s, int32:shared, int32:n, wild Thread->:t) never fails {
+    if (n < 0i32) { pass raw failure(t, 22i32); }
+    s.shared = shared;
+    s.state = n => int64;
+    pass 0i32;
+};
+pub func:c_sem_destroy = int32(wild Semaphore->:s) never fails {
+    pass 0i32;
+};
+pub func:c_sem_getvalue = int32(wild Semaphore->:s, int32->:value) never fails {
+    (<-value) = (atomic_from_ptr::<int64>(@s.state).load() & MAXIMUM) =>! int32;
+    pass 0i32;
+};
+pub func:c_sem_post = int32(int64:p, wild Thread->:t) never fails {
+    wild Semaphore->:s = #wild_ptr<Semaphore>(p);
+    int32:shared = s.shared;
+    while (true) unbounded {
+        int64:v = atomic_from_ptr::<int64>(@s.state).load();
+        if ((v & MAXIMUM) == MAXIMUM) { pass raw failure(t, 75i32); }
+        if (atomic_from_ptr::<int64>(@s.state).compare_exchange(v, v + 1i64) == v) {
+            if (v >= UNIT) { drop wake(#wild_ptr<int32>(p), shared, 1i32); }
+            break;
+        }
+    }
+    pass 0i32;
+};
+
+func:take_token = int32(int64:p, bool:attempt, int32:clock, wild Deadline->:d, wild Thread->:t) never fails {
+    wild Semaphore->:s = #wild_ptr<Semaphore>(p);
+    int64:registered = 0i64;
+    while (true) unbounded {
+        int64:v = atomic_from_ptr::<int64>(@s.state).load();
+        if ((v & MAXIMUM) != 0i64) {
+            if (atomic_from_ptr::<int64>(@s.state).compare_exchange(v, v - registered - 1i64) == v) { break; }
+            continue;
+        }
+        if (attempt) { pass raw failure(t, 11i32); }
+        if (registered == 0i64) {
+            if (d != NULL && !(raw valid_time(d))) { pass raw failure(t, 22i32); }
+            discard(atomic_from_ptr::<int64>(@s.state).fetch_add(UNIT));
+            registered = UNIT;
+            continue;
+        }
+        int32:rc = raw wait_word(#wild_ptr<int32>(p), 0i32, clock, d, t, s.shared, true);
+        if (rc != 0i32) {
+            discard(atomic_from_ptr::<int64>(@s.state).fetch_sub(UNIT));
+            pass raw failure(t, rc);
+        }
+    }
+    pass 0i32;
+};
+pub func:c_sem_wait = int32(int64:p, wild Thread->:t) never fails {
+    pass raw take_token(p, false, 0i32, NULL, t);
+};
+pub func:c_sem_trywait = int32(int64:p, wild Thread->:t) never fails {
+    pass raw take_token(p, true, 0i32, NULL, t);
+};
+pub func:c_sem_timedwait = int32(int64:p, wild Deadline->:d, wild Thread->:t) never fails {
+    pass raw take_token(p, false, 0i32, d, t);
+};
+pub func:c_sem_clockwait = int32(int64:p, int32:clock, wild Deadline->:d, wild Thread->:t) never fails {
+    if (!(raw valid_clock(clock))) { pass raw failure(t, 22i32); }
+    pass raw take_token(p, false, clock, d, t);
+};
