@@ -15,9 +15,21 @@ import floating
 import trans_oracle
 import advanced
 import locale_checks
+import wide_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+iswalnum iswalpha iswblank iswcntrl iswdigit iswgraph iswlower iswprint
+iswpunct iswspace iswupper iswxdigit wctype iswctype wctrans towctrans
+towlower towupper wcscasecmp wcsncasecmp iswalnum_l iswalpha_l iswblank_l
+iswcntrl_l iswdigit_l iswgraph_l iswlower_l iswprint_l iswpunct_l
+iswspace_l iswupper_l iswxdigit_l wctype_l iswctype_l wctrans_l towctrans_l
+towlower_l towupper_l wcscasecmp_l wcsncasecmp_l wcwidth wcswidth
+wmemcpy wmempcpy wmemmove wmemset wmemchr wmemcmp wcsnlen wcslen wcsdup
+wcpcpy wcscpy wcpncpy wcsncpy wcsncat wcscat wcsncmp wcscmp wcscoll wcscoll_l
+wcsxfrm wcsxfrm_l wcschrnul wcschr wcsrchr wcsspn wcscspn wcspbrk wcstok wcsstr wcswcs
+btowc wctob mbsinit mbrlen mbrtowc wcrtomb mbrtoc8 mbrtoc16 mbrtoc32 c8rtomb c16rtomb c32rtomb
+mblen mbtowc wctomb mbstowcs wcstombs mbsrtowcs wcsrtombs mbsnrtowcs wcsnrtombs
 setlocale localeconv __npk_mb_cur_max newlocale duplocale freelocale uselocale
 nl_langinfo nl_langinfo_l strcoll strxfrm strcoll_l strxfrm_l strerror_l
 strcasecmp_l strncasecmp_l strftime_l strptime_l
@@ -107,7 +119,7 @@ def artifacts(root):
     require(sorted(exported) == sorted(PUBLIC + FLOOR), f"{root} unexpected exports {exported}")
     require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["__npk_vdso", "_start", "environ", "getpagesize"],
             "unexpected startup symbols")
-    for unit in ("bytes", "ctype", "io", "strings", "core", "numbers", "util", "finish", "math", "real_input", "trans", "advanced"):
+    for unit in ("bytes", "ctype", "io", "strings", "core", "language", "numbers", "util", "finish", "math", "real_input", "trans", "advanced"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
         allowed = set(FLOOR + ["__errno_location"])
         if unit in ("math", "real_input", "core", "trans", "advanced"):
@@ -116,7 +128,7 @@ def artifacts(root):
             allowed.update(name+s for name in ("hypot","atan2") for s in ("f","","l"))
         if unit == "io":
             allowed.add("__npk_vdso")
-        if unit == "core":
+        if unit in ("core", "language"):
             allowed.add("environ")
         if unit == "finish":
             allowed.update(["_Exit", "fflush"])
@@ -381,6 +393,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, locale_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

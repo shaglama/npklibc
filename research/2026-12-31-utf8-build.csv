@@ -1,0 +1,10 @@
+round,unit,user_seconds,system_seconds
+1,before/core,31.565,0.235
+1,core,16.262,0.098
+1,language,2.263,0.026
+2,language,2.353,0.02
+2,core,15.265,0.059
+2,before/core,28.731,0.056
+3,before/core,30.998,0.036
+3,core,15.321,0.032
+3,language,2.401,0.022

@@ -40,6 +40,7 @@ def tables(words):
 # same Nitpick entry without consulting or changing the active locale.
 def invariant(module, name):
     return module=="ctype" or name in {
+        "wctype", "wctrans", "wcscoll", "wcsxfrm",
         "strcoll", "strxfrm", "strcasecmp", "strncasecmp", "strerror",
         "strftime", "strptime", "strtol", "strtoul",
     }

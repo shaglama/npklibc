@@ -145,3 +145,9 @@ pub func:c_nl_langinfo_l = int64(int32:item, int64:loc, int64:table,
     if (bits < 0i64) { pass text[0i64]; }
     pass raw info(item,bits,#wild_ptr<int64>(table),text,times);
 };
+
+// Wide character operations with an explicit locale bypass the selection.
+pub func:locale_utf8 = bool(int64:loc, int64:table) never fails {
+    int64:bits = raw index_of(loc,table);
+    pass bits >= 0i64 && (bits & 1i64) != 0i64;
+};

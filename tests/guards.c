@@ -4,6 +4,8 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <locale.h>
+#include <wchar.h>
 
 static char pages[5 * 4096] __attribute__((aligned(4096)));
 
@@ -39,6 +41,56 @@ int main(void)
             strcoll(src, dst) || strxfrm(dst+1, src, size-1) != size - 1)
             return 11;
     }
+    /* Every partial UTF-8 prefix and every short output ends at the
+       protection boundary. Never read one more byte to guess the length. */
+    if (!setlocale(LC_CTYPE,"C.UTF-8")) return 12;
+    const char *face="\xf0\x9f\x8c\x8d";
+    for (size_t n=0;n<=4;n++) {
+        mbstate_t st={0};
+        char *p=pages+8192-n;
+        if (n) memcpy(p,face,n);
+        wchar_t wc=-1;
+        if (mbrtowc(&wc,p,n,&st)!=(n==4?4:(size_t)-2)) return 13;
+        if (n<4 && mbrtowc(&wc,face+n,4-n,&st)!=4-n) return 14;
+        if (wc!=0x1f30d || !mbsinit(&st)) return 15;
+        const wchar_t *cursor=&wc;
+        memset(p,'!',n);
+        if (wcsnrtombs(p,&cursor,1,n,&st)!=(n==4?4:0)) return 16;
+        if (n<4 && (cursor!=&wc || (n && *p!='!'))) return 17;
+        if (n==4 && memcmp(p,face,n)) return 18;
+    }
+    /* Give the ASCII loops ample output room but put each possible
+       terminator position at the very end of the readable page. */
+    for (size_t n=0;n<=32;n++) {
+        char *p=pages+8192-1-n, buf[40];
+        wchar_t *s=(wchar_t *)(pages+16384-4*(n+1)), text[40];
+        memset(p,'a',n);
+        p[n]=0;
+        wmemset(s,'a',n);
+        s[n]=0;
+        text[n+1]='!';
+        buf[n+1]='!';
+        if (mbstowcs(text,p,40)!=n || wmemcmp(text,s,n+1) || text[n+1]!='!') return 23;
+        if (wcstombs(buf,s,40)!=n || memcmp(buf,p,n+1) || buf[n+1]!='!') return 24;
+        if (n) {
+            p[n-1]='b';
+            s[n-1]='b';
+            const char *a=p;
+            const wchar_t *b=s;
+            mbstate_t st={0};
+            if (mbsnrtowcs(text,&a,n,40,&st)!=n || a!=p+n || text[n-1]!='b') return 25;
+            if (wcsnrtombs(buf,&b,n,40,&st)!=n || b!=s+n || buf[n-1]!='b') return 26;
+        }
+    }
+    for (size_t n=1;n<=1024;n++) {
+        wchar_t *s=(wchar_t *)(pages+8192-4*n), *out=(wchar_t *)(pages+16384-4*n);
+        wmemset(s,0x4e2d,n);
+        if (wcsnlen(s,n)!=n || wmemchr(s,0,n) || wcpncpy(out,s,n)!=out+n) return 19;
+        s[n-1]=0;
+        if (wcslen(s)!=n-1 || wcschr(s,0)!=s+n-1 || wcpcpy(out,s)!=out+n-1) return 20;
+        if (wcsxfrm(out,s,n)!=n-1 || wcscmp(s,out) || wcsstr(s,out)!=s) return 21;
+    }
+    if (!setlocale(LC_CTYPE,"C")) return 22;
     /* Delimiters at every alignment and at the final readable byte.
        A second pass without the delimiter must stop at the same page. */
     char *line = NULL;

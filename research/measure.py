@@ -23,6 +23,7 @@ print(subprocess.check_output(["gcc", "--version"], text=True).splitlines()[0])
 for lib in libs:
     compile_c("research/bytes.c", root / lib, lib)
     compile_c("research/format.c", root / ("format-" + lib), lib)
+    compile_c("research/unicode.c", root / ("unicode-" + lib), lib)
     compile_c("research/locales.c", root / ("locales-" + lib), lib)
     compile_c("research/advanced.c", root / ("advanced-" + lib), lib)
     compile_c("research/trans.c", root / ("trans-" + lib), lib)
@@ -34,6 +35,15 @@ for lib in libs:
 samples = {}
 for trial in range(8):  # first round warms everything up
     for lib in libs[trial % 3:] + libs[:trial % 3]:
+        data = subprocess.check_output([root / ("unicode-" + lib)], timeout=30)
+        if len(data) != 7 * 56:
+            sys.exit(f"{lib} incomplete Unicode benchmark")
+        if trial:
+            for n, reps, *values in struct.iter_unpack("<7Q", data):
+                operations = (("mbs-ascii", "wcs-ascii", "mbs-mixed", "wcs-mixed", "wcslen")
+                              if n else ("mbrtowc", "wcrtomb", "iswalpha", "towlower", "wcwidth"))
+                for operation, elapsed in zip(operations, values):
+                    samples.setdefault((operation, n, 0, lib), []).append(elapsed / reps)
         data = subprocess.check_output([root / ("locales-" + lib)], timeout=30)
         reps, *timings = struct.unpack_from("<8Q", data)
         if trial:

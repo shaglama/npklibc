@@ -76,7 +76,18 @@ LC_ALL= LANG=C.UTF-8 LC_CTYPE=C.UTF-8 LC_TIME=POSIX build/O2/locale-gcc
 # LC_TIME=C  Thursday, 29 February 2024
 ```
 
-Both built-in profiles use English calendar names, a decimal point and bytewise collation. The [locale notes](docs/abi.md#locales) cover masks, snapshots, accepted names and the single-thread limit. Multibyte decoding and wide character operations are still ahead.
+Both built-in profiles use English calendar names, a decimal point and bytewise collation. The [locale notes](docs/abi.md#locales) cover masks, snapshots, accepted names and the single-thread limit. The C locale accepts ASCII. C.UTF-8 adds strict UTF-8 conversion and Unicode 17 character properties.
+
+### Count UTF-8 text
+
+The [UTF-8 example](examples/utf8.c) reads 2,048 bytes at a time and keeps a partial character across reads. After `scripts/test.sh`, try a mix of one-, two-, three- and four-byte characters.
+
+```sh
+printf 'Aé中🌍' | build/O2/utf8-gcc
+# 10 bytes, 4 scalars, 3 letters, 6 cells
+```
+
+It counts individual Unicode scalars, alphabetic characters and the sum of positive `wcwidth` results. Combining characters and multi-character emoji can make the displayed width differ from that sum. Malformed or unfinished input produces a diagnostic and a nonzero exit status.
 
 ### Round-trip a pixel
 
@@ -137,6 +148,7 @@ build/demo/hello
 | Environment | `getenv`, `setenv`, `unsetenv`, `putenv`, `clearenv` |
 | Characters | All 14 byte classification and case conversion functions and their explicit locale forms in [ctype.h](include/ctype.h) |
 | Locales | C and C.UTF-8, [locale objects](include/locale.h), [category data](include/langinfo.h), `strcoll`, `strxfrm` and locale-specific calls |
+| Unicode | [UTF-8 conversions](include/uchar.h), [wide strings and memory](include/wchar.h), [classification and case mapping](include/wctype.h), and display widths |
 | Files | `open`, `openat`, `fcntl`, descriptor duplication, pipes, 64-bit offsets, metadata, temporary files and [Linux error numbers](include/errno.h) |
 | Streams | Standard streams, buffered byte and block I/O, positioning, pushback, dynamic lines and memory streams in [stdio.h](include/stdio.h) |
 | Floating point | `strtof`, `strtod`, `strtold`, the [floating environment](include/fenv.h), classification, square roots, rounding, scaling and adjacent values in [math.h](include/math.h) |
@@ -150,13 +162,13 @@ build/demo/hello
 | System | User and group IDs, resource limits, selected `sysconf` queries and terminal modes |
 | Diagnostics | C locale `strerror`, POSIX and GNU `strerror_r`, and `perror` |
 
-Use this with small test programs. Headers are partial. See the [feature profiles and supported interfaces](roadmap/coverage.md). The first six [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating-point conversion, I/O, real and complex math, type-generic calls and built-in locales. See the [accuracy results and limits](research/advanced-math.md). Multibyte conversion, wide characters and Lua remain in this stage. Positional arguments remain open. General TLS, threading, constructors, shared libraries and binary compatibility with existing system libraries are still ahead. The [startup and ABI notes](docs/abi.md) describe the safety limits. Keep these headers and objects in a private build directory.
+Use this with small test programs. Headers are partial. See the [feature profiles and supported interfaces](roadmap/coverage.md). The first seven [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating-point conversion, I/O, real and complex math, type-generic calls, built-in locales, multibyte conversion and wide strings. See the [accuracy results and limits](research/advanced-math.md). Wide streams, wide formatting, wide numeric conversion and Lua remain in this stage. Positional arguments remain open. General TLS, threading, constructors, shared libraries and binary compatibility with existing system libraries are still ahead. The [startup and ABI notes](docs/abi.md) describe the safety limits. Keep these headers and objects in a private build directory.
 
 ## Test it
 
 - `scripts/test.sh` runs the same checks as hosted CI. It also needs Clang, curl, tar, dpkg-deb, MPFR 4 and GNU MPC (`libmpfr.so.6` and `libmpc.so.3` for the Python oracles) and glibc development files with the static archive. It verifies downloads of musl, QOI, xxHash, zlib and chibicc. Process tests use `/bin/sh`, GNU `as`, `/proc/self/fd` and a pseudo-terminal.
 - `scripts/suite.sh` builds and debugs the example with the six sister tools when their binaries are available in adjacent checkouts or on PATH. It also needs the test dependencies above and permission to trace child processes. It compares npkcee and GCC builds of the same tests, image filter, checksum utility, minigzip, directory walker and chibicc.
-- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real and complex math, system calls, locale operations, collation, calendar conversion, filename matching and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
+- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real and complex math, system calls, locale operations, collation, UTF-8 conversion, character properties, calendar conversion, filename matching and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
 
 ## Where it fits
 
@@ -164,4 +176,4 @@ Use this with small test programs. Headers are partial. See the [feature profile
 
 The [roadmap](roadmap/README.md) works toward hosted C17 and C23, then broader POSIX and Linux compatibility. The [program survey](research/README.md) explains the priorities. See [coverage](roadmap/coverage.md) for the gaps and the [work list](roadmap/work.md) for dependencies and acceptance tests.
 
-[Apache License 2.0](LICENSE)
+[Apache License 2.0](LICENSE). The [Unicode data](data/unicode-17.txt) is distributed under the [Unicode License v3](data/UNICODE-LICENSE.txt).

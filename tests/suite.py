@@ -7,12 +7,14 @@ import floating
 import trans_oracle
 import advanced
 import locale_checks
+import wide_checks
 import programs
 import system_programs
 from run import executable, file_case, require, run, variadic, check_diagnostics
 
 root = Path("build/suite")
 locale_checks.exercise(root, suite=True)
+wide_checks.exercise(root, suite=True)
 floating.exercise(root, suite=True)
 trans_oracle.exercise(root, suite=True)
 advanced.exercise(root, suite=True)

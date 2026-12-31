@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Measure locale calls with the same input and four different code placements."""
+import argparse
 import csv
 import os
 from pathlib import Path
@@ -22,19 +23,34 @@ def link(archive, path, padding):
     subprocess.run(["ld.lld", "-static", "--gc-sections", "--undefined=padding",
                     "-o", path, build / "crt1.o", obj, root / "caller.o", archive], check=True)
     symbols = subprocess.check_output(["nm", path], text=True)
-    return tuple(next(int(line.split()[0], 16) % 64 for line in symbols.splitlines()
-                      if line.endswith(" T " + name)) for name in ("strcoll_l", "strxfrm_l"))
+    addresses = {parts[2]: int(parts[0], 16) % 64 for line in symbols.splitlines()
+                 if len(parts := line.split()) == 3 and parts[1] in ("T", "t")}
+    return tuple(addresses[name] for name in functions)
 
+
+parser = argparse.ArgumentParser(description=__doc__)
+parser.add_argument("--unicode", action="store_true", help="compare UTF-8 string conversion kernels")
+parser.add_argument("objects", type=Path, nargs="*", help="additional builds of the same archive member")
+args = parser.parse_args()
+if args.unicode:
+    member, source, target = "language.o", "unicode.c", "unicode-layout"
+    functions = ("npk.multibyte.c_mbsnrtowcs", "npk.multibyte.c_wcsnrtombs")
+    header, record = 56, struct.Struct("<7Q")
+    operations = ("mbs-ascii", "wcs-ascii", "mbs-mixed", "wcs-mixed")
+else:
+    member, source, target = "strings.o", "locales.c", "layout"
+    functions = operations = ("strcoll_l", "strxfrm_l")
+    header, record = 64, struct.Struct("<4Q")
 
 build = Path("build/O2")
-root = Path("build/bench/layout")
+root = Path("build/bench") / target
 root.mkdir(parents=True, exist_ok=True)
 os.sched_setaffinity(0, {min(os.sched_getaffinity(0))})
-compile_c("research/locales.c", root / "caller", "npklibc",
+compile_c(Path("research") / source, root / "caller", "npklibc",
           flags=("-DNPK_BENCH_CLOCK_ID=3L",))  # CLOCK_THREAD_CPUTIME_ID
-objects = [build / "strings.o", *map(Path, sys.argv[1:])]
-if any(obj.name != "strings.o" for obj in objects) or len({p.parent.name for p in objects}) != len(objects):
-    raise SystemExit("Pass strings.o files from uniquely named directories. O2 is included.")
+objects = [build / member, *args.objects]
+if any(obj.name != member for obj in objects) or len({p.parent.name for p in objects}) != len(objects):
+    raise SystemExit(f"Pass {member} files from uniquely named directories. O2 is included.")
 
 runs = []
 for i, obj in enumerate(objects):
@@ -55,11 +71,12 @@ for trial in range(8):
     index = trial % len(runs)
     for path, label, positions in runs[index:] + runs[:index]:
         data = subprocess.check_output([path], timeout=30)
-        if len(data) != 64 + 6 * 32:
+        if len(data) != header + 6 * record.size:
             raise SystemExit(f"{path} incomplete locale benchmark")
         if trial:
-            for size, count, cmp_ns, key_ns in struct.iter_unpack("<4Q", data[64:]):
-                for op, off, ns in zip(("strcoll_l", "strxfrm_l"), positions, (cmp_ns, key_ns)):
+            for size, count, *values in record.iter_unpack(data[header:]):
+                for i, op in enumerate(operations):
+                    off, ns = positions[i % 2], values[i]
                     samples.setdefault((op, size, label, off), []).append(ns / count)
 
 output = root / "samples.csv"
