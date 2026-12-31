@@ -139,4 +139,6 @@ int *__errno_location(void);
 #define EWOULDBLOCK EAGAIN
 #define EDEADLOCK EDEADLK
 #define ENOTSUP EOPNOTSUPP
+#define EFSBADCRC EBADMSG
+#define EFSCORRUPTED EUCLEAN
 #endif

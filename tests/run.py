@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check the static artifacts, entry path and observable C behavior."""
+from itertools import product
 from pathlib import Path
 import resource
 import signal
@@ -97,12 +98,12 @@ def executable(path):
     require(not output("nm", "-u", path).strip(), f"{path} has unresolved symbols")
 
 
-def variadic(root, compilers=("gcc", "clang"), lib=None):
+def variadic(root, compilers=("gcc", "clang"), lib=None, newer="c2x"):
     lib = lib or root
-    for cc in compilers:
-        path = lib / ("variadic-" + cc)
+    for cc, standard in product(compilers, ("c17", newer)):
+        path = lib / ("variadic-" + cc + ("-" + standard if standard != "c17" else ""))
         obj = path.with_suffix(".o")
-        subprocess.run([cc, "-std=c17", "-" + root.name, *LOCAL, "-fno-builtin",
+        subprocess.run([cc, "-std=" + standard, "-" + root.name, *LOCAL, "-fno-builtin",
                         "-c", "tests/variadic.c", "-o", obj], check=True)
         linker = "npkld" if cc == "npkcee" else "ld.lld"
         subprocess.run([linker, "-static", "--gc-sections", "-o", path, lib / "crt1.o",

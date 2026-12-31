@@ -39,7 +39,20 @@ static int invoke(int (*callback)(va_list), ...) {
     return ok;
 }
 
+#if __STDC_VERSION__ >= 202311L
+static int unnamed(...) {
+    va_list ap;
+    va_start(ap);
+    int n = va_arg(ap, int);
+    va_end(ap);
+    return n;
+}
+#endif
+
 int main(void) {
+#if __STDC_VERSION__ >= 202311L
+    if (unnamed(37) != 37) return 2;
+#endif
     return !invoke(consume, (signed char)-5, 0.5f, (short)-4, 1.5, -3, 2.5, -2, 3.5,
                    -1, 4.5, 0, 5.5, -1.25L, 1, 6.5, 2, 7.5, 3, 8.5, 4, 9.5, 7.75L, "tail");
 }

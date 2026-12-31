@@ -7,6 +7,11 @@
 #include <stdio.h>
 #include <unistd.h>
 
+#ifdef NPKLIBC_ERRNO_H
+_Static_assert(EDEADLOCK == EDEADLK && EWOULDBLOCK == EAGAIN && ENOTSUP == EOPNOTSUPP, "aliases");
+_Static_assert(EFSBADCRC == EBADMSG && EFSCORRUPTED == EUCLEAN, "filesystem aliases");
+#endif
+
 #define CHECK(x) do { if (!(x)) return __LINE__; } while (0)
 int main(void) {
     char s[64] = "untouched";

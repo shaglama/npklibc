@@ -7,7 +7,7 @@ import programs
 from run import file_case, require, run, variadic, check_diagnostics
 
 root = Path("build/suite")
-variadic(Path("build/O2"), ["npkcee"], root)
+variadic(Path("build/O2"), ["npkcee"], root, newer="c23")
 check_diagnostics(root / "diagnostics")
 for name in ("compare", "numbers", "render", "pixels"):
     src = "examples/pixels.c" if name == "pixels" else f"tests/{name}.c"
