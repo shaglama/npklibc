@@ -45,10 +45,13 @@ def build(root, lib, cc, executable):
     return cli.absolute(),work.absolute()
 
 
+def environment(tmp):
+    return {"LC_ALL":"C","TZ":"UTC","HOME":str(tmp.absolute()),"SQLITE_TMPDIR":str(tmp.absolute())}
+
+
 def invoke(path, tmp, *args, data=b"", status=0, error=b""):
     p = subprocess.run([path.absolute(), *args], cwd=tmp, input=data, capture_output=True,
-                       env={"LC_ALL":"C","TZ":"UTC","HOME":str(tmp.absolute()),
-                            "SQLITE_TMPDIR":str(tmp.absolute())}, timeout=30)
+                       env=environment(tmp), timeout=30)
     if p.returncode!=status or (error not in p.stderr if error else p.stderr):
         raise SystemExit(f"{path.name} {args} exited {p.returncode}, expected {status}. stderr {p.stderr[:300]!r}")
     return p.stdout
@@ -127,7 +130,7 @@ def transactions(work,tmp):
     check_rows(path,0)
     # SQLite tracks same-process locks itself. Force the second connection
     # through the kernel and allow the holder to release only after BUSY.
-    with subprocess.Popen([work,"hold"],cwd=tmp,stdin=subprocess.PIPE,stdout=subprocess.PIPE,
+    with subprocess.Popen([work,"hold"],cwd=tmp,env=environment(tmp),stdin=subprocess.PIPE,stdout=subprocess.PIPE,
                           stderr=subprocess.PIPE) as owner:
         try:
             if not select([owner.stdout],[],[],10)[0] or owner.stdout.read(1)!=b"L":

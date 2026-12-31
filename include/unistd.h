@@ -103,6 +103,7 @@ long sysconf(int);
 #define _SC_SEM_VALUE_MAX 33
 #define _SC_IOV_MAX 60
 #define _SC_UIO_MAXIOV _SC_IOV_MAX
+#define _SC_GETPW_R_SIZE_MAX 70
 #define _SC_THREAD_DESTRUCTOR_ITERATIONS 73
 #define _SC_THREAD_KEYS_MAX 74
 #define _SC_THREAD_STACK_MIN 75

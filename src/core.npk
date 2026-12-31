@@ -3,6 +3,7 @@ mod:core;
 use "./heap.npk".*;
 use "./resolver.npk".*;
 use "./legacy_db.npk".*;
+use "./accounts.npk".*;
 use "./env.npk".*;
 use "./text.npk".*;
 use "./wstrings.npk".*;

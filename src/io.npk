@@ -79,6 +79,18 @@ pub func:c_mmap = int64(int64:addr, int64:n, int32:prot_bits, int32:flags, int32
     pass r.value;
 };
 
+pub func:c_mremap = int64(int64:addr, int64:old_size, int64:new_size, int32:flags, int64:dest) {
+    Result<int64>:r = sys(25i64, addr, old_size, new_size, flags, dest);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_ioctl = int32(int32:file, int64:request, int64:arg) {
+    Result<int64>:r = sys(16i64, file, request, arg);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
 pub func:c_mprotect = int32(int64:addr, int64:n, int32:prot_bits) {
     Result<int64>:r = sys(10i64, addr, n, prot_bits);
     if (r.is_error) { fail r.err; }
@@ -318,6 +330,18 @@ pub func:c_fchownat = int32(int32:a0, wild uint8->:a1, int32:a2, int32:a3, int32
     Result<int64>:r = sys(260i64, a0, a1, a2, a3, a4);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
+};
+
+pub func:c_utime = int32(wild uint8->:path, wild uint8->:times) {
+    Result<int64>:r = sys(132i64, path, times);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
+
+pub func:c_utimes = int32(wild uint8->:path, wild uint8->:times) {
+    Result<int64>:r = sys(235i64, path, times);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
 };
 
 pub func:c_utimensat = int32(int32:a0, wild uint8->:a1, wild uint8->:a2, int32:a3) {

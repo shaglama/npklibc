@@ -8,6 +8,12 @@ import wide_abi
 
 # Literal IR types keep the public signatures independent of compiler output.
 SIGNATURES = {
+    "accounts": {
+        "getpwuid": "addr i32:heap current &__npk_passwd_path &pwentry",
+        "getpwnam": "addr addr:heap current &__npk_passwd_path &pwentry",
+        "getpwuid_r": "i32 i32 addr addr i64 ptr:heap current &__npk_passwd_path",
+        "getpwnam_r": "i32 addr addr addr i64 ptr:heap current &__npk_passwd_path",
+    },
     "legacy_db": {
         "gethostbyname": "addr addr:heap current &__npk_dbpaths work &dbhost db_herr",
         "gethostbyname2": "addr addr i32:heap current &__npk_dbpaths work &dbhost db_herr",
@@ -510,6 +516,9 @@ SIGNATURES = {
         "read": "i64 i32 ptr i64", "write": "i64 i32 ptr i64", "close": "i32 i32",
         "mmap": "addr addr i64 i32 i32 i32 i64", "mprotect": "i32 addr i64 i32",
         "munmap": "i32 addr i64",
+        "__npk_mremap": "addr addr i64 i64 i32 addr",
+        "__npk_ioctl": "i32 i32 i64 i64",
+        "utime": "i32 ptr ptr", "utimes": "i32 ptr ptr",
     },
 }
 
@@ -806,10 +815,11 @@ def emit(unit, ir):
         locale_abi.tables(words.split())
         wide_abi.tables()
     if unit == "core":
-        modules = ["core", "resolver", "legacy_db", "heap", "env", "wstrings", "text", "files", "stdio", "wio", "extended", "render", "scan",
+        modules = ["core", "resolver", "legacy_db", "accounts", "heap", "env", "wstrings", "text", "files", "stdio", "wio", "extended", "render", "scan",
                    "diagnostics", "directory", "match", "expand", "clocks",
                    "signals", "execute", "spawn", "resources"]
         for struct, shape in {
+            "accounts.Entry": "i64, i64, i32, i32, i64, i64, i64",
             "resolver.Info": "i32, i32, i32, i32, i32, i64, i64, i64",
             "spawn.Attributes": "i32, i32, i64, i64",
             "spawn.Actions": "i64, i64, i64",
@@ -824,6 +834,8 @@ def emit(unit, ir):
             assert all(len(row.encode()) < width for row in rows)
             encoded = "".join(f"\\{b:02X}" for b in data)
             print(f'@{name} = {linkage} constant [{len(data)} x i8] c"{encoded}"')
+        db_table("__npk_passwd_path", ["/etc/passwd"], 32, "weak hidden")
+        print("@pwentry = internal thread_local(localexec) global [4144 x i8] zeroinitializer, align 8")
         db_table("__npk_dbpaths", ["/etc/hosts", "/etc/services", "/etc/resolv.conf"], 32, "weak hidden")
         db_table("gai_errors", ["Success", "Invalid flags", "Name or service not known",
                  "Temporary failure in name resolution", "Non-recoverable failure in name resolution",
