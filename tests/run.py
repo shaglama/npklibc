@@ -22,6 +22,19 @@ import thread_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+pthread_barrierattr_init pthread_barrierattr_destroy pthread_barrierattr_setpshared pthread_barrierattr_getpshared
+pthread_barrier_init pthread_barrier_wait pthread_barrier_destroy
+pthread_spin_init pthread_spin_destroy pthread_spin_lock pthread_spin_trylock pthread_spin_unlock
+pthread_rwlockattr_init pthread_rwlockattr_destroy pthread_rwlockattr_getpshared pthread_rwlockattr_setpshared
+pthread_rwlock_init pthread_rwlock_destroy pthread_rwlock_rdlock pthread_rwlock_wrlock pthread_rwlock_unlock
+pthread_rwlock_tryrdlock pthread_rwlock_trywrlock pthread_rwlock_timedrdlock pthread_rwlock_timedwrlock
+pthread_rwlock_clockrdlock pthread_rwlock_clockwrlock sched_yield
+sem_init sem_destroy sem_post sem_getvalue sem_trywait sem_wait sem_timedwait sem_clockwait
+thrd_create thrd_join thrd_detach thrd_current thrd_equal thrd_sleep thrd_yield thrd_exit call_once
+cnd_init cnd_destroy cnd_signal cnd_broadcast cnd_wait cnd_timedwait tss_create tss_set tss_get tss_delete
+mtx_init mtx_destroy mtx_lock mtx_timedlock mtx_trylock mtx_unlock
+__atomic_is_lock_free __atomic_load __atomic_store __atomic_exchange __atomic_compare_exchange
+__atomic_load_16 __atomic_store_16 __atomic_exchange_16 __atomic_compare_exchange_16
 pthread_mutexattr_init pthread_mutexattr_destroy pthread_mutexattr_gettype pthread_mutexattr_settype
 pthread_mutexattr_getrobust pthread_mutexattr_setrobust pthread_mutexattr_getprotocol pthread_mutexattr_setprotocol
 pthread_mutexattr_getpshared pthread_mutexattr_setpshared pthread_once
@@ -420,6 +433,10 @@ def compare(root, name, length):
     print(f"{root} {name} {result} across glibc, musl and npklibc")
 
 
+def primitives(root):
+    thread_checks.primitives(root, executable, run)
+
+
 def synchronization(root):
     thread_checks.synchronization(root, executable, run)
 
@@ -444,6 +461,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)
