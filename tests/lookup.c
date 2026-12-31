@@ -4,6 +4,7 @@
 #include <string.h>
 #include <stdlib.h>
 #include <pthread.h>
+#include <sys/resource.h>
 #include <errno.h>
 #include <unistd.h>
 #include <time.h>
@@ -108,5 +109,13 @@ int main(void)
     CHECK(*hstrerror(h_errno));
     for (int i=0;i<2;i++) CHECK(!pthread_join(t[i],NULL));
     CHECK(!strcmp(s->s_name,"web") && h_errno==HOST_NOT_FOUND);
+    struct rlimit lim;
+    CHECK(!getrlimit(RLIMIT_NOFILE,&lim));
+    lim.rlim_cur=0;
+    CHECK(!setrlimit(RLIMIT_NOFILE,&lim));
+    struct addrinfo h={.ai_family=AF_INET,.ai_socktype=SOCK_STREAM},*list=NULL;
+    CHECK(getaddrinfo("alias.test","80",&h,&list)==EAI_SYSTEM && errno==EMFILE);
+    CHECK(!list && !getaddrinfo("192.0.2.8","80",&h,&list));
+    freeaddrinfo(list);
     return 0;
 }

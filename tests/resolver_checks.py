@@ -79,6 +79,8 @@ def replies(q,tcp,events):
         wrong=answer(record(1,b"\x01"*4))
         return [bytes([wrong[0]^1])+wrong[1:],wrong.replace(b"noise",b"other"),
                 wrong[:len(q)-4]+pack("!HH",28,1)+wrong[len(q):],answer(addr)]
+    if name=="foreign.test":
+        return [answer(record(kind,ip,wire("elsewhere.test")))]
     if name=="empty.test":
         return [answer()]
     if name=="retry.test" and events.count((name,kind,tcp))==1:
@@ -194,6 +196,7 @@ def dns(path,tmp):
         for bad in ("badlen","cycle","outside","loop","extra"):
             check("4",bad+".test",-4)
         check("4","empty.test",-2)
+        check("4","foreign.test",-2)
         check("4","later.test",-3)
         start=monotonic()
         check("4","silent.test",-3)
@@ -206,6 +209,16 @@ def dns(path,tmp):
         cfg.write_text(conf+"search office.test\n")
         check("4","local","192.0.2.44 8000 local.office.test\n")
         check("4","local.",-2)
+        cfg.write_text(conf+"options ndots:2\n")
+        check("4","host.test",host)
+        cfg.write_text(conf+"search office.test\noptions ndots:2\n")
+        check("4","host.test",host)
+        if events[-2:]!=[("host.test.office.test",1,False),("host.test",1,False)]:
+            raise SystemExit("ndots search order")
+        cfg.write_text(conf+"options use-vc\n")
+        check("4","host.test",host)
+        if events[-1]!=("host.test",1,True):
+            raise SystemExit("use-vc did not use TCP")
         # Remove the hosts alias to exercise the compressed DNS alias.
         (tmp/"hosts").write_text("")
         cfg.write_text(conf)
