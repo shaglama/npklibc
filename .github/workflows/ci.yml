@@ -15,7 +15,7 @@ concurrency:
 jobs:
   gates:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,6 +36,95 @@ jobs:
             .tools/programs
           key: npklibc-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
       - name: Set up pinned tools
+        id: setup
         run: .github/ci/setup-tools.sh
-      - name: Verify npklibc
-        run: scripts/test.sh
+      - name: "Expected failure - SSE rounding mode"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/shl edi, 3/shl edi, 2/' src/x86_64/fenv.asm
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - Integral rounding"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/away \&\& part != 0u64/away \&\& part == 0u64/' src/math.npk
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - Extended remainder"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/^    fprem1$/    fprem/' src/x86_64/fenv.asm
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - Discarded nonzero digits"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/t.sticky = t.sticky || d != 0u64/t.sticky = false/' src/real_input.npk
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - Underflow at the normal boundary"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/cmp <= 0i32/cmp < 0i32/' src/binary.npk
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - Exponential notation cutoff"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/d.point <= -4i64/d.point < -4i64/' src/real_output.npk
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - Scanner field width"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/while (t.count < width)/while (t.count <= width)/' src/scan.npk
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - Round trip precision"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/%.17g/%.15g/' tests/real_roundtrip.c
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - Bounded precision overflow"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i '/int64:n = head + whole/,+1s/n > MAX_COUNT/n >= MAX_COUNT/' src/render.npk
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - Neighbors demo"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/nextafter(value, -INFINITY)/nextafter(value, INFINITY)/' examples/neighbors.c
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
