@@ -23,12 +23,11 @@ static void *waiter(void *unused)
     return unused;
 }
 
-static void poke(void)
+static void poke(unsigned long node)
 {
     /* The caller holds m, the sole node is registered and there are no
        timeouts or other signalers. Wake the kernel wait without selecting
        the node. A second successful poke proves that it parked again. */
-    unsigned long node=cv.__data[1];
     CHECK(node);
     struct timespec start,now;
     CHECK(!clock_gettime(CLOCK_MONOTONIC,&start));
@@ -83,8 +82,9 @@ int main(void)
     CHECK(!pthread_mutex_lock(&m));
     CHECK(pthread_mutex_destroy(&m)==EBUSY);
     CHECK(pthread_cond_destroy(&cv)==EBUSY);
-    poke();
-    poke();
+    unsigned long node=cv.__data[1];
+    poke(node);
+    poke(node);
     CHECK(!pthread_cond_signal(&cv));
     CHECK(!pthread_cond_destroy(&cv));
     CHECK(!pthread_mutex_unlock(&m));

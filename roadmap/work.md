@@ -90,7 +90,7 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 | --- | --- | --- | --- | --- |
 | 601 | 405 104 | done | [Static TLS image, guards, per-thread errno and teardown](../docs/testing.md#static-thread-local-storage) | Independent aligned initializers, zero fill, stack trap and destructor order |
 | 602 | 601 | done | [pthread lifecycle, attributes, join, detach, self and keys](../docs/testing.md#pthread-lifecycle) | Race startup and exit, reuse IDs, bound mappings and count destructors |
-| 603 | 602 | open | Futex locks, mutex attributes, once and condition variables | Contention, timeout clocks, spurious wakeups and lost wakeup stress |
+| 603 | 602 | done | [Futex locks, mutex attributes, once and condition variables](../docs/testing.md#pthread-synchronization) | Contention, timeout clocks, spurious wakeups and lost wakeup stress |
 | 604 | 603 | open | rwlocks, barriers, spin locks, semaphores, C threads and atomics | Litmus tests with bounded timeouts, try paths, alignments and cancellation points |
 | 605 | 603 407 204 105 506 | open | Cancellation, cleanup, atfork and shared-state audit | Concurrent alloc, locale, environment, streams, fork and signal delivery under pressure |
 | 606 | 201 403 | open | poll, select, epoll, socket lifecycle and address conversion | Loopback IPv4, IPv6 and Unix sockets, nonblocking connect, deadlines and half close |

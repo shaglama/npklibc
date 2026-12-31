@@ -23,6 +23,7 @@ int main(int argc, char **argv, char **env)
     unsigned long *self;
     __asm__ volatile ("movq %%fs:0,%0" : "=r"(self));
     if (!self || self[0]!=(unsigned long)self || (void *)(self+1)!=&errno || !self[14]) return 1;
+    if (self[18] || self[19]) return 15; /* no owned robust locks or pending initializers */
     while (*env) ++env;
     unsigned long *aux=(unsigned long *)(env+1);
     while (aux[0] && aux[0]!=25) aux+=2;
@@ -59,7 +60,7 @@ int main(int argc, char **argv, char **env)
     for (int i=0;i<4096;i++) {
         unsigned long *tp=__npk_tls_create(self);
         if (!tp || tp[0]!=(unsigned long)tp || tp[1] || tp[2] || !tp[3] || !tp[4] ||
-            tp[5]!=self[5] || tp[6] || tp[14]!=(unsigned long)self) return 13;
+            tp[5]!=self[5] || tp[6] || tp[14]!=(unsigned long)self || tp[18] || tp[19]) return 13;
         if (argc>1 && *argv[1]=='g') *(volatile char *)tp[3]=1;
         if (__npk_tls_release(tp)) return 14;
     }

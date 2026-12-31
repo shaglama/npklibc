@@ -6,6 +6,11 @@
 #include <stdlib.h>
 #include <sys/types.h>
 #include <unistd.h>
+#include <pthread.h>
+
+_Static_assert(sizeof(pthread_mutex_t)==40 && _Alignof(pthread_mutex_t)==8, "private mutex");
+_Static_assert(sizeof(pthread_cond_t)==32 && _Alignof(pthread_cond_t)==8, "condition queue");
+_Static_assert(sizeof(pthread_once_t)==4, "once control");
 
 #define TYPE(T, U) _Static_assert(_Generic((T)0, U: 1, default: 0), #T)
 TYPE(ptrdiff_t, long);
