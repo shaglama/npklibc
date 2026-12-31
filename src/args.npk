@@ -63,6 +63,10 @@ pub func:spec_byte = uint8(int64:fmt, bool:wide, int64:i) never fails {
     pass is (c >= 0i32 && c < 128i32) : c =>! uint8 : 255u8;
 };
 
+pub func:is_length = bool(uint8:c) pure never fails {
+    pass c == 104u8 || c == 108u8 || c == 106u8 || c == 122u8 || c == 116u8;
+};
+
 pub func:field_size = int64(int64:fmt, bool:wide, int64->:at) never fails {
     int64:i = <-at;
     uint8:c = (raw spec_byte(fmt,wide,i));
