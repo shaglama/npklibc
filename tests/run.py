@@ -98,7 +98,7 @@ def artifacts(root):
     for unit in ("bytes", "ctype", "io", "strings", "core", "numbers", "util", "finish", "math", "real_input"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
         allowed = set(FLOOR + ["__errno_location"])
-        if unit in ("math", "real_input"):
+        if unit in ("math", "real_input", "core"):
             allowed.update(["fegetround", "feraiseexcept"])
         if unit == "io":
             allowed.add("__npk_vdso")

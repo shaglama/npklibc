@@ -64,13 +64,13 @@ SIGNATURES = {
         "__xpg_strerror_r": "i32 i32 ptr i64:messages", "perror": "void ptr:stderr messages heap errno",
     },
     "scan": {
-        "vsscanf": "i32 addr ptr ptr:streams errno", "vfscanf": "i32 addr ptr ptr:streams errno",
-        "vscanf": "i32 ptr ptr:stdin streams errno",
+        "vsscanf": "i32 addr ptr ptr:streams work fp errno", "vfscanf": "i32 addr ptr ptr:streams work fp errno",
+        "vscanf": "i32 ptr ptr:stdin streams work fp errno",
     },
     "render": {
-        "vsnprintf": "i32 addr i64 ptr ptr:heap errno", "vsprintf": "i32 addr ptr ptr:heap errno",
-        "vfprintf": "i32 addr ptr ptr:heap errno", "vprintf": "i32 ptr ptr:stdout heap errno",
-        "vdprintf": "i32 i32 ptr ptr:heap errno", "vasprintf": "i32 addr ptr ptr:heap errno",
+        "vsnprintf": "i32 addr i64 ptr ptr:heap work fp errno", "vsprintf": "i32 addr ptr ptr:heap work fp errno",
+        "vfprintf": "i32 addr ptr ptr:heap work fp errno", "vprintf": "i32 ptr ptr:stdout heap work fp errno",
+        "vdprintf": "i32 i32 ptr ptr:heap work fp errno", "vasprintf": "i32 addr ptr ptr:heap work fp errno",
     },
     "extended": {
         "tmpfile": "addr:streams heap errno",
@@ -328,7 +328,8 @@ def wrapper(module, name, sig, ir):
         values.append("i8 %back")
     for arg in context.split():
         if arg == "work":
-            print("  %work = alloca [12288 x i8], align 16")
+            size = 18432 if module == "render" else 12288
+            print(f"  %work = alloca [{size} x i8], align 16")
             print("  %addr = ptrtoint ptr %work to i64")
             values.append("i64 %addr")
         elif arg == "fp":
@@ -530,7 +531,7 @@ def emit(unit, ir):
             for alias, target in (("strtoll", a), ("strtoimax", a), ("strtoull", b), ("strtoumax", b)):
                 print(f"@{prefix}{alias} = alias i64 (ptr, ptr, i32), ptr @{prefix}{target}")
         print("@atoll = alias i64 (ptr), ptr @atol")
-    if unit in ("math", "real_input"):
+    if unit in ("math", "real_input", "core"):
         if '%"npk.binary.FP" = type { i32, i32 }' not in ir:
             sys.exit("unexpected floating environment layout")
         print("declare i32 @fegetround()")

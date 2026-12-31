@@ -1,0 +1,153 @@
+// Build only the significant digits. The sink handles padding, including
+// precisions larger than the entire exact expansion of a long double.
+mod:real_output;
+use "./binary.npk".*;
+
+pub struct:Digits = { int64:addr; int64:count; int64:point; int64:exp; };
+
+// Remove trailing binary zeros before converting. Represent m * 2^-n
+// as (m * 5^n) * 10^-n. At most 11515 digits are needed on this target.
+pub func:decimal_digits = NIL(Real->:x, Digits->:d, int64:work) never fails {
+    wild uint32->:chunks = #wild_ptr<uint32>(work);
+    uint64:m = x.m;
+    int64:power = x.e - 63i64;
+    if (m == 0u64) { power = 0i64; }
+    while (power < 0i64 && (m & 1u64) == 0u64) unbounded {
+        m = m >> 1u64;
+        power = power + 1i64;
+    }
+    int64:used = 0i64;
+    while (true) unbounded {
+        chunks[used] = (m % 1000000000u64) =>! uint32;
+        used = used + 1i64;
+        m = m / 1000000000u64;
+        if (m == 0u64) { break; }
+    }
+    int64:n = is (power < 0i64) : 0i64 - power : power;
+    int64:step = is (power < 0i64) : 12i64 : 29i64;
+    uint64:k = is (power < 0i64) : 244140625u64 : 536870912u64;
+    while (n > 0i64) decreases n {
+        if (n < step) {
+            k = 1u64;
+            for (int64:i in 0i64...n) { k = k * (is (power < 0i64) : 5u64 : 2u64); }
+            step = n;
+        }
+        uint64:carry = 0u64;
+        for (int64:i in 0i64...used) {
+            uint64:v = (chunks[i] => uint64) * k + carry;
+            chunks[i] = (v % 1000000000u64) =>! uint32;
+            carry = v / 1000000000u64;
+        }
+        if (carry != 0u64) {
+            if (used >= 1536i64) { !!! Unreachable; }
+            chunks[used] = carry =>! uint32;
+            used = used + 1i64;
+        }
+        n = n - step;
+    }
+    wild uint8->:bytes = #wild_ptr<uint8>(work + 6144i64);
+    int64:at = 12288i64;
+    for (int64:i in 0i64...used) {
+        uint32:v = chunks[i];
+        for (int64:j in 0i64...9i64) {
+            at = at - 1i64;
+            bytes[at] = (v % 10u32) =>! uint8;
+            v = v / 10u32;
+            if (v == 0u32 && i + 1i64 == used) { break; }
+        }
+    }
+    d.addr = work + 6144i64 + at;
+    d.count = 12288i64 - at;
+    d.point = d.count + (is (power < 0i64) : power : 0i64);
+    pass NIL;
+};
+
+// Binary64 uses one leading bit. Extended precision uses a whole leading
+// nibble to keep every significand bit in precisely 16 hex digits.
+pub func:hex_digits = NIL(Real->:x, Digits->:d, int64:w) never fails {
+    int64:min_exp = 1i64 - (raw bias(w));
+    int64:e = x.e;
+    int64:shift = is (w == 8i64) : 11i64 : 0i64;
+    if (e < min_exp) { shift = shift + min_exp - e; e = min_exp; }
+    d.exp = is (x.m == 0u64) : 0i64 : (is (w == 8i64) : e : e - 3i64);
+    d.count = is (w == 8i64) : 14i64 : 16i64;
+    d.point = 1i64;
+    uint64:m = x.m >> (shift =>! uint64);
+    wild uint8->:p = #wild_ptr<uint8>(d.addr);
+    int64:i = d.count;
+    while (i > 0i64) decreases i {
+        i = i - 1i64;
+        p[i] = (m & 15u64) =>! uint8;
+        m = m >> 4u64;
+    }
+    pass NIL;
+};
+
+// Round once before %g selects notation. If the requested cut is before
+// the first digit, a directed increment still contributes one last unit.
+pub func:round_digits = NIL(Digits->:d, int64:keep, bool:hex, bool:minus, int32:mode) never fails {
+    wild uint8->:p = #wild_ptr<uint8>(d.addr);
+    while (d.count > 1i64 && p[d.count - 1i64] == 0u8) decreases d.count { d.count = d.count - 1i64; }
+    if (keep >= d.count || (d.count == 1i64 && p[0i64] == 0u8)) { pass NIL; }
+    uint8:radix = is (hex) : 16u8 : 10u8;
+    int32:cmp = -1i32;
+    if (keep >= 0i64) {
+        uint8:next = p[keep];
+        if (next > radix / 2u8 || (next == radix / 2u8 && keep + 1i64 < d.count)) { cmp = 1i32; }
+        else if (next == radix / 2u8) { cmp = 0i32; }
+    }
+    bool:odd = keep > 0i64 && (p[keep - 1i64] & 1u8) != 0u8;
+    bool:up = raw increment(mode, minus, odd, cmp);
+    if (keep <= 0i64) {
+        d.count = 1i64;
+        p[0i64] = is (up) : 1u8 : 0u8;
+        d.point = is (up) : d.point + 1i64 - keep : 1i64;
+        pass NIL;
+    }
+    d.count = keep;
+    if (up) {
+        while (d.count > 0i64 && p[d.count - 1i64] == radix - 1u8) decreases d.count {
+            d.count = d.count - 1i64;
+        }
+        if (d.count == 0i64) {
+            if (hex) { d.exp = d.exp + 4i64; }
+            else { d.point = d.point + 1i64; }
+            d.count = 1i64;
+            p[0i64] = 1u8;
+        } else { p[d.count - 1i64] = p[d.count - 1i64] + 1u8; }
+    }
+    while (d.count > 1i64 && p[d.count - 1i64] == 0u8) decreases d.count { d.count = d.count - 1i64; }
+    pass NIL;
+};
+
+pub func:prepare = int64(Real->:x, Digits->:d, int64:w, uint8:letter, int64:requested, bool:alt,
+                         int64:work, int32:mode) never fails {
+    uint8:c = letter | 32u8;
+    int64:prec = requested;
+    if (c == 97u8) {
+        d.addr = work;
+        drop hex_digits(x, d, w);
+        drop round_digits(d, is (prec < 0i64) : d.count : prec + 1i64, true, x.minus, mode);
+        if (prec < 0i64) { prec = d.count - 1i64; }
+    } else {
+        drop decimal_digits(x, d, work);
+        if (prec < 0i64) { prec = 6i64; }
+        if (c == 103u8 && prec == 0i64) { prec = 1i64; }
+        int64:keep = is (c == 102u8) : d.point + prec : (is (c == 101u8) : prec + 1i64 : prec);
+        drop round_digits(d, keep, false, x.minus, mode);
+        if (c == 101u8 || (c == 103u8 && (d.point <= -4i64 || d.point > prec))) {
+            d.exp = d.point - 1i64;
+            d.point = 1i64;
+        } else { d.exp = 32768i64; }
+        if (c == 103u8) {
+            prec = (is (alt) : prec : d.count) - d.point;
+            if (prec < 0i64) { prec = 0i64; }
+        }
+    }
+    wild uint8->:p = #wild_ptr<uint8>(d.addr);
+    uint8:alpha = is (letter < 97u8) : 55u8 : 87u8;
+    for (int64:i in 0i64...d.count) {
+        p[i] = p[i] + (is (p[i] < 10u8) : 48u8 : alpha);
+    }
+    pass prec;
+};
