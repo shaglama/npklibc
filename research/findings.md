@@ -393,3 +393,69 @@ The query, conventions, language lookup and duplicate/free pair were within 10% 
 Neither string operation shows a step from 2,048 to 2,049 bytes. In the same run the standalone [Nitpick concatenation control](concat.npk) rose from 1,554 to 9,570 ns, consistent with N01. These C interfaces work directly on caller buffers and do not construct Nitpick strings.
 
 The absolute cost remains high. At 2,048 bytes comparison took 1.58 times as long as musl and 37 times as long as glibc. Transformation took 1.92 and 15 times as long, respectively. On the next compiler pin, check the generated per-byte branches, repeat the placement test and keep the page-boundary checks in place. Test early differences and short destinations separately before generalizing from these long scans.
+
+## N21 — UTF-8 conversion, wide character data and build time
+
+### Where the references differ
+
+The [test callers](../tests/wide_checks.py) round-tripped every Unicode scalar and produced matching transcripts on glibc 2.43, musl 1.2.5 and npklibc. Some behaviors outside that shared corpus need an explicit choice.
+
+- In C, glibc rejected byte 0xFF and musl mapped it to U+DFFF. npklibc follows strict ASCII. In C.UTF-8, glibc accepted the byte sequence F5 80 80 80 as 0x140000. The new decoder and musl reject it. The [prefix tests](../tests/multibyte.c) also reject impossible second bytes immediately.
+- With the first two bytes of a three-byte euro sign, glibc's `mbsnrtowcs` consumed both bytes and saved a prefix. musl left the cursor in place and the state initial. npklibc consumes the prefix and can finish it from a new buffer. The [streaming example](../examples/utf8.c) demonstrates this pattern using the single-scalar API.
+- The [full property scan](../tests/properties.c) compared a mask of twelve classes, cell width and both simple case deltas. All 1,114,112 records in the local glibc build matched the [Unicode 17 ranges](../data/unicode-17.txt). musl differed on at least one field in 977,584 records. Of these, 816,744 use the default unassigned or surrogate record in npklibc. Private-use characters and different punctuation conventions also contribute. The counts describe these builds and include code points outside ordinary text. See the [data source and reproduction steps](../docs/testing.md#regenerate-the-unicode-tables).
+
+### Language and compiler observations
+
+The pinned compiler accepted equality on a generic element but rejected `s[i] > s[j]` for unconstrained `T` with `NITPICK-TYPE-008`. [Two-Way search](../src/text.npk) keeps the ordered part concrete and shares its matching loop across bytes and signed wide elements. A separate `NITPICK-BORROW-015` caught returning a pointer into a buffer while a mutable slice still held the root. [The bounded wide copy](../src/wstrings.npk) now scopes the checked views to its copy and fill calls.
+
+The [table generator](../scripts/wide_abi.py) packs the range data into 8,704 page numbers and 267 distinct pages of 128 row numbers, all 16-bit. The 204 records each contain four 32-bit fields. The resulting index and records occupy 89,024 bytes. Builds verify the range file and need no host locale database.
+
+The combined core unit became expensive to optimize. [Separating the units](../src/language.npk) kept the locale state and calendar templates together and the heap private. To reproduce the [three rounds](2026-12-31-utf8-build.csv), retain the O2 bitcode before optimization from `bc93f74` and `ad839bc`. Time `opt -O2 -disable-simplify-libcalls -verify-each` on the former core and the latter core and language units separately, writing to `/dev/null`. Alternate order on one CPU. Median total user plus system CPU time fell from 31.03 to 17.78 seconds, about 43%. These figures cover the optimizer step alone. The total text reported by GNU `size` rose from 225,351 to 226,141 bytes for the two objects together.
+
+### Conversion experiments
+
+The [benchmark](unicode.c) alternates one-, two-, three- and four-byte scalars. The string tests use ASCII or repeated `Aé中🌍` sequences with an ASCII tail to fill exactly the indicated number of UTF-8 bytes. They check both converted buffers, terminators and final source pointers. `wcslen` uses the ASCII wide array with that many wide elements.
+
+The [decoder](../src/multibyte.npk) checks each continuation as it becomes available. The two string loops handle up to eight consecutive ASCII elements at a time when both counts permit, stopping before NUL or a non-ASCII unit. No speculative load across a terminator is needed. Moving the pending-state check outside the encoding loop also removed a slowdown measured on 16-byte mixed strings.
+
+For the [placement experiment](2026-12-31-utf8-layout.csv), save `build/O2/language.o` from `ad839bc` as `build/base/language.o`. Build the final version, source `scripts/common.sh` and run `python3 research/locale_layout.py --unicode build/base/language.o`. The script rotates the order of eight executables and uses thread CPU time, with seven retained rounds after warm-up on CPU 0. Compare medians at matching entry addresses modulo 64 for the two Nitpick string conversion kernels. The table shows the range of reductions at 2,048 bytes across all four placements.
+
+| Direction | ASCII | Mixed text |
+| --- | ---: | ---: |
+| UTF-8 to wide | 71.9–79.9% | 23.4–33.0% |
+| Wide to UTF-8 | 70.9–82.4% | 22.6–25.3% |
+
+Both directions improved in every placement at every tested size from 256 through 8,192 bytes. At 16 bytes the mixed decoder ranged from 0.3% slower to 14.7% faster. Treat small changes with caution.
+
+### Native comparison
+
+Run `scripts/bench.sh` to repeat the [wall-clock measurements](2026-12-31-utf8.csv). These are median ns per call for seven interleaved rounds after warm-up, using GCC 15.2.0 at O2 with builtins disabled, LLVM 20.1.8, Nitpick `2ab8d2c4`, CPU 0 on a Xeon Gold 6146 guest and Linux 7.0.0-56-generic. The CSV includes all six string sizes.
+
+The `mbs` rows measure `mbsrtowcs` and the `wcs` rows measure `wcsrtombs`. Each string sample covers approximately 1 MiB of UTF-8 input or output. The single-character tests make 262,144 calls per sample.
+
+| Operation | Bytes or wide elements for `wcslen` | npklibc | musl | glibc |
+| --- | ---: | ---: | ---: | ---: |
+| `mbrtowc` | — | 8.50 | 5.51 | 18.02 |
+| `wcrtomb` | — | 4.65 | 3.02 | 17.94 |
+| `iswalpha` | — | 3.00 | 2.18 | 3.18 |
+| `towlower` | — | 2.41 | 5.45 | 3.42 |
+| `wcwidth` | — | 2.05 | 2.23 | 3.65 |
+| `mbs-ascii` | 16 | 19.57 | 11.12 | 26.23 |
+| `mbs-ascii` | 2048 | 1351.22 | 938.34 | 1382.33 |
+| `mbs-ascii` | 8192 | 5502.38 | 3905.38 | 5632.54 |
+| `wcs-ascii` | 16 | 22.24 | 16.31 | 44.31 |
+| `wcs-ascii` | 2048 | 1881.89 | 1621.61 | 4196.96 |
+| `wcs-ascii` | 8192 | 7505.19 | 6455.79 | 16870.45 |
+| `mbs-mixed` | 16 | 59.13 | 20.75 | 42.20 |
+| `mbs-mixed` | 2048 | 5899.57 | 2274.83 | 2618.87 |
+| `mbs-mixed` | 8192 | 23463.66 | 9215.31 | 9897.37 |
+| `wcs-mixed` | 16 | 42.63 | 22.86 | 41.25 |
+| `wcs-mixed` | 2048 | 3336.03 | 2899.67 | 3033.61 |
+| `wcs-mixed` | 8192 | 13283.66 | 11583.91 | 12086.83 |
+| `wcslen` | 16 | 7.03 | 5.24 | 2.33 |
+| `wcslen` | 2048 | 777.72 | 534.95 | 43.77 |
+| `wcslen` | 8192 | 3063.91 | 2154.27 | 217.85 |
+
+At 2,048 bytes, ASCII decoding was close to glibc and encoding took less than half its time. musl was faster in both directions. Mixed encoding took about 10% longer than glibc and 15% longer than musl. Mixed decoding still took 2.25 times as long as glibc and 2.59 times as long as musl. The O2 object contains a call to the restartable decoder on the non-ASCII path. Measure the cost of that call separately before changing the shared logic. Long `wcslen` scans also need work, with the same page-boundary constraint as the [byte scans](#n02--first-byte-loop-costs).
+
+The four npklibc conversion medians each varied by less than 2% across 2,047, 2,048 and 2,049 bytes. The [standalone concatenation control](#n01--the-string-construction-boundary) measured 1,565, 1,585 and 11,473 ns respectively in the same run. The runtime allocation step remains visible there. These conversion loops write into caller-provided buffers.

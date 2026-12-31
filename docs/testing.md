@@ -94,3 +94,23 @@ The independent libraries differ in names, maximum encoded length, composite rep
 ## Proving failure paths
 
 When adding a gate, change one input on a disposable branch and verify failure in the intended step. Check the log for the expected diagnostic. A download outage or compiler crash cannot prove a result comparison worked. Keep planted faults out of main, close the test PR, delete its branch and record the results on the real PR.
+
+## Stage 5 multibyte and wide checks
+
+[wide_checks.py](../tests/wide_checks.py) links the same [multibyte caller](../tests/multibyte.c) and [wide string caller](../tests/wide.c) with glibc, musl and npklibc. Compare the 1,074-byte and 360-byte transcripts independently. The two native references use GCC. GCC and Clang exercise both target levels. The local suite repeats the calls with npkcee at O2.
+
+- An independent encoder using division and remainder checks every one of the 1,112,064 scalar values. Compare all encoded bytes, round-trip each scalar and check the initial state after each direction. At representative boundaries, split after every byte and resume from copied states. The npklibc checks cover all 65,536 two-byte prefixes, pending UTF-8 units, surrogate pairs, explicit locale selection, null state isolation, invalid sequences and cursor placement.
+- Compare all 32,193 pairs of binary strings through lengths eight and five with an independent substring search. Also search a long repeated prefix, move overlapping wide arrays in both directions and check descriptor lookups, terminating NULs, bounded copies and collation keys.
+- [Guard pages](../tests/guards.c) place a four-byte sequence at every cut, an ASCII terminator at every offset through 32 and a wide terminator at every offset through 1,023 immediately before a protected page. The [streaming demo](../examples/utf8.c) checks a scalar split across reads, embedded NUL, malformed continuations and unfinished input at EOF.
+- [properties.c](../tests/properties.c) emits four 32-bit fields for each of 1,114,112 code points, including surrogate and unassigned positions. The runner expands the checked-in range data directly and checks every npklibc class mask, width and case delta. Counts for each native library are reported separately because Unicode versions and policies differ.
+
+### Regenerate the Unicode tables
+
+Normal builds use the [checked-in ranges](../data/unicode-17.txt). To reproduce them, place `UnicodeData.txt`, `DerivedCoreProperties.txt` and `EastAsianWidth.txt` from the [Unicode 17.0.0 database](https://www.unicode.org/Public/17.0.0/ucd/) in `build/ucd` and run the following from the project root.
+
+```sh
+python3 scripts/unicode_data.py build/ucd > build/unicode-17.txt
+cmp data/unicode-17.txt build/unicode-17.txt
+```
+
+The [generator](../scripts/unicode_data.py) verifies all three input hashes. The [ABI generator](../scripts/wide_abi.py) verifies the resulting file before building the lookup tables. For a version change, review the [Unicode license](../data/UNICODE-LICENSE.txt), input pins, changed ranges and reference discrepancies together before updating the output digest. Rerun the compiler suite and [placement benchmark](../research/locale_layout.py) after changing a table or the compiler pin.

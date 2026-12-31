@@ -34,11 +34,33 @@ The wrappers pass private zero-initialized state and an errno pointer to the fun
 - `setlocale(category, NULL)` queries the process setting. An empty name chooses the first nonempty value from `LC_ALL`, the category variable and `LANG`, falling back to `C`. All requested values must resolve before the process mask changes. A mixed `LC_ALL` result contains six semicolon-separated assignments in category order and can be passed back intact. Applications should save the full string without interpreting its format.
 - [locale_abi.py](../scripts/locale_abi.py) builds 64 immutable name slots. The six bits range from `LC_CTYPE` through `LC_MESSAGES`. Each `locale_t` points at its combination's slot, so equal snapshots can share storage. `newlocale` replaces only the masked categories, starting from C if the base is null. Follow the usual ownership rules even though `freelocale` has no dynamic storage to reclaim. Use the returned handle after a successful update. Failure preserves the base.
 - `uselocale(0)` queries the current selection. `LC_GLOBAL_LOCALE` tracks subsequent process changes. Selecting an object keeps its categories independent of those changes. `duplocale(LC_GLOBAL_LOCALE)` snapshots the process even while another object is selected. The selection currently has a single slot in the static runtime. Package 605 moves it into thread state.
-- `nl_langinfo(CODESET)` and `MB_CUR_MAX` report `ANSI_X3.4-1968` and 1 for C, or `UTF-8` and 4 for C.UTF-8. `MB_LEN_MAX` is 4. Single-byte classification stays ASCII in either case. Multibyte conversion, wide characters and external locale data have separate packages.
+- `nl_langinfo(CODESET)` and `MB_CUR_MAX` report `ANSI_X3.4-1968` and 1 for C, or `UTF-8` and 4 for C.UTF-8. `MB_LEN_MAX` is 4. Single-byte classification stays ASCII in either case. External locale data remains in package 705.
 - `localeconv` returns the LP64 layout in [locale.h](../include/locale.h). The decimal separator is a period, other strings are empty and unavailable monetary quantities use `CHAR_MAX`. [langinfo.h](../include/langinfo.h) includes abbreviated and full names, AM and PM, and time formats drawn from the same tables as [dates.npk](../src/dates.npk). The supported E and O directives use the ordinary calendar values. Unknown information items return the empty string.
 - Both profiles order strings by unsigned bytes. `strxfrm` therefore copies the key unchanged when it fits, returns the full length excluding NUL and permits a null destination for a zero count. A short buffer may lack a terminator. This order preserves Unicode scalar order for valid UTF-8 and performs no normalization or linguistic sorting.
 
 Define `_POSIX_C_SOURCE=200809L`, `_XOPEN_SOURCE=700` or `_GNU_SOURCE` for locale objects and the explicit byte classification, comparison, diagnostic, collation, time formatting and language information functions. The GNU profile adds category name queries, `strptime_l` and explicit numeric conversions. Identical category data lets those wrappers share the Nitpick implementation without changing the selected locale.
+
+## Multibyte and wide characters
+
+[language.npk](../src/language.npk) keeps calendar, locale and multibyte state in one compilation unit. [wstrings.npk](../src/wstrings.npk) stays with the private heap for `wcsdup`. The [C headers](../include/wchar.h) use 32-bit signed `wchar_t`, 32-bit unsigned `wint_t` and `WEOF == UINT_MAX`. The two 32-bit fields in [mbstate_t](../include/bits/mbstate.h) are private. Initialize with `{0}`, copy a state to branch a conversion and query it with `mbsinit`. Give each direction and stream its own state. Each restartable function also has an independent fallback when the caller passes a null state pointer. These fallbacks are single-threaded.
+
+[The decoder](../src/multibyte.npk) accepts ASCII in C and one to four UTF-8 bytes in C.UTF-8. It rejects overlong input, encoded surrogates, values above U+10FFFF and impossible partial prefixes. Both profiles accept NUL and map only ASCII through `btowc` and `wctob`. The [Unicode adapters](../include/uchar.h) expose UTF-16 and UTF-32 in C17, and UTF-8 units with the C23 version macro or `_GNU_SOURCE`.
+
+| Result from a restartable scalar decoder | Meaning |
+| --- | --- |
+| Positive | Bytes consumed in this call for one scalar |
+| 0 | NUL consumed, state initial |
+| `(size_t)-1` | Invalid sequence, `errno == EILSEQ`. This implementation clears the pending state. Portable callers should reinitialize it. |
+| `(size_t)-2` | Incomplete sequence. Supply the next bytes using the same state. |
+| `(size_t)-3` | One queued UTF-16 or UTF-8 unit returned without consuming input |
+
+A null source acts like a single NUL with discarded output. A pending prefix followed by NUL fails. The UTF-16 and UTF-8 encoders return zero while waiting for the rest of a scalar. A complete conversion writes one to four bytes. No byte order mark is added.
+
+For restartable strings, a null destination computes the length excluding NUL and leaves the source pointer and state unchanged. With an output buffer, the source pointer becomes null after writing the terminator. Otherwise it identifies the next input, including the start of an invalid sequence. `mbsnrtowcs` consumes a valid partial final prefix into the state. `wcsnrtombs` never writes a fraction of a character. Source limits count input bytes or wide elements respectively. Output capacities count destination elements.
+
+[Wide classification](../src/wide.npk) uses the effective `LC_CTYPE` or the explicitly supplied locale. In C, non-ASCII values have no class or printable width. C.UTF-8 uses [Unicode 17 properties](../data/unicode-17.txt) with ASCII digit and hexadecimal classes. The case conversions map one scalar to one scalar. There is no normalization, expansion or context-sensitive folding. Both locales use ordinal collation and identity transformation keys. The display width is a sum of scalar widths. It cannot predict terminal rendering of grapheme clusters or emoji sequences.
+
+Wide strings and memory operations count 32-bit elements. `wcsstr` and `strstr` share the [Two-Way search](../src/text.npk) with a typed critical split and generic matching loop. Wide streams, wide numeric conversion and wide format directives remain in package 508.
 
 ## Files and streams
 
