@@ -1,0 +1,3 @@
+// One compilation unit shares the private heap across libc services.
+mod:core;
+use "./heap.npk".*;

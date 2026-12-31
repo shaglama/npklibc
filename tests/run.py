@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Check the static artifacts, entry path and observable C behavior."""
 from pathlib import Path
+import resource
 import subprocess
 import sys
 from cc import compile_c, LOCAL, WARNINGS
@@ -8,9 +9,10 @@ from cc import compile_c, LOCAL, WARNINGS
 PUBLIC = """
 memcpy memmove memset memchr memcmp strlen strnlen strcmp strncmp strchr strrchr strcpy strncpy
 isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit
+malloc calloc realloc free aligned_alloc posix_memalign
 tolower toupper read write close mmap mprotect munmap _exit _Exit __errno_location
 """.split()
-FLOOR = "__morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
+FLOOR = "npk_raise __morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
 
 
 def require(condition, message):
@@ -32,7 +34,7 @@ def artifacts(root):
     require(sorted(exported) == sorted(PUBLIC + FLOOR), f"{root} unexpected exports {exported}")
     require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["_start", "environ", "getpagesize"],
             "unexpected startup symbols")
-    for unit in ("bytes", "ctype", "io", "strings"):
+    for unit in ("bytes", "ctype", "io", "strings", "core"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
         require(set(refs) <= set(FLOOR + ["__errno_location"]), f"{unit} unexpected calls {refs}")
     # LLVM can lower a loop back to the very libc routine being defined.
@@ -48,9 +50,13 @@ def artifacts(root):
     subprocess.run(["gcc", *WARNINGS, *LOCAL, "-fsyntax-only", "tests/layout.c"], check=True)
 
 
-def run(path, *args, status=0, data=b""):
+def limit_memory():
+    resource.setrlimit(resource.RLIMIT_AS, (24 << 20, 24 << 20))
+
+
+def run(path, *args, status=0, data=b"", limited=False):
     p = subprocess.run([path, *args], env={"PROBE": "ok"}, input=data,
-                       capture_output=True, timeout=30)
+                       capture_output=True, timeout=30, preexec_fn=limit_memory if limited else None)
     require(p.returncode == status and not p.stderr,
             f"{path} exited {p.returncode}, expected {status}. stderr {p.stderr!r}")
     return p.stdout
@@ -84,6 +90,18 @@ def smoke(root):
     run(root / "map", "unmapped", status=-11)
 
 
+def allocation(root):
+    for lib in ("glibc", "musl", "npklibc"):
+        path = root / ("heap-" + lib)
+        compile_c("tests/heap.c", path, lib, root.name)
+        run(path)
+        run(path, "limits", limited=True)
+        if lib == "npklibc":
+            executable(path)
+            run(path, "policy")
+            run(path, "burst", limited=True)
+
+
 def differential(root):
     traces = []
     for lib in ("glibc", "musl", "npklibc"):
@@ -104,6 +122,6 @@ def differential(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, smoke, differential):
+        for test in (artifacts, smoke, allocation, differential):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

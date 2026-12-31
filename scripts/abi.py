@@ -19,6 +19,12 @@ SIGNATURES = {
     "ctype": dict.fromkeys(
         "isalnum isalpha isblank iscntrl isdigit isgraph islower isprint "
         "ispunct isspace isupper isxdigit tolower toupper".split(), "i32 i32"),
+    "heap": {
+        "malloc": "addr i64:heap errno", "free": "void addr:heap",
+        "calloc": "addr i64 i64:heap errno", "realloc": "addr addr i64:heap errno",
+        "aligned_alloc": "addr i64 i64:heap errno",
+        "posix_memalign": "i32 ptr i64 i64:heap",
+    },
     "io": {
         "read": "i64 i32 ptr i64", "write": "i64 i32 ptr i64", "close": "i32 i32",
         "mmap": "addr addr i64 i32 i32 i32 i64", "mprotect": "i32 addr i64 i32",
@@ -97,8 +103,18 @@ def emit(unit, ir):
     print('target triple = "x86_64-unknown-linux-gnu"')
     print('declare void @npk_trap(i32) noreturn')
     print('declare ptr @__errno_location()')
-    for name, sig in SIGNATURES[unit].items():
-        wrapper(unit, name, sig, ir)
+    modules = [unit]
+    if unit == "core":
+        modules = ["heap"]
+        for struct, shape in {"Heap": "{ [14 x i64], i64 }",
+                              "Block": "{ i64, i64, i64, i64 }",
+                              "Links": "{ i64, i64 }"}.items():
+            if f'%"npk.heap.{struct}" = type {shape}' not in ir:
+                sys.exit(f"unexpected heap layout for {struct}")
+        print("@heap = internal global { [14 x i64], i64 } zeroinitializer")
+    for module in modules:
+        for name, sig in SIGNATURES[module].items():
+            wrapper(module, name, sig, ir)
 
 
 if __name__ == "__main__":
