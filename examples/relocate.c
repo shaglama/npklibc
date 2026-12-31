@@ -4,7 +4,7 @@
 
 extern const unsigned char __ehdr_start[];
 static int count;
-static _Thread_local int *counter=&count;
+static _Thread_local int *volatile counter=&count;
 static void increment(void) { ++*counter; }
 static void (*volatile action)(void)=increment;
 

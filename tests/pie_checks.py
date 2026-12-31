@@ -204,6 +204,7 @@ def exercise(root, suite=False):
         example = root / "relocate"
         subprocess.run([*args, "examples/relocate.c", "-o", obj], check=True)
         link(root, obj, example, "npkld" if suite else "ld.lld", PACK)
+        check(any(p[0] == 7 and p[5] >= 8 for _, p in headers(example)), "demo lost its TLS initializer")
         line = subprocess.check_output([example], timeout=5)
         check(re.fullmatch(rb"base 0x[0-9a-f]+  counter \+0x[0-9a-f]+  value 2\n", line),
               "relocation demo failed")
