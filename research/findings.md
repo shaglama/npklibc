@@ -537,3 +537,66 @@ A single link hid how sensitive the byte benchmark is to code placement. The [pl
 | 16,384 | 5,014–14,054 | 9,354–14,128 | 5,572–8,724 |
 
 The [string field loop](../src/scan.npk) checks the remaining width once per eight bytes and the delimiter before every subsequent load. It reduced the 2,048-byte time by 36–55% against the specialized scanner at all four placements. Relative to package 507, the change ranged from 56% faster to 66% slower. The 16-byte case still cost 7–24% more than package 507 at matching placements. A follow-up should isolate the fixed cost of parsing the two numeric fields and the locale lookup. Repeat the placement sweep before attributing any improvement to a compiler change.
+
+## N23 — Lua, small heap spans and checked shift loops
+
+**A library bottleneck and a compiler tuning case.** With the static [Lua 5.4.7 build](../docs/testing.md#static-lua), the portable language suite spent about 21 of 34 CPU seconds inside `constructs.lua` on the first GCC O2 run. The test creates tables of expressions, compiles each expression and checks its value. The [allocator](../src/heap.npk) originally searched a single list for 64, 80, 96 and 112 byte spans including headers. Many short-lived objects leave holes too small for the next request. With three extra list heads each of these four sizes can go straight to a fit or a larger class. The existing 48-byte class, logarithmic classes from 128 bytes on, coalescing and one-spare-arena rule remain.
+
+[The allocator regression](../tests/heap.c) frees a 96-byte span and then a 112-byte span separated by live allocations. It requests the two sizes in ascending order. At `36e587e` the first request took the 112-byte span. The new policy reuses both exact addresses. This is a private allocation policy test. Portable callers must never depend on reuse order.
+
+### Portable language suite
+
+[The full run](lua_suite.py) repeats the same portable `all.lua` checks as the GCC O2 gate. See [test selection and the musl locale difference](../docs/testing.md#static-lua). One warm-up and seven measured runs per library on logical CPU 2 rotated the order. [The samples](2026-12-31-lua-suite.csv) retain Lua's own CPU seconds, random seeds and choice of constant expression. This shared VM was also compiling other projects, and Lua draws a different seed per process. Repeat on a quiet second machine before generalizing.
+
+| Library | Median CPU seconds | Range |
+| --- | ---: | ---: |
+| npklibc | 10.28 | 10.04–10.54 |
+| glibc | 9.55 | 9.08–10.72 |
+| musl | 8.80 | 8.52–9.71 |
+
+The median was 7.6% above glibc and 16.8% above musl. This misses our 10% target against the faster reference. Next isolate the repeated stack unwinds and memory pressure in `errors.lua`, which accounted for about six seconds on one post-change run.
+
+### Lua workloads and allocator controls
+
+The [Lua benchmark](lua_bench.lua) sets the seed pair to 4 and 0 before the upstream expression workload. Its other tests join two strings 50,000 times and read 100,000 decimal numbers from a temporary file. [The driver](lua_bench.py) checks the selected branch, success marker, sums and record counts. The allocator controls use [bytes.c](bytes.c), including 500,000 replacements among 96 slots. Use one warm-up and seven measured rounds, rotating the starting library. The Lua tests use process CPU time and the C controls use thread CPU time. Keep timing outside CI.
+
+```sh
+scripts/test.sh
+scripts/bench.sh
+source scripts/common.sh
+base=$(mktemp -d build/bench/lua-before.XXXXXX)
+git archive 36e587e | tar -xf - -C "$base"
+ln -s "$PWD/.tools" "$base/.tools"
+"$base/scripts/build.sh" -O2
+taskset -c 0 python3 research/lua_bench.py --previous "$base/build/O2/libc.a"
+taskset -c 2 python3 research/lua_suite.py
+research/free_walks.sh "$base/build/O2" build/O2
+objdump -d --disassemble=npk.span.select_early build/bench/span-O2.o
+objdump -d --disassemble=npk.span.select_late build/bench/span-O2.o
+```
+
+[Raw CPU samples](2026-12-31-lua.csv) on 2026-12-31 used logical CPU 0 on an Intel Xeon Gold 6146 guest, Linux 7.0.0-56, GCC 15.2.0, LLVM 20.1.8, Nitpick `2ab8d2c4`, glibc 2.43 and musl 1.2.5. All interpreters use static C17 builds with `-O2 -fno-builtin`. The previous column relinks the same npklibc caller object against the archive before the bin change. These are medians, including the interpreter cost. Unstripped interpreter sizes were 619,432 bytes for npklibc, 1,572,400 for glibc and 427,272 for musl.
+
+| Operation | Previous | npklibc | glibc | musl |
+| --- | ---: | ---: | ---: | ---: |
+| `constructs.lua`, seconds | 25.125 | 1.561 | 1.235 | 1.965 |
+| Lua concat 2,047 bytes, ns | 931.66 | 942.24 | 556.20 | 2,090.68 |
+| Lua concat 2,048 bytes, ns | 943.28 | 939.38 | 556.12 | 1,481.84 |
+| Lua concat 2,049 bytes, ns | 927.12 | 940.64 | 559.78 | 1,490.38 |
+| Lua read one number, ns | 303.68 | 310.95 | 229.22 | 257.69 |
+| Allocate and free 8 bytes, ns | 19.20 | 19.31 | 6.03 | 280.91 |
+| Allocate and free 2,048 bytes, ns | 18.63 | 19.10 | 23.25 | 221.39 |
+| Allocate and free 65,536 bytes, ns | 19.40 | 20.98 | 24.66 | 14,285.84 |
+| Mixed replacement, ns | 58.69 | 63.50 | 69.66 | 549.15 |
+
+A [separate count](free_walks.sh) instruments a copy of the generated IR at the one right-link traversal in `take`. It counts every free span rejected as too small. One run counted 1,454,812,173 before the split and 390,984 after. A second experiment with a counter directly in the Nitpick heap state gave 1,459,587,910 and 391,015. Exact counts vary with object layout. Neither instrumented object goes into the measured archive.
+
+The expression test fell from 22.91–26.69 s to 1.50–1.76 s. Glibc took 1.18–1.45 s and musl 1.81–2.16 s. Decimal reads and tiny allocations still trail glibc.
+
+Lua owns its strings. Its timings stayed near 940 ns across the three adjacent lengths. In the [separate runtime check](2026-12-31-lua-rt.csv), the [Nitpick concatenation boundary](#n01--the-string-construction-boundary) is still visible at this pin. The elapsed medians were 1,888, 1,780 and 11,266 ns for 2,047, 2,048 and 2,049 output bytes on CPU 1. Repeat this check when the string builder is available.
+
+There is a cost. The mixed median increased 8.2%, from a range of 57.92–60.63 ns to 61.02–65.06 ns. The 64 KiB median rose 8.1% with overlapping ranges. Extending exact classes to 256, 512 or 1,024 bytes or caching the bin index in a free block gave no consistent advantage across the controls. Keep the smallest split for the large improvement on a real application and revisit the mixed workload before changing the allocator for threads.
+
+### Optimization reproducer
+
+[span.npk](span.npk) checks both calculations against independent thresholds for all 16,382 aligned spans from 48 through 262,144 at O0 and O2. Inspect the two `select_*` entry points. Both helpers count shifts with a checked `decreases` clause. When the small case returns early, the optimized wrapper still shifts in a loop and checks progress. Selecting it after the loop lets LLVM emit `llvm.ctlz.i64` and x86-64 `bsrq` after inlining. The small case executes zero loop iterations either way. The heap keeps both the termination check and a minimum-size check. Recheck the two wrappers and rerun the mixed trace on compiler upgrades. Prefer the clearer early return if code generation and timings converge.

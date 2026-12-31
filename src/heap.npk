@@ -3,7 +3,7 @@
 mod:heap;
 
 pub struct:Heap = {
-    int64[13]:heads;
+    int64[16]:heads;
     int64:free_spans;
     int64:spare;
 };
@@ -41,18 +41,21 @@ func:unmap_bytes = NIL(int64:p, int64:n) never fails {
     pass NIL;
 };
 
-// Logarithmic bins starting at 32 bytes, with a first-fit search in
-// the initial bin. Every later bin holds only larger spans.
+// Give 48, 64, 80, 96 and 112 byte spans their own lists. A Lua parse
+// can otherwise walk thousands of smaller holes on each allocation.
+// Starting at 128, use logarithmic bins with first fit in the initial bin.
 func:bin = int64(int64:n) never fails {
     // Most splits of a fresh arena leave a span in the largest bin.
-    if (n >= ARENA / 2i64) { pass 12i64; }
-    int64:k = 0i64;
-    int64:x = n >> 6i64;
+    if (n >= ARENA / 2i64) { pass 15i64; }
+    int64:k = 5i64;
+    int64:x = n >> 8i64;
     while (x != 0i64) decreases x {
         x = x >> 1i64;
         k = k + 1i64;
     }
-    pass k;
+    // Select small bins after the loop so LLVM 20 can fold it to bsr.
+    if (n < MINIMUM) { !!! HeapBadRequest; }
+    pass is (n < 128i64) : (n >> 4i64) - 3i64 : k;
 };
 
 func:unlink = NIL(Heap->:h, int64:p) never fails {
@@ -83,7 +86,7 @@ func:take = int64(Heap->:h, int64:need) never fails {
     // Prefer partial arenas. The spare stays outside the bins so the
     // empty-heap path needs neither a search nor a pair of list updates.
     if (h.free_spans != 0i64) {
-        for (int64:k in (raw bin(need))...13i64) {
+        for (int64:k in (raw bin(need))...16i64) {
             int64:p = h.heads[k];
             while (p != 0i64) unbounded {
                 if (0i64 - (raw block(p)).span >= need) {

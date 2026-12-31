@@ -149,6 +149,7 @@ SIGNATURES = {
         "open_wmemstream": "addr addr addr:streams heap errno",
     },
     "stdio": {
+        "flockfile": "void ptr", "ftrylockfile": "i32 ptr", "funlockfile": "void ptr",
         "popen": "addr addr ptr:streams environ &shell heap errno", "pclose": "i32 addr:streams heap errno",
         "fopen": "addr addr ptr:streams heap errno", "fdopen": "addr i32 ptr:streams heap errno",
         "freopen": "addr addr ptr addr:streams heap errno", "fileno": "i32 ptr:errno",
@@ -509,7 +510,7 @@ def error_table():
 def standard_streams(ir):
     # Keep the C globals ready even before the first call into the library.
     # stream.initialize() uses this same header and inline buffer for fopen.
-    shape = '{ ' + 'i64, ' * 24 + '%"npk.multibyte.State" }'
+    shape = '{ ' + 'i64, ' * 25 + '%"npk.multibyte.State" }'
     if '%"npk.stdio.Position" = type { i64, %"npk.multibyte.State" }' not in ir or \
             '%"npk.multibyte.State" = type { i32, i32 }' not in ir:
         sys.exit("unexpected fpos_t layout")
@@ -517,22 +518,29 @@ def standard_streams(ir):
     if f'%"npk.stream.Stream" = type {shape}' not in ir:
         sys.exit("unexpected FILE layout")
     print("@streams = internal global ptr @file0")
+    words = 26  # 25 i64 fields followed by two i32 decoder fields
     for fd, name in enumerate(("stdin", "stdout", "stderr")):
-        header = ["i64 0"] * 25
+        header = ["i64 0"] * words
         header[0] = f"i64 {fd}"
         header[1] = "i64 1" if not fd else "i64 2"
         if fd < 2:
             header[2] = f"i64 ptrtoint (ptr @file{fd + 1} to i64)"
-        header[4] = f"i64 ptrtoint (ptr getelementptr (i8, ptr @file{fd}, i64 200) to i64)"
+        header[4] = f"i64 ptrtoint (ptr getelementptr (i8, ptr @file{fd}, i64 {8 * words}) to i64)"
         header[5] = "i64 4096"
         header[6] = ("i64 -1", "i64 -1", "i64 2")[fd]
-        print(f"@file{fd} = internal global {{ [25 x i64], [4096 x i8] }} "
-              f"{{ [25 x i64] [{', '.join(header)}], [4096 x i8] zeroinitializer }}")
+        print(f"@file{fd} = internal global {{ [{words} x i64], [4096 x i8] }} "
+              f"{{ [{words} x i64] [{', '.join(header)}], [4096 x i8] zeroinitializer }}")
         print(f"@{name} = global ptr @file{fd}")
     print("@getwc = alias i32 (ptr), ptr @fgetwc")
     print("@putwc = alias i32 (i32, ptr), ptr @fputwc")
     print("@getc = alias i32 (ptr), ptr @fgetc")
     print("@putc = alias i32 (i32, ptr), ptr @fputc")
+    # With one thread the ordinary entries already perform no implicit
+    # locking. Both families must share orientation, buffering and EOF.
+    print("@getc_unlocked = alias i32 (ptr), ptr @fgetc")
+    print("@getchar_unlocked = alias i32 (), ptr @getchar")
+    print("@putc_unlocked = alias i32 (i32, ptr), ptr @fputc")
+    print("@putchar_unlocked = alias i32 (i32), ptr @putchar")
     print("@ftello = alias i64 (ptr), ptr @ftell")
     print("@fseeko = alias i32 (ptr, i64, i32), ptr @fseek")
 
@@ -620,12 +628,12 @@ def emit(unit, ir):
             if f'%"npk.env.{struct}" = type {{ i64, i64 }}' not in ir:
                 sys.exit(f"unexpected environment layout for {struct}")
         print("@envstate = internal global { i64, i64 } zeroinitializer")
-        for struct, shape in {"Heap": "{ [13 x i64], i64, i64 }",
+        for struct, shape in {"Heap": "{ [16 x i64], i64, i64 }",
                               "Block": "{ i64, i64, i64, i64 }",
                               "Links": "{ i64, i64 }"}.items():
             if f'%"npk.heap.{struct}" = type {shape}' not in ir:
                 sys.exit(f"unexpected heap layout for {struct}")
-        print("@heap = internal global { [13 x i64], i64, i64 } zeroinitializer")
+        print("@heap = internal global { [16 x i64], i64, i64 } zeroinitializer")
     if unit == "util":
         modules = ["util", "order"]
         if '%"npk.order.Order" = type { i64, i64, i64, i64, i64, i64, i64 }' not in ir:

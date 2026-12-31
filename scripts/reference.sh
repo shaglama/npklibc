@@ -8,6 +8,10 @@ fetch "$QOI_URL" .tools/qoi/qoi.h "$QOI_SHA256"
 fetch "$XXHASH_URL" .tools/programs/xxhash.h "$XXHASH_SHA256"
 fetch "$ZLIB_URL" .tools/programs/zlib.tar.gz "$ZLIB_SHA256"
 fetch "$CHIBICC_URL" .tools/programs/chibicc.tar.gz "$CHIBICC_SHA256"
+fetch "$LUA_URL" .tools/programs/lua.tar.gz "$LUA_SHA256"
+rm -rf build/lua
+mkdir -p build/lua
+tar -xzf .tools/programs/lua.tar.gz --strip-components=1 -C build/lua
 rm -rf build/chibicc
 mkdir -p build/chibicc
 tar -xzf .tools/programs/chibicc.tar.gz --strip-components=1 -C build/chibicc

@@ -15,7 +15,7 @@ pub struct:Stream = {
     int64:kind; int64:base; int64:size; int64:length; int64:pos;
     int64:report; int64:extent; int64:internal;
     // Zero is unoriented, -1 is byte, positive is the saved MB_CUR_MAX.
-    int64:encoding; int64:push_size; State:decoder;
+    int64:encoding; int64:push_size; int64:locks; State:decoder;
 };
 
 pub func:stream = wild Stream->(int64:p) never fails { pass #wild_ptr<Stream>(p); };
@@ -96,7 +96,7 @@ pub func:initialize = NIL(int64:p, int64:file, int64:flags) never fails {
     wild Stream->:f = raw stream(p);
     f.file = file;
     f.access = flags;
-    f.buf = p + 200i64;
+    f.buf = p + #size_of<Stream>();
     f.encoding = 0i64;
     f.capacity = 4096i64;
     f.policy = 0i64 - 1i64;
@@ -118,6 +118,8 @@ pub func:initialize = NIL(int64:p, int64:file, int64:flags) never fails {
 pub func:attach = int64(int64:p, int64:file, int64:flags, int64->:list) never fails {
     drop initialize(p, file, flags);
     wild Stream->:f = raw stream(p);
+    // Initialize on attachment only. Reopening retains explicit ownership.
+    f.locks = 0i64;
     f.dynamic = 1i64;
     f.next = <-list;
     (<-list) = p;
@@ -125,7 +127,7 @@ pub func:attach = int64(int64:p, int64:file, int64:flags, int64->:list) never fa
 };
 
 pub func:reserve = int64(Heap->:h, Errors->:err) never fails {
-    pass raw c_malloc(4296i64, h, @err.code);
+    pass raw c_malloc(#size_of<Stream>() + 4096i64, h, @err.code);
 };
 
 pub func:unread = int64(wild Stream->:f) never fails {

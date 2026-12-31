@@ -8,11 +8,13 @@ import trans_oracle
 import advanced
 import locale_checks
 import wide_checks
+import lua_checks
 import programs
 import system_programs
 from run import executable, file_case, require, run, variadic, check_diagnostics
 
 root = Path("build/suite")
+lua_checks.exercise(root, executable, suite=True)
 locale_checks.exercise(root, suite=True)
 wide_checks.exercise(root, suite=True)
 floating.exercise(root, suite=True)

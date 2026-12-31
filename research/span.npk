@@ -1,0 +1,61 @@
+// Equivalent on every valid arena span (48..262144 in steps of 16).
+// Compare the optimized shift loops with the small-span case first and last.
+mod:span;
+
+func:early = int64(int64:n) never fails {
+    if (n >= 131072i64) { pass 15i64; }
+    if (n < 128i64) { pass (n >> 4i64) - 3i64; }
+    int64:k = 5i64;
+    int64:x = n >> 8i64;
+    while (x != 0i64) decreases x {
+        x = x >> 1i64;
+        k = k + 1i64;
+    }
+    pass k;
+};
+
+func:late = int64(int64:n) never fails {
+    if (n >= 131072i64) { pass 15i64; }
+    int64:k = 5i64;
+    int64:x = n >> 8i64;
+    while (x != 0i64) decreases x {
+        x = x >> 1i64;
+        k = k + 1i64;
+    }
+    pass is (n < 128i64) : (n >> 4i64) - 3i64 : k;
+};
+
+pub func:select_early = int64(int64:n) never fails {
+    pass raw early(n);
+};
+
+pub func:select_late = int64(int64:n) never fails {
+    pass raw late(n);
+};
+
+func:main = int32(cstring[]:argv) {
+    for (int64:i in 3i64...16385i64) {
+        int64:n = i * 16i64;
+        int64:wanted = i - 3i64;
+        if (n >= 128i64) {
+            wanted = 5i64;
+            int64:threshold = 256i64;
+            for (int64:j in 0i64...10i64) {
+                if (n >= threshold) { wanted = wanted + 1i64; }
+                threshold = threshold * 2i64;
+            }
+        }
+        if ((raw select_early(n)) != wanted || (raw select_late(n)) != wanted) { exit 1i32; }
+    }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (HeapOom, HeapBadRequest, StackExhausted, OutOfBounds, IntOverflow, ShiftRange,
+         DivByZero, DivOverflow, RequiresViolated, EnsuresViolated, LimitViolated,
+         DecreasesViolated, Unreachable, WildLeak, MachineFault) { exit 125i32; },
+        (*) { exit 126i32; }
+    }
+    exit 127i32;
+};
