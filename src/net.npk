@@ -1,0 +1,192 @@
+// Linux x86-64. Only blocking interfaces enter the guarded syscall
+// sequence in floor.asm. The adapter publishes errno on kernel failure.
+mod:net;
+use "./inet.npk".*;
+fixed int64:GUARDED = 4096i64;
+
+pub func:c_socket = int32(int32:domain, int32:type, int32:protocol) {
+    Result<int64>:r = sys(41i64, domain, type, protocol);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_socketpair = int32(int32:domain, int32:type, int32:protocol, wild uint8->:pair) {
+    Result<int64>:r = sys(53i64, domain, type, protocol, pair);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_bind = int32(int32:file, wild uint8->:address, int32:length) {
+    Result<int64>:r = sys(49i64, file, address, length);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_listen = int32(int32:file, int32:backlog) {
+    Result<int64>:r = sys(50i64, file, backlog);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_shutdown = int32(int32:file, int32:how) {
+    Result<int64>:r = sys(48i64, file, how);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_getsockname = int32(int32:file, wild uint8->:address, wild uint8->:length) {
+    Result<int64>:r = sys(51i64, file, address, length);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_getpeername = int32(int32:file, wild uint8->:address, wild uint8->:length) {
+    Result<int64>:r = sys(52i64, file, address, length);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_getsockopt = int32(int32:file, int32:level, int32:option, wild uint8->:value, wild uint8->:length) {
+    Result<int64>:r = sys(55i64, file, level, option, value, length);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_setsockopt = int32(int32:file, int32:level, int32:option, wild uint8->:value, int32:length) {
+    Result<int64>:r = sys(54i64, file, level, option, value, length);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_connect = int32(int32:file, wild uint8->:address, int32:length) {
+    Result<int64>:r = sys(GUARDED + 42i64, file, address, length);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_accept = int32(int32:file, wild uint8->:address, wild uint8->:length) {
+    Result<int64>:r = sys(GUARDED + 43i64, file, address, length);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_accept4 = int32(int32:file, wild uint8->:address, wild uint8->:length, int32:flags) {
+    Result<int64>:r = sys(GUARDED + 288i64, file, address, length, flags);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_send = int64(int32:file, wild uint8->:data, int64:n, int32:flags) {
+    Result<int64>:r = sys(GUARDED + 44i64, file, data, n, flags, 0i64, 0i64);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_recv = int64(int32:file, wild uint8->:data, int64:n, int32:flags) {
+    Result<int64>:r = sys(GUARDED + 45i64, file, data, n, flags, 0i64, 0i64);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_sendto = int64(int32:file, wild uint8->:data, int64:n, int32:flags, wild uint8->:address, int32:length) {
+    Result<int64>:r = sys(GUARDED + 44i64, file, data, n, flags, address, length);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_recvfrom = int64(int32:file, wild uint8->:data, int64:n, int32:flags, wild uint8->:address, wild uint8->:length) {
+    Result<int64>:r = sys(GUARDED + 45i64, file, data, n, flags, address, length);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_epoll_create = int32(int32:size) {
+    Result<int64>:r = sys(213i64, size);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_epoll_create1 = int32(int32:flags) {
+    Result<int64>:r = sys(291i64, flags);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_epoll_ctl = int32(int32:ep, int32:op, int32:file, wild uint8->:event) {
+    Result<int64>:r = sys(233i64, ep, op, file, event);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_epoll_wait = int32(int32:ep, wild uint8->:events, int32:count, int32:timeout) {
+    Result<int64>:r = sys(GUARDED + 232i64, ep, events, count, timeout);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+// ppoll and pselect6 may write a remaining duration. Give the kernel
+// its own copy. select uses the caller's mutable timeval directly.
+struct:Interval = { int64:sec; int64:nsec; };
+struct:MaskArg = { wild int64->:bits; int64:length; };
+
+pub func:c_poll = int32(wild uint8->:fds, uint64:count, int32:timeout, int32->:err) {
+    if (count > 4294967295u64) { (<-err) = 22i32; pass -1i32; }
+    Result<int64>:r = sys(GUARDED + 7i64, fds, count, timeout);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_ppoll = int32(wild uint8->:fds, uint64:count, wild Interval->:timeout, wild int64->:mask, int32->:err) {
+    if (count > 4294967295u64) { (<-err) = 22i32; pass -1i32; }
+    Interval:copy = Interval{sec:0i64,nsec:0i64};
+    wild Interval->:duration = NULL;
+    if (timeout != NULL) { copy = <-timeout; duration = (@copy) =>! wild Interval->; }
+    int64:bits = 0i64;
+    wild int64->:signals = NULL;
+    if (mask != NULL) { bits = (<-mask) & (~2147483648i64); signals = (@bits) =>! wild int64->; }
+    Result<int64>:r = sys(GUARDED + 271i64, fds, count, duration, signals, 8i64);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_select = int32(int32:n, wild uint8->:reads, wild uint8->:writes, wild uint8->:excepts,
+                          wild uint8->:timeout, int32->:err) {
+    if (n > 1024i32) { (<-err) = 22i32; pass -1i32; }
+    Result<int64>:r = sys(GUARDED + 23i64, n, reads, writes, excepts, timeout);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_pselect = int32(int32:n, wild uint8->:reads, wild uint8->:writes, wild uint8->:excepts,
+                           wild Interval->:timeout, wild int64->:mask, int32->:err) {
+    if (n > 1024i32) { (<-err) = 22i32; pass -1i32; }
+    Interval:copy = Interval{sec:0i64,nsec:0i64};
+    wild Interval->:duration = NULL;
+    if (timeout != NULL) { copy = <-timeout; duration = (@copy) =>! wild Interval->; }
+    // pselect6 packs the mask pointer and its size into argument six.
+    int64:bits = 0i64;
+    MaskArg:arg = MaskArg{bits:NULL,length:8i64};
+    if (mask != NULL) { bits = (<-mask) & (~2147483648i64); arg.bits = (@bits) =>! wild int64->; }
+    Result<int64>:r = sys(GUARDED + 270i64, n, reads, writes, excepts, duration, @arg);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_epoll_pwait = int32(int32:ep, wild uint8->:events, int32:count, int32:timeout, wild int64->:mask) {
+    int64:bits = 0i64;
+    wild int64->:signals = NULL;
+    if (mask != NULL) { bits = (<-mask) & (~2147483648i64); signals = (@bits) =>! wild int64->; }
+    Result<int64>:r = sys(GUARDED + 281i64, ep, events, count, timeout, signals, 8i64);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_epoll_pwait2 = int32(int32:ep, wild uint8->:events, int32:count, wild Interval->:timeout,
+                                wild int64->:mask) {
+    int64:bits = 0i64;
+    wild int64->:signals = NULL;
+    if (mask != NULL) { bits = (<-mask) & (~2147483648i64); signals = (@bits) =>! wild int64->; }
+    Result<int64>:r = sys(GUARDED + 441i64, ep, events, count, timeout, signals, 8i64);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};

@@ -1,8 +1,7 @@
 #ifndef NPKLIBC_SYS_TIME_H
 #define NPKLIBC_SYS_TIME_H
-#include <sys/types.h>
-typedef long suseconds_t;
-struct timeval { time_t tv_sec; suseconds_t tv_usec; };
+#include <bits/timeval.h>
+#include <sys/select.h>
 struct itimerval { struct timeval it_interval, it_value; };
 #define ITIMER_REAL 0
 #define ITIMER_VIRTUAL 1

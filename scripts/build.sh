@@ -18,7 +18,7 @@ compile_unit() {
     llc "$level" -filetype=obj -relocation-model=static -function-sections "$stem.opt.bc" -o "$stem.o"
 }
 objects=()
-for unit in bytes strings ctype io core language numbers util finish pthreads math real_input trans advanced; do
+for unit in bytes strings ctype io net core language numbers util finish pthreads math real_input trans advanced; do
     compile_unit "$unit" src
     objects+=("$out/$unit.o")
 done

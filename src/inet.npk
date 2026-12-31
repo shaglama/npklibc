@@ -1,0 +1,11 @@
+// Numeric network addresses. The public buffers can be unaligned and
+// end on a page boundary. Use byte accesses even on x86-64.
+mod:inet;
+
+pub func:c_htons = uint16(uint16:n) never fails {
+    pass ((n & 255u16) << 8u16) | (n >> 8u16);
+};
+pub func:c_htonl = uint32(uint32:n) never fails {
+    pass ((n & 255u32) << 24u32) | ((n & 65280u32) << 8u32) |
+         ((n >> 8u32) & 65280u32) | (n >> 24u32);
+};
