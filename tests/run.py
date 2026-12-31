@@ -23,7 +23,8 @@ import network_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
-htons ntohs htonl ntohl in6addr_any in6addr_loopback
+htons ntohs htonl ntohl in6addr_any in6addr_loopback inet_pton inet_ntop
+inet_addr inet_aton inet_ntoa inet_network inet_makeaddr inet_netof inet_lnaof
 socket socketpair bind connect listen accept accept4 getsockname getpeername getsockopt setsockopt shutdown
 recv send recvfrom sendto poll ppoll select pselect epoll_create epoll_create1 epoll_ctl epoll_wait epoll_pwait epoll_pwait2
 pthread_atfork pthread_cancel pthread_setcancelstate pthread_setcanceltype pthread_testcancel pthread_kill pthread_sigmask

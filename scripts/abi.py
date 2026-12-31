@@ -8,7 +8,14 @@ import wide_abi
 
 # Literal IR types keep the public signatures independent of compiler output.
 SIGNATURES = {
-    "inet": {"htons": "i16 i16", "htonl": "i32 i32"},
+    "inet": {
+        "htons": "i16 i16", "htonl": "i32 i32",
+        # The SysV ABI passes and returns a single-field struct in_addr as i32.
+        "inet_addr": "i32 ptr", "inet_aton": "i32 ptr ptr", "inet_ntoa": "ptr i32:ntoa",
+        "inet_network": "i32 ptr", "inet_makeaddr": "i32 i32 i32",
+        "inet_netof": "i32 i32", "inet_lnaof": "i32 i32",
+        "inet_pton": "i32 i32 ptr ptr:errno", "inet_ntop": "ptr i32 ptr ptr i32:errno",
+    },
     "net": {
         "socket": "i32 i32 i32 i32", "socketpair": "i32 i32 i32 i32 ptr",
         "bind": "i32 i32 ptr i32", "listen": "i32 i32 i32", "shutdown": "i32 i32 i32",
@@ -728,6 +735,7 @@ def emit(unit, ir):
     modules = ["io", "vdso"] if unit == "io" else [unit]
     if unit == "net":
         modules.append("inet")
+        print("@ntoa = internal thread_local(localexec) global [16 x i8] zeroinitializer")
         print("@in6addr_any = constant [16 x i8] zeroinitializer, align 4")
         print("@in6addr_loopback = constant [16 x i8] [" + "i8 0, " * 15 + "i8 1], align 4")
         print("@ntohs = alias i16 (i16), ptr @htons")

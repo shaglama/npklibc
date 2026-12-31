@@ -9,3 +9,258 @@ pub func:c_htonl = uint32(uint32:n) never fails {
     pass ((n & 255u32) << 24u32) | ((n & 65280u32) << 8u32) |
          ((n >> 8u32) & 65280u32) | (n >> 24u32);
 };
+
+// A dotted tail in an IPv6 literal uses exactly the IPv4 grammar.
+// Each octet must be decimal with no extra leading zero.
+func:ipv4 = bool(wild uint8->:s, wild uint8->:out) never fails {
+    int64:i = 0i64;
+    for (int64:k in 0i64...4i64) {
+        uint8:c = s[i];
+        if (c < 48u8 || c > 57u8) { pass false; }
+        uint32:v = (c - 48u8) => uint32;
+        i = i + 1i64;
+        if (v != 0u32) {
+            for (int64:j in 0i64...2i64) {
+                c = s[i];
+                if (c < 48u8 || c > 57u8) { break; }
+                v = v * 10u32 + ((c - 48u8) => uint32);
+                i = i + 1i64;
+            }
+        }
+        if (v > 255u32) { pass false; }
+        out[k] = v =>! uint8;
+        if (k == 3i64) { pass s[i] == 0u8; }
+        if (s[i] != 46u8) { pass false; }
+        i = i + 1i64;
+    }
+    pass false;
+};
+
+func:hex_digit = uint32(uint8:c) never fails {
+    if (c >= 48u8 && c <= 57u8) { pass (c - 48u8) => uint32; }
+    uint8:lower = c | 32u8;
+    if (lower >= 97u8 && lower <= 102u8) { pass (lower - 87u8) => uint32; }
+    pass 16u32;
+};
+
+// Parse up to eight words into a scratch buffer. Only after the suffix
+// length is known can we expand the single optional double colon.
+func:ipv6 = bool(wild uint8->:s, wild uint8->:out) never fails {
+    int64:i = 0i64;
+    int64:used = 0i64;
+    int64:gap = -1i64;
+    if (s[0i64] == 58u8) {
+        if (s[1i64] != 58u8) { pass false; }
+        gap = 0i64;
+        i = 2i64;
+    }
+    while (s[i] != 0u8) unbounded {
+        if (used == 16i64) { pass false; }
+        int64:first = i;
+        uint32:v = 0u32;
+        for (int64:k in 0i64...4i64) {
+            uint32:d = raw hex_digit(s[i]);
+            if (d > 15u32) { break; }
+            v = (v << 4u32) | d;
+            i = i + 1i64;
+        }
+        if (i == first) { pass false; }
+        if (s[i] == 46u8) {
+            if (used > 12i64 || !(raw ipv4(@s[first], @out[used]))) { pass false; }
+            used = used + 4i64;
+            break;
+        }
+        out[used] = (v >> 8u32) =>! uint8;
+        out[used + 1i64] = (v & 255u32) =>! uint8;
+        used = used + 2i64;
+        if (s[i] == 0u8) { break; }
+        if (s[i] != 58u8) { pass false; }
+        i = i + 1i64;
+        if (s[i] == 0u8) { pass false; }
+        if (s[i] == 58u8) {
+            if (gap >= 0i64) { pass false; }
+            gap = used;
+            i = i + 1i64;
+        }
+    }
+    if (gap < 0i64) { pass used == 16i64; }
+    if (used == 16i64) { pass false; }
+    int64:missing = 16i64 - used;
+    while (used > gap) decreases used {
+        used = used - 1i64;
+        out[used + missing] = out[used];
+    }
+    for (int64:k in gap...(gap + missing)) { out[k] = 0u8; }
+    pass true;
+};
+
+pub func:c_inet_pton = int32(int32:family, wild uint8->:s, wild uint8->:dst, int32->:err) never fails {
+    if (family != 2i32 && family != 10i32) { (<-err) = 97i32; pass -1i32; }
+    uint8[16]:bytes = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    wild uint8->:out = (@bytes[0i64]) =>! wild uint8->;
+    if (family == 2i32) {
+        if (!(raw ipv4(s,out))) { pass 0i32; }
+        for (int64:i in 0i64...4i64) { dst[i] = bytes[i]; }
+    } else {
+        if (!(raw ipv6(s,out))) { pass 0i32; }
+        for (int64:i in 0i64...16i64) { dst[i] = bytes[i]; }
+    }
+    pass 1i32;
+};
+
+func:dotted = int64(wild uint8->:src, wild uint8->:out, int64:start) never fails {
+    int64:n = start;
+    for (int64:i in 0i64...4i64) {
+        if (i != 0i64) { out[n] = 46u8; n = n + 1i64; }
+        uint8:v = src[i];
+        if (v >= 100u8) { out[n] = 48u8 + v / 100u8; n = n + 1i64; }
+        if (v >= 10u8) { out[n] = 48u8 + (v / 10u8) % 10u8; n = n + 1i64; }
+        out[n] = 48u8 + v % 10u8;
+        n = n + 1i64;
+    }
+    pass n;
+};
+
+func:compressed = int64(wild uint8->:src, wild uint8->:out) never fails {
+    int64:best = -1i64;
+    int64:length = 1i64;
+    int64:run = 0i64;
+    for (int64:i in 0i64...8i64) {
+        if (src[i*2i64] == 0u8 && src[i*2i64+1i64] == 0u8) {
+            run = run + 1i64;
+            if (run > length) { length = run; best = i + 1i64 - run; }
+        } else { run = 0i64; }
+    }
+    int64:n = 0i64;
+    int64:i = 0i64;
+    while (i < 8i64) unbounded {
+        if (i == best) {
+            out[n] = 58u8;
+            out[n+1i64] = 58u8;
+            n = n + 2i64;
+            i = i + length;
+            continue;
+        }
+        if (i != 0i64 && (best < 0i64 || i != best + length)) {
+            out[n] = 58u8;
+            n = n + 1i64;
+        }
+        if (i == 6i64 && best == 0i64 && (length == 6i64 ||
+            (length == 5i64 && src[10i64] == 255u8 && src[11i64] == 255u8))) {
+            pass raw dotted(@src[12i64],out,n);
+        }
+        uint32:v = ((src[i*2i64] => uint32) << 8u32) | (src[i*2i64+1i64] => uint32);
+        bool:started = false;
+        for (int64:k in 0i64...4i64) {
+            uint8:d = ((v >> 12u32) & 15u32) =>! uint8;
+            if (started || d != 0u8 || k == 3i64) {
+                out[n] = is (d < 10u8) : d + 48u8 : d + 87u8;
+                started = true;
+                n = n + 1i64;
+            }
+            v = v << 4u32;
+        }
+        i = i + 1i64;
+    }
+    pass n;
+};
+
+pub func:c_inet_ntop = wild uint8->(int32:family, wild uint8->:src, wild uint8->:dst,
+                                     uint32:capacity, int32->:err) never fails {
+    if (family != 2i32 && family != 10i32) { (<-err) = 97i32; pass NULL; }
+    // The longest result is eight four-digit words and seven colons.
+    uint8[40]:text = [
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    wild uint8->:out = (@text[0i64]) =>! wild uint8->;
+    int64:n = is (family == 2i32) : raw dotted(src,out,0i64) : raw compressed(src,out);
+    if (n >= (capacity => int64)) { (<-err) = 28i32; pass NULL; }
+    for (int64:i in 0i64...n) { dst[i] = text[i]; }
+    dst[n] = 0u8;
+    pass dst;
+};
+
+// Traditional IPv4 numbers permit 1 to 4 fields, octal and hexadecimal.
+// Accumulate in 64 bits so broadcast and failure stay distinguishable.
+fixed uint64:INVALID = 4294967296u64;
+func:legacy = uint64(wild uint8->:s, bool:network) never fails {
+    int64:i = 0i64;
+    uint64:prefix = 0u64;
+    uint64:limit_value = 4294967295u64;
+    for (int64:k in 0i64...4i64) {
+        uint64:radix = 10u64;
+        if (s[i] == 48u8) {
+            radix = 8u64;
+            if ((s[i+1i64] | 32u8) == 120u8) {
+                radix = 16u64;
+                i = i + 2i64;
+            }
+        }
+        int64:first = i;
+        uint64:v = 0u64;
+        while (true) unbounded {
+            uint64:d = (raw hex_digit(s[i])) => uint64;
+            if (d >= radix) { break; }
+            v = v * radix + d;
+            if (v > limit_value) { pass INVALID; }
+            i = i + 1i64;
+        }
+        if (i == first) { pass INVALID; }
+        if (s[i] == 0u8 && !network) {
+            pass (prefix << ((4u64 - (k =>! uint64)) * 8u64)) | v;
+        }
+        if (v > 255u64) { pass INVALID; }
+        prefix = (prefix << 8u64) | v;
+        if (s[i] == 0u8) { pass prefix; }
+        if (s[i] != 46u8) { pass INVALID; }
+        limit_value = limit_value >> 8u64;
+        i = i + 1i64;
+    }
+    pass INVALID;
+};
+
+pub func:c_inet_aton = int32(wild uint8->:s, uint32->:address) never fails {
+    uint64:n = raw legacy(s,false);
+    if (n == INVALID) { pass 0i32; }
+    (<-address) = raw c_htonl(n =>! uint32);
+    pass 1i32;
+};
+pub func:c_inet_addr = uint32(wild uint8->:s) never fails {
+    uint64:n = raw legacy(s,false);
+    if (n == INVALID) { pass 4294967295u32; }
+    pass raw c_htonl(n =>! uint32);
+};
+pub func:c_inet_network = uint32(wild uint8->:s) never fails {
+    uint64:n = raw legacy(s,true);
+    if (n == INVALID) { pass 4294967295u32; }
+    pass n =>! uint32;
+};
+
+pub func:c_inet_ntoa = wild uint8->(uint32:value, wild uint8->:out) never fails {
+    int64:n = raw dotted((@value) =>! wild uint8->,out,0i64);
+    out[n] = 0u8;
+    pass out;
+};
+
+pub func:c_inet_makeaddr = uint32(uint32:net, uint32:host) never fails {
+    uint32:v = net | host;
+    if (net < 128u32) { v = (net << 24u32) | (host & 16777215u32); }
+    else if (net < 65536u32) { v = (net << 16u32) | (host & 65535u32); }
+    else if (net < 16777216u32) { v = (net << 8u32) | (host & 255u32); }
+    pass raw c_htonl(v);
+};
+func:host_bits = uint32(uint32:v) never fails {
+    if (v < 2147483648u32) { pass 24u32; }
+    if (v < 3221225472u32) { pass 16u32; }
+    pass 8u32;
+};
+pub func:c_inet_netof = uint32(uint32:address) never fails {
+    uint32:v = raw c_htonl(address);
+    pass v >> (raw host_bits(v));
+};
+pub func:c_inet_lnaof = uint32(uint32:address) never fails {
+    uint32:v = raw c_htonl(address);
+    pass v & ((1u32 << (raw host_bits(v))) - 1u32);
+};
