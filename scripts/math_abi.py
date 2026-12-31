@@ -5,16 +5,16 @@ OPS = ("ceil", "floor", "trunc", "round", "rint", "nearbyint", "lround", "lrint"
        "scalbln", "frexp", "modf", "ilogb", "logb", "nextafter")
 
 
-def whole(t, name, width, op):
+def whole(t, kind, name, width, op):
     sign, inf = (0x7fffffff, 0x7f800000) if width == 4 else (0x7fffffffffffffff, 0x7ff0000000000000)
     bits = "i32" if width == 4 else "i64"
-    print(f"""define {t} @{name}({t} %x) "split-stack" {{
+    print(f"""define {t} @{name}({t} %x) strictfp "split-stack" {{
   %b = bitcast {t} %x to {bits}
   %mag = and {bits} %b, {sign}
   %finite = icmp ult {bits} %mag, {inf}
   br i1 %finite, label %normal, label %special
 special:
-  %quiet = fadd {t} %x, %x
+  %quiet = call {t} @llvm.experimental.constrained.fadd.{kind}({t} %x, {t} %x, metadata !"round.dynamic", metadata !"fpexcept.strict") strictfp
   ret {t} %quiet
 normal:""")
     arg = "%b"
@@ -31,15 +31,20 @@ normal:""")
 
 def emit():
     for t, kind, suffix, width in FORMATS:
+        # An ordinary fadd may be speculated even if only NaNs need it.
+        # Keep unused arithmetic from changing the caller's exception flags.
+        for opcode in ("fadd", "fsub"):
+            print(f"declare {t} @llvm.experimental.constrained.{opcode}.{kind}({t}, {t}, metadata, metadata)")
         for op, name in enumerate(OPS, 1):
             if op <= 4 and width < 16:
-                whole(t, name+suffix, width, op)
+                whole(t, kind, name+suffix, width, op)
                 continue
             ret = {"lround": "i64", "lrint": "i64", "ilogb": "i32"}.get(name, t)
             extra = {"scalbln": ", i64 %amount", "modf": ", ptr %ptr", "frexp": ", ptr %ptr",
                      "nextafter": ", x86_fp80 %toward"}.get(name, "")
             function = ("nexttoward" if name == "nextafter" else name) + suffix
-            print(f'define {ret} @{function}({t} %x{extra}) "split-stack" {{')
+            attr = "strictfp " if name == "nextafter" else ""
+            print(f'define {ret} @{function}({t} %x{extra}) {attr}"split-stack" {{')
             print(f"  %slot = alloca {t}, align 16")
             param, target = "0", "null"
             if name in ("modf", "frexp"):
@@ -57,7 +62,7 @@ same:
   %na = fcmp uno x86_fp80 {wide}, %toward
   br i1 %na, label %nan, label %result_pair
 nan:
-  %sum = fadd x86_fp80 {wide}, %toward
+  %sum = call x86_fp80 @llvm.experimental.constrained.fadd.f80(x86_fp80 {wide}, x86_fp80 %toward, metadata !"round.dynamic", metadata !"fpexcept.strict") strictfp
   br label %result_pair
 result_pair:
   %answer = phi x86_fp80 [ %sum, %nan ], [ %toward, %same ]""")
@@ -111,13 +116,13 @@ define {t} @{name}{suffix}({params}) "split-stack" {{
 }}""")
         zero = "0xK00000000000000000000" if width == 16 else "0.0"
         qnan = "0xK7FFFC000000000000000" if width == 16 else "0x7FF8000000000000"
-        print(f"""define {t} @fdim{suffix}({t} %x, {t} %y) "split-stack" {{
+        print(f"""define {t} @fdim{suffix}({t} %x, {t} %y) strictfp "split-stack" {{
   %le = fcmp ole {t} %x, %y
   br i1 %le, label %zero, label %diff
 zero:
   ret {t} {zero}
 diff:
-  %d = fsub {t} %x, %y
+  %d = call {t} @llvm.experimental.constrained.fsub.{kind}({t} %x, {t} %y, metadata !"round.dynamic", metadata !"fpexcept.strict") strictfp
   ret {t} %d
 }}
 define {t} @nan{suffix}(ptr %tag) "split-stack" {{
