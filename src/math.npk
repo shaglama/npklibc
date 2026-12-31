@@ -1,0 +1,158 @@
+// Operations that must round only once, even for the x87 format.
+mod:math;
+use "./binary.npk".*;
+
+func:scale = NIL(int64:p, int64:w, Real->:x, int64:amount, FP->:fp, int32->:err) never fails {
+    int64:n = amount;
+    if (n > 40000i64) { n = 40000i64; }
+    if (n < -40000i64) { n = -40000i64; }
+    int64:emin = 1i64 - (raw bias(w));
+    int64:e = x.e + n;
+    int64:s = 64i64 - (raw precision(w));
+    if (e < emin) { s = s + emin - e; e = emin; }
+    uint64:m = 0u64;
+    if (s < 64i64) { m = x.m >> (s =>! uint64); }
+    drop rounded(p, w, x.minus, e, m, raw discarded(x.m, s), fp, err);
+    pass NIL;
+};
+
+// Round an integer magnitude, leaving the signed zero in the caller.
+func:integral = NIL(Real->:x, int32:op, FP->:fp) never fails {
+    if (x.e >= 63i64 || x.m == 0u64) { pass NIL; }
+    int64:shift = 63i64 - x.e;
+    int32:cmp = raw discarded(x.m, shift);
+    if (cmp == -2i32) { pass NIL; }
+    uint64:v = 0u64;
+    if (shift < 64i64) { v = x.m >> (shift =>! uint64); }
+    bool:up = false;
+    if (op == 1i32) { up = !x.minus; }
+    else if (op == 2i32) { up = x.minus; }
+    else if (op == 4i32 || op == 7i32) { up = cmp >= 0i32; }
+    else if (op == 5i32 || op == 6i32 || op == 8i32) {
+        up = raw increment(fp.mode, x.minus, (v & 1u64) != 0u64, cmp);
+        if (op != 6i32) { fp.raised = fp.raised | 32i32; }
+    }
+    x.m = is (up) : v + 1u64 : v;
+    x.e = 63i64;
+    drop normalize(x);
+    pass NIL;
+};
+
+func:adjacent = NIL(int64:p, int64:w, Real->:x, int64:direction, FP->:fp, int32->:err) never fails {
+    int64:b = raw bias(w);
+    int64:exp = x.e + b;
+    uint64:lead = 1u64 << (((raw precision(w)) - 1i64) =>! uint64);
+    uint64:largest = lead | (lead - 1u64);
+    int64:s = 64i64 - (raw precision(w));
+    if (x.e == SPECIAL) { exp = b * 2i64 + 1i64; }
+    else if (x.m == 0u64) { exp = 0i64; x.minus = direction < 0i64; }
+    else if (exp <= 0i64) { s = s + 1i64 - exp; exp = 0i64; }
+    uint64:m = x.m >> (s =>! uint64);
+    if ((direction < 0i64) == x.minus) {
+        if (m == largest) { m = lead; exp = exp + 1i64; }
+        else {
+            m = m + 1u64;
+            if (m == lead) { exp = 1i64; }
+        }
+    } else if (m == lead && exp > 1i64) { exp = exp - 1i64; m = largest; }
+    else {
+        if (m == lead) { exp = 0i64; }
+        m = m - 1u64;
+    }
+    if (exp == 0i64 || exp > b * 2i64) {
+        fp.raised = fp.raised | (is (exp == 0i64) : 48i32 : 40i32);
+        (<-err) = 34i32;
+    }
+    drop encode(p, w, x.minus, exp, m);
+    pass NIL;
+};
+
+// p holds both the original argument and a possible floating return.
+// Integer returns pass directly through the adapter in scripts/math_abi.py.
+pub func:c_element = int64(int64:p, int64:w, int32:op, int64:n, int64:out, FP->:fp, int32->:err) never fails {
+    Real:x = Real{m: 0u64, e: 0i64, minus: false};
+    drop unpack(p, w, @x);
+    bool:special = x.e == SPECIAL;
+    bool:zero = x.m == 0u64;
+    bool:nan = special && x.m != ONE;
+    if (nan && (x.m & (ONE >> 1u64)) == 0u64) {
+        fp.raised = fp.raised | 1i32;
+        x.m = x.m | (ONE >> 1u64);
+        drop exact(p, w, @x);
+    }
+    if (op <= 8i32) {
+        drop integral(@x, op, fp);
+        if (op < 7i32) { drop exact(p, w, @x); pass 0i64; }
+        if (x.e > 63i64 || (x.e == 63i64 && (!x.minus || x.m != ONE))) {
+            fp.raised = fp.raised | 1i32;
+            pass ONE =>! int64;
+        }
+        uint64:v = x.m >> ((63i64 - x.e) =>! uint64);
+        pass (is (x.minus) : 0u64 -% v : v) =>! int64;
+    }
+    if (op == 9i32) {
+        if (!special && !zero) { drop scale(p, w, @x, n, fp, err); }
+    } else if (op == 10i32) {
+        wild int32->:exponent = #wild_ptr<int32>(out);
+        exponent[0i64] = 0i32;
+        if (!special && !zero) {
+            exponent[0i64] = (x.e + 1i64) =>! int32;
+            x.e = -1i64;
+            drop exact(p, w, @x);
+        }
+    } else if (op == 11i32) {
+        Real:whole = x;
+        drop integral(@whole, 3i32, fp);
+        drop exact(out, w, @whole);
+        if (!nan && x.e >= 0i64) {
+            if (x.e >= 63i64) { x.m = 0u64; }
+            else { x.m = x.m & ((1u64 << ((63i64 - x.e) =>! uint64)) - 1u64); }
+            drop normalize(@x);
+            drop exact(p, w, @x);
+        }
+    } else if (op == 12i32) {
+        if (zero || special) {
+            fp.raised = fp.raised | 1i32;
+            (<-err) = 33i32;
+            pass is (zero || nan) : -2147483648i64 : 2147483647i64;
+        }
+        pass x.e;
+    } else if (op == 13i32) {
+        if (!special) {
+            if (zero) { fp.raised = fp.raised | 4i32; x.e = SPECIAL; x.m = ONE; x.minus = true; }
+            else {
+                x.minus = x.e < 0i64;
+                x.m = (is (x.minus) : 0i64 - x.e : x.e) =>! uint64;
+                x.e = 63i64;
+                drop normalize(@x);
+            }
+        } else if (!nan) { x.minus = false; }
+        drop exact(p, w, @x);
+    } else if (op == 14i32 && !nan) { drop adjacent(p, w, @x, n, fp, err); }
+    pass 0i64;
+};
+
+// For binary32 and binary64, the integer bit can be implicit. Remove
+// fractional bits directly and let a carry reach the encoded exponent.
+// The wrapper sends non-finite operands through a hardware quieting add.
+pub func:c_whole = uint64(uint64:bits, int64:width, int32:op) never fails {
+    uint64:sign = is (width == 4i64) : 2147483648u64 : ONE;
+    uint64:value = bits & (sign - 1u64);
+    uint64:minus = bits & sign;
+    int64:places = (raw precision(width)) - 1i64;
+    int64:b = raw bias(width);
+    int64:e = ((value >> (places =>! uint64)) =>! int64) - b;
+    if (value == 0u64 || e >= places) { pass bits; }
+    bool:away = (op == 1i32 && minus == 0u64) || (op == 2i32 && minus != 0u64);
+    if (e < 0i64) {
+        if (away || (op == 4i32 && e == -1i64)) {
+            pass minus | ((b =>! uint64) << (places =>! uint64));
+        }
+        pass minus;
+    }
+    uint64:step = 1u64 << ((places - e) =>! uint64);
+    uint64:part = value & (step - 1u64);
+    uint64:v = bits - part;
+    if ((away && part != 0u64) || (op == 4i32 && part >= (step >> 1u64))) { v = v + step; }
+    pass v;
+};

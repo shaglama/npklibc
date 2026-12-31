@@ -5,6 +5,8 @@ import sys
 
 # Literal IR types keep the public signatures independent of compiler output.
 SIGNATURES = {
+    "math": {"__npk_whole": "i64 i64 i64 i32",
+             "__npk_element": "i64 addr i64 i32 i64 addr:fp errno"},
     "va_probe": {"probe": "i64 ptr i32 ptr"},
     "bytes": {
         "memcpy": "ptr ptr ptr i64", "memmove": "ptr ptr ptr i64",
@@ -46,8 +48,8 @@ SIGNATURES = {
         "atexit": "i32 addr:normal", "at_quick_exit": "i32 addr:quick",
         "__npk_pop": "addr ptr", "abort": "void", "__npk_assert_fail": "void ptr ptr i32 ptr",
     },
+    "real_input": {"__npk_parse_real": "i32 addr addr addr i64:work fp errno"},
     "numbers": {
-        "__npk_fp_prefix": "i64 addr addr ptr",
         "strtol": "i64 addr addr i32:errno", "strtoul": "i64 addr addr i32:errno",
         "__npk_binary_long": "i64 addr addr i32:errno", "__npk_binary_ulong": "i64 addr addr i32:errno",
         "atol": "i64 addr:errno", "atoi": "i32 addr:errno",
@@ -63,13 +65,13 @@ SIGNATURES = {
         "__xpg_strerror_r": "i32 i32 ptr i64:messages", "perror": "void ptr:stderr messages heap errno",
     },
     "scan": {
-        "vsscanf": "i32 addr ptr ptr:streams errno", "vfscanf": "i32 addr ptr ptr:streams errno",
-        "vscanf": "i32 ptr ptr:stdin streams errno",
+        "vsscanf": "i32 addr ptr ptr:streams work fp errno", "vfscanf": "i32 addr ptr ptr:streams work fp errno",
+        "vscanf": "i32 ptr ptr:stdin streams work fp errno",
     },
     "render": {
-        "vsnprintf": "i32 addr i64 ptr ptr:heap errno", "vsprintf": "i32 addr ptr ptr:heap errno",
-        "vfprintf": "i32 addr ptr ptr:heap errno", "vprintf": "i32 ptr ptr:stdout heap errno",
-        "vdprintf": "i32 i32 ptr ptr:heap errno", "vasprintf": "i32 addr ptr ptr:heap errno",
+        "vsnprintf": "i32 addr i64 ptr ptr:heap work fp errno", "vsprintf": "i32 addr ptr ptr:heap work fp errno",
+        "vfprintf": "i32 addr ptr ptr:heap work fp errno", "vprintf": "i32 ptr ptr:stdout heap work fp errno",
+        "vdprintf": "i32 i32 ptr ptr:heap work fp errno", "vasprintf": "i32 addr ptr ptr:heap work fp errno",
     },
     "extended": {
         "tmpfile": "addr:streams heap errno",
@@ -305,15 +307,18 @@ def wrapper(module, name, sig, ir):
     symbol = f"npk.{module}.c_{name.removeprefix('__npk_').removeprefix('__')}"
     if name == "memmove":
         n_args.append("i8")
-    n_args.extend("i64" if arg.startswith("&") else "ptr" for arg in context.split())
+    n_args.extend("i64" if arg == "work" or arg.startswith("&") else "ptr" for arg in context.split())
     expected = f'define {result} @"{symbol}"({params(n_args)}) "split-stack" null_pointer_is_valid {{'
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
     print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_fp_prefix", "__npk_pop", "__npk_quotient", "__npk_sort_step",
+    internal = {"__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
     scope = "internal " if name.startswith("vexec") or name in internal else ""
-    print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid {{')
+    # Specialize the shared rounding body for the constant format and
+    # operation of each C entry point, retaining the Nitpick checks.
+    inline = " alwaysinline" if name == "__npk_whole" else ""
+    print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid{inline} {{')
     values = []
     for i, t in enumerate(args):
         if t == "addr":
@@ -326,18 +331,38 @@ def wrapper(module, name, sig, ir):
         print("  %back = zext i1 %above to i8")
         values.append("i8 %back")
     for arg in context.split():
-        if arg == "errno":
+        if arg == "work":
+            size = 18432 if module == "render" else 12288
+            print(f"  %work = alloca [{size} x i8], align 16")
+            print("  %addr = ptrtoint ptr %work to i64")
+            values.append("i64 %addr")
+        elif arg == "fp":
+            print("""  %fp = alloca { i32, i32 }, align 8
+  %flags = getelementptr i32, ptr %fp, i64 1
+  %mode = call i32 @fegetround()
+  store i32 %mode, ptr %fp
+  store i32 0, ptr %flags""")
+            values.append("ptr %fp")
+        elif arg == "errno":
             print("  %slot = call ptr @__errno_location()")
             values.append("ptr %slot")
         elif arg.startswith("&"):
             values.append(f"i64 ptrtoint (ptr @{arg[1:]} to i64)")
         else:
             values.append(f"ptr @{arg}")
-    print(f"""  %r = call {result} @{symbol}({", ".join(values)})
+    print(f"""  %r = call {result} @{symbol}({", ".join(values)}){inline}
   %err = extractvalue {result} %r, 1
   %ok = icmp eq i32 %err, 0
   br i1 %ok, label %success, label %failed
 success:""")
+    if "fp" in context.split():
+        print("""  %exceptions = load i32, ptr %flags
+  %any = icmp ne i32 %exceptions, 0
+  br i1 %any, label %raise, label %finish
+raise:
+  call i32 @feraiseexcept(i32 %exceptions)
+  br label %finish
+finish:""")
     if ret == "void":
         print("  ret void")
     else:
@@ -510,12 +535,23 @@ def emit(unit, ir):
             for alias, target in (("strtoll", a), ("strtoimax", a), ("strtoull", b), ("strtoumax", b)):
                 print(f"@{prefix}{alias} = alias i64 (ptr, ptr, i32), ptr @{prefix}{target}")
         print("@atoll = alias i64 (ptr), ptr @atol")
+    if unit in ("math", "real_input", "core"):
+        if '%"npk.binary.FP" = type { i32, i32 }' not in ir:
+            sys.exit("unexpected floating environment layout")
+        print("declare i32 @fegetround()")
+        print("declare i32 @feraiseexcept(i32)")
     for module in modules:
         for name, sig in SIGNATURES[module].items():
             wrapper(module, name, sig, ir)
+    if unit == "math":
+        import math_abi
+        math_abi.emit()
     if unit == "core":
         variadic_entries(["render", "scan", "execute"])
-    if unit in {"util", "finish", "numbers", "io", "core"}:
+    if unit == "real_input":
+        import math_abi
+        math_abi.conversions()
+    if unit in {"util", "finish", "io", "core"}:
         print(Path(f"src/x86_64/{unit}.ll").read_text())
 
 

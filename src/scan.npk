@@ -2,6 +2,8 @@
 // Do not refill on advance. A width-limited field on a pipe must finish
 // without waiting for another byte.
 mod:scan;
+use "./binary.npk".*;
+use "./real_input.npk".*;
 use "./args.npk".*;
 use "./bytes.npk".*;
 use "./stdio.npk".*;
@@ -164,7 +166,7 @@ func:byte_field = bool(Source->:src, uint8:c, int64:width, int64:dest, wild uint
     pass true;
 };
 
-func:scan = int32(int64:file, int64:data, wild uint8->:fmt, Args->:ap, int64->:list, Errors->:err) never fails {
+func:scan = int32(int64:file, int64:data, wild uint8->:fmt, Args->:ap, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
     Source:src = Source{file: file, data: data, used: 0i64, pending: EMPTY};
     int32:assigned = 0i32;
     bool:converted = false;
@@ -190,10 +192,13 @@ func:scan = int32(int64:file, int64:data, wild uint8->:fmt, Args->:ap, int64->:l
         bool:suppress = fmt[i] == 42u8;
         if (suppress) { i = i + 1i64; }
         int64:width = raw decimal_field(fmt, @i);
-        int64:size = raw field_size(fmt, @i);
+        int64:size = 16i64;
+        if (fmt[i] == 76u8) { i = i + 1i64; }
+        else { size = raw field_size(fmt, @i); }
         c = fmt[i];
         if (c == 0u8 || width > 2147483647i64) { err.code = 22i32; break; }
         i = i + 1i64;
+        if (size == 16i64 && !(raw real_field(c))) { err.code = 22i32; break; }
         if (width == 0i64) { width = is (c == 99u8) : 1i64 : 2147483647i64; }
         if (c == 110u8) {
             if (!suppress) { drop store_int(raw next_arg(ap), size, src.used); }
@@ -207,7 +212,17 @@ func:scan = int32(int64:file, int64:data, wild uint8->:fmt, Args->:ap, int64->:l
         }
         int64:dest = 0i64;
         if (!suppress) { dest = raw next_arg(ap); }
-        if (c == 99u8 || c == 115u8 || c == 91u8) {
+        if (raw real_field(c)) {
+            if (size < 4i64) { err.code = 22i32; break; }
+            Token:t = raw start_token(work);
+            while (t.count < width) unbounded {
+                int32:ch = raw peek(@src, list, err);
+                if (ch == END || !(raw feed(@t, ch =>! uint8))) { break; }
+                drop advance(@src);
+            }
+            if (t.accepted == 0i64 || t.accepted != t.count) { break; }
+            if (!suppress) { drop convert_token(@t, dest, size, fp, @err.code); }
+        } else if (c == 99u8 || c == 115u8 || c == 91u8) {
             if (size != 4i64) { err.code = 22i32; break; }
             if (!(raw byte_field(@src, c, width, dest, fmt, @i, list, err))) {
                 if (src.pending == END && !converted) { assigned = END; }
@@ -221,12 +236,12 @@ func:scan = int32(int64:file, int64:data, wild uint8->:fmt, Args->:ap, int64->:l
     pass assigned;
 };
 
-pub func:c_vsscanf = int32(int64:data, wild uint8->:fmt, Args->:ap, int64->:list, Errors->:err) never fails {
-    pass raw scan(0i64, data, fmt, ap, list, err);
+pub func:c_vsscanf = int32(int64:data, wild uint8->:fmt, Args->:ap, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+    pass raw scan(0i64, data, fmt, ap, list, work, fp, err);
 };
-pub func:c_vfscanf = int32(int64:file, wild uint8->:fmt, Args->:ap, int64->:list, Errors->:err) never fails {
-    pass raw scan(file, 0i64, fmt, ap, list, err);
+pub func:c_vfscanf = int32(int64:file, wild uint8->:fmt, Args->:ap, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+    pass raw scan(file, 0i64, fmt, ap, list, work, fp, err);
 };
-pub func:c_vscanf = int32(wild uint8->:fmt, Args->:ap, int64->:input, int64->:list, Errors->:err) never fails {
-    pass raw c_vfscanf(<-input, fmt, ap, list, err);
+pub func:c_vscanf = int32(wild uint8->:fmt, Args->:ap, int64->:input, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+    pass raw c_vfscanf(<-input, fmt, ap, list, work, fp, err);
 };

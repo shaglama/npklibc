@@ -68,6 +68,11 @@ pub func:field_size = int64(wild uint8->:fmt, int64->:at) never fails {
     pass 4i64;
 };
 
+pub func:real_field = bool(uint8:c) never fails {
+    uint8:k = c | 32u8;
+    pass k == 97u8 || k == 101u8 || k == 102u8 || k == 103u8;
+};
+
 pub func:decimal_field = int64(wild uint8->:fmt, int64->:at) never fails {
     int64:n = 0i64;
     int64:i = <-at;

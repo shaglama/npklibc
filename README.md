@@ -26,6 +26,17 @@ build/shout hello Nitpick
 
 The first build fetches and builds the [pinned Nitpick compiler](.github/ci/pins.env) under `.tools/`. Later builds verify and reuse it. `scripts/build.sh -O0` puts an unoptimized build in `build/O0/`. Nothing is installed system-wide.
 
+### See what happens to 0.1
+
+After `scripts/test.sh`, run [neighbors](examples/neighbors.c) to see which double the decimal input rounds to. The last hex digit changes by one between adjacent values.
+
+```sh
+build/O2/neighbors-npklibc-gcc 0.1
+# below  0.099999999999999992  0x1.9999999999999p-4
+# value  0.10000000000000001  0x1.999999999999ap-4
+# above  0.10000000000000002  0x1.999999999999bp-4
+```
+
 ### Round-trip a pixel
 
 Run `scripts/test.sh` to build the [QOI](https://github.com/phoboslab/qoi) demo and reference programs. The demo reads standard input and writes standard output. It accepts tightly packed RGBA bytes for encoding and returns four bytes per pixel when decoding. Each dimension is limited to 2,048. Use it with trusted test images. The upstream decoder accepts some incomplete streams.
@@ -86,20 +97,21 @@ build/demo/hello
 | Characters | All 14 C locale classification and case conversion functions in [ctype.h](include/ctype.h) |
 | Files | `open`, `openat`, `fcntl`, descriptor duplication, pipes, 64-bit offsets, metadata, temporary files and [Linux error numbers](include/errno.h) |
 | Streams | Standard streams, buffered byte and block I/O, positioning, pushback, dynamic lines and memory streams in [stdio.h](include/stdio.h) |
-| Formatted I/O | Integer, string, character, pointer and count conversions, scansets, bounded and allocated output, descriptors, streams and `va_list` forms |
+| Floating point | `strtof`, `strtod`, `strtold`, the [floating environment](include/fenv.h), classification, square roots, rounding, scaling and adjacent values in [math.h](include/math.h) |
+| Formatted I/O | Integer, floating-point, string, character, pointer and count conversions, scansets, bounded and allocated output, descriptors, streams and `va_list` forms |
 | Directories | Directory streams, relative operations, links, permissions, `realpath`, `getopt`, `fnmatch` and `glob` |
 | Time | Clocks, sleep, interval timers, Gregorian calendar, selected local zone rules, C locale date formatting and parsing |
 | Processes | Signals, alternate stacks, non-local jumps, `fork`, the exec family, waits, spawn actions, `system` and `popen` |
 | System | User and group IDs, resource limits, selected `sysconf` queries and terminal modes |
 | Diagnostics | C locale `strerror`, POSIX and GNU `strerror_r`, and `perror` |
 
-Use this with small test programs. Headers are partial. See the [feature profiles and supported interfaces](roadmap/coverage.md). The compiler demo has a limited finite-literal `strtold`. [Stage 5](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) covers floating point, locales and wide characters. Positional arguments remain open. General TLS, threading, constructors, shared libraries and binary compatibility with existing system libraries are still ahead. The [startup and ABI notes](docs/abi.md) describe the safety limits. Keep these headers and objects in a private build directory.
+Use this with small test programs. Headers are partial. See the [feature profiles and supported interfaces](roadmap/coverage.md). The first three [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating-point conversion, I/O and elementary math. Further math functions, locales, wide characters and Lua remain in this stage. Positional arguments remain open. General TLS, threading, constructors, shared libraries and binary compatibility with existing system libraries are still ahead. The [startup and ABI notes](docs/abi.md) describe the safety limits. Keep these headers and objects in a private build directory.
 
 ## Test it
 
-- `scripts/test.sh` runs the same checks as hosted CI. It also needs Clang, curl, tar, dpkg-deb and glibc development files with the static archive. It verifies downloads of musl, QOI, xxHash, zlib and chibicc. Process tests use `/bin/sh`, GNU `as`, `/proc/self/fd` and a pseudo-terminal.
+- `scripts/test.sh` runs the same checks as hosted CI. It also needs Clang, curl, tar, dpkg-deb, MPFR 4 (`libmpfr.so.6` for the Python oracle) and glibc development files with the static archive. It verifies downloads of musl, QOI, xxHash, zlib and chibicc. Process tests use `/bin/sh`, GNU `as`, `/proc/self/fd` and a pseudo-terminal.
 - `scripts/suite.sh` builds and debugs the example with the six sister tools when their binaries are available in adjacent checkouts or on PATH. It also needs the test dependencies above and permission to trace child processes. It compares npkcee and GCC builds of the same tests, image filter, checksum utility, minigzip, directory walker and chibicc.
-- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, system calls, calendar conversion, filename matching and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
+- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, elementary math, system calls, calendar conversion, filename matching and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
 
 ## Where it fits
 

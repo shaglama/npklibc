@@ -1,0 +1,109 @@
+// A pair of little-endian, base-2^32 workspaces. The ABI adapter gives
+// each call 2 * 1536 words. Only initialized words below used are read.
+mod:limbs;
+pub struct:Big = { int64:base; int64:used; };
+
+func:append_word = NIL(Big->:a, uint64:v) never fails {
+    if (a.used >= 1536i64) { !!! Unreachable; }
+    wild uint32->:p = #wild_ptr<uint32>(a.base);
+    p[a.used] = v =>! uint32;
+    a.used = a.used + 1i64;
+    pass NIL;
+};
+pub func:mul_add = NIL(Big->:a, uint64:k, uint64:extra) never fails {
+    wild uint32->:p = #wild_ptr<uint32>(a.base);
+    uint64:carry = extra;
+    for (int64:i in 0i64...a.used) {
+        uint64:n = (p[i] => uint64) * k + carry;
+        p[i] = n =>! uint32;
+        carry = n >> 32u64;
+    }
+    if (carry != 0u64) { drop append_word(a, carry); }
+    pass NIL;
+};
+
+pub func:pow5 = NIL(Big->:a, int64:exp) never fails {
+    int64:n = exp;
+    while (n >= 13i64) decreases n {
+        drop mul_add(a, 1220703125u64, 0u64);
+        n = n - 13i64;
+    }
+    uint64:factor = 1u64;
+    for (int64:i in 0i64...n) { factor = factor * 5u64; }
+    if (n != 0i64) { drop mul_add(a, factor, 0u64); }
+    pass NIL;
+};
+
+pub func:bits = int64(Big->:a) never fails {
+    wild uint32->:p = #wild_ptr<uint32>(a.base);
+    int64:n = (a.used - 1i64) * 32i64;
+    uint32:v = p[a.used - 1i64];
+    while (v != 0u32) unbounded { v = v >> 1u32; n = n + 1i64; }
+    pass n;
+};
+pub func:shift_up = NIL(Big->:a, int64:n) never fails {
+    if (n == 0i64) { pass NIL; }
+    int64:words = n / 32i64;
+    if (words != 0i64) {
+        if (a.used + words > 1536i64) { !!! Unreachable; }
+        wild uint32->:p = #wild_ptr<uint32>(a.base);
+        int64:i = a.used;
+        while (i != 0i64) decreases i { i = i - 1i64; p[i + words] = p[i]; }
+        for (int64:j in 0i64...words) { p[j] = 0u32; }
+        a.used = a.used + words;
+    }
+    if (n % 32i64 != 0i64) { drop mul_add(a, 1u64 << ((n % 32i64) =>! uint64), 0u64); }
+    pass NIL;
+};
+pub func:compare = int32(Big->:a, Big->:b) never fails {
+    if (a.used != b.used) { pass is (a.used > b.used) : 1i32 : -1i32; }
+    wild uint32->:p = #wild_ptr<uint32>(a.base);
+    wild uint32->:q = #wild_ptr<uint32>(b.base);
+    int64:i = a.used;
+    while (i != 0i64) decreases i {
+        i = i - 1i64;
+        if (p[i] != q[i]) { pass is (p[i] > q[i]) : 1i32 : -1i32; }
+    }
+    pass 0i32;
+};
+pub func:subtract = NIL(Big->:a, Big->:b) never fails {
+    wild uint32->:p = #wild_ptr<uint32>(a.base);
+    wild uint32->:q = #wild_ptr<uint32>(b.base);
+    uint64:borrow = 0u64;
+    for (int64:i in 0i64...a.used) {
+        uint64:v = p[i] => uint64;
+        if (i < b.used) { borrow = borrow + (q[i] => uint64); }
+        p[i] = (v -% borrow) =>! uint32;
+        borrow = is (v < borrow) : 1u64 : 0u64;
+    }
+    while (a.used > 0i64 && p[a.used - 1i64] == 0u32) decreases a.used { a.used = a.used - 1i64; }
+    pass NIL;
+};
+
+// Given 0 <= a < b and the top bit of b set, consume up to 31 quotient
+// bits. Dividing by the leading word plus one underestimates the quotient
+// by at most one unit since 2^count <= 2^31 <= leading word. This keeps
+// the product below the shifted numerator so one subtraction fixes it.
+pub func:fraction = uint64(Big->:a, Big->:b, uint64:count) never fails {
+    if (a.used == 0i64) { pass 0u64; }
+    drop mul_add(a, 1u64 << count, 0u64);
+    int64:n = b.used;
+    if (a.used < n) { pass 0u64; }
+    wild uint32->:p = #wild_ptr<uint32>(a.base);
+    wild uint32->:q = #wild_ptr<uint32>(b.base);
+    uint64:top = p[n - 1i64] => uint64;
+    if (a.used > n) { top = top | ((p[n] => uint64) << 32u64); }
+    uint64:v = top / ((q[n - 1i64] => uint64) + 1u64);
+    uint64:carry = 0u64;
+    for (int64:i in 0i64...n) {
+        uint64:product = (q[i] => uint64) * v + carry;
+        uint64:lo = product & 4294967295u64;
+        uint64:current = p[i] => uint64;
+        p[i] = (current -% lo) =>! uint32;
+        carry = (product >> 32u64) + (is (lo > current) : 1u64 : 0u64);
+    }
+    if (a.used > n) { p[n] = p[n] - (carry =>! uint32); }
+    while (a.used > 0i64 && p[a.used - 1i64] == 0u32) decreases a.used { a.used = a.used - 1i64; }
+    if ((raw compare(a, b)) >= 0i32) { drop subtract(a, b); v = v + 1u64; }
+    pass v;
+};

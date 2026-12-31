@@ -1,0 +1,132 @@
+// Integer view of the three x86-64 floating formats. Nonzero finite
+// numbers have a left-aligned significand and an unbiased exponent.
+mod:binary;
+pub struct:FP = { int32:mode; int32:raised; };
+pub struct:Real = { uint64:m; int64:e; bool:minus; };
+pub fixed int64:SPECIAL = 32768i64;
+pub fixed uint64:ONE = 1u64 << 63u64;
+
+pub func:precision = int64(int64:w) never fails {
+    pass is (w == 4i64) : 24i64 : (is (w == 8i64) : 53i64 : 64i64);
+};
+pub func:bias = int64(int64:w) never fails {
+    pass is (w == 4i64) : 127i64 : (is (w == 8i64) : 1023i64 : 16383i64);
+};
+pub func:normalize = NIL(Real->:x) never fails {
+    if (x.m == 0u64) { x.e = 0i64; pass NIL; }
+    while (x.m < ONE) unbounded { x.e = x.e - 1i64; x.m = x.m << 1u64; }
+    pass NIL;
+};
+pub func:unpack = NIL(int64:addr, int64:w, Real->:x) never fails {
+    int64:b = raw bias(w);
+    int64:e = 0i64;
+    if (w == 16i64) {
+        wild uint64->:v = #wild_ptr<uint64>(addr);
+        wild uint16->:t = #wild_ptr<uint16>(addr + 8i64);
+        x.m = v[0i64];
+        e = t[0i64] => int64;
+    } else {
+        uint64:u = 0u64;
+        if (w == 4i64) {
+            wild uint32->:a = #wild_ptr<uint32>(addr);
+            u = a[0i64] => uint64;
+        } else {
+            wild uint64->:a = #wild_ptr<uint64>(addr);
+            u = a[0i64];
+        }
+        uint64:p = (raw precision(w)) =>! uint64;
+        e = (u >> (p - 1u64)) =>! int64;
+        x.m = (u << (65u64 - p)) >> 1u64;
+        if ((e & (2i64 * b + 1i64)) != 0i64) { x.m = x.m | ONE; }
+    }
+    x.minus = e > 2i64 * b + 1i64;
+    e = e & (2i64 * b + 1i64);
+    x.e = e - b;
+    if (e == 0i64) { x.e = 1i64 - b; drop normalize(x); }
+    else if (e > 2i64 * b) { x.e = SPECIAL; }
+    pass NIL;
+};
+
+// Store the encoded exponent and the right-aligned significand including
+// the leading bit. Only x87 stores that leading bit in memory.
+pub func:encode = NIL(int64:dest, int64:w, bool:minus, int64:field, uint64:m) never fails {
+    uint64:t = field =>! uint64;
+    if (w == 4i64) {
+        wild uint32->:a = #wild_ptr<uint32>(dest);
+        a[0i64] = ((is (minus) : 2147483648u64 : 0u64) | (t << 23u64) | (m & 8388607u64)) =>! uint32;
+    } else {
+        wild uint64->:a = #wild_ptr<uint64>(dest);
+        if (w == 8i64) {
+            a[0i64] = (is (minus) : ONE : 0u64) | (t << 52u64) | (m & 4503599627370495u64);
+        } else {
+            wild uint16->:u = #wild_ptr<uint16>(dest + 8i64);
+            a[0i64] = m;
+            u[0i64] = (t | (is (minus) : 32768u64 : 0u64)) =>! uint16;
+        }
+    }
+    pass NIL;
+};
+pub func:exact = NIL(int64:dest, int64:w, Real->:x) never fails {
+    int64:b = raw bias(w);
+    int64:t = x.e + b;
+    int64:shift = 64i64 - (raw precision(w));
+    if (x.e == SPECIAL) { t = 2i64 * b + 1i64; }
+    else if (x.m == 0u64) { t = 0i64; }
+    else if (t <= 0i64) { shift = shift + 1i64 - t; t = 0i64; }
+    drop encode(dest, w, x.minus, t, x.m >> (shift =>! uint64));
+    pass NIL;
+};
+
+// cmp is -2 for exact, -1 below half, 0 halfway, +1 above half.
+// At the normal boundary +2 distinguishes at least three quarters.
+pub func:increment = bool(int32:mode, bool:minus, bool:odd, int32:cmp) never fails {
+    if (cmp == -2i32) { pass false; }
+    if (mode == 0i32) { pass cmp > 0i32 || (cmp == 0i32 && odd); }
+    if (mode == 1024i32) { pass minus; }
+    if (mode == 2048i32) { pass !minus; }
+    pass false;
+};
+pub func:rounded = NIL(int64:dest, int64:w, bool:minus, int64:exp, uint64:floor_value, int32:cmp,
+                       FP->:fp, int32->:err) never fails {
+    int64:b = raw bias(w);
+    uint64:top = 1u64 << (((raw precision(w)) - 1i64) =>! uint64);
+    uint64:largest = top | (top - 1u64);
+    uint64:m = floor_value;
+    int64:e = exp;
+    if (cmp != -2i32) {
+        fp.raised = fp.raised | 32i32;
+        if (raw increment(fp.mode, minus, (m & 1u64) != 0u64, cmp)) {
+            if (m == largest) { m = top; e = e + 1i64; }
+            else { m = m + 1u64; }
+        }
+    }
+    if (e > b) {
+        (<-err) = 34i32;
+        fp.raised = fp.raised | 40i32;
+        if (raw increment(fp.mode, minus, false, 1i32)) { drop encode(dest, w, minus, 2i64 * b + 1i64, top); }
+        else { drop encode(dest, w, minus, 2i64 * b, largest); }
+    } else if (m < top) {
+        if (cmp != -2i32) { (<-err) = 34i32; fp.raised = fp.raised | 16i32; }
+        drop encode(dest, w, minus, 0i64, m);
+    } else {
+        // Test tininess after rounding to full precision with an unbounded
+        // exponent. A small result can round up again to the first normal.
+        if (floor_value < top && (cmp <= 0i32 || (fp.mode == 0i32 && cmp == 1i32))) {
+            (<-err) = 34i32;
+            fp.raised = fp.raised | 16i32;
+        }
+        drop encode(dest, w, minus, e + b, m);
+    }
+    pass NIL;
+};
+
+pub func:discarded = int32(uint64:m, int64:n) never fails {
+    if (n <= 0i64 || m == 0u64) { pass -2i32; }
+    if (n > 64i64) { pass -1i32; }
+    uint64:half = 1u64 << ((n - 1i64) =>! uint64);
+    uint64:r = m & (half | (half - 1u64));
+    if (r == 0u64) { pass -2i32; }
+    if (r < half) { pass -1i32; }
+    if (r == half) { pass 0i32; }
+    pass is ((r & (half >> 1u64)) == 0u64) : 1i32 : 2i32;
+};

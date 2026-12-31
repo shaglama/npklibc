@@ -72,5 +72,8 @@ int mkostemp(char *, int);
 char *realpath(const char *restrict, char *restrict);
 #endif
 int system(const char *);
+double atof(const char *);
+float strtof(const char *restrict, char **restrict);
+double strtod(const char *restrict, char **restrict);
 long double strtold(const char *restrict, char **restrict);
 #endif
