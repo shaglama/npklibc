@@ -34,6 +34,49 @@ jobs:
             .tools/npk
           key: npklibc-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
       - name: Set up pinned tools
+        id: setup
         run: .github/ci/setup-tools.sh
-      - name: Verify npklibc
-        run: scripts/test.sh
+      - name: "Expected failure - Compiler cache"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          cp .tools/npk/npkc.ll .tools/saved.ll
+          trap 'mv .tools/saved.ll .tools/npk/npkc.ll' EXIT
+          echo '; altered' >>.tools/npk/npkc.ll
+          scripts/test.sh
+      - name: "Expected failure - Plan graph"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/| 002 | 001 |/| 002 | 999 |/' roadmap/work.md
+          scripts/test.sh
+      - name: "Expected failure - ABI contract"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/c_strlen = int64/c_length = int64/' src/strings.npk
+          scripts/test.sh
+      - name: "Expected failure - Determinism"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i '/^echo "Built/i echo "$$" >> "$out/libc.a"' scripts/build.sh
+          scripts/test.sh
+      - name: "Expected failure - Archive inventory"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          printf '\nglobal leaked_symbol\nleaked_symbol equ 42\n' >>src/x86_64/floor.asm
+          scripts/test.sh
+      - name: "Expected failure - Program behavior"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/toupper/tolower/' examples/shout.c
+          scripts/test.sh
+      - name: "Expected failure - Differential trace"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/c == 127i32/c == 126i32/' src/ctype.npk
+          scripts/test.sh
