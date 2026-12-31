@@ -71,4 +71,5 @@ int mkostemp(char *, int);
 #if defined(_GNU_SOURCE) || defined(_XOPEN_SOURCE) || defined(_DEFAULT_SOURCE)
 char *realpath(const char *restrict, char *restrict);
 #endif
+int system(const char *);
 #endif

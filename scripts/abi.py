@@ -77,6 +77,7 @@ SIGNATURES = {
         "getline": "i64 addr addr ptr:streams heap errno", "getdelim": "i64 addr addr i32 ptr:streams heap errno",
     },
     "stdio": {
+        "popen": "addr addr ptr:streams environ &shell heap errno", "pclose": "i32 addr:streams heap errno",
         "fopen": "addr addr ptr:streams heap errno", "fdopen": "addr i32 ptr:streams heap errno",
         "freopen": "addr addr ptr addr:streams heap errno", "fileno": "i32 ptr:errno",
         "fclose": "i32 addr:streams heap errno", "fflush": "i32 addr:streams errno",
@@ -149,6 +150,34 @@ SIGNATURES = {
         "raise": "i32 i32:errno",
         "sigaction": "i32 i32 ptr ptr:npk_handlers &npk_deliver &npk_restore errno",
         "signal": "addr i32 addr:npk_handlers &npk_deliver &npk_restore errno",
+    },
+    "execute": {
+        "execv": "i32 addr addr:environ errno",
+        "execvp": "i32 addr addr:environ &shell heap errno",
+        "execvpe": "i32 addr addr addr:environ &shell heap errno",
+        "vexecl": "i32 addr addr ptr:environ &shell heap errno",
+        "vexeclp": "i32 addr addr ptr:environ &shell heap errno",
+        "vexecle": "i32 addr addr ptr:environ &shell heap errno",
+        "system": "i32 addr:&shell environ errno",
+    },
+    "spawn": {
+        "posix_spawn": "i32 ptr addr ptr ptr addr addr:environ &shell heap errno",
+        "posix_spawnp": "i32 ptr addr ptr ptr addr addr:environ &shell heap errno",
+        "posix_spawn_file_actions_init": "i32 ptr",
+        "posix_spawn_file_actions_destroy": "i32 ptr:heap",
+        "posix_spawn_file_actions_addclose": "i32 ptr i32:heap",
+        "posix_spawn_file_actions_adddup2": "i32 ptr i32 i32:heap",
+        "posix_spawn_file_actions_addopen": "i32 ptr i32 ptr i32 i32:heap",
+        "posix_spawnattr_init": "i32 ptr",
+        "posix_spawnattr_destroy": "i32 ptr",
+        "posix_spawnattr_getflags": "i32 ptr ptr",
+        "posix_spawnattr_setflags": "i32 ptr i16",
+        "posix_spawnattr_getpgroup": "i32 ptr ptr",
+        "posix_spawnattr_setpgroup": "i32 ptr i32",
+        "posix_spawnattr_getsigmask": "i32 ptr ptr",
+        "posix_spawnattr_setsigmask": "i32 ptr ptr",
+        "posix_spawnattr_getsigdefault": "i32 ptr ptr",
+        "posix_spawnattr_setsigdefault": "i32 ptr ptr",
     },
     "io": {
         "sigprocmask": "i32 i32 ptr ptr",
@@ -247,7 +276,7 @@ def wrapper(module, name, sig, ir):
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
     print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    scope = "internal " if name in {"__npk_pop", "__npk_quotient", "__npk_sort_step", "__npk_find_step"} else ""
+    scope = "internal " if name.startswith("vexec") or name in {"__npk_pop", "__npk_quotient", "__npk_sort_step", "__npk_find_step"} else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid {{')
     values = []
     for i, t in enumerate(args):
@@ -302,6 +331,8 @@ def variadic_entries(modules):
     print("declare void @llvm.va_end.p0(ptr)")
     for module in modules:
         for name, sig in SIGNATURES[module].items():
+            if module == "execute" and not name.startswith("vexec"):
+                continue
             types = sig.split(":")[0].split()
             assert name.startswith("v") and types[0] == "i32" and types[-1] == "ptr"
             fixed = params(["ptr" if t == "addr" else t for t in types[1:-1]])
@@ -406,6 +437,9 @@ def emit(unit, ir):
         print("@npk_handlers = external global [65 x ptr]")
         print("declare void @npk_deliver()")
         print("declare void @npk_restore()")
+        modules.append("execute")
+        print(r'@shell = internal constant [30 x i8] c"/bin/sh\00-c\00PATH\00/bin:/usr/bin\00"')
+        modules.append("spawn")
         standard_streams(ir)
         error_table()
         if '%"npk.files.Errors" = type { i32, i32 }' not in ir:
@@ -442,7 +476,7 @@ def emit(unit, ir):
         for name, sig in SIGNATURES[module].items():
             wrapper(module, name, sig, ir)
     if unit == "core":
-        variadic_entries(["render", "scan"])
+        variadic_entries(["render", "scan", "execute"])
     if unit in {"util", "finish"}:
         print(Path(f"src/x86_64/{unit}.ll").read_text())
 

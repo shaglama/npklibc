@@ -59,4 +59,12 @@ pid_t getppid(void);
 pid_t fork(void);
 int execve(const char *, char *const [], char *const []);
 int pause(void);
+int execv(const char *, char *const []);
+int execvp(const char *, char *const []);
+int execl(const char *, const char *, ...);
+int execlp(const char *, const char *, ...);
+int execle(const char *, const char *, ...);
+#ifdef _GNU_SOURCE
+int execvpe(const char *, char *const [], char *const []);
+#endif
 #endif

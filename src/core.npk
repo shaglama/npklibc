@@ -16,3 +16,5 @@ use "./clocks.npk".*;
 use "./calendar.npk".*;
 use "./dates.npk".*;
 use "./signals.npk".*;
+use "./execute.npk".*;
+use "./spawn.npk".*;

@@ -13,6 +13,10 @@ import file_programs
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+posix_spawn posix_spawnp posix_spawn_file_actions_init posix_spawn_file_actions_destroy posix_spawn_file_actions_addclose posix_spawn_file_actions_adddup2 posix_spawn_file_actions_addopen posix_spawnattr_init posix_spawnattr_destroy
+posix_spawnattr_getflags posix_spawnattr_setflags posix_spawnattr_getpgroup posix_spawnattr_setpgroup posix_spawnattr_getsigmask posix_spawnattr_setsigmask posix_spawnattr_getsigdefault posix_spawnattr_setsigdefault
+popen pclose
+execv execvp execvpe execl execlp execle system
 sigemptyset sigfillset sigaddset sigdelset sigismember raise sigaction signal setjmp
 _setjmp sigsetjmp longjmp _longjmp siglongjmp
 sigprocmask sigpending sigsuspend sigaltstack kill pause getpid getppid fork

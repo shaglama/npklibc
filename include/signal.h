@@ -1,6 +1,7 @@
 #ifndef NPKLIBC_SIGNAL_H
 #define NPKLIBC_SIGNAL_H
 typedef int sig_atomic_t;
+typedef unsigned long sigset_t;
 typedef void (*__npk_handler)(int);
 #define SIG_DFL ((__npk_handler)0)
 #define SIG_IGN ((__npk_handler)1)
@@ -54,7 +55,6 @@ int raise(int);
 #define SS_DISABLE 2
 #define SIGSTKSZ 8192
 #define MINSIGSTKSZ 2048
-typedef unsigned long sigset_t;
 typedef struct { void *ss_sp; int ss_flags; size_t ss_size; } stack_t;
 typedef struct {
     int si_signo, si_errno, si_code, __pad;

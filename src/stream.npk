@@ -90,6 +90,9 @@ pub func:initialize = NIL(int64:p, int64:file, int64:flags) never fails {
     f.eof = 0i64;
     f.problem = 0i64;
     f.kind = 0i64;
+    // Descriptor streams use report for the popen child, memory streams
+    // use it for the caller's published pointer.
+    f.report = 0i64;
     f.internal = 0i64;
     pass NIL;
 };
