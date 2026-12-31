@@ -15,6 +15,7 @@ from cc import compile_c
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--base", type=Path, help="directory with an earlier archive and matching crt1.o")
 mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--vectors", action="store_true", help="measure file vectors, message batches and descriptor handoff")
 mode.add_argument("--network", action="store_true", help="measure numeric addresses, sockets and ready waits")
 mode.add_argument("--primitives", action="store_true", help="measure rwlocks, spin locks, semaphores and barriers")
 mode.add_argument("--shared", action="store_true", help="measure CPU time with a parked peer")
@@ -29,7 +30,7 @@ if not 1 <= args.cpus <= len(allowed):
     parser.error(f"--cpus must be between 1 and {len(allowed)}")
 cpus = allowed[:args.cpus]
 os.sched_setaffinity(0, cpus)
-program = next((key for key in ("network", "shared", "primitives", "sync") if getattr(args, key)), "pthreads")
+program = next((key for key in ("network", "vectors", "shared", "primitives", "sync") if getattr(args, key)), "pthreads")
 suffix = "" if args.cpus == 1 else f"-{args.cpus}cpu"
 flags = ["-pthread", "-ffreestanding", "-fno-stack-protector"]
 if args.separate:
@@ -47,7 +48,10 @@ if args.base:
     libraries.append("base")
 
 samples = {}
-if args.network:
+if args.vectors:
+    names = ["pwrite", "pread", "preadv-1", "preadv-8", "preadv-9", "preadv-1024", "pwritev-8",
+             "preadv2-8", "pwritev2-8", "pipe", "messages-4", "batch-4", "rights"]
+elif args.network:
     names = ["htonl", "parse4", "print4", "parse6", "print6", "parse-mapped", "print-mapped",
              "send-recv", "idle-epoll", "poll", "select", "epoll"]
 elif args.shared:
