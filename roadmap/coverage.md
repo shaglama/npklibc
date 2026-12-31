@@ -4,13 +4,13 @@ Count a function only when its declaration, definition and observable behavior a
 
 ## Current scope
 
-Stages 0 through 4 and packages 501–508 cover the static, single-threaded Linux x86-64 target. The [export check](../tests/run.py) lists the exact symbols, including private ABI support. [Runtime notes](../docs/abi.md) describe storage, error handling and exit policies. The C17 areas exercised include 7.2–7.8, 7.11–7.12, 7.16, 7.18–7.22, 7.24–7.25 and 7.28–7.30. All remain subject to a full profile audit.
+Stages 0 through 5 cover the static, single-threaded Linux x86-64 target. The [export check](../tests/run.py) lists the exact symbols, including private ABI support. [Runtime notes](../docs/abi.md) describe storage, error handling and exit policies. The C17 areas exercised include 7.2–7.8, 7.11–7.12, 7.16, 7.18–7.22, 7.24–7.25 and 7.28–7.30. All remain subject to a full profile audit.
 
 | Caller profile | What the headers expose |
 | --- | --- |
 | Strict C17 | Standard names from the available headers. Integer conversion uses the traditional prefixes. Includes compiler-backed `stdarg.h`, byte, integer and floating-point formatting and scanning, `strerror`, `perror`, `system`, signal and jump primitives, and calendar conversion. LP64 fast integer typedefs use the same widths as the exact types. |
 | C2x and C23 | Binary prefixes on integer conversion in base 0 or 2. C23 also declares `strdup`, `strndup`, `gmtime_r`, `localtime_r`, `timegm`, `char8_t`, `mbrtoc8` and `c8rtomb` with a C23 version macro. Full C23 qualifiers, types and macros remain open. |
-| `_POSIX_C_SOURCE=200809L` | Adds `setenv`, `unsetenv`, `posix_memalign`, `strtok_r`, `strnlen`, `strdup`, `strndup`, `SSIZE_MAX`, `mkstemp`, `mkdtemp`, `fdopen`, `fileno`, `fseeko`, `ftello`, `renameat`, `getline`, `getdelim`, `fmemopen`, `open_memstream`, `open_wmemstream`, `wcsftime_l`, `dprintf`, `vdprintf`, `popen`, `pclose`, signal actions, POSIX clocks and the integer-returning `strerror_r`. |
+| `_POSIX_C_SOURCE=200809L` | Adds `setenv`, `unsetenv`, `posix_memalign`, `strtok_r`, `strnlen`, `strdup`, `strndup`, `SSIZE_MAX`, `mkstemp`, `mkdtemp`, `fdopen`, `fileno`, `fseeko`, `ftello`, `renameat`, `getline`, `getdelim`, `fmemopen`, `open_memstream`, `open_wmemstream`, `wcsftime_l`, `dprintf`, `vdprintf`, `popen`, `pclose`, recursive stream locks, unlocked byte I/O, signal actions, POSIX clocks and the integer-returning `strerror_r`. |
 | `_GNU_SOURCE` | Also exposes `putenv`, `clearenv`, `getpagesize`, `mkostemp`, `pipe2`, `dup3`, pipe sizing commands, anonymous mapping flags, `asprintf`, `vasprintf`, `execvpe`, `realpath`, `strptime`, `timegm` and the pointer-returning `strerror_r`. Other profiles have only partial support. |
 
 Define feature macros before any include. The compiler supplies fundamental type macros and `__builtin_offsetof`. The library supplies the headers. Neither a complete hosted profile nor a drop-in replacement for a system sysroot is available yet.
@@ -33,6 +33,8 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 
 [Package 508](../docs/abi.md#stream-state) adds C17 wide stream I/O, orientation, all six wide formatted operations and their `va_list` variants, byte-format wide character fields, integer and real wide conversions and `wcsftime`. POSIX adds `open_wmemstream` and `wcsftime_l`. The GNU profile includes explicit-locale numeric conversions. The C23 profile enables binary prefixes for wide integer conversions. The new [position type](../include/stdio.h) requires recompiling users of `fpos_t`.
 
+[Package 509](../docs/testing.md#static-lua) runs the static Lua 5.4.7 interpreter, including all ten built-in libraries. The POSIX 1995, X/Open 500 and GNU profiles expose `flockfile`, `ftrylockfile`, `funlockfile`, `getc_unlocked`, `getchar_unlocked`, `putc_unlocked` and `putchar_unlocked`. Recursive ownership is tested with one thread. Package 605 covers contention and 704 covers loading C modules.
+
 ## Remaining work
 
 | Area | First package | Remaining work and profiles |
@@ -43,7 +45,7 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 | stddef.h, stdint.h, limits.h, inttypes.h, assert.h, stdbool.h, stdlib.h | 101–110, 407, 409, 502, 507, 508 | 803 for remaining C23 changes |
 | float.h, stdarg.h, stdalign.h, stdnoreturn.h, iso646.h, stdatomic.h | 301, 501, 604, 802 | Check compiler ownership and implement remaining macros |
 | unistd.h, fcntl.h, sys/types.h, sys/stat.h, sys/mman.h | 006, 102, 201, 202, 401, 407, 408 | 705, 707, 804 for remaining POSIX I/O, VM, metadata and process options |
-| stdio.h | 203–207, 302–305, 407, 503, 508 | 605, 803, 804 for stream locking, C23 and positional arguments |
+| stdio.h | 203–207, 302–305, 407, 503, 508, 509 | 605, 803, 804 for concurrent stream locking, C23 and positional arguments |
 | dirent.h, libgen.h, glob.h, fnmatch.h, sys/wait.h, spawn.h, sys/resource.h, termios.h | 401–408 | 705, 707 and 804 for Unix options |
 | time.h, sys/time.h, signal.h, setjmp.h | 403–406, 506 | TZif rule tails, thread behavior and POSIX variants in 601–605, 804 |
 | math.h, fenv.h, complex.h, tgmath.h | 501, 504, 505 | 802 for the C17 audit and 803 for C23 |

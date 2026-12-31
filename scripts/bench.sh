@@ -10,6 +10,15 @@ mkdir -p build/bench
 opt -O2 build/bench/concat.ll -o build/bench/concat.bc
 llc -O2 -filetype=obj -relocation-model=static build/bench/concat.bc -o build/bench/concat.o
 ld.lld -static -o build/bench/concat build/bench/concat.o .tools/npk/npkrt.o
+# Check equivalent heap size calculations, retaining the objects for inspection.
+.tools/npk/npkc research/span.npk --extra-picky=no-wildx -o build/bench/span.ll
+for level in O0 O2; do
+    stem="build/bench/span-$level"
+    opt "-$level" -disable-simplify-libcalls build/bench/span.ll -o "$stem.bc"
+    llc "-$level" -filetype=obj -relocation-model=static "$stem.bc" -o "$stem.o"
+    ld.lld -static -o "$stem" "$stem.o" .tools/npk/npkrt.o
+    "$stem"
+done
 python3 research/measure.py
 python3 research/wide_io.py
 python3 research/lua_bench.py

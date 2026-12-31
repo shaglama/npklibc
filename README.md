@@ -3,9 +3,9 @@
 [![CI](https://github.com/shaglama/npklibc/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shaglama/npklibc/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-**npklibc is an experimental C standard library written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick) for x86-64 Linux.** It runs the chibicc C compiler, [an XXH64 checksum tool](examples/xxh64.c), zlib’s minigzip and [QOI image I/O](tests/qoi_file.c) without linking the host C library.
+**npklibc is an experimental C standard library written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick) for x86-64 Linux.** It runs Lua 5.4.7, the chibicc C compiler, [an XXH64 checksum tool](examples/xxh64.c), zlib’s minigzip and [QOI image I/O](tests/qoi_file.c) without linking the host C library.
 
-The first five [milestones](roadmap/work.md) provide a static `libc.a`, `crt1.o` and a set of small headers. We test the same C source against glibc and musl, and keep [reproducers](research/findings.md) for things we learn about Nitpick along the way.
+The first six [milestones](roadmap/work.md) provide a static `libc.a`, `crt1.o` and a set of small headers. We test the same C source against glibc and musl, and keep [reproducers](research/findings.md) for things we learn about Nitpick along the way.
 
 ## Try it
 
@@ -25,6 +25,19 @@ build/shout hello Nitpick
 ```
 
 The first build fetches and builds the [pinned Nitpick compiler](.github/ci/pins.env) under `.tools/`. Later builds verify and reuse it. `scripts/build.sh -O0` puts an unoptimized build in `build/O0/`. Nothing is installed system-wide.
+
+### Run a Lua program
+
+After `scripts/test.sh`, the static interpreter has all ten standard Lua libraries. It loads Lua source and bytecode. Shared C modules will need the dynamic loader in Stage 7.
+
+```sh
+printf 'ABA' | build/O2/lua-npklibc-gcc examples/bytes.lua
+# 41	2
+# 42	1
+# total	3
+```
+
+The [byte counter](examples/bytes.lua) handles binary input, including NUL. After `scripts/suite.sh`, try the same pipeline with `build/suite/lua-npklibc-npkcee` to use the Nitpick compiler, archiver and linker.
 
 ### See what happens to 0.1
 
@@ -160,7 +173,7 @@ build/demo/hello
 | Locales | C and C.UTF-8, [locale objects](include/locale.h), [category data](include/langinfo.h), `strcoll`, `strxfrm` and locale-specific calls |
 | Unicode | [UTF-8 conversions](include/uchar.h), [wide strings and memory](include/wchar.h), [classification and case mapping](include/wctype.h), and display widths |
 | Files | `open`, `openat`, `fcntl`, descriptor duplication, pipes, 64-bit offsets, metadata, temporary files and [Linux error numbers](include/errno.h) |
-| Streams | Byte and [wide streams](include/wchar.h), buffered I/O, positioning, pushback, dynamic lines and memory streams in [stdio.h](include/stdio.h) |
+| Streams | Byte and [wide streams](include/wchar.h), buffered I/O, positioning, pushback, dynamic lines, memory streams and unlocked byte calls in [stdio.h](include/stdio.h) |
 | Floating point | Byte and wide input from `strtof` through `wcstold`, the [floating environment](include/fenv.h), classification, square roots, rounding, scaling and adjacent values in [math.h](include/math.h) |
 | Real math | Exponentials, logs, powers, cube roots, hypotenuse, trig and inverse trig in all three precisions. See the [measured error bounds](research/real-math.md). |
 | Special functions | Hyperbolic and inverse hyperbolic functions, error and gamma functions, `fma` and `remquo` |
@@ -176,13 +189,13 @@ Use this with small test programs. Headers are partial. Keep the headers and obj
 
 **Recompile callers that use `fpos_t`.** It grew from 8 to 16 bytes so a saved position can hold both the file offset and the conversion state.
 
-The first eight [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating point, real and complex math, type-generic calls, built-in locales, multibyte conversion and wide I/O. See the [math accuracy results](research/advanced-math.md) and [wide I/O measurements](research/findings.md#n22--wide-streams-and-formatted-io). Lua is the last package in this stage. Positional arguments, general TLS, threading, constructors, shared libraries and binary compatibility with existing system libraries remain open.
+The nine [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating point, real and complex math, type-generic calls, built-in locales, multibyte conversion, wide I/O and [static Lua](docs/testing.md#static-lua). See the [math accuracy results](research/advanced-math.md), [wide I/O measurements](research/findings.md#n22--wide-streams-and-formatted-io) and [Lua measurements](research/findings.md#n23--lua-small-heap-spans-and-checked-shift-loops). The runtime supports one thread. Positional arguments, general TLS, threading, constructors, shared libraries and binary compatibility with existing system libraries remain open.
 
 ## Test it
 
-- `scripts/test.sh` runs the same checks as hosted CI. It also needs Clang, curl, tar, dpkg-deb, MPFR 4 and GNU MPC (`libmpfr.so.6` and `libmpc.so.3` for the Python oracles) and glibc development files with the static archive. It verifies downloads of musl, QOI, xxHash, zlib and chibicc. Process tests use `/bin/sh`, GNU `as`, `/proc/self/fd` and a pseudo-terminal.
-- `scripts/suite.sh` builds and debugs the example with the six sister tools when their binaries are available in adjacent checkouts or on PATH. It also needs the test dependencies above and permission to trace child processes. It compares npkcee and GCC builds of the same tests, image filter, checksum utility, minigzip, directory walker and chibicc.
-- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real and complex math, system calls, locale operations, collation, UTF-8 conversion, wide streams and formatting, character properties, calendar conversion, filename matching and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
+- `scripts/test.sh` runs the same checks as hosted CI. It also needs Clang, curl, tar, dpkg-deb, MPFR 4 and GNU MPC (`libmpfr.so.6` and `libmpc.so.3` for the Python oracles) and glibc development files with the static archive. It verifies downloads of musl, QOI, xxHash, zlib, chibicc and Lua. Process tests use `/bin/sh`, GNU `as`, `/proc/self/fd` and a pseudo-terminal.
+- `scripts/suite.sh` builds and debugs the example with the six sister tools when their binaries are available in adjacent checkouts or on PATH. It also needs the test dependencies above and permission to trace child processes. It compares npkcee and GCC builds of the same tests, image filter, checksum utility, minigzip, directory walker and chibicc. It runs the Lua language tests and byte counter under npkcee.
+- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real and complex math, system calls, locale operations, collation, UTF-8 conversion, wide streams and formatting, character properties, calendar conversion, filename matching, Lua workloads and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
 
 ## Where it fits
 
