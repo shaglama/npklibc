@@ -63,6 +63,10 @@ def primitives(root, executable, run, suite=False):
             compile_c(f"tests/{name}.c", path, lib, level, cc, flags=flags + extra)
             if target:
                 executable(path)
+            if target and name in ("atomics", "atomic_wide"):
+                symbols = subprocess.check_output(["nm", "-a", path], text=True)
+                check((" atomic_locks\n" in symbols) == (name == "atomic_wide"),
+                      f"{path} fallback lock table retention")
             check(run(path) == b"", f"{path} synchronization or atomics")
         path = root / f"psort-{lib}-{cc}"
         compile_c("examples/psort.c", path, lib, level, cc, flags=flags)

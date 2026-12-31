@@ -27,8 +27,28 @@ static int add(void *unused)
     return 0;
 }
 
+/* Exercise generic byte copies on both sides of the runtime string
+   boundary. These are byte arrays and never become Nitpick strings. */
+#define BLOB(N) do { \
+    typedef struct { unsigned char bytes[N]; } block; \
+    static struct { unsigned char before; _Atomic(block) data; unsigned char after; } box; \
+    block in, zero={0}; \
+    for (int i=0;i<N;i++) in.bytes[i]=(unsigned char)(i*17+3); \
+    box.before=91; box.after=93; \
+    atomic_store(&box.data,in); \
+    block prior=atomic_exchange(&box.data,zero); \
+    for (int i=0;i<N;i++) CHECK(prior.bytes[i]==in.bytes[i]); \
+    CHECK(atomic_compare_exchange_strong(&box.data,&zero,in)); \
+    prior=atomic_load(&box.data); \
+    for (int i=0;i<N;i++) CHECK(prior.bytes[i]==in.bytes[i]); \
+    CHECK(box.before==91 && box.after==93); \
+} while (0)
+
 int main(void)
 {
+    BLOB(2047);
+    BLOB(2048);
+    BLOB(2049);
     CHECK(!atomic_is_lock_free(&a) && !atomic_is_lock_free(&b));
     atomic_store(&a,two(7));
     atomic_store(&b,three(12));

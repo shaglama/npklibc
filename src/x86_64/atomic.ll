@@ -1,7 +1,8 @@
 ; SysV returns a boolean in AL and a 16-byte integer in RDX:RAX.
 ; All fallback operations use the same Nitpick lock table and stronger
 ; sequential consistency even when the caller permits a weaker order.
-@atomic_locks = internal global [4096 x i8] zeroinitializer, align 64
+; Let --gc-sections drop the table for callers using only native atomics.
+@atomic_locks = internal global [4096 x i8] zeroinitializer, section ".bss.npk.atomic_locks", align 64
 
 define zeroext i1 @__atomic_is_lock_free(i64 %n, ptr %p) "split-stack" {
   %native = call i32 @__npk_atomic_native(i64 %n, ptr %p)
