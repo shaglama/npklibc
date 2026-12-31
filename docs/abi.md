@@ -27,6 +27,19 @@ The wrappers pass private zero-initialized state and an errno pointer to the fun
 - [env.npk](../src/env.npk) borrows inherited strings and `putenv` buffers. The caller keeps those buffers live while installed. `setenv` owns a copy and publishes it only after allocations succeed. Replacing a string checks for aliases in the remaining vector before freeing it. Copy a `getenv` result before mutating the environment if it must survive the mutation.
 - `strtok`, `rand`, handlers, errno, the heap and the environment have process-wide state. Use `strtok_r` to interleave token streams. The repeatable generator is unsuitable for secrets.
 
+## Locales
+
+[locales.npk](../src/locales.npk) starts with all six categories set to `C`, independent of the environment. `POSIX` selects `C`. `C.UTF-8` and `C.UTF8` accept either case in the suffix and return the canonical name `C.UTF-8`. Unsupported names fail with `ENOENT`, and invalid categories or mask bits fail with `EINVAL`. No locale files are read.
+
+- `setlocale(category, NULL)` queries the process setting. An empty name chooses the first nonempty value from `LC_ALL`, the category variable and `LANG`, falling back to `C`. All requested values must resolve before the process mask changes. A mixed `LC_ALL` result contains six semicolon-separated assignments in category order and can be passed back intact. Applications should save the full string without interpreting its format.
+- [locale_abi.py](../scripts/locale_abi.py) builds 64 immutable name slots. The six bits range from `LC_CTYPE` through `LC_MESSAGES`. Each `locale_t` points at its combination's slot, so equal snapshots can share storage. `newlocale` replaces only the masked categories, starting from C if the base is null. Follow the usual ownership rules even though `freelocale` has no dynamic storage to reclaim. Use the returned handle after a successful update. Failure preserves the base.
+- `uselocale(0)` queries the current selection. `LC_GLOBAL_LOCALE` tracks subsequent process changes. Selecting an object keeps its categories independent of those changes. `duplocale(LC_GLOBAL_LOCALE)` snapshots the process even while another object is selected. The selection currently has a single slot in the static runtime. Package 605 moves it into thread state.
+- `nl_langinfo(CODESET)` and `MB_CUR_MAX` report `ANSI_X3.4-1968` and 1 for C, or `UTF-8` and 4 for C.UTF-8. `MB_LEN_MAX` is 4. Single-byte classification stays ASCII in either case. Multibyte conversion, wide characters and external locale data have separate packages.
+- `localeconv` returns the LP64 layout in [locale.h](../include/locale.h). The decimal separator is a period, other strings are empty and unavailable monetary quantities use `CHAR_MAX`. [langinfo.h](../include/langinfo.h) includes abbreviated and full names, AM and PM, and time formats drawn from the same tables as [dates.npk](../src/dates.npk). The supported E and O directives use the ordinary calendar values. Unknown information items return the empty string.
+- Both profiles order strings by unsigned bytes. `strxfrm` therefore copies the key unchanged when it fits, returns the full length excluding NUL and permits a null destination for a zero count. A short buffer may lack a terminator. This order preserves Unicode scalar order for valid UTF-8 and performs no normalization or linguistic sorting.
+
+Define `_POSIX_C_SOURCE=200809L`, `_XOPEN_SOURCE=700` or `_GNU_SOURCE` for locale objects and the explicit byte classification, comparison, diagnostic, collation, time formatting and language information functions. The GNU profile adds category name queries, `strptime_l` and explicit numeric conversions. Identical category data lets those wrappers share the Nitpick implementation without changing the selected locale.
+
 ## Files and streams
 
 ### Linux calls

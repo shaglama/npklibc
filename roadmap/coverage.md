@@ -4,7 +4,7 @@ Count a function only when its declaration, definition and observable behavior a
 
 ## Current scope
 
-Stages 0 through 4 and packages 501–505 cover the static, single-threaded Linux x86-64 target. The [export check](../tests/run.py) lists the exact symbols, including private ABI support. [Runtime notes](../docs/abi.md) describe storage, error handling and exit policies. The C17 areas exercised include 7.2–7.8, 7.12, 7.16, 7.18–7.22 and 7.24–7.25. All remain subject to a full profile audit.
+Stages 0 through 4 and packages 501–506 cover the static, single-threaded Linux x86-64 target. The [export check](../tests/run.py) lists the exact symbols, including private ABI support. [Runtime notes](../docs/abi.md) describe storage, error handling and exit policies. The C17 areas exercised include 7.2–7.8, 7.11–7.12, 7.16, 7.18–7.22 and 7.24–7.25. All remain subject to a full profile audit.
 
 | Caller profile | What the headers expose |
 | --- | --- |
@@ -27,19 +27,21 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 
 [Package 505](../research/advanced-math.md) covers the hyperbolic and inverse hyperbolic families, error and gamma functions, `fma` and `remquo` in all three formats. [complex.h](../include/complex.h) provides the 22 complex families of C17 7.3, the imaginary unit and the three constructors. [tgmath.h](../include/tgmath.h) selects real or complex calls by argument type under 7.25. Optional imaginary types, a full special-value and exception audit, and C23 extensions remain open.
 
+[Package 506](../docs/abi.md#locales) adds the C17 [locale interfaces](../include/locale.h), six category masks, `locale_t` selection and snapshots, [language information](../include/langinfo.h), bytewise collation and transformation keys. Both built-in profiles share their numeric, monetary, byte classification and calendar data. The active codeset and `MB_CUR_MAX` follow `LC_CTYPE`. Process state is single-threaded. Locale selection alone does not decode UTF-8.
+
 ## Remaining work
 
 | Area | First package | Remaining work and profiles |
 | --- | --- | --- |
 | Process startup, exit handlers, errno | 003, 006, 110, 204, 305, 405 | 601, 701 for TLS and PIE |
-| string.h, strings.h | 004, 005, 108, 305 | 506, 803, 804 for collation and extensions |
-| ctype.h, locale.h | 007 | 506, 507 for other locales and wide characters |
+| string.h, strings.h | 004, 005, 108, 305, 506 | 705, 803, 804 for additional collation data and extensions |
+| ctype.h, locale.h, langinfo.h | 007, 506 | 507 for wide characters, 605 for thread isolation, 705 for external locale data |
 | stddef.h, stdint.h, limits.h, inttypes.h, assert.h, stdbool.h, stdlib.h | 101–110, 407, 409, 502 | 507, 803 for multibyte conversion and C23 changes |
 | float.h, stdarg.h, stdalign.h, stdnoreturn.h, iso646.h, stdatomic.h | 301, 501, 604, 802 | Check compiler ownership and implement remaining macros |
 | unistd.h, fcntl.h, sys/types.h, sys/stat.h, sys/mman.h | 006, 102, 201, 202, 401, 407, 408 | 705, 707, 804 for remaining POSIX I/O, VM, metadata and process options |
 | stdio.h | 203–207, 302–305, 407, 503 | 508, 605, 803, 804 for wide and locked streams, C23 and positional arguments |
 | dirent.h, libgen.h, glob.h, fnmatch.h, sys/wait.h, spawn.h, sys/resource.h, termios.h | 401–408 | 705, 707 and 804 for Unix options |
-| time.h, sys/time.h, signal.h, setjmp.h | 403–406 | Locale fields, TZif rule tails, thread behavior and POSIX variants in 506, 601–605, 804 |
+| time.h, sys/time.h, signal.h, setjmp.h | 403–406, 506 | TZif rule tails, thread behavior and POSIX variants in 601–605, 804 |
 | math.h, fenv.h, complex.h, tgmath.h | 501, 504, 505 | 802 for the C17 audit and 803 for C23 |
 | wchar.h, wctype.h, uchar.h | 507, 508 | Locale data, conversion variants and feature macros in 705, 803 |
 | pthread.h, threads.h, semaphore.h | 602–605 | Cancellation, interop, process-sharing and optional groups in 804 |

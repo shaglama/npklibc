@@ -330,3 +330,66 @@ Six of the 20 medians met the target of at most 110% of the faster reference tim
 The apparent 6.6% slowdown in `fma` prompted a [paired run](2026-12-31-advanced-paired.csv). Link the same benchmark twice using the initial and final `advanced.o`, changing the clock ID in a private copy of [timer.h](timer.h) to 3 for thread CPU time. Alternate which executable goes first on CPU 0 and drop one warm-up pair. Eleven pairs gave 52.45 and 52.78 ns respectively. The larger slowdown did not repeat. This software path keeps the full product on baseline x86-64 and still trails both references.
 
 GNU `size` reported 71,701 bytes of text and read-only data for the initial benchmark and 162,589 for the final one. The latter now also pulls in real math for `cabs` and `carg`. Measure single-function links before adding more tables. The largest remaining timing gaps include complex roots, logarithms, powers and inverse functions. Next test scaled hardware square roots with a residual correction for the small component. Preserve subnormal inputs and check the two sides of each cut before shortening the general path.
+
+## N20 — locale objects and collation
+
+The [locale caller](../tests/locales.c) on glibc 2.43, musl 1.2.5 and npklibc produced identical formatted dates and ordering signs. The implementations differ on policy. A local probe of `setlocale(LC_ALL,"C.UTF-8")` gave a maximum character width of six on glibc and four on musl. In C, their codeset names were `ANSI_X3.4-1968` and `ASCII` respectively. glibc rejected an unavailable locale name while the musl build accepted it. The [npklibc choices](../docs/abi.md#locales) are a four-byte UTF-8 maximum, the first C codeset spelling and rejection of unavailable names. Programs can round-trip a saved mixed name within each library. Moving that spelling between libraries is unreliable.
+
+### Checked scans and code placement
+
+The first version of `strxfrm` checked destination capacity at each byte of a transformation. The API requires the full input length even when the destination is too small. The [current implementation](../src/strings.npk) computes the length first so the copy can use checked slices with a known extent. At O2, LLVM 20.1.8 unrolled the length loop in groups of 16. A group still tests each byte before loading its successor. Inspect the result with `objdump -dr build/O2/strings.o`. The [protected-page tests](../tests/guards.c) enforce the stopping point.
+
+An early [paired experiment](2026-12-31-locales-paired.csv) also unrolled comparison in pairs. We linked the same [locale caller](locales.c) against two copies of the archive with only the string object changed, from `7c80142` to `8755e87`. We used thread CPU time, alternated order on CPU 0, discarded one warm-up pair and retained eleven pairs. At 2,048 bytes the median comparison fell from 1,085 to 814 ns. The full benchmark on that revision measured 1,351 ns of wall time for the same comparison. The two executables had different code addresses.
+
+The [placement experiment](locale_layout.py) adds 16, 32, 48 or 64 unexecuted bytes before the caller while keeping the compiler, inputs and clock fixed. The script checks the linked function addresses with `nm`. Each column below gives the function's entry address modulo 64. The [raw samples](2026-12-31-locales-layout.csv) cover six lengths and seven interleaved rounds after a discarded warm-up. The label `O2` identifies the final implementation. These are medians in ns per 2,048-byte call.
+
+| Operation and string object | 0 | 16 | 32 | 48 |
+| --- | ---: | ---: | ---: | ---: |
+| Comparison, original | 1,078 | 1,065 | 1,073 | 803 |
+| Comparison, grouped | 1,320 | 812 | 1,306 | 1,336 |
+| Comparison, final | 1,074 | 1,077 | 1,065 | 811 |
+| Transformation, original | 1,605 | 1,078 | 1,600 | 1,066 |
+| Transformation, grouped | 616 | 724 | 607 | 720 |
+| Transformation, final | 647 | 675 | 652 | 687 |
+
+The comparison gain reversed at three placements, so the final code keeps the shared `strncmp` loop. The new transformation reduced time by 35–60% at 2,048 bytes and improved every measured placement from 256 through 8,192 bytes. At 16 bytes the result was mixed. GNU `size` measured 1,881 bytes of text in the original string object and 2,464 bytes in the final one. The experiment varies the whole executable layout. It does not identify which instruction or hardware effect accounts for the sensitivity.
+
+To retest after a compiler change, save the old O2 `strings.o` under a distinct directory name before rebuilding. Use compatible object and startup ABIs. From the project root with the pinned LLVM tools on PATH, run the following for an object saved under `build/previous`. Without arguments the script measures just the current object. Output goes to `build/bench/layout/samples.csv`.
+
+```sh
+source scripts/common.sh
+scripts/build.sh -O2
+python3 research/locale_layout.py build/previous/strings.o
+```
+
+### Comparison with the native libraries
+
+Run `scripts/bench.sh` to reproduce the [wall-clock experiment](2026-12-31-locales.csv). The table gives median ns per operation for seven interleaved samples after warm-up. The guest used CPU 0 of an Intel Xeon Gold 6146, Linux 7.0.0-56-generic, GCC 15.2.0 at O2, the pinned Nitpick compiler and LLVM 20.1.8. The query reads the current process `LC_CTYPE`. Selection alternates C and C.UTF-8, ending in C for the width query. Language information alternates a day and a month. The explicit date, duplication and string operations use the UTF-8 object. The two comparison inputs differ at the final byte. Each transformation has room for the full key and terminator.
+
+| Operation | Bytes | npklibc | musl | glibc |
+| --- | ---: | ---: | ---: | ---: |
+| `setlocale-query` | — | 2.97 | 5.19 | 3.61 |
+| `localeconv` | — | 1.08 | 1.04 | 9.19 |
+| `nl_langinfo_l` | — | 3.36 | 34.25 | 3.10 |
+| `uselocale` | — | 3.72 | 1.55 | 9.36 |
+| `MB_CUR_MAX` | — | 1.98 | 1.09 | 1.04 |
+| `strftime_l` | — | 179.07 | 1120.61 | 106.56 |
+| `duplocale+free` | — | 4.64 | 270.29 | 126.86 |
+| `strcoll_l` | 16 | 9.09 | 6.82 | 3.54 |
+| `strcoll_l` | 256 | 141.25 | 96.90 | 8.45 |
+| `strcoll_l` | 2047 | 1073.15 | 677.95 | 30.91 |
+| `strcoll_l` | 2048 | 1070.67 | 677.59 | 28.80 |
+| `strcoll_l` | 2049 | 1075.58 | 678.82 | 30.07 |
+| `strcoll_l` | 8192 | 4200.29 | 2714.51 | 92.86 |
+| `strxfrm_l` | 16 | 9.97 | 10.35 | 8.09 |
+| `strxfrm_l` | 256 | 84.37 | 45.71 | 17.88 |
+| `strxfrm_l` | 2047 | 652.52 | 349.78 | 40.73 |
+| `strxfrm_l` | 2048 | 656.47 | 342.59 | 43.72 |
+| `strxfrm_l` | 2049 | 648.58 | 338.34 | 40.06 |
+| `strxfrm_l` | 8192 | 2531.80 | 1315.52 | 118.93 |
+
+The query, conventions, language lookup and duplicate/free pair were within 10% of the faster reference or ahead on this run. Duplication reuses one of 64 immutable slots, so its cost says little about future support for external data. Selection and date formatting fell between the references.
+
+Neither string operation shows a step from 2,048 to 2,049 bytes. In the same run the standalone [Nitpick concatenation control](concat.npk) rose from 1,554 to 9,570 ns, consistent with N01. These C interfaces work directly on caller buffers and do not construct Nitpick strings.
+
+The absolute cost remains high. At 2,048 bytes comparison took 1.58 times as long as musl and 37 times as long as glibc. Transformation took 1.92 and 15 times as long, respectively. On the next compiler pin, check the generated per-byte branches, repeat the placement test and keep the page-boundary checks in place. Test early differences and short destinations separately before generalizing from these long scans.
