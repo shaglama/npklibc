@@ -42,7 +42,7 @@ func:loaded = bool(int64:table, int64:count, int64:source, int64:offset, int64:n
     pass false;
 };
 
-func:layout = bool(wild int64->:aux, Image->:image) never fails {
+func:layout = bool(wild int64->:aux, int64:bias, Image->:image) never fails {
     int64:table = 0i64;
     int64:count = 0i64;
     int64:stride = 0i64;
@@ -82,7 +82,9 @@ func:layout = bool(wild int64->:aux, Image->:image) never fails {
         if (a == 0i64) { a = 1i64; }
         if ((a & (a - 1i64)) != 0i64) { pass false; }
         if (n != 0i64 && !(raw loaded(table, count, v, p[1i64], n))) { pass false; }
-        image.source = v;
+        // Validate the file mapping in ELF coordinates before rebasing.
+        if (bias < 0i64 || bias > 9223372036854775807i64 - v - n) { pass false; }
+        image.source = bias + v;
         image.bytes = n;
         // The first byte must have the same residue modulo p_align as
         // p_vaddr. A larger alignment of the TCB must not change offsets.
@@ -128,8 +130,8 @@ pub func:c_tls_create = int64(int64:stack_low, Image->:image) never fails {
 
 // crt1 has installed the zeroed bootstrap record and a checked stack.
 // The template is read-only after startup. No heap or libc calls here.
-pub func:c_tls_init = int64(wild int64->:aux, wild Thread->:boot, Image->:image) never fails {
-    if (!(raw layout(aux, image))) { pass 0i64; }
+pub func:c_tls_init = int64(wild int64->:aux, int64:bias, wild Thread->:boot, Image->:image) never fails {
+    if (!(raw layout(aux, bias, image))) { pass 0i64; }
     int64:tp = boot.address;
     if (image.distance == 0i64) {
         boot.canary = image.canary;

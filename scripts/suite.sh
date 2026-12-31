@@ -14,7 +14,7 @@ for cc in clang npkcee; do
     "$cc" -std=c17 -ffreestanding -nostdinc -Iinclude -c tests/types.c -o "build/$cc-types.o"
 done
 mkdir -p build/suite
-npkmake -B -f tests/suite.mk build/suite/shout
+npkmake -B -f tests/suite.mk build/suite/shout build/suite/rcrt1.o build/suite/libc-pie.a
 printf 'NITPICK SUITE\n' >build/suite/expected
 build/suite/shout Nitpick suite >build/suite/actual
 cmp build/suite/expected build/suite/actual

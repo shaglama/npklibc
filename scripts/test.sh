@@ -8,11 +8,10 @@ python3 scripts/check-plan.py
 scripts/reference.sh
 BUILD_VA_PROBE=1 scripts/build.sh -O0
 BUILD_VA_PROBE=1 scripts/build.sh -O2
-cp build/O2/libc.a build/O2/first.a
-cp build/O2/crt1.o build/O2/first.o
+artifacts=(libc.a crt1.o libc-pie.a rcrt1.o)
+for file in "${artifacts[@]}"; do cp "build/O2/$file" "build/O2/first-$file"; done
 scripts/build.sh -O2
-cmp build/O2/first.a build/O2/libc.a
-cmp build/O2/first.o build/O2/crt1.o
+for file in "${artifacts[@]}"; do cmp "build/O2/first-$file" "build/O2/$file"; done
 # Refuse a stale adapter even when LLVM could silently bitcast the call.
 sed 's/c_strlen"(ptr /c_strlen"(i64 /' build/O2/strings.ll >build/O2/drift.ll
 if python3 scripts/abi.py strings build/O2/drift.ll >/dev/null 2>build/O2/drift.log; then

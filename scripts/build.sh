@@ -7,7 +7,7 @@ level=${1:--O2}
 case "$level" in -O0|-O2) ;; *) die "usage: scripts/build.sh [-O0|-O2]" ;; esac
 scripts/toolchain.sh
 out=build/${level#-}
-mkdir -p "$out"
+mkdir -p "$out/pic"
 compile_unit() {
     local unit=$1 stem="$out/$1" source_dir=$2
     .tools/npk/npkc "$source_dir/$unit.npk" --extra-picky=no-wildx -o "$stem.ll"
@@ -15,18 +15,29 @@ compile_unit() {
     llvm-link --only-needed --internalize "$stem.abi.ll" "$stem.ll" -o "$stem.bc"
     # Keep the freestanding loops from turning into calls back to libc.
     opt "$level" -disable-simplify-libcalls -verify-each "$stem.bc" -o "$stem.opt.bc"
-    llc "$level" -filetype=obj -relocation-model=static -function-sections "$stem.opt.bc" -o "$stem.o"
+    if [[ $unit != relocate ]]; then
+        llc "$level" -filetype=obj -relocation-model=static -function-sections "$stem.opt.bc" -o "$stem.o"
+    fi
+    if [[ $source_dir == src ]]; then
+        llc "$level" -filetype=obj -relocation-model=pic -function-sections "$stem.opt.bc" -o "$out/pic/$unit.o"
+    fi
 }
+compile_unit relocate src
+pic=("$out/pic/relocate.o")
 objects=()
 for unit in bytes strings ctype io net core language numbers util finish pthreads math real_input trans advanced; do
     compile_unit "$unit" src
     objects+=("$out/$unit.o")
+    pic+=("$out/pic/$unit.o")
 done
 # The test reader verifies each variadic slot independently of formatting.
 if [[ ${BUILD_VA_PROBE:-0} == 1 ]]; then compile_unit va_probe tests; fi
 for unit in crt1 floor fenv thread_entry; do
     "${ASM:-nasm}" -f elf64 "src/x86_64/$unit.asm" -o "$out/$unit.o"
 done
-rm -f "$out/libc.a"
-"${AR:-ar}" rcsD "$out/libc.a" "${objects[@]}" "$out/floor.o" "$out/fenv.o" "$out/thread_entry.o"
-echo "Built $out/crt1.o and $out/libc.a"
+"${ASM:-nasm}" -f elf64 -DSTATIC_PIE src/x86_64/crt1.asm -o "$out/rcrt1.o"
+floor=("$out/floor.o" "$out/fenv.o" "$out/thread_entry.o")
+rm -f "$out/libc.a" "$out/libc-pie.a"
+"${AR:-ar}" rcsD "$out/libc.a" "${objects[@]}" "${floor[@]}"
+"${AR:-ar}" rcsD "$out/libc-pie.a" "${pic[@]}" "${floor[@]}"
+echo "Built $out/{crt1.o,libc.a} and $out/{rcrt1.o,libc-pie.a}"

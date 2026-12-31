@@ -2,6 +2,15 @@
 OUT := build/suite
 CORE := build/O2/bytes.o build/O2/strings.o build/O2/ctype.o build/O2/io.o build/O2/net.o build/O2/core.o build/O2/language.o build/O2/numbers.o build/O2/util.o build/O2/finish.o build/O2/pthreads.o build/O2/math.o build/O2/real_input.o build/O2/trans.o build/O2/advanced.o
 
+PIC := $(wildcard build/O2/pic/*.o)
+
+$(OUT)/rcrt1.o: src/x86_64/crt1.asm
+	npkasm -f elf64 -DSTATIC_PIE $< -o $@
+
+$(OUT)/libc-pie.a: $(PIC) $(OUT)/floor.o $(OUT)/fenv.o $(OUT)/thread_entry.o
+	rm -f $@
+	npkar rcsD $@ $^
+
 $(OUT)/shout: $(OUT)/shout.o $(OUT)/crt1.o $(OUT)/libc.a
 	npkld -static --gc-sections -o $@ $(OUT)/crt1.o $(OUT)/shout.o $(OUT)/libc.a
 

@@ -8,6 +8,7 @@ import wide_abi
 
 # Literal IR types keep the public signatures independent of compiler output.
 SIGNATURES = {
+    "relocate": {"__npk_relocate": "i64 ptr i64 i64 ptr"},
     "accounts": {
         "getpwuid": "addr i32:heap current &__npk_passwd_path &pwentry",
         "getpwnam": "addr addr:heap current &__npk_passwd_path &pwentry",
@@ -245,7 +246,7 @@ SIGNATURES = {
         "__npk_key_pop": "addr ptr:keys current",
     },
     "tls": {
-        "__npk_tls_init": "addr ptr:current tls_image",
+        "__npk_tls_init": "addr ptr i64:current tls_image",
         "__npk_tls_create": "addr addr:tls_image",
         "__npk_tls_release": "i32 addr:current",
         "__cxa_thread_atexit_impl": "i32 addr addr addr:current",
