@@ -63,10 +63,9 @@ static int combinations(void) {
         locale_t restored=newlocale(LC_ALL_MASK,saved,0);
         CHECK(!object(restored,bits));
         freelocale(restored);
-        for (int change=0;change<64;change++) {
+        for (int change=0;change<64;change++) for (int flag=0;flag<2;flag++) {
             locale_t base=duplocale(copy);
             CHECK(base);
-            int flag=(change^(change>>1)^bits)&1;
             locale_t changed=newlocale(change,name(flag),base);
             CHECK(!object(changed,flag?(bits|change):(bits&~change)));
             freelocale(changed);
@@ -155,6 +154,11 @@ static int extensions(void) {
     CHECK(strftime_l(buf,sizeof buf,"%Ec %Od %EY",&t,loc));
     CHECK(EQ(buf,"Thu Feb 29 23:15:42 2024 29 2024"));
     CHECK(strftime(buf,sizeof buf,"%Ex %EX",&t) && EQ(buf,"02/29/24 23:15:42"));
+    CHECK(strptime_l("18 24","%EC %Oy",&t,loc) && t.tm_year==-76);
+    CHECK(strptime_l("24 21","%Oy %EC",&t,loc) && t.tm_year==224);
+    CHECK(strptime_l("7","%Ou",&t,loc) && t.tm_wday==0);
+    CHECK(!strptime_l("0","%Ou",&t,loc));
+    CHECK(!strptime_l("","%E",&t,loc));
     freelocale(loc);
     return 0;
 }
