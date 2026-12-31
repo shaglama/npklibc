@@ -101,6 +101,28 @@ def cases(bits, bias, count):
                     add(a,-one-e*unit)
                 for k in (1-bias-bits, 2-bias-bits, bias, bias+1):
                     add(a,num(k))
+        if bits==53:
+            # Either side of the short kernels and grid cell edges.
+            bounds = {"exp":[2.0**-45,700], "exp2":[2.0**-45,700],
+                      "log":[0.75,1.5,2.0,2.0**-1022],
+                      "sin":[2.0**-25,0.7853981633974483],
+                      "cos":[2.0**-25,0.7853981633974483],
+                      "tan":[2.0**-25,0.7853981633974483],
+                      "asin":[0.875], "acos":[0.875], "cbrt":[0.5,2,4,8]}
+            for a in bounds.get(name,[]):
+                for j in (-1,0,1):
+                    add(num(a)+j)
+                    if name!="log": add(-num(a)+j)
+            for j in range(count):
+                a = rng.uniform(-0.785,0.785)
+                if name in ("exp","exp2"):
+                    add(num(a*880))
+                elif name in ("sin","cos","tan","asin","acos","atan"):
+                    add(num(a))
+                elif name in ("pow","atan2","hypot"):
+                    add(num(1+a),num(rng.uniform(-8,8)))
+                elif name in ("log","cbrt"):
+                    add(num(1+a))
         for j in range(count):
             x = rng.randint(1,biggest)
             if j%2: x = rng.randint(one-6*unit,one+3*unit)
@@ -148,7 +170,7 @@ def vectors(count):
     return data,rows
 
 
-def check(path, library, count=64, enforce=True):
+def check(path, library, count=64):
     data,rows = vectors(count)
     p = subprocess.run([path],input=data,capture_output=True,timeout=60)
     if p.returncode or p.stderr:
@@ -165,21 +187,24 @@ def check(path, library, count=64, enforce=True):
         distance = abs(actual-target)
         if result!=expected and (max(abs(actual),abs(target))>=limit or
                                  min(abs(actual),abs(target))==0 or (actual<0)!=(target<0)):
-            distance = limit
+            distance = float("inf")
         key = name,kind,("nearest" if mode==0 else "directed")
         counts[key] = counts.get(key,0)+1
         if key not in worst or worst[key][0]<distance:
             worst[key] = distance,mode,args,result.hex(),expected.hex()
     if pos!=len(p.stdout): raise SystemExit(f"{path} trailing results")
-    with Path(str(path)+".csv").open("w") as f:
+    suffix = ".csv" if count==64 else ".stress.csv"
+    with Path(str(path)+suffix).open("w") as f:
         w = csv.writer(f,lineterminator="\n")
         w.writerow("function type rounding cases steps mode operands actual_le expected_le".split())
-        for k,r in worst.items(): w.writerow((*k,counts[k],*r))
+        for k,r in worst.items():
+            steps = "class" if r[0] == float("inf") else r[0]
+            w.writerow((*k,counts[k],steps,*r[1:]))
     bad = [(k,v) for k,v in worst.items() if v[0]>1]
     print(f"{path} vs MPFR, {len(rows)} results, {len(bad)} groups above one step",flush=True)
     if library=="npklibc" and bad:
         for k,v in bad[:12]: print(*k,*v,flush=True)
-        if enforce: raise SystemExit(f"{path} outside MPFR bound")
+        raise SystemExit(f"{path} outside MPFR bound")
 
 
 def exercise(root, suite=False):
@@ -187,6 +212,15 @@ def exercise(root, suite=False):
         ("glibc","gcc"),("musl","gcc"),("npklibc","gcc"),("npklibc","clang")]
     for libname,cc in callers:
         path = root / f"trans-{libname}-{cc}"
-        compile_c("tests/trans.c",path,libname,"O2" if suite else root.name,
-                  cc=cc,flags=["-frounding-math"])
+        flags = ["-frounding-math"]
+        if libname=="npklibc": flags.append("-DCHECK_NPK")
+        compile_c("tests/trans.c",path,libname,"O2" if suite else root.name,cc=cc,flags=flags)
         check(path,libname)
+
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv) < 2:
+        raise SystemExit("usage: trans_oracle.py path-to-trans-npklibc [...]")
+    for program in sys.argv[1:]:
+        check(program,"npklibc",3200)

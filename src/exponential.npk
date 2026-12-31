@@ -100,6 +100,25 @@ pub func:log_family = NIL(int64:p, int64:w, Real->:x, int32:op, wild int128->:c,
     int128:u = raw qone();
     int128:m = raw mant(x);
     int64:e = x.e;
+    // All exactly representable positive powers of ten fit below
+    // 10^28 on this target. Avoid perturbing an integer log10 in
+    // directed modes by multiplying two approximate logarithms.
+    if (op == 5i32 && e >= 0i64 && e <= 89i64) {
+        int128:target = x.m => int128;
+        if (e >= 63i64) { target = target << ((e-63i64) =>! int128); }
+        else {
+            int128:shift = (63i64-e) =>! int128;
+            if ((target & ((1i128 << shift)-1i128)) != 0i128) { target = 0i128; }
+            target = target >> shift;
+        }
+        int128:n = 1i128;
+        int128:i = 0i128;
+        while (n < target) unbounded { n = n*10i128; i = i+1i128; }
+        if (n == target) {
+            drop finish_real(p,w,false,i*u,0i64,fp,err);
+            pass NIL;
+        }
+    }
     if (op == 6i32) {
         if (x.e < -70i64 || x.m == 0u64) {
             int128:d = is (x.m == 0u64) : 0i128 : (is (x.minus) : 1i128 : -1i128);
@@ -128,6 +147,30 @@ pub func:log_family = NIL(int64:p, int64:w, Real->:x, int32:op, wild int128->:c,
         else { v = raw mul(v,c[1i64]); }
     } else if (op == 5i32) { v = raw mul(v,c[2i64]); }
     drop finish_real(p,w,v < 0i128,raw mag(v),scale,fp,err);
+    pass NIL;
+};
+
+// Exponentiation by squaring. Retain exact small integer powers and
+// carry the exponent separately so an intermediate cannot overflow.
+pub func:integer_power = NIL(int64:p, int64:w, Real->:x, int64:n, bool:invert, bool:minus, FP->:fp, int32->:err) never fails {
+    int128:v = raw qone();
+    int128:a = raw mant(x);
+    int64:k = n;
+    int64:e = 0i64;
+    int64:shift = x.e;
+    while (k > 0i64) decreases k {
+        if ((k & 1i64) != 0i64) {
+            v = raw mul(v,a);
+            e = e + shift + (raw split(@v));
+        }
+        k = k >> 1i64;
+        if (k != 0i64) {
+            a = raw mul(a,a);
+            shift = shift + shift + (raw split(@a));
+        }
+    }
+    if (invert) { v = raw reciprocal(v); e = 0i64-e; }
+    drop finish_real(p,w,minus,v,e,fp,err);
     pass NIL;
 };
 

@@ -66,6 +66,23 @@ int main(void) {
     CHECK(exp2(-2000)==0 && fetestexcept(FE_UNDERFLOW));
     CHECK(!feclearexcept(FE_ALL_EXCEPT));
     CHECK(isnan(pow(-1,0.25)) && fetestexcept(FE_INVALID));
+#ifdef CHECK_NPK
+    /* Exact results and exception isolation, including the short kernels. */
+    CHECK(!feclearexcept(FE_ALL_EXCEPT));
+    CHECK(atan(0x1p-410)==0x1p-410 && !fetestexcept(FE_UNDERFLOW));
+    CHECK(!fetestexcept(FE_INVALID|FE_OVERFLOW|FE_DIVBYZERO));
+    CHECK(!fesetround(FE_UPWARD));
+    CHECK(log10(10)==1 && log10l(1000)==3);
+    CHECK(!fesetround(FE_DOWNWARD));
+    CHECK(pow(10,2)==100 && powl(-3,3)==-27);
+    CHECK(!fesetround(FE_TONEAREST));
+    CHECK(!feclearexcept(FE_ALL_EXCEPT));
+    CHECK(exp2(-1074)==DBL_TRUE_MIN && !fetestexcept(FE_UNDERFLOW));
+    CHECK(!feraiseexcept(FE_DIVBYZERO));
+    CHECK(sin(0.5)>0 && fetestexcept(FE_DIVBYZERO));
+    CHECK(!feclearexcept(FE_ALL_EXCEPT));
+    CHECK(cos(DBL_MAX)<1 && !fetestexcept(FE_INVALID|FE_OVERFLOW|FE_UNDERFLOW));
+#endif
     unsigned char record[23];
     int modes[]={FE_TONEAREST,FE_TOWARDZERO,FE_UPWARD,FE_DOWNWARD};
     while (fread(record,1,sizeof record,stdin)==sizeof record) {

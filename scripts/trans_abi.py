@@ -1,6 +1,7 @@
 """Build private tables from integer series and emit typed SysV entry points."""
 from decimal import Decimal, localcontext
 from math import factorial
+import struct
 
 from math_abi import FORMATS
 
@@ -43,6 +44,55 @@ def tables():
                 vals.append(circle/4 - Decimal(atan_ratio(16-i,16+i,s))/s)
         table("constants",128,[round(v*(1<<108)) for v in vals])
 
+        # Split log coefficients into a multiple of 2^-36 and the
+        # residual. Index 128 contains ln(2)/128.
+        def parts(v):
+            h = Decimal(round(v*(1<<36)))/(1<<36)
+            return h, v-h
+        fast = [(log2*i/128).exp() for i in range(128)]
+        fast.extend(parts(log2/128))
+        for i in range(96,193):
+            fast.extend(parts((Decimal(i)/128).ln()))
+        # Correction for rounding each exponential scale factor.
+        fast.extend(v/Decimal(float(v))-1 for v in fast[:128])
+        # (1+r)^(1/3) about the nearest 1/64 grid point, with the
+        # exponent mod 3 absorbed into that point.
+        for rem in range(3):
+            for i in range(64,129):
+                v = (Decimal(i<<rem)/64).ln()
+                v = (v/3).exp()
+                fast.extend([v, v-Decimal(float(v))])
+        # Fold atan into four quadrants. Round each base angle only
+        # after adding the small correction in the caller.
+        def atan(z):
+            s = 1<<224
+            if z>Decimal("0.5"):
+                t = (1-z)/(1+z)
+                return circle/4 - Decimal(atan_ratio(round(t*s),s,s))/s
+            return Decimal(atan_ratio(round(z*s),s,s))/s
+        for j in range(4):
+            for i in range(65):
+                v = atan(Decimal(i)/64)
+                if j&1: v = circle/2-v
+                if j&2: v = circle-v
+                fast.extend([v,v-Decimal(float(v))])
+        # asin series about i/64, i in [0,56]. Differentiate
+        # (1-x^2)y'' - x y' = 0 to obtain successive coefficients.
+        assert len(fast)==1362
+        for i in range(57):
+            a = Decimal(i)/64
+            b = 1-a*a
+            root = b.sqrt()
+            angle = atan(a/root) if a<=root else circle/2-atan(root/a)
+            for v in (angle, circle/2-angle, circle/2+angle):
+                fast.extend([v,v-Decimal(float(v))])
+            co = [angle,1/root]
+            for n in range(13):
+                co.append((a*(n+1)*(2*n+1)*co[-1]+n*n*co[-2])/(b*(n+1)*(n+2)))
+            fast.extend(co[1:])
+        assert len(fast)==1362+20*57
+        table("fast",64,[struct.unpack("<Q",struct.pack("<d",float(v)))[0] for v in fast])
+
 
 def table(name,width,values):
     data = ", ".join(f"i{width} {v}" for v in values)
@@ -51,6 +101,7 @@ def table(name,width,values):
 
 def emit():
     tables()
+    print("declare double @llvm.sqrt.f64(double)")
     for t, _, suffix, width in FORMATS:
         for op, name in enumerate(NAMES):
             pair = name in ("pow","hypot","atan2")
@@ -60,6 +111,22 @@ def emit():
             if pair:
                 print(f"  %b = alloca {t}, align 16\n  store {t} %y, ptr %b")
             b = "%b" if pair else "null"
+            if width == 8 and name in ("sin","cos","tan","exp","exp2","log","hypot",
+                                       "pow","cbrt","atan","atan2","asin","acos"):
+                print(f"""  %mode = call i32 @fegetround()
+  %nearest = icmp eq i32 %mode, 0
+  br i1 %nearest, label %try, label %full
+try:
+  %taken = call i32 @__npk_quick(ptr %a, ptr {b}, i32 {op}) alwaysinline
+  %ok = icmp ne i32 %taken, 0
+  br i1 %ok, label %finish, label %full
+finish:
+  %short = load double, ptr %a""")
+                if name == "hypot":
+                    print("  %h = call double @llvm.sqrt.f64(double %short)\n  ret double %h")
+                else:
+                    print("  ret double %short")
+                print("full:")
             print(f"""  call i32 @__npk_trans(ptr %a, ptr {b}, i64 {width}, i32 {op})
   %result = load {t}, ptr %a
   ret {t} %result

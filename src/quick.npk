@@ -1,0 +1,214 @@
+// Short nearest-mode kernels for ordinary binary64 inputs. The entry
+// checks use raw magnitude bits so passing a NaN never triggers a cast.
+mod:quick;
+
+// Group alternate powers so the two dependency chains overlap.
+// Coefficients are Taylor terms through x^17 for sine and x^18 for cosine.
+func:angle = flt64(flt64:x, int32:op) never fails {
+    flt64:z = x*x;
+    flt64:t = z*z;
+    if (op == 10i32) {
+        flt64:a = -1.0f64/6.0f64 + t*(-1.0f64/5040.0f64 + t*(-1.0f64/39916800.0f64 - t*(1.0f64/1307674368000.0f64)));
+        flt64:b = 1.0f64/120.0f64 + t*(1.0f64/362880.0f64 + t*(1.0f64/6227020800.0f64 + t*(1.0f64/355687428096000.0f64)));
+        pass x + x*z*(a + z*b);
+    }
+    flt64:a = -1.0f64/720.0f64 + t*(-1.0f64/3628800.0f64 + t*(-1.0f64/87178291200.0f64 - t*(1.0f64/6402373705728000.0f64)));
+    flt64:b = 1.0f64/24.0f64 + t*(1.0f64/40320.0f64 + t*(1.0f64/479001600.0f64 + t*(1.0f64/20922789888000.0f64)));
+    flt64:h = 1.0f64 + z*(-0.5f64 + z*(b + z*a));
+    if (op == 11i32) { pass h; }
+    // tan(x)-x = x^3 * ((sin(x)/x-cos(x))/x^2) / cos(x).
+    flt64:v = 1.0f64/3.0f64 + t*(6.0f64/5040.0f64 + t*(10.0f64/39916800.0f64 + t*(14.0f64/1307674368000.0f64)));
+    flt64:j = -4.0f64/120.0f64 + t*(-8.0f64/362880.0f64 + t*(-12.0f64/6227020800.0f64 - t*(16.0f64/355687428096000.0f64)));
+    pass x + x*z*((v + z*j)/h);
+};
+
+// n chooses the closest multiple of ln(2)/128. Its product with
+// step_hi is exact for |x| < 700. The tail recovers the low bits.
+func:power_two = NIL(int64:p, int64:table, flt64:x, flt64:tail, bool:base2) never fails {
+    wild uint64->:bits = #wild_ptr<uint64>(p);
+    wild flt64->:out = #wild_ptr<flt64>(p);
+    wild uint64->:lut = #wild_ptr<uint64>(table);
+    wild flt64->:tab = #wild_ptr<flt64>(table);
+    flt64:a = is (base2) : x*128.0f64 : (x+tail)*184.66496523378732f64;
+    int32:n = (a + (is (a < 0.0f64) : -0.5f64 : 0.5f64)) =>! int32;
+    flt64:k = n => flt64;
+    flt64:r = 0.0f64;
+    if (base2) { r = (x - k/128.0f64)*0.6931471805599453f64; }
+    else {
+        r = (x - k*tab[128i64]) + (tail - k*tab[129i64]);
+    }
+    flt64:t = r*r;
+    flt64:v = r + t*(0.5f64 + r*(1.0f64/6.0f64) + t*(1.0f64/24.0f64 + r*(1.0f64/120.0f64) + t*(1.0f64/720.0f64)));
+    int64:i = n => int64;
+    bits[0i64] = lut[i & 127i64] +% (((i >> 7i64) =>! uint64) << 52u64);
+    flt64:base = out[0i64];
+    out[0i64] = base + base*(v + tab[324i64+(i & 127i64)]);
+    pass NIL;
+};
+
+// m in [0.75,1.5). Choose the closest grid point, keeping the
+// subtraction exact even next to 1. Store each log as two pieces.
+func:logarithm = flt64(int64:p, int64:table, uint64:bits) never fails {
+    wild uint64->:slot = #wild_ptr<uint64>(p);
+    wild flt64->:out = #wild_ptr<flt64>(p);
+    wild flt64->:tab = #wild_ptr<flt64>(table);
+    uint64:f = bits & 4503599627370495u64;
+    bool:halve = f >= 2251799813685248u64;
+    int32:e = ((bits >> 52u64) =>! int32) - (is (halve) : 1022i32 : 1023i32);
+    slot[0i64] = f | (is (halve) : 4602678819172646912u64 : 4607182418800017408u64);
+    flt64:m = out[0i64];
+    int32:index = (m*128.0f64 + 0.5f64) =>! int32;
+    flt64:a = (index => flt64)/128.0f64;
+    flt64:r = (m-a)/a;
+    flt64:t = r*r;
+    flt64:b = -0.5f64 + t*(-0.25f64 + t*(-1.0f64/6.0f64 - t*(1.0f64/8.0f64)));
+    flt64:d = 1.0f64/3.0f64 + t*(0.2f64 + t*(1.0f64/7.0f64));
+    int64:i = 130i64 + 2i64*((index => int64)-96i64);
+    flt64:k = (e => flt64)*128.0f64;
+    flt64:h = k*tab[128i64] + tab[i];
+    flt64:l = k*tab[129i64] + tab[i+1i64];
+    out[0i64] = h;
+    pass r + (l + t*(b+r*d));
+};
+
+// Cube root by expanding (1+r)^(1/3) around m's closest grid point.
+// The table includes the two extra powers of two for exponent mod 3.
+func:cube = NIL(int64:p, int64:table, uint64:bits) never fails {
+    wild uint64->:slot = #wild_ptr<uint64>(p);
+    wild flt64->:out = #wild_ptr<flt64>(p);
+    wild flt64->:tab = #wild_ptr<flt64>(table);
+    int64:e = ((bits >> 52u64) & 2047u64) =>! int64;
+    int64:k = e / 3i64;
+    slot[0i64] = 4607182418800017408u64 | (bits & 4503599627370495u64);
+    flt64:m = out[0i64];
+    int32:index = (m*64.0f64 + 0.5f64) =>! int32;
+    flt64:a = (index => flt64)/64.0f64;
+    flt64:r = (m-a)/a;
+    flt64:t = r*r;
+    flt64:b = -1.0f64/9.0f64 + t*(-10.0f64/243.0f64 + t*(-154.0f64/6561.0f64 - t*(935.0f64/59049.0f64)));
+    flt64:d = 5.0f64/81.0f64 + t*(22.0f64/729.0f64 + t*(374.0f64/19683.0f64));
+    flt64:v = r*(1.0f64/3.0f64) + t*(b + r*d);
+    int64:i = 452i64 + 2i64*((index => int64)-64i64 + (e-3i64*k)*65i64);
+    out[0i64] = tab[i] + (tab[i]*v + tab[i+1i64]);
+    // 1023 is divisible by 3. Only the exponent and sign change.
+    slot[0i64] = (slot[0i64] +% (((k-341i64) =>! uint64) << 52u64)) | (bits & (1u64 << 63u64));
+    pass NIL;
+};
+
+// Use an exact two-part subtraction in y - a*x. The grid angle and
+// correction have already been folded into the requested quadrant.
+func:arc = flt64(flt64:y, flt64:x, int64:table) never fails {
+    wild flt64->:tab = #wild_ptr<flt64>(table);
+    flt64:v = is (y < 0.0f64) : -y : y;
+    flt64:h = is (x < 0.0f64) : -x : x;
+    bool:swap = v > h;
+    flt64:m = is (swap) : h : v;
+    flt64:n = is (swap) : v : h;
+    int32:k = ((m/n)*64.0f64 + 0.5f64) =>! int32;
+    flt64:a = (k => flt64)/64.0f64;
+    flt64:split = n*134217729.0f64;
+    flt64:hi = split - (split-n);
+    flt64:r = ((m-a*hi) - a*(n-hi))/(n+a*m);
+    flt64:t = r*r;
+    flt64:d = r + r*t*(-1.0f64/3.0f64 + t*(0.2f64 + t*(-1.0f64/7.0f64 + t*(1.0f64/9.0f64))));
+    int64:j = (is (swap) : 65i64 : 0i64) + (is (x < 0.0f64) : 130i64 : 0i64);
+    int64:i = 842i64 + 2i64*(j+(k => int64));
+    if (swap != (x < 0.0f64)) { d = -d; }
+    flt64:z = tab[i] + (tab[i+1i64]+d);
+    pass is (y < 0.0f64) : -z : z;
+};
+
+// Around the closest multiple of 1/64 the displacement is at most
+// 1/128, at most 1/16 of the distance to either branch point.
+// Use separate base angles for asin and each half of acos.
+func:inverse = flt64(flt64:x, bool:cosine, int64:table) never fails {
+    wild flt64->:tab = #wild_ptr<flt64>(table);
+    flt64:m = is (x < 0.0f64) : -x : x;
+    int32:k = (m*64.0f64+0.5f64) =>! int32;
+    flt64:r = m - (k => flt64)/64.0f64;
+    int64:i = 1362i64 + (k => int64)*20i64;
+    flt64:t = r*r;
+    flt64:a = tab[i+18i64];
+    flt64:b = tab[i+19i64];
+    int64:j = 18i64;
+    while (j > 6i64) decreases j {
+        j = j-2i64;
+        a = tab[i+j] + t*a;
+        b = tab[i+j+1i64] + t*b;
+    }
+    flt64:v = r*(a+r*b);
+    if (cosine) {
+        if (x < 0.0f64) { i = i+4i64; }
+        else { i = i+2i64; v = -v; }
+    }
+    flt64:z = tab[i] + (tab[i+1i64]+v);
+    pass is (!cosine && x < 0.0f64) : -z : z;
+};
+
+pub func:c_quick = int32(int64:p, int64:b, int32:op, int64:table) never fails {
+    wild uint64->:bits = #wild_ptr<uint64>(p);
+    wild flt64->:v = #wild_ptr<flt64>(p);
+    uint64:x = bits[0i64];
+    uint64:m = x & 9223372036854775807u64;
+    if (op == 3i32) {
+        if (x < (1u64 << 52u64) || x >= (2047u64 << 52u64)) { pass 0i32; }
+        flt64:l = raw logarithm(p,table,x);
+        v[0i64] = v[0i64]+l;
+    } else if (op == 7i32) {
+        wild uint64->:other = #wild_ptr<uint64>(b);
+        uint64:n = other[0i64] & 9223372036854775807u64;
+        if (x < (959u64 << 52u64) || x >= (1087u64 << 52u64) || x == (1023u64 << 52u64) ||
+            n < (991u64 << 52u64) || n >= (1026u64 << 52u64)) { pass 0i32; }
+        wild flt64->:y = #wild_ptr<flt64>(b);
+        if (y[0i64] == 1.0f64) { pass 1i32; }
+        if (y[0i64] == 2.0f64) { v[0i64] = v[0i64]*v[0i64]; pass 1i32; }
+        flt64:l = raw logarithm(p,table,x);
+        flt64:h = v[0i64];
+        flt64:a = h*134217729.0f64;
+        flt64:hi = a-(a-h);
+        flt64:lo = h-hi;
+        flt64:k = y[0i64];
+        flt64:d = k*134217729.0f64;
+        flt64:top = d-(d-k);
+        flt64:bot = k-top;
+        flt64:z = h*k;
+        flt64:tail = ((hi*top-z) + (hi*bot+lo*top)) + (lo*bot+l*k);
+        drop power_two(p,table,z,tail,false);
+    } else if (op == 8i32) {
+        if (m < (1u64 << 52u64) || m >= (2047u64 << 52u64)) { pass 0i32; }
+        drop cube(p,table,x);
+    } else if (op == 13i32 || op == 14i32) {
+        if (m < (998u64 << 52u64) || m > 4606056518893174784u64) { pass 0i32; }
+        v[0i64] = raw inverse(v[0i64],op == 14i32,table);
+    } else if (op >= 15i32) {
+        // atan of a very small normal still has a normal result.
+        // Its cubic correction alone could raise underflow in binary64.
+        if (op == 15i32 && (m < (923u64 << 52u64) || m >= (1123u64 << 52u64))) { pass 0i32; }
+        if (m < (593u64 << 52u64) || m >= (1453u64 << 52u64)) { pass 0i32; }
+        flt64:a = 1.0f64;
+        if (op == 16i32) {
+            wild uint64->:other = #wild_ptr<uint64>(b);
+            uint64:n = other[0i64] & 9223372036854775807u64;
+            if (n < (593u64 << 52u64) || n >= (1453u64 << 52u64)) { pass 0i32; }
+            // Avoid squaring a vanishing ratio in the Taylor correction.
+            if ((m >> 52u64) > (n >> 52u64)+100u64 || (n >> 52u64) > (m >> 52u64)+100u64) { pass 0i32; }
+            wild flt64->:h = #wild_ptr<flt64>(b);
+            a = h[0i64];
+        }
+        v[0i64] = raw arc(v[0i64],a,table);
+    } else if (op == 9i32) {
+        wild uint64->:other = #wild_ptr<uint64>(b);
+        uint64:n = other[0i64] & 9223372036854775807u64;
+        if (m < (593u64 << 52u64) || m >= (1453u64 << 52u64) ||
+            n < (593u64 << 52u64) || n >= (1453u64 << 52u64)) { pass 0i32; }
+        wild flt64->:y = #wild_ptr<flt64>(b);
+        v[0i64] = v[0i64]*v[0i64] + y[0i64]*y[0i64];
+    } else if (op < 2i32) {
+        if (m < (978u64 << 52u64) || m >= 4649368480934526976u64) { pass 0i32; }
+        drop power_two(p,table,v[0i64],0.0f64,op == 1i32);
+    } else {
+        if (m < (998u64 << 52u64) || m > 4605249457297304856u64) { pass 0i32; }
+        v[0i64] = raw angle(v[0i64],op);
+    }
+    pass 1i32;
+};

@@ -5,6 +5,7 @@ use "./binary.npk".*;
 use "./fixed_point.npk".*;
 use "./exponential.npk".*;
 use "./angles.npk".*;
+use "./quick.npk".*;
 
 func:infinity = NIL(int64:p, int64:w, bool:minus) never fails {
     drop encode(p,w,minus,2i64*(raw bias(w))+1i64,1u64 << (((raw precision(w))-1i64) =>! uint64));
@@ -42,10 +43,9 @@ func:pow_case = NIL(int64:p, int64:w, Real->:x, Real->:y, wild int128->:c, FP->:
         else { drop infinity(p,w,minus); }
     } else if (x.minus && kind == 0i32) { drop domain(p,w,fp,err); }
     else if (y.e == 0i64 && y.m == ONE && !y.minus) { drop exact(p,w,x); }
-    else if (x.m == ONE && kind != 0i32 && y.e <= 15i64) {
+    else if (kind != 0i32 && y.e <= 15i64) {
         int64:n = (y.m >> ((63i64-y.e) =>! uint64)) =>! int64;
-        int64:k = x.e * n;
-        drop finish_real(p,w,minus,raw qone(),is (y.minus) : 0i64-k : k,fp,err);
+        drop integer_power(p,w,x,n,y.minus,minus,fp,err);
     } else { drop power(p,w,x,y,minus,c,fp,err); }
     pass NIL;
 };
