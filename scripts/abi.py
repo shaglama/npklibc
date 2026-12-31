@@ -140,7 +140,29 @@ SIGNATURES = {
         "strftime": "i64 ptr i64 ptr ptr:&dates",
         "strptime": "ptr ptr ptr ptr:&dates",
     },
+    "signals": {
+        "sigemptyset": "i32 ptr",
+        "sigfillset": "i32 ptr",
+        "sigaddset": "i32 ptr i32:errno",
+        "sigdelset": "i32 ptr i32:errno",
+        "sigismember": "i32 ptr i32:errno",
+        "raise": "i32 i32:errno",
+        "sigaction": "i32 i32 ptr ptr:npk_handlers &npk_deliver &npk_restore errno",
+        "signal": "addr i32 addr:npk_handlers &npk_deliver &npk_restore errno",
+    },
     "io": {
+        "sigprocmask": "i32 i32 ptr ptr",
+        "sigpending": "i32 ptr",
+        "sigsuspend": "i32 ptr",
+        "sigaltstack": "i32 ptr ptr",
+        "kill": "i32 i32 i32",
+        "pause": "i32",
+        "getpid": "i32",
+        "getppid": "i32",
+        "fork": "i32",
+        "execve": "i32 ptr ptr ptr",
+        "waitpid": "i32 i32 ptr i32",
+        "wait": "i32 ptr",
         "time": "i64 ptr",
         "clock_gettime": "i32 i32 ptr",
         "clock_getres": "i32 i32 ptr",
@@ -380,6 +402,10 @@ def emit(unit, ir):
         encoded = "".join(f"\\{b:02X}" for b in data)
         print(f'@dates = internal constant [{len(data)} x i8] c"{encoded}"')
         print("@datebuf = internal global [26 x i8] zeroinitializer")
+        modules.append("signals")
+        print("@npk_handlers = external global [65 x ptr]")
+        print("declare void @npk_deliver()")
+        print("declare void @npk_restore()")
         standard_streams(ir)
         error_table()
         if '%"npk.files.Errors" = type { i32, i32 }' not in ir:

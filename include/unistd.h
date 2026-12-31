@@ -54,4 +54,9 @@ extern int optind, opterr, optopt;
 int getopt(int, char *const [], const char *);
 unsigned sleep(unsigned);
 unsigned alarm(unsigned);
+pid_t getpid(void);
+pid_t getppid(void);
+pid_t fork(void);
+int execve(const char *, char *const [], char *const []);
+int pause(void);
 #endif

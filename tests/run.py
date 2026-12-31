@@ -13,6 +13,10 @@ import file_programs
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+sigemptyset sigfillset sigaddset sigdelset sigismember raise sigaction signal setjmp
+_setjmp sigsetjmp longjmp _longjmp siglongjmp
+sigprocmask sigpending sigsuspend sigaltstack kill pause getpid getppid fork
+execve waitpid wait
 asctime_r asctime ctime_r ctime strftime strptime
 gmtime gmtime_r timegm tzset localtime localtime_r mktime
 clock_nanosleep sleep timespec_get clock difftime
@@ -46,7 +50,7 @@ mkstemp mkostemp mkdtemp remove
 open openat fcntl __npk_openat creat __npk_fcntl lseek dup dup2 dup3 pipe pipe2 access stat lstat fstat fstatat umask mkdir rmdir symlink truncate ftruncate unlink unlinkat rename renameat
 tolower toupper read write close mmap mprotect munmap _exit _Exit __errno_location
 """.split()
-FLOOR = "npk_raise __morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
+FLOOR = "npk_handlers npk_deliver npk_restore npk_raise __morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
 
 
 def require(condition, message):

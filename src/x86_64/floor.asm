@@ -6,6 +6,8 @@ global __morestack:function, __morestack_non_split:function
 global _exit:function, _Exit:function, __errno_location:function
 
 section .bss
+global npk_handlers:data
+npk_handlers: resq 65
 last_site: resd 1
 error_number: resd 1
 kernel_error: resd 1           ; private, see files.Errors
@@ -82,3 +84,106 @@ fcntl:
     xor edx, edx
 .forward:
     jmp __npk_fcntl
+
+; Linux passes the signal number, siginfo and ucontext in the first
+; three argument registers. Preserve the private syscall error over calls
+; into the application, including handlers nested on an alternate stack.
+global npk_deliver:function, npk_restore:function
+npk_deliver:
+    sub rsp, 72
+    mov [rsp + 24], rdi
+    mov [rsp + 32], rsi
+    mov [rsp + 40], rdx
+    mov eax, [kernel_error]
+    mov [rsp + 48], eax
+    mov rax, [fs:112]
+    mov [rsp + 56], rax
+    xor edi, edi
+    mov rsi, rsp
+    mov eax, 131                ; sigaltstack(NULL, &current)
+    syscall
+    test eax, eax
+    jnz .invoke
+    test dword [rsp + 8], 1     ; SS_ONSTACK
+    jz .invoke
+    mov rax, [rsp]
+    add rax, 512
+    mov [fs:112], rax
+.invoke:
+    mov edi, [rsp + 24]
+    mov rsi, [rsp + 32]
+    mov rdx, [rsp + 40]
+    lea rax, [npk_handlers]
+    call [rax + rdi*8]
+    mov rax, [rsp + 56]
+    mov [fs:112], rax
+    mov eax, [rsp + 48]
+    mov [kernel_error], eax
+    add rsp, 72
+    ret
+npk_restore:
+    mov eax, 15                 ; rt_sigreturn
+    syscall
+    ud2
+
+; jmp_buf stores the six callee-saved registers, post-return rsp, rip,
+; Nitpick stack limit, mask flag and the kernel's 64-bit signal mask.
+global setjmp:function, _setjmp:function, sigsetjmp:function
+global longjmp:function, _longjmp:function, siglongjmp:function
+setjmp:
+_setjmp:
+    xor esi, esi
+sigsetjmp:
+    mov [rdi], rbx
+    mov [rdi + 8], rbp
+    mov [rdi + 16], r12
+    mov [rdi + 24], r13
+    mov [rdi + 32], r14
+    mov [rdi + 40], r15
+    lea rax, [rsp + 8]
+    mov [rdi + 48], rax
+    mov rax, [rsp]
+    mov [rdi + 56], rax
+    mov rax, [fs:112]
+    mov [rdi + 64], rax
+    mov [rdi + 72], esi
+    test esi, esi
+    jz .saved
+    lea rdx, [rdi + 80]
+    xor esi, esi
+    xor edi, edi
+    mov r10d, 8
+    mov eax, 14
+    syscall
+.saved:
+    xor eax, eax
+    ret
+longjmp:
+_longjmp:
+siglongjmp:
+    mov r8, rdi
+    mov r9d, esi
+    cmp dword [r8 + 72], 0
+    je .resume
+    lea rsi, [r8 + 80]
+    mov edi, 2
+    xor edx, edx
+    mov r10d, 8
+    mov eax, 14
+    syscall
+.resume:
+    mov rax, [r8 + 64]
+    mov [fs:112], rax
+    mov rbx, [r8]
+    mov rbp, [r8 + 8]
+    mov r12, [r8 + 16]
+    mov r13, [r8 + 24]
+    mov r14, [r8 + 32]
+    mov r15, [r8 + 40]
+    mov rsp, [r8 + 48]
+    mov eax, r9d
+    test eax, eax
+    jnz .go
+    inc eax
+.go:
+    jmp [r8 + 56]
