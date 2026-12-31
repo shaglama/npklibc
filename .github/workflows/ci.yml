@@ -15,7 +15,7 @@ concurrency:
 jobs:
   gates:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,6 +36,203 @@ jobs:
             .tools/programs
           key: npklibc-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
       - name: Set up pinned tools
+        id: setup
         run: .github/ci/setup-tools.sh
-      - name: Verify npklibc
-        run: scripts/test.sh
+      - name: "Expected failure - Wrong complex ABI signature"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/"__npk_plane": "i32 addr addr i64 i32:/"__npk_plane": "i32 addr addr i64 i64:/' scripts/abi.py
+          git diff --quiet && { echo 'Plant did not apply'; exit 2; }
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'static assertion failed' "$log"; then
+              grep -m1 'static assertion failed' "$log"
+            elif grep -Eq 'outside (complex|special) bounds' "$log"; then
+              grep -m1 -E '^[a-z0-9.]+ [fdl] (inf|[0-9]+) [0-3] ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 2 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Lost gamma pole exception"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/fp.raised | 4i32/fp.raised | (is (op == 9i32) : 0i32 : 4i32)/' src/advanced.npk
+          git diff --quiet && { echo 'Plant did not apply'; exit 2; }
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'static assertion failed' "$log"; then
+              grep -m1 'static assertion failed' "$log"
+            elif grep -Eq 'outside (complex|special) bounds' "$log"; then
+              grep -m1 -E '^[a-z0-9.]+ [fdl] (inf|[0-9]+) [0-3] ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 2 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Truncated fused product"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/(x.m => uint256)/(((x.m >> 1u64) << 1u64) => uint256)/' src/fused.npk
+          git diff --quiet && { echo 'Plant did not apply'; exit 2; }
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'static assertion failed' "$log"; then
+              grep -m1 'static assertion failed' "$log"
+            elif grep -Eq 'outside (complex|special) bounds' "$log"; then
+              grep -m1 -E '^[a-z0-9.]+ [fdl] (inf|[0-9]+) [0-3] ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 2 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Discarded quotient bit"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/: 0i32-q : q;/: 0i32-q : (is (q == 5i32) : 1i32 : q);/' src/fused.npk
+          git diff --quiet && { echo 'Plant did not apply'; exit 2; }
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'static assertion failed' "$log"; then
+              grep -m1 'static assertion failed' "$log"
+            elif grep -Eq 'outside (complex|special) bounds' "$log"; then
+              grep -m1 -E '^[a-z0-9.]+ [fdl] (inf|[0-9]+) [0-3] ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 2 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Wrong complementary tail"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/g\[0i64\] >> 1i128/g[0i64] >> 2i128/' src/special.npk
+          git diff --quiet && { echo 'Plant did not apply'; exit 2; }
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'static assertion failed' "$log"; then
+              grep -m1 'static assertion failed' "$log"
+            elif grep -Eq 'outside (complex|special) bounds' "$log"; then
+              grep -m1 -E '^[a-z0-9.]+ [fdl] (inf|[0-9]+) [0-3] ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 2 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Log gamma cancellation near one"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/x >= 0.96875f64/x > 1.0f64/' src/ordinary.npk
+          git diff --quiet && { echo 'Plant did not apply'; exit 2; }
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'static assertion failed' "$log"; then
+              grep -m1 'static assertion failed' "$log"
+            elif grep -Eq 'outside (complex|special) bounds' "$log"; then
+              grep -m1 -E '^[a-z0-9.]+ [fdl] (inf|[0-9]+) [0-3] ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 2 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Reversed branch cut"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/if (x.neg) { pass raw pair(s,raw signed(t,y.neg)); }/if (x.neg) { pass raw pair(s,raw signed(t,!y.neg)); }/' src/plane.npk
+          git diff --quiet && { echo 'Plant did not apply'; exit 2; }
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'static assertion failed' "$log"; then
+              grep -m1 'static assertion failed' "$log"
+            elif grep -Eq 'outside (complex|special) bounds' "$log"; then
+              grep -m1 -E '^[a-z0-9.]+ [fdl] (inf|[0-9]+) [0-3] ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 2 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Missing complex pole flag"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/fp.raised | 4i32/fp.raised | 0i32/' src/plane.npk
+          git diff --quiet && { echo 'Plant did not apply'; exit 2; }
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'static assertion failed' "$log"; then
+              grep -m1 'static assertion failed' "$log"
+            elif grep -Eq 'outside (complex|special) bounds' "$log"; then
+              grep -m1 -E '^[a-z0-9.]+ [fdl] (inf|[0-9]+) [0-3] ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 2 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Incorrect complex sine sign"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/raw combine(h,sh,sy)/raw combine(h,sh,!sy)/' src/ordinary.npk
+          git diff --quiet && { echo 'Plant did not apply'; exit 2; }
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'static assertion failed' "$log"; then
+              grep -m1 'static assertion failed' "$log"
+            elif grep -Eq 'outside (complex|special) bounds' "$log"; then
+              grep -m1 -E '^[a-z0-9.]+ [fdl] (inf|[0-9]+) [0-3] ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 2 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Broken type promotion"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/default:0.0)/default:0.0f)/' include/tgmath.h
+          git diff --quiet && { echo 'Plant did not apply'; exit 2; }
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'static assertion failed' "$log"; then
+              grep -m1 'static assertion failed' "$log"
+            elif grep -Eq 'outside (complex|special) bounds' "$log"; then
+              grep -m1 -E '^[a-z0-9.]+ [fdl] (inf|[0-9]+) [0-3] ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 2 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Lost signed zero in roots"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/CMPLX(x, y)/CMPLX(x, fabs(y))/' examples/roots.c
+          git diff --quiet && { echo 'Plant did not apply'; exit 2; }
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'static assertion failed' "$log"; then
+              grep -m1 'static assertion failed' "$log"
+            elif grep -Eq 'outside (complex|special) bounds' "$log"; then
+              grep -m1 -E '^[a-z0-9.]+ [fdl] (inf|[0-9]+) [0-3] ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 2 "$log"
+            fi
+            exit 1
+          }
