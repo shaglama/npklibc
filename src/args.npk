@@ -1,0 +1,80 @@
+// SysV AMD64. The two register areas share a single stack overflow cursor.
+// Offsets are in bytes. Long double always lives on the stack.
+mod:args;
+
+pub struct:Args = { int32:gp; int32:fp; int64:overflow; int64:registers; };
+
+func:spill = int64(Args->:ap) never fails {
+    int64:p = ap.overflow;
+    ap.overflow = p + 8i64;
+    pass p;
+};
+
+pub func:next_arg = int64(Args->:ap) never fails {
+    int64:p = 0i64;
+    if (ap.gp < 48i32) {
+        p = ap.registers + (ap.gp => int64);
+        ap.gp = ap.gp + 8i32;
+    } else { p = raw spill(ap); }
+    wild int64->:slot = #wild_ptr<int64>(p);
+    pass slot[0i64];
+};
+
+pub func:fp_slot = int64(Args->:ap) never fails {
+    if (ap.fp >= 176i32) { pass raw spill(ap); }
+    int64:p = ap.registers + (ap.fp => int64);
+    ap.fp = ap.fp + 16i32;
+    pass p;
+};
+
+pub func:wide_slot = int64(Args->:ap) never fails {
+    int64:p = (ap.overflow + 15i64) & (~15i64);
+    ap.overflow = p + 16i64;
+    pass p;
+};
+
+// Values occupy one GP slot even when promoted. Length is the size of
+// the destination, also used for %n and scanf's integer conversions.
+pub func:store_int = NIL(int64:addr, int64:size, int64:value) never fails {
+    if (size == 1i64) {
+        wild int8->:d = #wild_ptr<int8>(addr);
+        d[0i64] = value =>! int8;
+    } else if (size == 2i64) {
+        wild int16->:d = #wild_ptr<int16>(addr);
+        d[0i64] = value =>! int16;
+    } else if (size == 4i64) {
+        wild int32->:d = #wild_ptr<int32>(addr);
+        d[0i64] = value =>! int32;
+    } else {
+        wild int64->:d = #wild_ptr<int64>(addr);
+        d[0i64] = value;
+    }
+    pass NIL;
+};
+
+pub func:field_size = int64(wild uint8->:fmt, int64->:at) never fails {
+    int64:i = <-at;
+    uint8:c = fmt[i];
+    if (c == 104u8) {
+        if (fmt[i + 1i64] == 104u8) { (<-at) = i + 2i64; pass 1i64; }
+        (<-at) = i + 1i64;
+        pass 2i64;
+    }
+    if (c == 108u8 || c == 106u8 || c == 122u8 || c == 116u8) {
+        if (c == 108u8 && fmt[i + 1i64] == 108u8) { i = i + 1i64; }
+        (<-at) = i + 1i64;
+        pass 8i64;
+    }
+    pass 4i64;
+};
+
+pub func:decimal_field = int64(wild uint8->:fmt, int64->:at) never fails {
+    int64:n = 0i64;
+    int64:i = <-at;
+    while (fmt[i] >= 48u8 && fmt[i] <= 57u8) unbounded {
+        if (n <= 2147483647i64) { n = n * 10i64 + (fmt[i] => int64) - 48i64; }
+        i = i + 1i64;
+    }
+    (<-at) = i;
+    pass n;
+};

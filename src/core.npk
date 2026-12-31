@@ -6,3 +6,4 @@ use "./text.npk".*;
 use "./files.npk".*;
 use "./stdio.npk".*;
 use "./extended.npk".*;
+use "./render.npk".*;

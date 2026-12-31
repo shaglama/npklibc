@@ -1,0 +1,265 @@
+// Byte-oriented formatting. Count the logical length even when the caller's
+// buffer is full. Grow allocated output in one pass so %n runs exactly once.
+mod:render;
+use "./args.npk".*;
+use "./bytes.npk".*;
+use "./strings.npk".*;
+use "./stream.npk".*;
+use "./files.npk".*;
+use "./heap.npk".*;
+
+fixed int64:BOUNDED = 0i64;
+fixed int64:GROWING = 1i64;
+fixed int64:STREAM = 2i64;
+fixed int64:DESCRIPTOR = 3i64;
+fixed int64:MAX_COUNT = 2147483647i64;
+
+struct:Sink = {
+    int64:kind;
+    int64:dest;
+    int64:capacity;
+    int64:used;
+};
+
+struct:Field = {
+    int64:width; int64:precision; int64:size;
+    bool:left; bool:zero; bool:alt; uint8:sign;
+};
+
+func:invalid = bool(Errors->:err, int32:why) never fails {
+    err.code = why;
+    pass false;
+};
+
+func:reserve_output = bool(Sink->:out, int64:need, Heap->:h, Errors->:err) never fails {
+    if (out.capacity >= need) { pass true; }
+    int64:cap = out.capacity * 2i64;
+    if (cap < 64i64) { cap = 64i64; }
+    if (cap < need) { cap = need; }
+    int64:p = raw c_realloc(out.dest, cap, h, @err.code);
+    if (p == 0i64) { pass false; }
+    out.dest = p;
+    out.capacity = cap;
+    pass true;
+};
+
+func:transfer = bool(Sink->:out, wild uint8->:s, int64:n, Heap->:h, Errors->:err) never fails {
+    if (out.kind == STREAM) { pass (raw send(raw stream(out.dest), s, n, h, err)) == n; }
+    int64:i = 0i64;
+    while (i < n) unbounded {
+        Result<int64>:r = sys(1i64, out.dest, @s[i], n - i);
+        if (r.is_error) {
+            if (err.kernel == 4i32) { continue; }
+            pass raw invalid(err, err.kernel);
+        }
+        if (r.value == 0i64) { pass raw invalid(err, 5i32); }
+        i = i + r.value;
+    }
+    pass true;
+};
+
+// A nonzero fill represents a run of spaces or zero digits. Keep a
+// truncated billion-column field proportional to the bytes actually stored.
+func:emit = bool(Sink->:out, wild uint8->:s, int64:n, int32:fill, Heap->:h, Errors->:err) never fails {
+    if (n <= 0i64) { pass true; }
+    if (n > MAX_COUNT - out.used) { pass raw invalid(err, 75i32); }
+    if (out.kind <= GROWING) {
+        if (out.kind == GROWING && !(raw reserve_output(out, out.used + n + 1i64, h, err))) { pass false; }
+        int64:room = out.capacity - out.used - 1i64;
+        int64:count = is (room < n) : room : n;
+        if (count > 0i64) {
+            wild uint8->:dst = #wild_ptr<uint8>(out.dest + out.used);
+            if (fill != 0i32) { discard(raw c_memset(dst, fill, count)); }
+            else { discard(raw c_memcpy(dst, s, count)); }
+        }
+    } else if (fill == 0i32) {
+        if (!(raw transfer(out, s, n, h, err))) { pass false; }
+    } else {
+        string:zeros = "0000000000000000000000000000000000000000000000000000000000000000";
+        string:spaces = "                                                                ";
+        wild uint8->:block = spaces.ptr =>! wild uint8->;
+        if (fill == 48i32) { block = zeros.ptr =>! wild uint8->; }
+        int64:left = n;
+        while (left > 0i64) decreases left {
+            int64:count = is (left > 64i64) : 64i64 : left;
+            if (!(raw transfer(out, block, count, h, err))) { pass false; }
+            left = left - count;
+        }
+    }
+    out.used = out.used + n;
+    pass true;
+};
+
+func:field = bool(wild uint8->:fmt, int64->:at, Args->:ap, Field->:f, Errors->:err) never fails {
+    int64:i = <-at;
+    while (true) unbounded {
+        uint8:c = fmt[i];
+        if (c == 45u8) { f.left = true; }
+        else if (c == 48u8) { f.zero = true; }
+        else if (c == 35u8) { f.alt = true; }
+        else if (c == 43u8) { f.sign = c; }
+        else if (c == 32u8) { if (f.sign == 0u8) { f.sign = c; } }
+        else { break; }
+        i = i + 1i64;
+    }
+    if (fmt[i] == 42u8) {
+        f.width = ((raw next_arg(ap)) =>! int32) => int64;
+        i = i + 1i64;
+        if (f.width < 0i64) { f.width = 0i64 - f.width; f.left = true; }
+    } else { f.width = raw decimal_field(fmt, @i); }
+    if (fmt[i] == 46u8) {
+        i = i + 1i64;
+        if (fmt[i] == 42u8) {
+            f.precision = ((raw next_arg(ap)) =>! int32) => int64;
+            i = i + 1i64;
+        } else { f.precision = raw decimal_field(fmt, @i); }
+    }
+    if (f.width > MAX_COUNT || f.precision > MAX_COUNT) { pass raw invalid(err, 75i32); }
+    f.size = raw field_size(fmt, @i);
+    (<-at) = i;
+    pass true;
+};
+
+func:text_field = bool(Sink->:out, Field->:f, wild uint8->:s, int64:n, Heap->:h, Errors->:err) never fails {
+    int64:pad = f.width - n;
+    if (!f.left && !(raw emit(out, NULL, pad, 32i32, h, err))) { pass false; }
+    if (!(raw emit(out, s, n, 0i32, h, err))) { pass false; }
+    pass !f.left || (raw emit(out, NULL, pad, 32i32, h, err));
+};
+
+func:narrow = uint64(int64:v, int64:size, bool:signed_mode) never fails {
+    if (size == 8i64) { pass v =>! uint64; }
+    int64:mask = (1i64 << (size * 8i64)) - 1i64;
+    int64:value = v & mask;
+    if (signed_mode && value > mask / 2i64) { value = value - mask - 1i64; }
+    pass value =>! uint64;
+};
+
+func:number = bool(Sink->:out, Field->:f, uint8:c, Args->:ap, Heap->:h, Errors->:err) never fails {
+    bool:signed_mode = c == 100u8 || c == 105u8;
+    bool:pointer = c == 112u8;
+    uint64:base = 10u64;
+    if (pointer || c == 120u8 || c == 88u8) { base = 16u64; }
+    else if (c == 111u8) { base = 8u64; }
+    else if (c == 98u8 || c == 66u8) { base = 2u64; }
+    else if (!signed_mode && c != 117u8) { pass raw invalid(err, 22i32); }
+    if (pointer) { f.size = 8i64; f.alt = true; }
+    uint64:v = raw narrow(raw next_arg(ap), f.size, signed_mode);
+    if (pointer && v == 0u64) {
+        string:nil_text = "(nil)";
+        pass raw text_field(out, f, nil_text.ptr =>! wild uint8->, 5i64, h, err);
+    }
+    uint8[2]:prefix = [0u8, 0u8];
+    int64:plen = 0i64;
+    if (signed_mode) {
+        if ((v =>! int64) < 0i64) { v = 0u64 -% v; f.sign = 45u8; }
+        if (f.sign != 0u8) { prefix[0i64] = f.sign; plen = 1i64; }
+    } else if (v != 0u64 && f.alt && (base == 16u64 || base == 2u64)) {
+        prefix[0i64] = 48u8;
+        prefix[1i64] = is (pointer) : 120u8 : c;
+        plen = 2i64;
+    }
+    uint8[64]:digits = [
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+        0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    int64:i = 64i64;
+    uint8:letter = is (c == 88u8) : 55u8 : 87u8;
+    if (v != 0u64 || f.precision != 0i64) {
+        while (true) unbounded {
+            uint8:d = (v % base) =>! uint8;
+            i = i - 1i64;
+            digits[i] = is (d < 10u8) : d + 48u8 : d + letter;
+            v = v / base;
+            if (v == 0u64) { break; }
+        }
+    }
+    int64:n = 64i64 - i;
+    int64:zeros = is (f.precision > n) : f.precision - n : 0i64;
+    if (base == 8u64 && f.alt && zeros == 0i64 && (n == 0i64 || digits[i] != 48u8)) { zeros = 1i64; }
+    int64:pad = f.width - plen - zeros - n;
+    if (f.zero && !f.left && f.precision < 0i64 && pad > 0i64) { zeros = zeros + pad; pad = 0i64; }
+    if (!f.left && !(raw emit(out, NULL, pad, 32i32, h, err))) { pass false; }
+    if (plen > 0i64 && !(raw emit(out, (@prefix[0i64]) =>! wild uint8->, plen, 0i32, h, err))) { pass false; }
+    if (!(raw emit(out, NULL, zeros, 48i32, h, err))) { pass false; }
+    if (n > 0i64 && !(raw emit(out, (@digits[i]) =>! wild uint8->, n, 0i32, h, err))) { pass false; }
+    pass !f.left || (raw emit(out, NULL, pad, 32i32, h, err));
+};
+
+func:render = bool(Sink->:out, wild uint8->:fmt, Args->:ap, Heap->:h, Errors->:err) never fails {
+    int64:i = 0i64;
+    while (fmt[i] != 0u8) unbounded {
+        int64:start = i;
+        while (fmt[i] != 0u8 && fmt[i] != 37u8) unbounded { i = i + 1i64; }
+        if (i > start && !(raw emit(out, (@fmt[start]) =>! wild uint8->, i - start, 0i32, h, err))) { pass false; }
+        if (fmt[i] == 0u8) { break; }
+        i = i + 1i64;
+        if (fmt[i] == 37u8) {
+            if (!(raw emit(out, (@fmt[i]) =>! wild uint8->, 1i64, 0i32, h, err))) { pass false; }
+            i = i + 1i64;
+            continue;
+        }
+        Field:f = Field{width: 0i64, precision: -1i64, size: 4i64, left: false, zero: false, alt: false, sign: 0u8};
+        if (!(raw field(fmt, @i, ap, @f, err))) { pass false; }
+        uint8:c = fmt[i];
+        i = i + 1i64;
+        if (c == 110u8) { drop store_int(raw next_arg(ap), f.size, out.used); }
+        else if (c == 99u8 || c == 115u8) {
+            if (f.size != 4i64) { pass raw invalid(err, 22i32); }
+            int64:value = raw next_arg(ap);
+            if (c == 99u8) {
+                uint8:b = value =>! uint8;
+                if (!(raw text_field(out, @f, (@b) =>! wild uint8->, 1i64, h, err))) { pass false; }
+            } else {
+                string:null_text = "(null)";
+                wild uint8->:s = null_text.ptr =>! wild uint8->;
+                if (value != 0i64) { s = #wild_ptr<uint8>(value); }
+                int64:n = raw c_strnlen(s, f.precision =>! uint64);
+                if (!(raw text_field(out, @f, s, n, h, err))) { pass false; }
+            }
+        } else if (!(raw number(out, @f, c, ap, h, err))) { pass false; }
+    }
+    pass true;
+};
+
+func:format = int32(int64:kind, int64:dest, int64:n, wild uint8->:fmt, Args->:ap, Heap->:h, Errors->:err) never fails {
+    Sink:out = Sink{kind: kind, dest: dest, capacity: n, used: 0i64};
+    if (kind == GROWING) { out.dest = 0i64; }
+    bool:ok = raw render(@out, fmt, ap, h, err);
+    if (kind == GROWING) {
+        wild int64->:publish_at = #wild_ptr<int64>(dest);
+        if (!ok || !(raw reserve_output(@out, out.used + 1i64, h, err))) {
+            discard(raw c_free(out.dest, h));
+            publish_at[0i64] = 0i64;
+            pass 0i32 - 1i32;
+        }
+        publish_at[0i64] = out.dest;
+    }
+    if (kind <= GROWING && out.capacity > 0i64) {
+        wild uint8->:bytes = #wild_ptr<uint8>(out.dest);
+        int64:endpos = is (out.used < out.capacity) : out.used : out.capacity - 1i64;
+        bytes[endpos] = 0u8;
+    }
+    pass is (ok) : out.used =>! int32 : 0i32 - 1i32;
+};
+
+pub func:c_vsnprintf = int32(int64:dest, uint64:n, wild uint8->:fmt, Args->:ap, Heap->:h, Errors->:err) never fails {
+    int64:cap = is (n > 2147483648u64) : 2147483648i64 : n =>! int64;
+    pass raw format(BOUNDED, dest, cap, fmt, ap, h, err);
+};
+pub func:c_vsprintf = int32(int64:dest, wild uint8->:fmt, Args->:ap, Heap->:h, Errors->:err) never fails {
+    pass raw format(BOUNDED, dest, 2147483648i64, fmt, ap, h, err);
+};
+pub func:c_vasprintf = int32(int64:dest, wild uint8->:fmt, Args->:ap, Heap->:h, Errors->:err) never fails {
+    pass raw format(GROWING, dest, 0i64, fmt, ap, h, err);
+};
+pub func:c_vfprintf = int32(int64:p, wild uint8->:fmt, Args->:ap, Heap->:h, Errors->:err) never fails {
+    pass raw format(STREAM, p, 0i64, fmt, ap, h, err);
+};
+pub func:c_vprintf = int32(wild uint8->:fmt, Args->:ap, int64->:output, Heap->:h, Errors->:err) never fails {
+    pass raw c_vfprintf(<-output, fmt, ap, h, err);
+};
+pub func:c_vdprintf = int32(int32:file, wild uint8->:fmt, Args->:ap, Heap->:h, Errors->:err) never fails {
+    pass raw format(DESCRIPTOR, file => int64, 0i64, fmt, ap, h, err);
+};

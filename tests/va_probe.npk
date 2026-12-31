@@ -1,0 +1,15 @@
+// Test-only bridge. Return the bits from exactly one slot at a time.
+mod:va_probe;
+use "../src/args.npk".*;
+pub func:c_probe = int64(Args->:ap, int32:kind, wild int16->:top) never fails {
+    if (kind == 0i32) { pass raw next_arg(ap); }
+    int64:p = 0i64;
+    if (kind == 1i32) { p = raw fp_slot(ap); }
+    else {
+        p = raw wide_slot(ap);
+        wild int16->:word = #wild_ptr<int16>(p + 8i64);
+        top[0i64] = word[0i64];
+    }
+    wild int64->:bits = #wild_ptr<int64>(p);
+    pass bits[0i64];
+};

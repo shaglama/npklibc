@@ -8,22 +8,26 @@
 
 /* These incompatible declarations should only compile when names are hidden. */
 #ifndef _GNU_SOURCE
+int asprintf, vasprintf;
 int clearenv, getpagesize, putenv, pipe2, dup3, mkostemp;
 #ifdef MAP_ANONYMOUS
 #error anonymous mapping leaked
 #endif
 #else
+_Static_assert(sizeof(&asprintf) && sizeof(&vasprintf), "allocated formatting");
 _Static_assert(MAP_ANONYMOUS == 32, "Linux mapping flag");
 _Static_assert(sizeof(&clearenv) && sizeof(&getpagesize) && sizeof(&putenv), "extensions");
 #endif
 
 #if !defined(_GNU_SOURCE) && !defined(_POSIX_C_SOURCE)
+int dprintf, vdprintf;
 int fdopen, fileno, getdelim, getline, fmemopen, open_memstream, mkstemp, mkdtemp;
 int setenv, unsetenv, posix_memalign, strdup, strndup, strnlen, strtok_r;
 #ifdef SSIZE_MAX
 #error POSIX limit leaked
 #endif
 #else
+_Static_assert(sizeof(&dprintf) && sizeof(&vdprintf), "descriptor formatting");
 _Static_assert(sizeof(&fdopen) && sizeof(&fileno) && sizeof(&getline) && sizeof(&getdelim), "stream I/O");
 _Static_assert(sizeof(&fmemopen) && sizeof(&open_memstream), "memory streams");
 _Static_assert(SSIZE_MAX == LONG_MAX, "LP64");

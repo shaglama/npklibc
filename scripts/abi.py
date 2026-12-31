@@ -5,6 +5,7 @@ import sys
 
 # Literal IR types keep the public signatures independent of compiler output.
 SIGNATURES = {
+    "va_probe": {"probe": "i64 ptr i32 ptr"},
     "bytes": {
         "memcpy": "ptr ptr ptr i64", "memmove": "ptr ptr ptr i64",
         "memset": "ptr ptr i32 i64", "memcmp": "i32 ptr ptr i64",
@@ -55,6 +56,11 @@ SIGNATURES = {
         "calloc": "addr i64 i64:heap errno", "realloc": "addr addr i64:heap errno",
         "aligned_alloc": "addr i64 i64:heap errno",
         "posix_memalign": "i32 ptr i64 i64:heap",
+    },
+    "render": {
+        "vsnprintf": "i32 addr i64 ptr ptr:heap errno", "vsprintf": "i32 addr ptr ptr:heap errno",
+        "vfprintf": "i32 addr ptr ptr:heap errno", "vprintf": "i32 ptr ptr:stdout heap errno",
+        "vdprintf": "i32 i32 ptr ptr:heap errno", "vasprintf": "i32 addr ptr ptr:heap errno",
     },
     "extended": {
         "tmpfile": "addr:streams heap errno",
@@ -178,6 +184,27 @@ success:""")
     print("}")
 
 
+def variadic_entries(modules):
+    # LLVM 20 rejects split-stack variadic functions. Keep the small C
+    # bridge on the caller stack and preserve the checked v function call.
+    # LLVM saves the incoming registers and computes the first unnamed
+    # slot. All format processing goes through the public v entry points.
+    print("declare void @llvm.va_start.p0(ptr)")
+    print("declare void @llvm.va_end.p0(ptr)")
+    for module in modules:
+        for name, sig in SIGNATURES[module].items():
+            types = sig.split(":")[0].split()
+            assert name.startswith("v") and types[0] == "i32" and types[-1] == "ptr"
+            fixed = params(["ptr" if t == "addr" else t for t in types[1:-1]])
+            print(f'''define i32 @{name[1:]}({fixed}, ...) null_pointer_is_valid {{
+  %ap = alloca {{ i32, i32, ptr, ptr }}, align 16
+  call void @llvm.va_start.p0(ptr %ap)
+  %rc = call i32 @{name}({fixed}, ptr %ap) noinline
+  call void @llvm.va_end.p0(ptr %ap)
+  ret i32 %rc
+}}''')
+
+
 def standard_streams(ir):
     # Keep the C globals ready even before the first call into the library.
     # stream.initialize() uses this same header and inline buffer for fopen.
@@ -207,9 +234,11 @@ def emit(unit, ir):
     print('target triple = "x86_64-unknown-linux-gnu"')
     print('declare void @npk_trap(i32) noreturn')
     print('declare ptr @__errno_location()')
+    if unit in ("core", "va_probe") and '%"npk.args.Args" = type { i32, i32, i64, i64 }' not in ir:
+        sys.exit("unexpected SysV va_list layout")
     modules = [unit]
     if unit == "core":
-        modules = ["heap", "env", "text", "files", "stdio", "extended"]
+        modules = ["heap", "env", "text", "files", "stdio", "extended", "render"]
         standard_streams(ir)
         if '%"npk.files.Errors" = type { i32, i32 }' not in ir:
             sys.exit("unexpected errno layout")
@@ -244,6 +273,8 @@ def emit(unit, ir):
     for module in modules:
         for name, sig in SIGNATURES[module].items():
             wrapper(module, name, sig, ir)
+    if unit == "core":
+        variadic_entries(["render"])
     if unit in {"util", "finish"}:
         print(Path(f"src/x86_64/{unit}.ll").read_text())
 

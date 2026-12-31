@@ -21,6 +21,7 @@ __npk_binary_strtoimax __npk_binary_strtoumax
 getenv setenv putenv unsetenv clearenv
 strdup strndup strcat strncat strspn strcspn strpbrk strtok strtok_r strstr
 malloc calloc realloc free aligned_alloc posix_memalign
+printf fprintf snprintf sprintf dprintf asprintf vprintf vfprintf vsnprintf vsprintf vdprintf vasprintf
 tmpfile getline getdelim open_memstream fmemopen
 stdin stdout stderr fopen fdopen freopen fileno fclose fflush setbuf setvbuf fread fwrite
 fgetc getc getchar ungetc fgets fputc putc putchar fputs puts feof ferror clearerr ftell ftello
@@ -91,6 +92,19 @@ def executable(path):
     require("INTERP" not in ph and "DYNAMIC" not in ph and "RWE" not in ph and "GNU_STACK" in ph,
             f"{path} unexpected program headers")
     require(not output("nm", "-u", path).strip(), f"{path} has unresolved symbols")
+
+
+def variadic(root, compilers=("gcc", "clang"), lib=None):
+    lib = lib or root
+    for cc in compilers:
+        path = lib / ("variadic-" + cc)
+        obj = path.with_suffix(".o")
+        subprocess.run([cc, "-std=c17", "-" + root.name, *LOCAL, "-fno-builtin",
+                        "-c", "tests/variadic.c", "-o", obj], check=True)
+        linker = "npkld" if cc == "npkcee" else "ld.lld"
+        subprocess.run([linker, "-static", "--gc-sections", "-o", path, lib / "crt1.o",
+                        obj, root / "va_probe.o", lib / "libc.a"], check=True)
+        run(path)
 
 
 def smoke(root):
@@ -238,6 +252,13 @@ def applications(root):
         file_programs.exercise(run, copy, image, root / "pixels-glibc")
 
 
+def formatting(root):
+    compare(root, "render", 12430)
+    limits = root / "render_limits"
+    compile_c("tests/render_limits.c", limits, "npklibc", root.name)
+    run(limits, limited=True)
+
+
 def differential(root):
     compare(root, "compare", 12997)
 
@@ -263,6 +284,6 @@ def compare(root, name, length):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, smoke, allocation, services, termination, differential, qoi, filesystem, applications):
+        for test in (artifacts, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, applications):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

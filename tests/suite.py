@@ -3,10 +3,11 @@ from pathlib import Path
 from cc import compile_c
 from pixels import exercise
 import file_programs
-from run import file_case, require, run
+from run import file_case, require, run, variadic
 
 root = Path("build/suite")
-for name in ("compare", "numbers", "pixels"):
+variadic(Path("build/O2"), ["npkcee"], root)
+for name in ("compare", "numbers", "render", "pixels"):
     src = "examples/pixels.c" if name == "pixels" else f"tests/{name}.c"
     host = root / (name + "-host")
     target = root / name
