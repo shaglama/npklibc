@@ -13,6 +13,10 @@ import file_programs
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+isatty tcsetattr cfmakeraw cfgetospeed cfgetispeed cfsetispeed cfsetospeed sysconf
+getuid geteuid getgid getegid getgroups setuid setgid seteuid setegid
+getpgrp getpgid setpgid getsid setsid getrlimit setrlimit getrusage tcgetattr
+tcdrain tcflow tcflush tcsendbreak
 posix_spawn posix_spawnp posix_spawn_file_actions_init posix_spawn_file_actions_destroy posix_spawn_file_actions_addclose posix_spawn_file_actions_adddup2 posix_spawn_file_actions_addopen posix_spawnattr_init posix_spawnattr_destroy
 posix_spawnattr_getflags posix_spawnattr_setflags posix_spawnattr_getpgroup posix_spawnattr_setpgroup posix_spawnattr_getsigmask posix_spawnattr_setsigmask posix_spawnattr_getsigdefault posix_spawnattr_setsigdefault
 popen pclose

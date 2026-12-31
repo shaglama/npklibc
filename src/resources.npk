@@ -1,0 +1,73 @@
+mod:resources;
+use "./files.npk".*;
+
+pub func:c_isatty = int32(int32:file, Errors->:err) never fails {
+    int64[5]:data = [0i64, 0i64, 0i64, 0i64, 0i64];
+    Result<int64>:r = sys(16i64, file, 21505i64, @data[0i64]);
+    if (r.is_error) { discard(raw failed(err)); pass 0i32; }
+    pass 1i32;
+};
+pub func:c_tcsetattr = int32(int32:file, int32:how, wild uint8->:term, Errors->:err) never fails {
+    if (how < 0i32 || how > 2i32) { err.code = 22i32; pass -1i32; }
+    Result<int64>:r = sys(16i64, file, 21506i32 + how, term);
+    if (r.is_error) { pass raw failed(err); }
+    pass 0i32;
+};
+pub func:c_cfmakeraw = int32(int64:p) never fails {
+    wild int32->:f = #wild_ptr<int32>(p);
+    f[0i64] = f[0i64] & (~1515i32);
+    f[1i64] = f[1i64] & (~1i32);
+    f[2i64] = (f[2i64] & (~304i32)) | 48i32;
+    f[3i64] = f[3i64] & (~32843i32);
+    wild uint8->:cc = #wild_ptr<uint8>(p + 17i64);
+    cc[5i64] = 0u8;
+    cc[6i64] = 1u8;
+    pass 0i32;
+};
+pub func:c_cfgetospeed = int32(wild int32->:t) never fails { pass t[2i64] & 4111i32; };
+pub func:c_cfgetispeed = int32(wild int32->:t) never fails { pass raw c_cfgetospeed(t); };
+pub func:c_cfsetospeed = int32(wild int32->:t, int32:speed, Errors->:err) never fails {
+    if ((speed & (~4111i32)) != 0i32 || speed == 4096i32) { err.code = 22i32; pass -1i32; }
+    t[2i64] = (t[2i64] & (~4111i32)) | speed;
+    pass 0i32;
+};
+pub func:c_cfsetispeed = int32(wild int32->:t, int32:speed, Errors->:err) never fails {
+    if (speed == 0i32) { pass 0i32; }
+    pass raw c_cfsetospeed(t, speed, err);
+};
+pub func:c_sysconf = int64(int32:key, Errors->:err) never fails {
+    if (key == 30i32) { pass 4096i64; }
+    if (key == 2i32) { pass 100i64; }
+    if (key == 3i32) { pass 65536i64; }
+    if (key == 5i32) { pass 16i64; }
+    if (key == 29i32) { pass 200809i64; }
+    if (key == 0i32 || key == 1i32 || key == 4i32) {
+        int64[2]:limits = [0i64, 0i64];
+        int64:which = is (key == 0i32) : 3i64 : (is (key == 1i32) : 6i64 : 7i64);
+        Result<int64>:r = sys(302i64, 0i64, which, 0i64, @limits[0i64]);
+        if (r.is_error) { discard(raw failed(err)); pass -1i64; }
+        if (key != 0i32) { pass limits[0i64]; }
+        if (limits[0i64] < 0i64 || limits[0i64] > 25165824i64) { pass 6291456i64; }
+        pass is (limits[0i64] < 524288i64) : 131072i64 : limits[0i64] / 4i64;
+    }
+    if (key == 84i32) {
+        uint64[16]:bits = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+        Result<int64>:a = sys(204i64, 0i64, 128i64, @bits[0i64]);
+        if (a.is_error) { discard(raw failed(err)); pass -1i64; }
+        int64:count = 0i64;
+        for (int64:i in 0i64...16i64) {
+            uint64:v = bits[i];
+            while (v != 0u64) unbounded { v = v & (v - 1u64); count = count + 1i64; }
+        }
+        pass count;
+    }
+    if (key == 85i32 || key == 86i32) {
+        int64[14]:info = [0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+        Result<int64>:s = sys(99i64, @info[0i64]);
+        if (s.is_error) { discard(raw failed(err)); pass -1i64; }
+        int64:ram = is (key == 85i32) : info[4i64] : info[5i64];
+        pass (ram * (info[13i64] & 4294967295i64)) / 4096i64;
+    }
+    err.code = 22i32;
+    pass -1i64;
+};

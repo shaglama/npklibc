@@ -179,7 +179,39 @@ SIGNATURES = {
         "posix_spawnattr_getsigdefault": "i32 ptr ptr",
         "posix_spawnattr_setsigdefault": "i32 ptr ptr",
     },
+    "resources": {
+        "isatty": "i32 i32:errno",
+        "tcsetattr": "i32 i32 i32 ptr:errno",
+        "cfmakeraw": "void addr",
+        "cfgetospeed": "i32 ptr",
+        "cfgetispeed": "i32 ptr",
+        "cfsetispeed": "i32 ptr i32:errno",
+        "cfsetospeed": "i32 ptr i32:errno",
+        "sysconf": "i64 i32:errno",
+    },
     "io": {
+        "getuid": "i32",
+        "geteuid": "i32",
+        "getgid": "i32",
+        "getegid": "i32",
+        "getgroups": "i32 i32 ptr",
+        "setuid": "i32 i32",
+        "setgid": "i32 i32",
+        "seteuid": "i32 i32",
+        "setegid": "i32 i32",
+        "getpgrp": "i32",
+        "getpgid": "i32 i32",
+        "setpgid": "i32 i32 i32",
+        "getsid": "i32 i32",
+        "setsid": "i32",
+        "getrlimit": "i32 i32 ptr",
+        "setrlimit": "i32 i32 ptr",
+        "getrusage": "i32 i32 ptr",
+        "tcgetattr": "i32 i32 ptr",
+        "tcdrain": "i32 i32",
+        "tcflow": "i32 i32 i32",
+        "tcflush": "i32 i32 i32",
+        "tcsendbreak": "i32 i32 i32",
         "sigprocmask": "i32 i32 ptr ptr",
         "sigpending": "i32 ptr",
         "sigsuspend": "i32 ptr",
@@ -440,6 +472,7 @@ def emit(unit, ir):
         modules.append("execute")
         print(r'@shell = internal constant [30 x i8] c"/bin/sh\00-c\00PATH\00/bin:/usr/bin\00"')
         modules.append("spawn")
+        modules.append("resources")
         standard_streams(ir)
         error_table()
         if '%"npk.files.Errors" = type { i32, i32 }' not in ir:
