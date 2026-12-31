@@ -636,3 +636,62 @@ The first [implementation](https://github.com/shaglama/npklibc/commit/19b0d2f193
 The median fell 30%. On this machine the short-lived worker ran about 12% faster than musl and 30% slower than glibc. This workload includes thread creation, kernel scheduling and waiting. It says little about throughput on multiple cores. The key lookup now checks the fixed index range and compares the generation directly. Only a live generation can be stored alongside a non-null binding. This removed redundant checks while retaining Nitpick's checked indexing. Lookup and set/get remain over 35% slower than musl. Recheck those paths before tuning shared synchronization, especially the first-set allocation and the cost of reusing stacks under contention.
 
 Run `scripts/bench.sh` for current measurements. To include the pre-optimization control, save the O2 archive and matching startup object built at `19b0d2f` together, then run `python3 research/pthreads.py --base DIRECTORY` from the current checkout with the usual LLVM tools on PATH and the reference libraries prepared. The driver relinks the same caller object with both pairs.
+
+## N26 — pthread synchronization
+
+[Package 603](../docs/abi.md#pthread-synchronization) adds a [synchronization workload](sync.c) to the [pthread driver](pthreads.py). Measurements use the Xeon Gold 6146 guest, Linux 7.0.0-56, GCC 15.2 at O2, LLVM 20.1.8, Nitpick 2ab8d2c4, glibc 2.43 and musl 1.2.5. The driver uses static executables, pins the allowed logical CPUs, rotates the order, drops one warm-up and saves seven trials in nanoseconds. The main thread and its worker share that mask. With two CPUs available the scheduler decides their placement.
+
+Before the first measurement, the caller starts and joins a worker to put each library into its multithreaded state. It uses one million calls for the individual operations. A normal or recursive pair acquires and releases a free mutex. A nested pair locks and unlocks a recursive mutex already held once. The caller checks that a busy trylock returns `EBUSY`, that the initializer ran once and that each of 5,000 condition round trips produced a reply. For the counter, both threads add 500,000 times each under the same mutex. The main thread checks the sum after joining its peer. That time includes the start signal and final join.
+
+The [one-CPU samples](2026-12-31-sync.csv) use CPU 0. The [two-CPU samples](2026-12-31-sync-2cpu.csv) allow CPUs 0 and 1. The first npklibc column uses [the initial implementation](https://github.com/shaglama/npklibc/commit/ab57b18244195095cff0e00e4ced338d8944ab0b). Both npklibc executables link the same C object. The benchmark uses only public operations and zero initializers common to both builds.
+
+Each cell gives the median (minimum–maximum) in ns, except for round trips in µs. The [timer](timer.h) reads monotonic elapsed time.
+
+| CPUs | Operation | First npklibc | Current npklibc | glibc | musl |
+| ---: | --- | ---: | ---: | ---: | ---: |
+| 1 | Normal pair | 18.98 (16.22–19.26) | 15.09 (12.94–15.56) | 16.39 (13.83–16.81) | 15.28 (13.07–15.78) |
+| 1 | Busy trylock | 7.56 (6.29–7.88) | 2.51 (2.21–4.64) | 2.68 (2.37–2.82) | 7.61 (6.51–7.88) |
+| 1 | Signal, empty queue | 13.77 (11.53–14.12) | 2.09 (1.81–3.91) | 1.54 (1.31–1.58) | 17.26 (15.01–18.05) |
+| 1 | Completed once | 5.11 (4.07–6.49) | 2.33 (1.92–4.21) | 1.54 (1.30–1.61) | 2.35 (2.00–2.44) |
+| 1 | Recursive pair | 32.48 (27.26–33.53) | 23.87 (19.72–24.57) | 19.32 (16.38–19.79) | 23.89 (20.08–24.43) |
+| 1 | Nested pair | 8.45 (7.04–8.70) | 8.40 (7.17–11.68) | 4.81 (3.92–4.97) | 11.16 (10.28–11.27) |
+| 1 | Condition round trip, µs | 20.30 (17.00–20.49) | 15.48 (13.71–16.26) | 11.30 (9.55–11.91) | 12.77 (10.99–13.12) |
+| 1 | Shared increment | 17.68 (14.89–18.11) | 15.20 (13.08–15.51) | 16.75 (14.20–17.30) | 15.11 (12.58–15.55) |
+| 2 | Normal pair | 16.29 (16.12–16.76) | 13.06 (12.81–15.47) | 14.09 (13.87–14.16) | 13.03 (12.87–13.14) |
+| 2 | Busy trylock | 6.47 (6.35–6.58) | 2.17 (2.11–2.57) | 2.34 (2.30–2.48) | 6.50 (6.41–6.56) |
+| 2 | Signal, empty queue | 11.95 (11.74–12.01) | 1.88 (1.77–2.16) | 1.30 (1.27–1.32) | 15.28 (14.84–16.34) |
+| 2 | Completed once | 4.41 (4.31–4.47) | 2.02 (1.94–2.30) | 1.30 (1.26–1.32) | 1.99 (1.95–2.09) |
+| 2 | Recursive pair | 27.93 (27.09–28.35) | 20.48 (20.06–24.48) | 16.49 (16.23–16.77) | 20.34 (19.57–22.99) |
+| 2 | Nested pair | 7.26 (7.09–7.73) | 7.29 (6.92–8.75) | 4.22 (4.08–4.73) | 9.40 (9.05–9.94) |
+| 2 | Condition round trip, µs | 18.19 (12.93–21.53) | 19.58 (13.09–20.52) | 17.19 (13.43–19.76) | 19.78 (11.59–20.80) |
+| 2 | Shared increment | 48.53 (44.54–64.05) | 41.38 (39.82–49.64) | 44.59 (40.21–48.34) | 73.40 (68.66–111.98) |
+
+The normal pair took about 20% less time than the first implementation on each mask. Its median was within 2% of musl on both. The shared increment took 15% less time with two CPUs available, but the range overlaps glibc's. Busy trylock, completed once and an empty signal had the largest relative improvements. On CPU 0, glibc still spent 0.54 ns less per empty signal and 0.79 ns less per completed once. The recursive pair was within 1% of musl but took 24% longer than glibc. Nesting barely changed and costs about 75% more than glibc. Check the generated code for repeated owner and type checks on that path before tuning the next family of locks.
+
+The one-CPU round trip improved 24% but still took 37% longer than glibc and 21% longer than musl. With two CPUs available the median went the other way, up 8% relative to the first implementation. All four ranges overlap substantially there. These are elapsed times on a virtual machine. Thread placement, scheduling and the cost of parking the threads all enter the result. Repeat with each peer pinned separately and count waits that actually sleep before attributing the difference to the queue.
+
+**Implementation.** The first version used distinct sequentially consistent stores for the owner ID and the lock. The generated code used extra exchanges on x86-64. Storing the owner and a contention bit in one word avoids those exchanges. No memory ordering was weakened. A busy normal trylock and an empty signal now start with an atomic read. Completed once calls bypass the slow callback frame. A signal releases the private queue lock before issuing the last wake. This leaves less work for a newly runnable thread that needs the same lock. A wake uses only the numeric address as a futex key. A waiter always checks its own selection flag. GNU `size` reports 17,992 bytes of text for the linked synchronization benchmark, up 192 bytes. Data and BSS are unchanged.
+
+Run `scripts/bench.sh` for current single-CPU results. To compare with the earlier implementation, build it at O2 at `ab57b18`, save its `libc.a` and matching `crt1.o` in one directory, rebuild the current version, and use the following commands after preparing the reference libraries.
+
+```sh
+source scripts/common.sh
+python3 research/pthreads.py --sync --base DIRECTORY
+python3 research/pthreads.py --sync --cpus 2 --base DIRECTORY
+```
+
+### Conditional allocation in a split-stack function
+
+**Tool and adapter interaction.** A first attempt to put the once frame only on the slow branch made the O0 link fail with an undefined `__morestack_allocate_stack_space`. [This standalone IR](once-frame.ll) reduces the difference to where a 16-byte `alloca` appears. With LLVM 20.1.8 both O0 and O2 request the extra helper for `conditional`. The fixed entry-block case requires only the usual `__morestack` check in addition to the external callback. The behavior reproduces without Nitpick input.
+
+```sh
+source scripts/common.sh
+mkdir -p build/bench
+for level in O0 O2; do
+    opt "-$level" -disable-simplify-libcalls research/once-frame.ll -o "build/bench/frame-$level.bc"
+    llc "-$level" -filetype=obj -relocation-model=static "build/bench/frame-$level.bc" -o "build/bench/frame-$level.o"
+    objdump -dr "build/bench/frame-$level.o" | grep -E '<(conditional|fixed)>:|R_.*__morestack'
+done
+```
+
+The [adapter](../src/x86_64/pthreads.ll) now allocates the frame in the entry block of a separate slow function and retains stack checks on both functions. [The object checks](../tests/run.py) reject extra undefined symbols at both levels. [The nested retry test](../tests/sync_retry.c) checks frame lifetime when an initializer exits. Revisit the separate function if both optimization levels can lower the conditional case without dynamic allocation support.
