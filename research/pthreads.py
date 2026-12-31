@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure pthreads, shared libc state or networking with a fixed CPU affinity mask."""
+"""Measure pthreads, shared libc state, file I/O or networking with a fixed CPU affinity mask."""
 import argparse
 import csv
 import os
@@ -31,14 +31,19 @@ if not 1 <= args.cpus <= len(allowed):
     parser.error(f"--cpus must be between 1 and {len(allowed)}")
 cpus = allowed[:args.cpus]
 os.sched_setaffinity(0, cpus)
-program = next((key for key in ("network", "vectors", "vector_sizes", "shared", "primitives", "sync") if getattr(args, key)), "pthreads")
+programs = ("network", "vectors", "vector_sizes", "shared", "primitives", "sync")
+program = next((key for key in programs if getattr(args, key)), "pthreads")
 suffix = "" if args.cpus == 1 else f"-{args.cpus}cpu"
 flags = ["-pthread", "-ffreestanding", "-fno-stack-protector"]
 if args.separate:
     flags += [f"-DMAIN_CPU={cpus[0]}", f"-DPEER_CPU={cpus[1]}"]
     suffix = "-pinned"
-out = Path("build/bench") / (program + suffix)
+base = Path("build/bench") / program
+out = base.with_name(program + suffix)
 out.mkdir(parents=True, exist_ok=True)
+if suffix and (args.vectors or args.vector_sizes):
+    # Both file benchmarks create unlinked inputs under the unsuffixed directory.
+    base.mkdir(exist_ok=True)
 libraries = ["npklibc", "musl", "glibc"]
 for lib in libraries:
     compile_c(f"research/{program}.c", out / lib, lib, flags=flags)
