@@ -1,0 +1,109 @@
+// Property rows hold class bits, cell width and lower/upper deltas.
+// The first 8704 entries index deduplicated 128-code-point pages.
+mod:wide;
+use "./locales.npk".*;
+use "./strings.npk".*;
+
+func:row = int64(int32:c, bool:utf, wild uint16->:pages) never fails {
+    if (c < 0i32 || c > 1114111i32 || (!utf && c > 127i32)) { pass 0i64; }
+    int64:i = c => int64;
+    int64:page = pages[i >> 7i64] => int64;
+    pass (pages[8704i64 + page*128i64 + (i & 127i64)] => int64) * 4i64;
+};
+
+pub func:c_wctype = int64(wild uint8->:s, wild int64->:names) never fails {
+    for (int64:i in 0i64...12i64) {
+        if ((raw c_strcmp(s,#wild_ptr<uint8>(names[i]))) == 0i32) { pass 1i64 << i; }
+    }
+    pass 0i64;
+};
+pub func:c_wctrans = int64(wild uint8->:s, wild int64->:names, int64:maps) never fails {
+    if ((raw c_strcmp(s,#wild_ptr<uint8>(names[12i64]))) == 0i32) { pass maps; }
+    if ((raw c_strcmp(s,#wild_ptr<uint8>(names[13i64]))) == 0i32) { pass maps + 4i64; }
+    pass 0i64;
+};
+
+pub func:c_iswctype = int32(int32:c, int64:mask, LocaleState->:lc, wild uint16->:pages, wild int32->:rows) never fails {
+    int64:at = raw row(c,(raw c_mb_cur_max(lc)) == 4i64,pages);
+    pass is ((rows[at] & (mask =>! int32)) != 0i32) : 1i32 : 0i32;
+};
+pub func:c_iswctype_l = int32(int32:c, int64:mask, int64:loc, int64:table, wild uint16->:pages, wild int32->:rows) never fails {
+    int64:at = raw row(c,raw locale_utf8(loc,table),pages);
+    pass is ((rows[at] & (mask =>! int32)) != 0i32) : 1i32 : 0i32;
+};
+
+func:change = int32(int32:c, int64:col, bool:utf, wild uint16->:pages, wild int32->:rows) never fails {
+    int64:at = raw row(c,utf,pages);
+    pass c + rows[at+col];
+};
+pub func:c_towlower = int32(int32:c, LocaleState->:lc, wild uint16->:pages, wild int32->:rows) never fails {
+    pass raw change(c,2i64,(raw c_mb_cur_max(lc)) == 4i64,pages,rows);
+};
+pub func:c_towupper = int32(int32:c, LocaleState->:lc, wild uint16->:pages, wild int32->:rows) never fails {
+    pass raw change(c,3i64,(raw c_mb_cur_max(lc)) == 4i64,pages,rows);
+};
+pub func:c_towlower_l = int32(int32:c, int64:loc, int64:table, wild uint16->:pages, wild int32->:rows) never fails {
+    pass raw change(c,2i64,raw locale_utf8(loc,table),pages,rows);
+};
+pub func:c_towupper_l = int32(int32:c, int64:loc, int64:table, wild uint16->:pages, wild int32->:rows) never fails {
+    pass raw change(c,3i64,raw locale_utf8(loc,table),pages,rows);
+};
+pub func:c_towctrans = int32(int32:c, int64:desc, int64:maps, LocaleState->:lc,
+                             wild uint16->:pages, wild int32->:rows) never fails {
+    if (desc == maps) { pass raw c_towlower(c,lc,pages,rows); }
+    if (desc == maps+4i64) { pass raw c_towupper(c,lc,pages,rows); }
+    pass c;
+};
+pub func:c_towctrans_l = int32(int32:c, int64:desc, int64:loc, int64:maps, int64:table,
+                               wild uint16->:pages, wild int32->:rows) never fails {
+    if (desc == maps) { pass raw c_towlower_l(c,loc,table,pages,rows); }
+    if (desc == maps+4i64) { pass raw c_towupper_l(c,loc,table,pages,rows); }
+    pass c;
+};
+pub func:c_wcwidth = int32(int32:c, LocaleState->:lc, wild uint16->:pages, wild int32->:rows) never fails {
+    pass rows[(raw row(c,(raw c_mb_cur_max(lc)) == 4i64,pages)) + 1i64];
+};
+pub func:c_wcswidth = int32(wild int32->:s, uint64:n, LocaleState->:lc,
+                            wild uint16->:pages, wild int32->:rows) never fails {
+    bool:utf = (raw c_mb_cur_max(lc)) == 4i64;
+    int32:total = 0i32;
+    int64:i = 0i64;
+    while ((i =>! uint64) < n && s[i] != 0i32) unbounded {
+        int32:w = rows[(raw row(s[i],utf,pages)) + 1i64];
+        if (w < 0i32 || total > 2147483647i32 - w) { pass -1i32; }
+        total = total + w;
+        i = i + 1i64;
+    }
+    pass total;
+};
+
+func:compare = int32(wild int32->:a, wild int32->:b, uint64:n, bool:utf,
+                     wild uint16->:pages, wild int32->:rows) never fails {
+    int64:i = 0i64;
+    while ((i =>! uint64) < n) unbounded {
+        if (a[i] != b[i]) {
+            int32:x = raw change(a[i],2i64,utf,pages,rows);
+            int32:y = raw change(b[i],2i64,utf,pages,rows);
+            if (x != y) { pass is (x < y) : -1i32 : 1i32; }
+        }
+        if (a[i] == 0i32) { break; }
+        i = i + 1i64;
+    }
+    pass 0i32;
+};
+pub func:c_wcsncasecmp = int32(wild int32->:a, wild int32->:b, uint64:n, LocaleState->:lc,
+                               wild uint16->:pages, wild int32->:rows) never fails {
+    pass raw compare(a,b,n,(raw c_mb_cur_max(lc)) == 4i64,pages,rows);
+};
+pub func:c_wcscasecmp = int32(wild int32->:a, wild int32->:b, LocaleState->:lc,
+                              wild uint16->:pages, wild int32->:rows) never fails {
+    pass raw c_wcsncasecmp(a,b,~0u64,lc,pages,rows);
+};
+pub func:c_wcsncasecmp_l = int32(wild int32->:a, wild int32->:b, uint64:n, int64:loc, int64:table,
+                                 wild uint16->:pages, wild int32->:rows) never fails {
+    pass raw compare(a,b,n,raw locale_utf8(loc,table),pages,rows);
+};
+pub func:c_wcscasecmp_l = int32(wild int32->:a, wild int32->:b, int64:loc, int64:table,
+                                wild uint16->:pages, wild int32->:rows) never fails {
+    pass raw c_wcsncasecmp_l(a,b,~0u64,loc,table,pages,rows);
+};

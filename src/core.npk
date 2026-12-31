@@ -4,6 +4,7 @@ use "./heap.npk".*;
 use "./env.npk".*;
 use "./locales.npk".*;
 use "./multibyte.npk".*;
+use "./wide.npk".*;
 use "./text.npk".*;
 use "./files.npk".*;
 use "./stdio.npk".*;

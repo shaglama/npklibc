@@ -3,6 +3,7 @@
 from pathlib import Path
 import sys
 import locale_abi
+import wide_abi
 
 # Literal IR types keep the public signatures independent of compiler output.
 SIGNATURES = {
@@ -30,6 +31,7 @@ SIGNATURES = {
     "ctype": dict.fromkeys(
         "isalnum isalpha isblank iscntrl isdigit isgraph islower isprint "
         "ispunct isspace isupper isxdigit tolower toupper".split(), "i32 i32"),
+    "wide": wide_abi.SIGNATURES,
     "multibyte": {
         "btowc": "i32 i32", "wctob": "i32 i32", "mbsinit": "i32 ptr",
         "mblen": "i32 ptr i64:lc_state errno",
@@ -329,7 +331,7 @@ def params(types):
     return ", ".join(f"{t} %a{i}" for i, t in enumerate(types))
 
 
-def wrapper(module, name, sig, ir, explicit_locale=False):
+def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
     # 'addr' crosses as a C pointer and an LP64 integer in Nitpick.
     # Arguments after a colon are private context, absent from the C prototype.
     api, _, context = sig.partition(":")
@@ -347,7 +349,11 @@ def wrapper(module, name, sig, ir, explicit_locale=False):
     expected = f'define {result} @"{symbol}"({params(n_args)}) "split-stack" null_pointer_is_valid {{'
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
-    if explicit_locale:
+    if predicate:
+        # Specialize the descriptor argument of iswctype or iswctype_l.
+        c_args.pop(1)
+        name = predicate + ("_l" if name.endswith("_l") else "")
+    elif explicit_locale:
         c_args.append("ptr")
         name += "_l"
     else:
@@ -360,7 +366,11 @@ def wrapper(module, name, sig, ir, explicit_locale=False):
     inline = " alwaysinline" if name in ("__npk_whole", "__npk_quick", "__npk_ordinary", "__npk_fast_plane") else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid{inline} {{')
     values = []
-    for i, t in enumerate(args):
+    for j, t in enumerate(args):
+        if predicate and j == 1:
+            values.append(f"i64 {wide_abi.MASKS[predicate]}")
+            continue
+        i = j - 1 if predicate and j > 1 else j
         if t == "addr":
             print(f"  %addr{i} = ptrtoint ptr %a{i} to i64")
             values.append(f"i64 %addr{i}")
@@ -498,7 +508,7 @@ def emit(unit, ir):
     if unit == "advanced":
         modules.append("ordinary")
     if unit == "core":
-        modules = ["heap", "env", "locales", "multibyte", "text", "files", "stdio", "extended", "render", "scan",
+        modules = ["heap", "env", "locales", "multibyte", "wide", "text", "files", "stdio", "extended", "render", "scan",
                    "diagnostics", "directory", "match", "expand", "clocks", "calendar",
                    "dates", "signals", "execute", "spawn", "resources"]
         for struct, shape in {
@@ -545,6 +555,7 @@ def emit(unit, ir):
         encoded = "".join(f"\\{b:02X}" for b in data)
         print(f'@dates = internal constant [{len(data)} x i8] c"{encoded}"')
         locale_abi.tables(words.split())
+        wide_abi.tables()
         for name, sig in SIGNATURES["multibyte"].items():
             if ":mb_" in sig:
                 print(f"@mb_{name} = internal global {{ i32, i32 }} zeroinitializer")
@@ -595,6 +606,9 @@ def emit(unit, ir):
     for module in modules:
         for name, sig in SIGNATURES[module].items():
             wrapper(module, name, sig, ir)
+            if name in ("iswctype", "iswctype_l"):
+                for predicate in wide_abi.MASKS:
+                    wrapper(module, name, sig, ir, predicate=predicate)
             if locale_abi.invariant(module, name):
                 wrapper(module, name, sig, ir, explicit_locale=True)
     if unit == "trans":

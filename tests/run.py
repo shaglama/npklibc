@@ -19,6 +19,13 @@ import wide_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+iswalnum iswalpha iswblank iswcntrl iswdigit iswgraph iswlower iswprint
+iswpunct iswspace iswupper iswxdigit wctype iswctype wctrans towctrans
+towlower towupper wcscasecmp wcsncasecmp iswalnum_l iswalpha_l iswblank_l
+iswcntrl_l iswdigit_l iswgraph_l iswlower_l iswprint_l iswpunct_l
+iswspace_l iswupper_l iswxdigit_l wctype_l iswctype_l wctrans_l towctrans_l
+towlower_l towupper_l wcscasecmp_l wcsncasecmp_l wcwidth
+wcswidth
 btowc wctob mbsinit mbrlen mbrtowc wcrtomb mbrtoc8 mbrtoc16 mbrtoc32 c8rtomb c16rtomb c32rtomb
 mblen mbtowc wctomb mbstowcs wcstombs mbsrtowcs wcsrtombs mbsnrtowcs wcsnrtombs
 setlocale localeconv __npk_mb_cur_max newlocale duplocale freelocale uselocale
