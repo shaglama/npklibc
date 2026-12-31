@@ -62,11 +62,15 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 | Partial | Local passwd lookup, host and service databases, DNS, process-shared synchronization, scheduling, socket options and Linux device requests. See the rows below for follow-up packages. |
 | Missing | Dynamic TLS and shared-object initialization (702–703), database enumeration and group interfaces (705), named semaphores and asynchronous I/O (706). Dynamic SQLite extensions depend on 704. |
 
+### Stage 7
+
+[Package 701](../docs/abi.md#static-pie) adds `rcrt1.o` and `libc-pie.a` for static ELF64 PIE, including RELA, packed RELR, read-only protection after relocation and rebased static TLS. Both entry modes run preinit, init and fini arrays. [Three linkers](../docs/testing.md#static-pie) exercise the entry contract and the SQLite shell. No public C declarations changed. Shared objects, symbol resolution and dynamic TLS remain in 702–704.
+
 ## Remaining work
 
 | Area | First package | Remaining work and profiles |
 | --- | --- | --- |
-| Process startup, exit handlers, errno | 003, 006, 110, 204, 305, 405, 601, 602, 605 | 701 for PIE, 703 for dynamic TLS |
+| Process startup, exit handlers, errno | 003, 006, 110, 204, 305, 405, 601, 602, 605, 701 | 702–703 for shared libraries and dynamic TLS |
 | string.h, strings.h, memory.h | 004, 005, 108, 305, 506, 609 | 705, 803, 804 for additional collation data and extensions |
 | ctype.h, locale.h, langinfo.h | 007, 506, 507, 605 | 705 for external locale data |
 | stddef.h, stdint.h, limits.h, inttypes.h, assert.h, stdbool.h, stdlib.h | 101–110, 407, 409, 502, 507, 508 | 803 for remaining C23 changes |

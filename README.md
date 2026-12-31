@@ -5,7 +5,7 @@
 
 **npklibc is an experimental C standard library written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick) for x86-64 Linux.** It runs the [SQLite 3.50.4 engine and shell](#run-a-sqlite-transaction), Lua 5.4.7, the chibicc C compiler, [an XXH64 checksum tool](examples/xxh64.c), zlib’s minigzip and [QOI image I/O](tests/qoi_file.c) without linking the host C library.
 
-The first seven [milestones](roadmap/work.md) provide a static `libc.a`, `crt1.o` and a set of small headers. We test the same C source against glibc and musl, and keep [reproducers](research/findings.md) for things we learn about Nitpick along the way.
+The [build](roadmap/work.md) produces headers and two static link options. Pair `crt1.o` with `libc.a` for a fixed address, or `rcrt1.o` with `libc-pie.a` for a position-independent executable (PIE). We test the same C source against glibc and musl, and keep [reproducers](research/findings.md) for things we learn about Nitpick along the way.
 
 ## Try it
 
@@ -26,9 +26,25 @@ build/shout hello Nitpick
 
 The first build fetches and builds the [pinned Nitpick compiler](.github/ci/pins.env) under `.tools/`. Later builds verify and reuse it. `scripts/build.sh -O0` puts an unoptimized build in `build/O0/`. Nothing is installed system-wide.
 
+### Run a position-independent executable
+
+The [demo](examples/relocate.c) increments the same counter from a constructor and from `main`. It reaches the counter through a thread-local pointer. With address randomization enabled, the base should change between runs. The counter offset stays the same and the value is always 2.
+
+```sh
+gcc -std=c17 -O2 -fPIE -ffreestanding -fno-builtin -fno-stack-protector \
+    -nostdinc -Iinclude -c examples/relocate.c -o build/relocate.o
+"$LLVM_BIN/ld.lld" -static -pie --no-dynamic-linker -z text -z now -z relro \
+    -z pack-relative-relocs --gc-sections -o build/relocate \
+    build/O2/rcrt1.o build/relocate.o build/O2/libc-pie.a
+build/relocate
+build/relocate
+```
+
+The [Nitpick startup code](docs/abi.md#static-pie) relocates this single executable without an interpreter. Omit `-z pack-relative-relocs` for ordinary RELA entries. Both encodings work with LLD, GNU ld and npkld. See the [startup measurements](research/findings.md#n33--static-pie) for costs and executable sizes.
+
 ### Run a SQLite transaction
 
-After `scripts/test.sh`, try the [inventory example](examples/inventory.sql). It rolls back a sale of two notebooks, commits a sale of one pencil and prints the remaining stock. Prices are stored in cents.
+After `scripts/test.sh`, try the [inventory example](examples/inventory.sql). Use `build/O2/sqlite3-pie-gcc` to run the same transaction under static PIE. It rolls back a sale of two notebooks, commits a sale of one pencil and prints the remaining stock. Prices are stored in cents.
 
 ```sh
 build/O2/sqlite3-npklibc-gcc -batch -bail -init /dev/null :memory: < examples/inventory.sql
@@ -266,7 +282,7 @@ build/demo/hello
 | Area | Available today |
 | --- | --- |
 | SQLite host calls | [Local account lookup](include/pwd.h), [descriptor controls](include/sys/ioctl.h), [file timestamps](include/utime.h) and GNU `mremap` on Linux. See [scope and limits](docs/abi.md#sqlite-host-interfaces) |
-| Startup | Static Linux entry, `argc`, `argv`, `environ`, normal and quick exit handlers, immediate exits, `assert` and `abort` |
+| Startup | Fixed and [position-independent](docs/abi.md#static-pie) static Linux entry, ELF constructor and finalizer arrays, `argc`, `argv`, `environ`, normal and quick exit handlers, immediate exits, `assert` and `abort` |
 | Threads | [pthread.h](include/pthread.h) lifecycle, attributes, identities, keys, destructors, [cancellation, cleanup, thread signals and fork handlers](docs/abi.md#cancellation-and-fork), plus GNU `pthread_getattr_np` |
 | Synchronization | [Private mutexes, owner recovery, once and condition variables](docs/abi.md#pthread-synchronization), [read-write locks, spin locks, barriers and unnamed semaphores](docs/abi.md#locks-barriers-and-semaphores) |
 | C concurrency | [threads.h](include/threads.h) and [stdatomic.h](include/stdatomic.h) |
@@ -297,7 +313,7 @@ Use this with small test programs. Headers are partial. Keep the headers and obj
 
 **Recompile callers that use `fpos_t`.** It grew from 8 to 16 bytes so a saved position can hold both the file offset and the conversion state.
 
-The nine [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating point, real and complex math, type-generic calls, built-in locales, multibyte conversion, wide I/O and [static Lua](docs/testing.md#static-lua). See the [math accuracy results](research/advanced-math.md), [wide I/O measurements](research/findings.md#n22--wide-streams-and-formatted-io) and [Lua measurements](research/findings.md#n23--lua-small-heap-spans-and-checked-shift-loops). The nine [Stage 6 packages](roadmap/work.md#6-concurrency-and-network-programs) cover static TLS, pthread lifecycle and synchronization, unnamed semaphores, C threads, atomics, cancellation, shared libc state, sockets, event waits, positioned and vectored I/O, message batches, ancillary data, [name resolution](docs/abi.md#name-resolution) and [static SQLite](docs/testing.md#static-sqlite). Named semaphores, positional arguments, general constructors, dynamic TLS, shared libraries and binary compatibility with existing system libraries remain open.
+The nine [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating point, real and complex math, type-generic calls, built-in locales, multibyte conversion, wide I/O and [static Lua](docs/testing.md#static-lua). See the [math accuracy results](research/advanced-math.md), [wide I/O measurements](research/findings.md#n22--wide-streams-and-formatted-io) and [Lua measurements](research/findings.md#n23--lua-small-heap-spans-and-checked-shift-loops). The nine [Stage 6 packages](roadmap/work.md#6-concurrency-and-network-programs) cover static TLS, pthread lifecycle and synchronization, unnamed semaphores, C threads, atomics, cancellation, shared libc state, sockets, event waits, positioned and vectored I/O, message batches, ancillary data, [name resolution](docs/abi.md#name-resolution) and [static SQLite](docs/testing.md#static-sqlite). [Stage 7](roadmap/work.md#7-broader-unix-and-shared-libraries) adds static PIE. Named semaphores, positional arguments, shared-object constructors, dynamic TLS, shared libraries and binary compatibility with existing system libraries remain open.
 
 ## Test it
 

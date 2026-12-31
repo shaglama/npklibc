@@ -102,7 +102,7 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 
 | ID | Needs | State | Deliver | Exit test |
 | --- | --- | --- | --- | --- |
-| 701 | 601 202 | open | Static PIE startup and relocation before first C call | Multiple randomized load bases, TLS and constructors, reject unsupported relocation |
+| 701 | 601 202 | done | [Static PIE startup before the first C call](../docs/abi.md#static-pie) | [Randomized bases, RELA and RELR, TLS, constructor and finalizer order, RELRO, rejected metadata and the SQLite shell](../docs/testing.md#static-pie) |
 | 702 | 701 | open | PIC shared objects, loader bootstrap, dependencies and search paths | Relocation fixtures from three linkers, missing libraries and cyclic dependency graphs |
 | 703 | 702 605 | open | Symbol lookup, versions, dynamic TLS, constructors and destructors | Interposition order, late thread access, teardown and invalid ELF fixtures |
 | 704 | 703 | open | dlopen, dlsym, dlclose, dlerror and module integration | Reload shared modules in Lua and SQLite, reference counts and per-thread errors |

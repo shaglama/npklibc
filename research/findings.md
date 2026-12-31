@@ -1055,3 +1055,61 @@ objdump -d -Mintel --disassemble=memcmp build/bench/sqlite/npklibc
 ```
 
 The normal and mutex-disabled samples are in `build/bench/sqlite/{samples,single}.csv`. The byte controls are in `build/bench/bulk/samples.csv`. Run `scripts/bench.sh` for a fresh engine build, default SQLite and byte measurements and the independent string probe.
+
+## N33 — Static PIE
+
+The first working [relocator](https://github.com/shaglama/npklibc/commit/ba2f09e5c01df0966eb6970db83f116758b4fbde) walked the program headers once per pointer in both validation and application. A tiny program barely noticed. A dense pointer table made the repeated search the main cost.
+
+### What changed
+
+[The current implementation](../src/relocate.npk) remembers the first and last legal eight-byte start offsets in one writable segment. It clips those bounds around the dynamic table. A pointer starting four bytes before that table still fails validation. RELA reads immutable records, so the application pass can use the checked offsets directly. A full RELR bitmap inside that window checks one contiguous interval, then checks the additions for all 63 fields. Sparse and unaligned records still use the general path.
+
+Two other experiments changed startup.
+
+- LLD rewrote the checked `drain` prologue to force a call to `__morestack` when the new assembly finalizer lacked the GNU split-stack compatibility notes. The program wrote its main marker, then exited 125 before any registered handler. The entry object now carries the same notes as the syscall and thread assembly. Inspect `objdump -d --disassemble=drain build/O2/wide-pie-gcc-ld.lld` and run the [lifecycle fixture](../tests/pie.c).
+- GNU ld 2.46 split a RELRO interval around a page hole with 8 KiB-aligned TLS. Requiring one containing load rejected the image with status 126. A syscall trace of the revised fixture shows one 12 KiB read-only range and another 4 KiB range, skipping one page. The [entry tests](../tests/pie_checks.py) check both threads and protected data with ordinary and over-aligned TLS.
+
+### Measurement
+
+[The runner](pie.py) builds one GCC 15.2 caller at O2 with `-fPIE` and links that object in all five npklibc configurations. The baseline uses the first working PIE archive with the current entry object. Every other archive member compared byte for byte. The two native libraries use their own startup objects and default static PIE encodings. Each [process](pie.c) dereferences an initialized TLS pointer in a constructor, checks the result and visits every extra pointer before normal exit. The zero row still includes runtime and constructor fixups.
+
+Each cell is the median of seven batches of 31 fresh processes after one warm-up batch. The order rotates each round. Each batch records median child user plus system CPU time from `wait4` and median wall time from just before spawn through wait. This covers the entire process, including kernel setup, page faults, validation, the pointer loop and shutdown. Subtracting two short medians cannot isolate relocation time.
+
+Linux 7.0.0-56-generic, Intel Xeon Gold 6146, LLVM and LLD 20.1.8, GNU ld 2.46, glibc 2.43, musl 1.2.5-3build1 and [Nitpick 2ab8d2c4](../.github/ci/pins.env). Logical CPUs 0 and 3 belong to one machine. These are local measurements with no CI timing threshold.
+
+### Results
+
+Median child CPU time in microseconds per process. The [CPU 0 samples](2026-12-31-pie-cpu0.csv) and [CPU 3 samples](2026-12-31-pie-cpu3.csv) include file sizes and all seven batch medians for each configuration.
+
+| Library and link | CPU 0, no extra slots | 4,096 | 65,536 | CPU 3, no extra slots | 4,096 | 65,536 |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| npklibc fixed | 173 | 213 | 280 | 184 | 205 | 287 |
+| npklibc RELA, first | 176 | 398 | 3,379 | 187 | 382 | 3,355 |
+| npklibc RELA, revised | 172 | 261 | 987 | 181 | 253 | 1,030 |
+| npklibc packed, first | 181 | 415 | 3,510 | 190 | 407 | 3,530 |
+| npklibc packed, revised | 183 | 264 | 1,052 | 192 | 244 | 1,088 |
+| musl fixed | 128 | 154 | 195 | 136 | 149 | 198 |
+| musl PIE | 139 | 218 | 737 | 144 | 198 | 670 |
+| glibc fixed | 354 | 397 | 440 | 374 | 384 | 430 |
+| glibc PIE | 348 | 427 | 1,130 | 366 | 414 | 1,009 |
+
+For 65,536 pointers, both encodings cut total process CPU time by about 70% against their first versions. For RELA on CPU 0 the seven medians ranged from 953 to 1,450 µs, compared with 942–1,378 for glibc and 671–945 for musl. CPU 3 gave 967–1,114, 942–1,102 and 638–744 respectively. The overlap with glibc and the change in rank give no consistent winner there. The revised RELA medians were still 34% and 54% above musl. The 4,096-slot case also missed the 10% target. In the smallest case the change against the first version was within 4% on both CPUs.
+
+**Size and system calls.** Packing reduced the 65,536-pointer npklibc executable from 2,133,472 to 568,704 bytes. The dynamic table reported 1,573,128 bytes of RELA records or 8,392 bytes of RELR records. Packed startup cost about 6% more CPU in that case. The comparable native PIE files were 2,120,008 bytes for musl and 2,955,312 for glibc. Separate traces counted 9 calls for fixed npklibc and 10 for either PIE encoding including `execve` and `exit_group`. The extra call protected RELRO. musl PIE made 4 calls and glibc PIE made 15. The libraries have different guard, protection and initialization policies. Revisit the two passes over implicit addends and the cost of fresh guarded mappings separately.
+
+**Independent Nitpick control.** The [string probe](concat.npk) concatenates a prebuilt prefix with one byte 10,000 times using the pinned standalone runtime. [Seven samples](2026-12-31-pie-concat.csv) gave 1,841, 1,843 and 11,195 ns per concatenation at result lengths 2,047, 2,048 and 2,049. The jump is still present. The relocator uses integer offsets and caller-supplied tables and builds no strings.
+
+### Reproduce
+
+Run `scripts/build.sh -O2` and `scripts/reference.sh`, then put LLVM 20 on PATH. The optional `--base` comparison needs the first archive built at `ba2f09e` and the current `rcrt1.o` together in `build/pie-base/`. Omit that argument to measure just the current build and the two native libraries. Save the output CSV after each run.
+
+```sh
+for cpu in 0 3; do
+    taskset -c "$cpu" python3 research/pie.py --base build/pie-base
+    cp build/bench/pie/samples.csv "build/bench/pie/cpu$cpu.csv"
+done
+readelf -dW build/bench/pie/npklibc-packed-65536
+strace -qq -c build/bench/pie/npklibc-rela-65536
+```
+
+The default `scripts/bench.sh` run includes the standalone string probe and the current startup measurements.
