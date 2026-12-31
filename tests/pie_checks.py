@@ -24,11 +24,11 @@ def native(path, lib, level, source="tests/pie.c"):
     subprocess.run([*args, "-o", path], check=True)
 
 
-def link(root, obj, path, linker, flags=(), fixed=False, whole=False):
+def link(root, obj, path, linker, flags=(), fixed=False, whole=False, extra=()):
     entry, archive = ("crt1.o", "libc.a") if fixed else ("rcrt1.o", "libc-pie.a")
     sections = ["--whole-archive"] if whole else ["--gc-sections"]
     subprocess.run([linker, *(["-static"] if fixed else PIE), *flags, "-o", path,
-                    root / entry, obj, *sections, root / archive], check=True)
+                    root / entry, obj, *extra, *sections, root / archive], check=True)
 
 
 def inspect(path, packed):
@@ -177,6 +177,12 @@ def exercise(root, suite=False):
                 "-"+level, "-DNPK", "-fPIE", "-c"]
         obj = root / f"pie-{cc}.o"
         subprocess.run([*args, "tests/pie.c", "-o", obj], check=True)
+        # With 8 KiB alignment GNU ld can put the TLS template and
+        # .dynamic in separate RW loads under one RELRO header.
+        wide = root / f"wide-pie-{cc}.o"
+        image = root / f"wide-image-{cc}.o"
+        subprocess.run([*args, "-DWIDE_TLS", "tests/pie.c", "-o", wide], check=True)
+        subprocess.run([*args, "-DTLS_ALIGN=8192", "tests/tls_image.c", "-o", image], check=True)
         for ld in (["npkld"] if suite else ["ld.lld", "ld.bfd"]):
             path = root / f"pie-{cc}-{ld}"
             link(root, obj, path, ld, fixed=True)
@@ -190,6 +196,10 @@ def exercise(root, suite=False):
             # Include all archive members and discard the symbol table.
             link(root, obj, path, ld, ["-s"], whole=True)
             trace(path)
+            wide_path = root / f"wide-pie-{cc}-{ld}"
+            link(root, wide, wide_path, ld, PACK, extra=[image])
+            check(any(p[0] == 7 and p[7] == 8192 for _, p in headers(wide_path)), "PIE TLS alignment lost")
+            trace(wide_path)
             minimal(root, args, ld)
         example = root / "relocate"
         subprocess.run([*args, "examples/relocate.c", "-o", obj], check=True)

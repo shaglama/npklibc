@@ -25,11 +25,18 @@ static volatile struct record packed={0,&value};
 #define BLOCK EIGHT,EIGHT,EIGHT,EIGHT,EIGHT,EIGHT,EIGHT,EIGHT
 static int *volatile vector[]={BLOCK,BLOCK,EIGHT};
 
+#ifdef WIDE_TLS
+extern int fresh_image(void);
+#endif
+
 #ifdef NPK
 static void pre(int argc,char **argv,char **envp)
 {
     CHECK(argc==2 && !strcmp(argv[1],"test") && envp && *envp);
     CHECK(!step && initial==&value && !zero && *pointer==37);
+#ifdef WIDE_TLS
+    CHECK(fresh_image());
+#endif
     step=1;
     callback('P');
 }
@@ -74,6 +81,9 @@ __attribute__((destructor(201))) static void earlier(void)
 static void *worker(void *arg)
 {
     CHECK(arg!=&initial && initial==&value && *initial==37 && zero==0);
+#ifdef WIDE_TLS
+    CHECK(fresh_image());
+#endif
     zero=19;
     initial=NULL;
     return &value;

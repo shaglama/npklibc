@@ -182,8 +182,8 @@ def exercise(root,executable,suite=False):
             # Relink the exact same engine and shell objects as static PIE.
             pie = root/f"sqlite3-pie-{cc}"
             ld = "npkld" if suite else "ld.lld"
-            pie_checks.link(root, Path(str(cli)+".o"), pie, ld,
-                            [*pie_checks.PACK, root/f"sqlite-engine-{lib}-{cc}.o"])
+            pie_checks.link(root, Path(str(cli)+".o"), pie, ld, pie_checks.PACK,
+                            extra=[root/f"sqlite-engine-{lib}-{cc}.o"])
             pie_checks.inspect(pie, True)
             with TemporaryDirectory(dir=root) as temp:
                 shell(pie, Path(temp))

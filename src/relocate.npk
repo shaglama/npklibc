@@ -82,7 +82,8 @@ func:headers = bool(Image->:im, wild int64->:aux, int64:entry) never fails {
     pass file >= 0i64 && (raw contains(im, 0i64, 64i64 + 56i64*im.count, RO, 0i64)) &&
          (raw contains(im, h[3i64], 1i64, RX, -1i64)) &&
          (raw contains(im, im.dynamic, im.bytes, RW, file)) &&
-         (im.length == 0i64 || (raw contains(im, im.seal, im.length, RW, -1i64)));
+         (im.length == 0i64 || ((raw contains(im, im.seal, 1i64, RW, -1i64)) &&
+          (raw contains(im, im.seal + im.length - 1i64, 1i64, RW, -1i64))));
 };
 
 // The assembly entry passes three [start,end) pairs from the linker.
@@ -256,6 +257,25 @@ func:callbacks = bool(Image->:im, wild int64->:bounds) never fails {
     pass true;
 };
 
+// A high-alignment TLS template can put a hole between two RW loads
+// in GNU ld's RELRO interval. Protect only mapped pages. Leave a final
+// partial page writable for ordinary data.
+func:protect = bool(Image->:im) never fails {
+    if (im.length == 0i64) { pass true; }
+    int64:start = im.seal & -4096i64;
+    int64:stop = (im.seal + im.length) & -4096i64;
+    for (int64:i in 0i64...im.count) {
+        wild int64->:p = #wild_ptr<int64>(im.base + 64i64 + 56i64*i);
+        if (p[0i64] != (1i64 | (RW << 32i64)) || p[5i64] == 0i64) { continue; }
+        int64:lo = p[2i64] & -4096i64;
+        int64:hi = (p[2i64] + p[5i64] + 4095i64) & -4096i64;
+        if (lo < start) { lo = start; }
+        if (hi > stop) { hi = stop; }
+        if (hi > lo && (sys(10i64, im.base + lo, hi - lo, 1i64) ?| -1i64) != 0i64) { pass false; }
+    }
+    pass true;
+};
+
 pub func:c_relocate = int64(wild int64->:aux, int64:base, int64:entry, wild int64->:bounds) never fails {
     if (base <= 0i64 || (base & 4095i64) != 0i64 || base > 9223372036854775807i64 - LIMIT) { pass -1i64; }
     Image:im = Image{base:base, count:0i64, dynamic:0i64, bytes:0i64, seal:0i64, length:0i64};
@@ -264,10 +284,6 @@ pub func:c_relocate = int64(wild int64->:aux, int64:base, int64:entry, wild int6
     // Validate both complete streams before the first relocation write.
     if (!(raw walk(@im, @t, false)) || !(raw walk(@im, @t, true)) ||
         !(raw callbacks(@im, bounds))) { pass -1i64; }
-    // The page containing the start may be shared with earlier constants.
-    // Leave a trailing partial page writable for ordinary data.
-    int64:lo = im.seal & -4096i64;
-    int64:hi = (im.seal + im.length) & -4096i64;
-    if (hi > lo && (sys(10i64, base + lo, hi - lo, 1i64) ?| -1i64) != 0i64) { pass -1i64; }
+    if (!(raw protect(@im))) { pass -1i64; }
     pass base;
 };
