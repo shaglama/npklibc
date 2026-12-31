@@ -1,0 +1,249 @@
+mod:thread_mutex;
+use "./tls.npk".*;
+
+// The low two bits describe the mutex type. Attribute objects and mutexes
+// each carry their own copy. Only process-private futexes are supported.
+fixed int32:RECURSIVE = 1i32;
+fixed int32:CHECKED = 2i32;
+fixed int32:ROBUST = 4i32;
+fixed int32:DEAD = 130i32;
+fixed int32:POISON = 131i32;
+
+struct:MutexState = {
+    int64:state; int32:kind; int32:depth;
+    int64:prev; int64:next; int32:recovery;
+};
+pub struct:Deadline = { int64:sec; int64:nsec; };
+
+pub func:c_pthread_mutexattr_init = int32(int32->:a) never fails {
+    (<-a) = 0i32;
+    pass 0i32;
+};
+
+pub func:c_pthread_mutexattr_destroy = int32(int32->:a) never fails {
+    pass raw c_pthread_mutexattr_init(a);
+};
+
+pub func:c_pthread_mutexattr_settype = int32(int32->:a, int32:v) never fails {
+    if (v < 0i32 || v > CHECKED) { pass 22i32; }
+    (<-a) = ((<-a) & ROBUST) | v;
+    pass 0i32;
+};
+
+pub func:c_pthread_mutexattr_gettype = int32(int32->:a, int32->:v) never fails {
+    (<-v) = (<-a) & 3i32;
+    pass 0i32;
+};
+
+pub func:c_pthread_mutexattr_setrobust = int32(int32->:a, int32:v) never fails {
+    if (v != 0i32 && v != 1i32) { pass 22i32; }
+    (<-a) = ((<-a) & 3i32) | (v * ROBUST);
+    pass 0i32;
+};
+
+pub func:c_pthread_mutexattr_getrobust = int32(int32->:a, int32->:v) never fails {
+    (<-v) = ((<-a) & ROBUST) / ROBUST;
+    pass 0i32;
+};
+
+pub func:c_pthread_mutexattr_setpshared = int32(int32->:a, int32:v) never fails {
+    if (v == 1i32) { pass 95i32; }
+    if (v != 0i32) { pass 22i32; }
+    pass 0i32;
+};
+
+pub func:c_pthread_mutexattr_getpshared = int32(int32->:a, int32->:v) never fails {
+    (<-v) = 0i32;
+    pass 0i32;
+};
+
+pub func:c_pthread_mutexattr_setprotocol = int32(int32->:a, int32:v) never fails {
+    if (v == 1i32 || v == 2i32) { pass 95i32; }
+    if (v != 0i32) { pass 22i32; }
+    pass 0i32;
+};
+
+pub func:c_pthread_mutexattr_getprotocol = int32(int32->:a, int32->:v) never fails {
+    (<-v) = 0i32;
+    pass 0i32;
+};
+
+pub func:c_pthread_mutex_init = int32(wild MutexState->:m, wild int32->:a) never fails {
+    m.state = 0i64;
+    m.kind = 0i32;
+    if (a != NULL) { m.kind = <-a; }
+    m.depth = 0i32;
+    m.recovery = 0i32;
+    m.prev = 0i64;
+    m.next = 0i64;
+    pass 0i32;
+};
+
+pub func:c_pthread_mutex_destroy = int32(wild MutexState->:m) never fails {
+    if (atomic_from_ptr::<int64>(@m.state).load() != 0i64) { pass 16i32; }
+    pass 0i32;
+};
+
+pub func:valid_clock = bool(int32:clock) never fails {
+    pass clock == 0i32 || clock == 1i32;
+};
+
+pub func:valid_time = bool(wild Deadline->:d) never fails {
+    pass d.nsec >= 0i64 && d.nsec < 1000000000i64;
+};
+
+// FUTEX_WAIT_BITSET with MATCH_ANY takes an absolute deadline. Never
+// restart a relative interval after a signal or an unrelated wakeup.
+pub func:park = int32(wild int32->:word, int32:value, int32:clock,
+                      wild Deadline->:d, wild Thread->:t) never fails {
+    if (d == NULL) {
+        discard(sys(202i64, word, 128i64, value, 0i64) ?| 0i64);
+        pass 0i32;
+    }
+    if (d.sec < 0i64) { pass 110i32; }
+    int64:op = 137i64;
+    if (clock == 0i32) { op = 393i64; }
+    if ((sys(202i64, word, op, value, d, 0i64, -1i64) ?| -1i64) < 0i64) {
+        if (t.kernel != 4i32 && t.kernel != 11i32) { pass t.kernel; }
+    }
+    pass 0i32;
+};
+
+// Only this owner edits its list. Removal precedes the releasing swap.
+// Explicit exit and worker return both drain the list after destructors.
+func:link_owned = NIL(int64:p, wild MutexState->:m, wild Thread->:t) never fails {
+    m.next = t.robust;
+    m.prev = 0i64;
+    if (t.robust != 0i64) {
+        wild MutexState->:head = #wild_ptr<MutexState>(t.robust);
+        head.prev = p;
+    }
+    t.robust = p;
+    pass NIL;
+};
+
+func:unlink_owned = NIL(wild MutexState->:m, wild Thread->:t) never fails {
+    if (m.prev == 0i64) { t.robust = m.next; }
+    else {
+        wild MutexState->:prev = #wild_ptr<MutexState>(m.prev);
+        prev.next = m.next;
+    }
+    if (m.next != 0i64) {
+        wild MutexState->:next = #wild_ptr<MutexState>(m.next);
+        next.prev = m.prev;
+    }
+    m.prev = 0i64;
+    m.next = 0i64;
+    pass NIL;
+};
+
+// One atomic word, zero when free. The high 63 bits hold the positive
+// registry ID. The low bit means the next unlock must wake a waiter.
+// Only the kernel compares the low 32 bits (little-endian x86-64).
+// Waiting on an odd value can never sleep through a change to free.
+func:owner_tag = int64(wild Thread->:t) never fails { pass t.id *% 2i64; };
+
+func:release_mutex = NIL(wild MutexState->:m) never fails {
+    if ((atomic_from_ptr::<int64>(@m.state).swap(0i64) & 1i64) != 0i64) {
+        discard(sys(202i64, @m.state, 129i64, 1i64) ?| 0i64);
+    }
+    pass NIL;
+};
+
+pub func:abandon_mutexes = NIL(wild Thread->:t) never fails {
+    while (t.robust != 0i64) unbounded {
+        wild MutexState->:m = #wild_ptr<MutexState>(t.robust);
+        drop unlink_owned(m, t);
+        m.recovery = DEAD;
+        m.depth = 0i32;
+        drop release_mutex(m);
+    }
+    pass NIL;
+};
+
+func:take_mutex = int32(int64:p, bool:attempt, int32:clock, wild Deadline->:d, wild Thread->:t) never fails {
+    wild MutexState->:m = #wild_ptr<MutexState>(p);
+    int32:k = m.kind;
+    int64:tag = raw owner_tag(t);
+    int64:state = atomic_from_ptr::<int64>(@m.state).load();
+    if (k != 0i32 && (state & -2i64) == tag) {
+        if ((k & 3i32) == RECURSIVE) {
+            if (m.depth == 2147483647i32) { pass 11i32; }
+            m.depth = m.depth + 1i32;
+            pass 0i32;
+        }
+        if (!attempt && (k & 3i32) == CHECKED) { pass 35i32; }
+    }
+
+    // A successful immediate acquisition ignores even an expired timeout.
+    if (state != 0i64 || atomic_from_ptr::<int64>(@m.state).compare_exchange(0i64, tag) != 0i64) {
+        if (attempt) { pass 16i32; }
+        if (d != NULL && !(raw valid_time(d))) { pass 22i32; }
+        while (true) unbounded {
+            state = atomic_from_ptr::<int64>(@m.state).compare_exchange(0i64, tag | 1i64);
+            if (state == 0i64) { break; }
+            if ((state & 1i64) == 0i64 &&
+                atomic_from_ptr::<int64>(@m.state).compare_exchange(state, state | 1i64) != state) {
+                continue;
+            }
+            int32:rc = raw park(#wild_ptr<int32>(p), (state | 1i64) =>! int32, clock, d, t);
+            if (rc != 0i32) { pass rc; }
+        }
+    }
+    if (k == 0i32) { pass 0i32; }
+    if ((k & ROBUST) != 0i32) {
+        if (m.recovery == POISON) {
+            drop release_mutex(m);
+            pass POISON;
+        }
+        drop link_owned(p, m, t);
+    }
+    m.depth = 1i32;
+    pass m.recovery;
+};
+
+pub func:c_pthread_mutex_lock = int32(int64:p, wild Thread->:t) never fails {
+    wild MutexState->:m = #wild_ptr<MutexState>(p);
+    if (m.kind == 0i32 &&
+        atomic_from_ptr::<int64>(@m.state).compare_exchange(0i64, raw owner_tag(t)) == 0i64) {
+        pass 0i32;
+    }
+    pass raw take_mutex(p, false, 0i32, NULL, t);
+};
+
+pub func:c_pthread_mutex_trylock = int32(int64:p, wild Thread->:t) never fails {
+    wild MutexState->:m = #wild_ptr<MutexState>(p);
+    if (m.kind == 0i32 && atomic_from_ptr::<int64>(@m.state).load() != 0i64) { pass 16i32; }
+    pass raw take_mutex(p, true, 0i32, NULL, t);
+};
+
+pub func:c_pthread_mutex_timedlock = int32(int64:p, wild Deadline->:d, wild Thread->:t) never fails {
+    pass raw take_mutex(p, false, 0i32, d, t);
+};
+
+pub func:c_pthread_mutex_clocklock = int32(int64:p, int32:clock, wild Deadline->:d, wild Thread->:t) never fails {
+    if (!(raw valid_clock(clock))) { pass 22i32; }
+    pass raw take_mutex(p, false, clock, d, t);
+};
+
+pub func:c_pthread_mutex_consistent = int32(wild MutexState->:m, wild Thread->:t) never fails {
+    if ((m.kind & ROBUST) == 0i32 || (atomic_from_ptr::<int64>(@m.state).load() & -2i64) != (raw owner_tag(t)) ||
+        m.recovery != DEAD) { pass 22i32; }
+    m.recovery = 0i32;
+    pass 0i32;
+};
+
+pub func:c_pthread_mutex_unlock = int32(int64:p, wild Thread->:t) never fails {
+    wild MutexState->:m = #wild_ptr<MutexState>(p);
+    if (m.kind != 0i32) {
+        if ((atomic_from_ptr::<int64>(@m.state).load() & -2i64) != (raw owner_tag(t))) { pass 1i32; }
+        m.depth = m.depth - 1i32;
+        if (m.depth != 0i32) { pass 0i32; }
+        if ((m.kind & ROBUST) != 0i32) {
+            drop unlink_owned(m, t);
+            if (m.recovery == DEAD) { m.recovery = POISON; }
+        }
+    }
+    drop release_mutex(m);
+    pass 0i32;
+};

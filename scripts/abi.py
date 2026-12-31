@@ -104,6 +104,30 @@ SIGNATURES = {
         "__npk_begin": "i32:registry current",
         "__npk_retire": "i32 addr:registry current",
     },
+    "thread_once": {
+        "__npk_once_done": "i32 ptr", "__npk_once_enter": "i32 addr addr:current",
+        "__npk_once_complete": "void:current", "__npk_once_abandon": "void:current",
+    },
+    "thread_mutex": {
+        "pthread_mutexattr_init": "i32 ptr", "pthread_mutexattr_destroy": "i32 ptr",
+        **{f"pthread_mutexattr_get{k}": "i32 ptr ptr" for k in ("type", "robust", "pshared", "protocol")},
+        **{f"pthread_mutexattr_set{k}": "i32 ptr i32" for k in ("type", "robust", "pshared", "protocol")},
+        "pthread_mutex_init": "i32 ptr ptr", "pthread_mutex_destroy": "i32 ptr",
+        "pthread_mutex_lock": "i32 addr:current", "pthread_mutex_trylock": "i32 addr:current",
+        "pthread_mutex_timedlock": "i32 addr ptr:current",
+        "pthread_mutex_clocklock": "i32 addr i32 ptr:current",
+        "pthread_mutex_unlock": "i32 addr:current", "pthread_mutex_consistent": "i32 ptr:current",
+    },
+    "thread_cond": {
+        "pthread_condattr_init": "i32 ptr", "pthread_condattr_destroy": "i32 ptr",
+        **{f"pthread_condattr_get{k}": "i32 ptr ptr" for k in ("clock", "pshared")},
+        **{f"pthread_condattr_set{k}": "i32 ptr i32" for k in ("clock", "pshared")},
+        "pthread_cond_init": "i32 ptr ptr", "pthread_cond_destroy": "i32 ptr",
+        "pthread_cond_signal": "i32 ptr", "pthread_cond_broadcast": "i32 ptr",
+        "pthread_cond_wait": "i32 ptr addr:waiter current",
+        "pthread_cond_timedwait": "i32 ptr addr ptr:waiter current",
+        "pthread_cond_clockwait": "i32 ptr addr i32 ptr:waiter current",
+    },
     "thread_attr": {
         "pthread_attr_init": "i32 ptr", "pthread_attr_destroy": "i32 ptr",
         "pthread_attr_setstack": "i32 ptr addr i64", "pthread_attr_getstack": "i32 ptr ptr ptr",
@@ -411,7 +435,7 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
     symbol = f"npk.{module}.c_{name.removeprefix('__npk_').removeprefix('__')}"
     if name in ("memmove", "wmemmove"):
         n_args.append("i8")
-    n_args.extend("i64" if arg in ("work", "encoding") or arg.startswith("&") else "ptr" for arg in context.split())
+    n_args.extend("i64" if arg in ("work", "encoding", "waiter") or arg.startswith("&") else "ptr" for arg in context.split())
     expected = f'define {result} @"{symbol}"({params(n_args)}) "split-stack" null_pointer_is_valid {{'
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
@@ -424,13 +448,14 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
         name += "_l"
     else:
         print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
+    internal = {"__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_once_abandon",
+                "__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
                 "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
     scope = "internal " if name.startswith("vexec") or name in internal else ""
-    # Specialize the shared rounding body for the constant format and
-    # operation of each C entry point, retaining the Nitpick checks.
-    inline = " alwaysinline" if name in ("__npk_whole", "__npk_quick", "__npk_ordinary", "__npk_fast_plane") else ""
+    # Specialize shared rounding and inline the completed-once check
+    # at the C callback boundary, retaining the Nitpick checks.
+    inline = " alwaysinline" if name in ("__npk_once_done", "__npk_whole", "__npk_quick", "__npk_ordinary", "__npk_fast_plane") else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid{inline} {{')
     values = []
     for j, t in enumerate(args):
@@ -463,6 +488,10 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
   store i32 %mode, ptr %fp
   store i32 0, ptr %flags""")
             values.append("ptr %fp")
+        elif arg == "waiter":
+            print("  %node = alloca { i64, i64, i32 }, align 8")
+            print("  %waiter = ptrtoint ptr %node to i64")
+            values.append("i64 %waiter")
         elif arg == "current":
             print("  %thread = call ptr @llvm.thread.pointer()")
             values.append("ptr %thread")
@@ -677,13 +706,18 @@ def emit(unit, ir):
             sys.exit("unexpected comparison state layout")
         print("@seed = internal global i32 1")
     if unit == "pthreads":
-        modules = ["tls", "thread_attr", "thread_keys", "pthreads"]
+        modules = ["tls", "thread_attr", "thread_keys", "thread_once", "thread_mutex", "thread_cond", "pthreads"]
         for struct, shape in {
             "pthreads.Registry": "i32, i32, i64, i64, i64, i64",
             "thread_attr.Attr": "i64, i64, i64, i32, i32, i32, i32",
             "thread_keys.KeyTable": "i32, i32, [1024 x i64], [1024 x i64]",
             "thread_keys.Bindings": "[1024 x i64], [1024 x i64]",
             "thread_keys.Cursor": "i64, i64, i64",
+            "thread_once.Frame": "i64, i64",
+            "thread_mutex.MutexState": "i64, i32, i32, i64, i64, i32",
+            "thread_mutex.Deadline": "i64, i64",
+            "thread_cond.Condition": "i32, i32, i64, i64, i32, i32",
+            "thread_cond.Waiter": "i64, i64, i32",
         }.items():
             if f'%"npk.{struct}" = type {{ {shape} }}' not in ir:
                 sys.exit(f"unexpected pthread layout for {struct}")
@@ -691,7 +725,7 @@ def emit(unit, ir):
         print("@keys = internal global { i32, i32, [1024 x i64], [1024 x i64] } zeroinitializer")
         for struct, shape in {
             "Image": "i64, i64, i64, i64, i64",
-            "Thread": "i64, i32, i32, i32, i32, " + "i64, " * 9 + "i32, i32, i64, i64, i64, i64, i64",
+            "Thread": "i64, i32, i32, i32, i32, " + "i64, " * 9 + "i32, i32, i64, i64, i64, i64, i64, i64, i64",
             "Page": "i64, i64, [510 x i64]",
         }.items():
             if f'%"npk.tls.{struct}" = type {{ {shape} }}' not in ir:

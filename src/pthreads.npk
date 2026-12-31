@@ -3,6 +3,9 @@ use "./tls.npk".*;
 use "./thread_attr.npk".*;
 use "./thread_lock.npk".*;
 use "./thread_keys.npk".*;
+use "./thread_once.npk".*;
+use "./thread_mutex.npk".*;
+use "./thread_cond.npk".*;
 
 // A handle names a registry entry, never an address or a recycled Linux
 // TID. Only the owner of a join claim can remove an exited joinable entry.
@@ -239,6 +242,7 @@ pub func:c_pthread_detach = int32(int64:id, wild Registry->:r, wild Thread->:sel
 // normal process exit. No signal handler may run on a disappearing stack.
 pub func:c_retire = int32(int64:value, wild Registry->:r, wild Thread->:t) never fails {
     int64:previous = raw block_signals();
+    drop abandon_mutexes(t);
     drop enter(r, t);
     t.outcome = value;
     r.live = r.live - 1i32;

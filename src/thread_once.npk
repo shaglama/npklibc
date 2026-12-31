@@ -1,0 +1,59 @@
+mod:thread_once;
+use "./tls.npk".*;
+
+// The C callback may call pthread_exit or enter another initializer.
+// These frames stay live on the caller's stack until return or teardown.
+struct:Frame = { int64:word; int64:prev; };
+fixed int32:IDLE = 0i32;
+fixed int32:RUNNING = 1i32;
+fixed int32:DONE = 2i32;
+fixed int32:WAITING = 3i32;
+
+pub func:c_once_enter = int32(int64:control, int64:frame, wild Thread->:t) never fails {
+    wild int32->:word = #wild_ptr<int32>(control);
+    while (true) unbounded {
+        int32:v = atomic_from_ptr::<int32>(word).load();
+        if (v == DONE) { pass 0i32; }
+        if (v == IDLE) {
+            if (atomic_from_ptr::<int32>(word).compare_exchange(IDLE, RUNNING) == IDLE) {
+                wild Frame->:f = #wild_ptr<Frame>(frame);
+                f.word = control;
+                f.prev = t.once;
+                t.once = frame;
+                pass 1i32;
+            }
+        } else {
+            if (v == RUNNING && atomic_from_ptr::<int32>(word).compare_exchange(RUNNING, WAITING) != RUNNING) {
+                continue;
+            }
+            discard(sys(202i64, word, 128i64, WAITING, 0i64) ?| 0i64);
+        }
+    }
+    pass 0i32;
+};
+
+// The completed case needs neither a callback frame nor a TLS lookup.
+pub func:c_once_done = int32(wild int32->:word) never fails {
+    if (atomic_from_ptr::<int32>(word).load() == DONE) { pass 1i32; }
+    pass 0i32;
+};
+
+func:pop = NIL(wild Thread->:t, int32:state) never fails {
+    wild Frame->:f = #wild_ptr<Frame>(t.once);
+    wild int32->:word = #wild_ptr<int32>(f.word);
+    t.once = f.prev;
+    if (atomic_from_ptr::<int32>(word).swap(state) == WAITING) {
+        discard(sys(202i64, word, 129i64, 2147483647i64) ?| 0i64);
+    }
+    pass NIL;
+};
+
+pub func:c_once_complete = int32(wild Thread->:t) never fails {
+    drop pop(t, DONE);
+    pass 0i32;
+};
+
+pub func:c_once_abandon = int32(wild Thread->:t) never fails {
+    while (t.once != 0i64) unbounded { drop pop(t, IDLE); }
+    pass 0i32;
+};

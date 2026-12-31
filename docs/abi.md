@@ -28,7 +28,7 @@ C17 §6.2.4 and §6.7.1 give each thread its own instance of a `_Thread_local` o
 4. The compiler hooks `__cxa_thread_atexit` and `__cxa_thread_atexit_impl` register a callback and object on a private list. There is only one static image, so the DSO token is unused. Each mapped page holds 255 pairs. Registration returns −1 on allocation failure. [The drain loop](../src/x86_64/tls.ll) pops before calling, releases empty pages and handles new registrations in reverse order. Normal exit runs these callbacks before process-wide `atexit` handlers. Quick and immediate exits skip them.
 5. A joiner can release a worker record after the kernel confirms exit. Detached workers have a separate final path described below. The kernel reclaims the last mapping at process exit. None of these steps needs malloc or stdio.
 
-The 144-byte record is private to the matching startup object and archive. **Rebuild and relink both when moving from package 601 to 602.** The build checks the Nitpick layouts. The [layout tests](../tests/tls_layout.c) verify the offsets used by C, assembly and LLVM.
+The 160-byte record is private to the matching startup object and archive. **Rebuild and relink both when upgrading from 601 or 602.** The build checks the Nitpick layouts. The [layout tests](../tests/tls_layout.c) verify the offsets used by C, assembly and LLVM.
 
 | FS byte offset | Contents |
 | ---: | --- |
@@ -46,6 +46,7 @@ The 144-byte record is private to the matching startup object and archive. **Reb
 | 112 | LLVM split-stack lower limit for the active stack |
 | 120 | Guard bytes, or −1 for a borrowed stack |
 | 128, 136 | Inherited signal mask and ID being joined |
+| 144, 152 | Head of the owned robust mutex list and innermost active once frame |
 
 ## Pthread lifecycle
 
@@ -71,7 +72,31 @@ The registry keeps at most one default pair from a completed join or late detach
 
 **Thread-specific data.** [Key storage](../src/thread_keys.npk) supports 1,024 simultaneous [keys](https://man7.org/linux/man-pages/man3/pthread_key_create.3p.html). An odd generation identifies a live slot. Each thread maps a 16 KiB table on its first non-null assignment. A deleted key invokes no destructor. Reusing the slot cannot expose bindings with older generations. Teardown clears a value before invoking its destructor, permits new assignments and stops after four passes. The order among keys is unspecified. Exhaustion returns `EAGAIN` for the process key table and `ENOMEM` for private storage. The [limits](../include/limits.h) agree with the corresponding `sysconf` queries. There is no fixed thread-count ceiling.
 
-**Concurrency limits.** Use thread-local data, separate descriptors and buffers, and publish results through join. The allocator, environment, stdio, calendar and locale state and process handlers still need the shared-state audit. Stream lock depth alone provides no exclusion. Mutexes and condition variables start in 603, C threads in 604 and cancellation, fork handling and shared library state in 605.
+**Concurrency limits.** Use thread-local data, separate descriptors and buffers, and publish results through join. The allocator, environment, stdio, calendar and locale state and process handlers still need the shared-state audit. Stream lock depth alone provides no exclusion. Application data can use the synchronization functions below. C threads start in 604. Cancellation, fork handling and the audit of shared library state belong to 605.
+
+## Pthread synchronization
+
+[Package 603](testing.md#pthread-synchronization) targets threads of the same process in the static Linux x86-64 image. The [types](../include/bits/pthread.h) belong to npklibc. Do not copy initialized objects or use another libc's layouts. A mutex occupies 40 bytes, a condition variable 32, each aligned to eight bytes. Both attribute types and the once control occupy four bytes. Initialization and waiting use no heap storage.
+
+**Mutexes.** The default is a normal [mutex](https://man7.org/linux/man-pages/man3/pthread_mutex_lock.3p.html). Initialize with `PTHREAD_MUTEX_INITIALIZER` or pass attributes to `pthread_mutex_init`. The GNU profile also exposes `PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP` and `PTHREAD_ERRORCHECK_MUTEX_INITIALIZER_NP`. The [implementation](../src/thread_mutex.npk) packs the owner ID above a low contention bit in one atomic word. Zero means unlocked. A contender marks the observed owner before sleeping on the low four bytes. The expected value is always odd, so it cannot match a free mutex. A woken contender asks for a wake on its next unlock as well. Every attempt to claim ownership compares all 64 bits. The partial kernel comparison depends on little-endian x86-64.
+
+| Situation | Result |
+| --- | --- |
+| Try a mutex held by another thread | `EBUSY` |
+| Relock an error-checking mutex | `EDEADLK` for a blocking or timed call, `EBUSY` for trylock |
+| Relock a recursive mutex | Increment the depth or return `EAGAIN` at `INT_MAX`. Only the last unlock releases ownership. |
+| Release a recursive, error-checking or robust mutex from a different thread | `EPERM` |
+| Request process sharing or priority inheritance or protection | `ENOTSUP`. Only `PTHREAD_PROCESS_PRIVATE` and `PTHREAD_PRIO_NONE` are implemented. |
+
+The default robustness is `PTHREAD_MUTEX_STALLED`. For [robust mutexes](https://man7.org/linux/man-pages/man3/pthread_mutexattr_setrobust.3.html), each owner maintains a list of its holdings. Returning from a worker or calling `pthread_exit` releases them after thread destructors. The next acquirer owns the mutex and receives `EOWNERDEAD`. Repair the protected data and call `pthread_mutex_consistent` before unlocking. Unlocking without repair leaves the mutex permanently unusable and later lock calls return `ENOTRECOVERABLE`. If the recovering thread exits while still holding it, recovery is offered again. The cleanup relies on the pthread exit path. Raw task exit, cancellation and cross-process recovery are outside this implementation.
+
+**Once.** Initialize a control with `PTHREAD_ONCE_INIT`. [One caller](../src/thread_once.npk) claims it and invokes the [initializer](https://man7.org/linux/man-pages/man3/pthread_once.3p.html) outside library locks. An atomic completion publishes the result and wakes all contenders. Completed calls only read the control. The [callback adapter](../src/x86_64/pthreads.ll) links active frames so an explicit `pthread_exit` inside nested initializers resets each incomplete control before thread destructors. Recursive entry on the same control cannot make progress.
+
+**Conditions.** Hold the mutex and check the predicate in a loop around [each wait](https://man7.org/linux/man-pages/man3/pthread_cond_wait.3p.html). Use one mutex for concurrent waiters on the same condition. Avoid waiting with a recursive mutex locked more than once. The [queue](../src/thread_cond.npk) registers a stack node under a private lock before releasing the application mutex. A [signal](https://man7.org/linux/man-pages/man3/pthread_cond_broadcast.3p.html) selects the oldest queued node, and a broadcast selects all currently queued nodes. No grant is stored for a future caller. Selection is separate from the order in which workers reacquire the mutex.
+
+A wake without selection retries the wait. A timeout removes its own node under the queue lock, unless a signal already selected it. Both paths reacquire the application mutex before returning, including on timeout. An owner recovery error takes precedence. Destroying a condition with queued waiters returns `EBUSY` here. After a broadcast, destruction waits for selected nodes to finish using the queue before they attempt to reacquire the application mutex. This permits the broadcaster to destroy the condition while it still owns that mutex.
+
+**Clocks.** [Timed mutex locking](https://man7.org/linux/man-pages/man3/pthread_mutex_timedlock.3p.html) uses `CLOCK_REALTIME`. An immediately available mutex can be locked with a past deadline. Condition attributes default to realtime and can select `CLOCK_MONOTONIC`. The POSIX 2024, X/Open 800 and GNU profiles also expose `pthread_mutex_clocklock` and `pthread_cond_clockwait` to override the clock for one call. [Absolute futex waits](https://man7.org/linux/man-pages/man2/futex_wait.2const.html) use the same deadline across interruptions. An invalid clock or an invalid nanosecond field on a wait returns `EINVAL`. Expiration returns `ETIMEDOUT`.
 
 ## Allocation and ownership
 

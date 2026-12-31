@@ -7,7 +7,7 @@ extern main, _Exit, exit, __npk_tls_init
 
 section .bss
 align 16
-tcb: resb 144                   ; tls.Thread, also used before reading PT_TLS
+tcb: resb 160                   ; tls.Thread, also used before reading PT_TLS
 environ: resq 1
 __npk_vdso: resq 1
 page_size: resd 1
