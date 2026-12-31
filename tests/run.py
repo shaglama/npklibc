@@ -1,0 +1,106 @@
+#!/usr/bin/env python3
+"""Check the static artifacts, entry path and observable C behavior."""
+from pathlib import Path
+import subprocess
+import sys
+from cc import compile_c, LOCAL, WARNINGS
+
+PUBLIC = """
+memcpy memmove memset memchr memcmp strlen strnlen strcmp strncmp strchr strrchr strcpy strncpy
+isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit
+tolower toupper read write close _exit _Exit __errno_location
+""".split()
+FLOOR = "__morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
+
+
+def require(condition, message):
+    if not condition:
+        sys.exit(message)
+
+
+def output(*cmd):
+    return subprocess.check_output(cmd, text=True)
+
+
+def symbols(path, flag):
+    return [line.split()[0] for line in output("nm", "-P", "-g", flag, path).splitlines()
+            if line and not line.endswith(":")]
+
+
+def artifacts(root):
+    exported = symbols(root / "libc.a", "--defined-only")
+    require(sorted(exported) == sorted(PUBLIC + FLOOR), f"{root} unexpected exports {exported}")
+    require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["_start", "environ"],
+            "unexpected startup symbols")
+    for unit in ("bytes", "ctype", "io", "strings"):
+        refs = symbols(root / (unit + ".o"), "--undefined-only")
+        require(set(refs) <= set(FLOOR + ["__errno_location"]), f"{unit} unexpected calls {refs}")
+    # LLVM can lower a loop back to the very libc routine being defined.
+    for unit in ("bytes", "strings"):
+        relocs = output("readelf", "-rW", root / (unit + ".o"))
+        for line in relocs.splitlines():
+            fields = line.split()
+            if len(fields) >= 5 and fields[2].startswith("R_X86_64_"):
+                require(fields[4] not in PUBLIC, f"recursive libc relocation in {unit}: {line}")
+    for path in sorted(Path("include").glob("*.h")):
+        subprocess.run(["gcc", *WARNINGS, *LOCAL, "-fsyntax-only", "-xc", "-"],
+                       input=f"#include <{path.name}>\n#include <{path.name}>\n", text=True, check=True)
+    subprocess.run(["gcc", *WARNINGS, *LOCAL, "-fsyntax-only", "tests/layout.c"], check=True)
+
+
+def run(path, *args, status=0, data=b""):
+    p = subprocess.run([path, *args], env={"PROBE": "ok"}, input=data,
+                       capture_output=True, timeout=30)
+    require(p.returncode == status and not p.stderr,
+            f"{path} exited {p.returncode}, expected {status}. stderr {p.stderr!r}")
+    return p.stdout
+
+
+def executable(path):
+    ph = output("readelf", "-lW", path)
+    require("INTERP" not in ph and "DYNAMIC" not in ph and "RWE" not in ph and "GNU_STACK" in ph,
+            f"{path} unexpected program headers")
+    require(not output("nm", "-u", path).strip(), f"{path} has unresolved symbols")
+
+
+def smoke(root):
+    stack = root / "stack"
+    subprocess.run(["nasm", "-f", "elf64", "tests/stack.asm", "-o", root / "stack.o"], check=True)
+    subprocess.run(["ld.lld", "-static", "-o", stack, root / "crt1.o", root / "stack.o",
+                    root / "libc.a"], check=True)
+    run(stack, status=41)
+    run(stack, "second", status=41)
+    for name in ("entry", "guards", "trap", "shout"):
+        source = ("examples/" if name == "shout" else "tests/") + name + ".c"
+        compile_c(source, root / name, "npklibc", root.name)
+        executable(root / name)
+    data = b"a\x00\xffb\n"
+    require(run(root / "entry", "check", "", data=data, status=37) == data, "pipe echo mismatch")
+    require(run(root / "shout", "Nitpick", "C") == b"NITPICK C\n", "wrong demo output")
+    run(root / "trap", status=125)
+    run(root / "guards")
+
+
+def differential(root):
+    traces = []
+    for lib in ("glibc", "musl", "npklibc"):
+        path = root / ("compare-" + lib)
+        compile_c("tests/compare.c", path, lib, root.name)
+        if lib == "npklibc":
+            executable(path)
+        data = run(path)
+        (root / (lib + ".trace")).write_bytes(data)
+        require(len(data) == 12997, f"{path} incomplete transcript")
+        if traces and traces[0] != data:
+            offset = next(i for i, (a, b) in enumerate(zip(traces[0], data)) if a != b)
+            sys.exit(f"{path} differs from glibc at byte {offset}, see {root}/*.trace")
+        traces.append(data)
+    print(f"{root} matched all {len(traces[0])} bytes across glibc, musl and npklibc")
+
+
+if __name__ == "__main__":
+    for level in ("O0", "O2"):
+        folder = Path("build") / level
+        for test in (artifacts, smoke, differential):
+            print(f"{level} {test.__name__}", flush=True)
+            test(folder)

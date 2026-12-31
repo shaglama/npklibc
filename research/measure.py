@@ -1,0 +1,50 @@
+#!/usr/bin/env python3
+"""Local, interleaved measurements. Keep the raw samples for pin comparisons."""
+import csv
+import os
+from pathlib import Path
+import platform
+import statistics
+import struct
+import subprocess
+import sys
+
+sys.path.insert(0, str(Path("tests").resolve()))
+from cc import compile_c
+
+root = Path("build/bench")
+libs = ["npklibc", "musl", "glibc"]
+cpu = min(os.sched_getaffinity(0))
+os.sched_setaffinity(0, {cpu})
+print(platform.release(), next(line for line in Path("/proc/cpuinfo").read_text().splitlines()
+                               if line.startswith("model name")), "CPU", cpu)
+print(subprocess.check_output(["gcc", "--version"], text=True).splitlines()[0])
+for lib in libs:
+    compile_c("research/bytes.c", root / lib, lib)
+    print(lib, (root / lib).stat().st_size, "bytes")
+
+samples = {}
+for trial in range(8):  # first round warms everything up
+    for lib in libs[trial % 3:] + libs[:trial % 3]:
+        data = subprocess.check_output([root / lib], timeout=30)
+        for n, offset, reps, scan, copy in struct.iter_unpack("<5Q", data):
+            if trial:
+                samples.setdefault(("memcpy", n, offset, lib), []).append(copy / reps)
+                if not offset:
+                    samples.setdefault(("strlen", n, 0, lib), []).append(scan / reps)
+    for n in (2047, 2048, 2049):
+        elapsed = int(subprocess.check_output([root / "concat", "x" * (n - 1)], timeout=30))
+        if trial:
+            samples.setdefault(("concat", n, 0, "npkrt"), []).append(elapsed / 10000)
+
+with (root / "samples.csv").open("w") as f:
+    writer = csv.writer(f, lineterminator="\n")
+    writer.writerow(["operation", "bytes", "dst_offset", "library", "median_ns",
+                     *[f"trial{i}_ns" for i in range(1, 8)]])
+    for key, values in sorted(samples.items()):
+        writer.writerow([*key, round(statistics.median(values), 3), *[round(v, 3) for v in values]])
+print("Median ns per call. Raw samples in build/bench/samples.csv")
+for op, n, off in sorted({key[:3] for key in samples}):
+    labels = ["npkrt"] if op == "concat" else libs
+    print(f"{op:7} {n:5} +{off}", " ".join(
+        f"{lib} {statistics.median(samples[op, n, off, lib]):8.2f}" for lib in labels))

@@ -1,0 +1,18 @@
+# Run by scripts/suite.sh in this checkout, using the sister binaries on PATH.
+OUT := build/suite
+CORE := build/O2/bytes.o build/O2/strings.o build/O2/ctype.o build/O2/io.o
+
+$(OUT)/shout: $(OUT)/shout.o $(OUT)/crt1.o $(OUT)/libc.a
+	npkld -static --gc-sections -o $@ $(OUT)/crt1.o $(OUT)/shout.o $(OUT)/libc.a
+
+$(OUT)/shout.o: examples/shout.c $(wildcard include/*.h)
+	npkcee -std=c17 -O2 -ffreestanding -fno-builtin -fno-stack-protector -nostdinc -Iinclude -c $< -o $@
+
+$(OUT)/crt1.o: src/x86_64/crt1.asm
+	npkasm -f elf64 $< -o $@
+
+$(OUT)/floor.o: src/x86_64/floor.asm
+	npkasm -f elf64 $< -o $@
+
+$(OUT)/libc.a: $(CORE) $(OUT)/floor.o
+	npkar rcsD $@ $(CORE) $(OUT)/floor.o

@@ -1,0 +1,73 @@
+// C supplies a terminator, not a length. Stop at the first NUL even for
+// size_t limits larger than a signed index, and never fetch the next byte.
+mod:strings;
+
+pub func:c_strlen = int64(wild uint8->:s) never fails {
+    int64:i = 0i64;
+    while (s[i] != 0u8) unbounded { i = i + 1i64; }
+    pass i;
+};
+
+pub func:c_strnlen = int64(wild uint8->:s, uint64:n) never fails {
+    int64:i = 0i64;
+    while ((i =>! uint64) < n && s[i] != 0u8) unbounded { i = i + 1i64; }
+    pass i;
+};
+
+pub func:c_strncmp = int32(wild uint8->:a, wild uint8->:b, uint64:n) never fails {
+    int64:i = 0i64;
+    while ((i =>! uint64) < n) unbounded {
+        if (a[i] != b[i]) { pass (a[i] => int32) - (b[i] => int32); }
+        if (a[i] == 0u8) { break; }
+        i = i + 1i64;
+    }
+    pass 0i32;
+};
+
+pub func:c_strcmp = int32(wild uint8->:a, wild uint8->:b) never fails {
+    pass raw c_strncmp(a, b, ~0u64);
+};
+
+pub func:c_strchr = wild uint8->(wild uint8->:s, int32:c) never fails {
+    uint8:b = (c & 255i32) =>! uint8;
+    int64:i = 0i64;
+    while (true) unbounded {
+        if (s[i] == b) { pass @s[i]; }
+        if (s[i] == 0u8) { pass NULL; }
+        i = i + 1i64;
+    }
+};
+
+pub func:c_strrchr = wild uint8->(wild uint8->:s, int32:c) never fails {
+    uint8:b = (c & 255i32) =>! uint8;
+    wild uint8->:last = NULL;
+    int64:i = 0i64;
+    while (true) unbounded {
+        if (s[i] == b) { last = @s[i]; }
+        if (s[i] == 0u8) { pass last; }
+        i = i + 1i64;
+    }
+};
+
+pub func:c_strcpy = wild uint8->(wild uint8->:dst, wild uint8->:src) never fails {
+    int64:i = 0i64;
+    while (true) unbounded {
+        dst[i] = src[i];
+        if (src[i] == 0u8) { pass dst; }
+        i = i + 1i64;
+    }
+};
+
+pub func:c_strncpy = wild uint8->(wild uint8->:dst, wild uint8->:src, int64:n) never fails {
+    uint8[]:out = #wild_slice<uint8>(dst, n);
+    int64:i = 0i64;
+    while (i < n && src[i] != 0u8) decreases n - i {
+        out[i] = src[i];
+        i = i + 1i64;
+    }
+    while (i < n) decreases n - i {
+        out[i] = 0u8;
+        i = i + 1i64;
+    }
+    pass dst;
+};

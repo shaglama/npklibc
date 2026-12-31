@@ -5,7 +5,7 @@ cd "$(dirname "$0")/.."
 source scripts/common.sh
 
 for tool in llc opt ld.lld llvm-link; do
-    version=$("$LLVM_BIN/$tool" --version | head -n 1)
+    version=$("$LLVM_BIN/$tool" --version | sed -n 1p)
     [[ " $version " == *" $LLVM_VERSION "* ]] || die "need $tool $LLVM_VERSION, found $version"
 done
 

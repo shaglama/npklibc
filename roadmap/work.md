@@ -7,14 +7,14 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 | ID | Needs | State | Deliver | Exit test |
 | --- | --- | --- | --- | --- |
 | 001 | - | done | Bootstrap pinned npkc and LLVM, check the plan | Cold and cached verification, reject corrupt input and broken dependency |
-| 002 | 001 | open | Typed C entry wrappers and deterministic archive | Reject a changed IR signature, allowlist exports and inspect undefined symbols |
-| 003 | 002 | open | crt1, stack limit, argv, envp, immediate termination | Check aligned C entry, argv sentinels, returned status and deliberate trap |
-| 004 | 003 | open | memcpy, memmove, memset, memcmp, memchr | Sweep overlap directions, canaries, unsigned bytes, alignment and exact bounds |
-| 005 | 004 | open | Length, comparison, search and copy of byte strings | Match both references through NUL, count limits, high bytes and guard pages |
-| 006 | 003 | open | Single-thread errno, read, write, close | Pipe echo including embedded NUL, EOF, bad descriptor and errno preservation |
-| 007 | 003 | open | C locale ctype functions | Match all unsigned bytes and EOF after predicate normalization |
-| 008 | 004 005 006 007 | open | Static C demo using suite tools | Check exact stdout and status, inspect ELF, run at O0 and O2 |
-| 009 | 005 | open | Local baseline and language probes | Report both native libraries and scan across the 2048 byte boundary |
+| 002 | 001 | done | Typed C entry wrappers and deterministic archive | Reject a changed IR signature, allowlist exports and inspect undefined symbols |
+| 003 | 002 | done | crt1, stack limit, argv, envp, immediate termination | Check aligned C entry, argv sentinels, returned status and deliberate trap |
+| 004 | 003 | done | memcpy, memmove, memset, memcmp, memchr | Sweep overlap directions, canaries, unsigned bytes, alignment and exact bounds |
+| 005 | 004 | done | Length, comparison, search and copy of byte strings | Match both references through NUL, count limits, high bytes and guard pages |
+| 006 | 003 | done | Single-thread errno, read, write, close | Pipe echo including embedded NUL, EOF, bad descriptor and errno preservation |
+| 007 | 003 | done | C locale ctype functions | Match all unsigned bytes and EOF after predicate normalization |
+| 008 | 004 005 006 007 | done | Static C demo using suite tools | Check exact stdout and status, inspect ELF, run at O0 and O2 |
+| 009 | 005 | done | Local baseline and language probes | Report both native libraries and scan across the 2048 byte boundary |
 
 ## 1. Allocation, environment and scalar conversions
 
