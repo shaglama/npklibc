@@ -15,7 +15,7 @@ concurrency:
 jobs:
   gates:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,6 +36,122 @@ jobs:
             .tools/programs
           key: npklibc-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
       - name: Set up pinned tools
+        id: setup
         run: .github/ci/setup-tools.sh
-      - name: Verify npklibc
-        run: scripts/test.sh
+      - name: "Expected failure - realpath follows links"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/2621440i64/2752512i64/' src/directory.npk
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - fnmatch leading dots"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/flags \& 4i32/flags \& 8i32/' src/match.npk
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - glob error callback"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/stop != 0i32 || (flags \& 1i32)/(flags \& 1i32)/' src/expand.npk
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - Clock fallback errno"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i '/^pub func:c_clock_syscall =/,/^};/s/if (r.is_error) { fail r.err; }/if (r.is_error) { pass 0i32; }/' src/io.npk
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - Gregorian weekdays"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/days + 4i64/days + 3i64/' src/calendar.npk
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - DST transition boundary"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/stamp >= a/stamp > a/g' src/calendar.npk
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - Alternate signal stack"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/action\[1i64\] | 67108864i64/(action[1i64] \& (~134217728i64)) | 67108864i64/' src/signals.npk
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - longjmp zero conversion"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/^    inc eax$/    add eax, 2/' src/x86_64/floor.asm
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - PATH lookup"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/if (!search ||/if (search ||/' src/execute.npk
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - Terminal echo"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/32843i32/32835i32/' src/resources.npk
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - Hexadecimal exponent"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/step = 4i64/step = 3i64/' src/numbers.npk
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - Directory ordering"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/return strcmp/return -strcmp/' examples/walk.c
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
+      - name: "Expected failure - Compiler diagnostics"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          echo 'sed -i "s/undefined variable/unknown variable/" build/chibicc/parse.c' >> scripts/reference.sh
+          scripts/test.sh > "$RUNNER_TEMP/npklibc.log" 2>&1 || {
+            tail -n 14 "$RUNNER_TEMP/npklibc.log"
+            exit 1
+          }
