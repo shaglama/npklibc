@@ -47,6 +47,7 @@ SIGNATURES = {
         "__npk_pop": "addr ptr", "abort": "void", "__npk_assert_fail": "void ptr ptr i32 ptr",
     },
     "numbers": {
+        "__npk_fp_prefix": "i64 addr addr ptr",
         "strtol": "i64 addr addr i32:errno", "strtoul": "i64 addr addr i32:errno",
         "__npk_binary_long": "i64 addr addr i32:errno", "__npk_binary_ulong": "i64 addr addr i32:errno",
         "atol": "i64 addr:errno", "atoi": "i32 addr:errno",
@@ -308,7 +309,7 @@ def wrapper(module, name, sig, ir):
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
     print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    scope = "internal " if name.startswith("vexec") or name in {"__npk_pop", "__npk_quotient", "__npk_sort_step", "__npk_find_step"} else ""
+    scope = "internal " if name.startswith("vexec") or name in {"__npk_fp_prefix", "__npk_pop", "__npk_quotient", "__npk_sort_step", "__npk_find_step"} else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid {{')
     values = []
     for i, t in enumerate(args):
@@ -358,7 +359,7 @@ def variadic_entries(modules):
     # LLVM 20 rejects split-stack variadic functions. Keep the small C
     # bridge on the caller stack and preserve the checked v function call.
     # LLVM saves the incoming registers and computes the first unnamed
-    # slot. All format processing goes through the public v entry points.
+    # slot. exec list forms use internal helpers with the same convention.
     print("declare void @llvm.va_start.p0(ptr)")
     print("declare void @llvm.va_end.p0(ptr)")
     for module in modules:
@@ -425,19 +426,25 @@ def emit(unit, ir):
         sys.exit("unexpected SysV va_list layout")
     modules = [unit]
     if unit == "core":
-        modules = ["heap", "env", "text", "files", "stdio", "extended", "render", "scan", "diagnostics"]
-        modules.append("directory")
+        modules = ["heap", "env", "text", "files", "stdio", "extended", "render", "scan",
+                   "diagnostics", "directory", "match", "expand", "clocks", "calendar",
+                   "dates", "signals", "execute", "spawn", "resources"]
+        for struct, shape in {
+            "spawn.Attributes": "i32, i32, i64, i64",
+            "spawn.Actions": "i64, i64, i64",
+            "spawn.Action": "i64, i64, i64, i64, i32, i32",
+            "expand.Paths": "i64, i64, i64, i64",
+        }.items():
+            if f'%"npk.{struct}" = type {{ {shape} }}' not in ir:
+                sys.exit(f"unexpected layout for {struct}")
         print("@dot = internal global [2 x i8] [i8 46, i8 0]")
         if '%"npk.directory.Directory" = type { i64, i64, i64, i64 }' not in ir:
             sys.exit("unexpected DIR layout")
-        modules.append("match")
         print("@optarg = global ptr null")
         print("@optind = global i32 1")
         print("@opterr = global i32 1")
         print("@optopt = global i32 63")
         print("@optpos = internal global i64 0")
-        modules.append("expand")
-        modules.append("clocks")
         print("""define double @difftime(i64 %end, i64 %start) {
   %later = icmp sge i64 %end, %start
   %a = sub i64 %end, %start
@@ -448,14 +455,12 @@ def emit(unit, ir):
   %diff = select i1 %later, double %abs, double %negative
   ret double %diff
 }""")
-        modules.append("calendar")
         if '%"npk.calendar.TM" = type { ' + "i32, " * 10 + 'i64, i64 }' not in ir:
             sys.exit("unexpected struct tm layout")
         print("@tm = internal global [7 x i64] zeroinitializer")
         print("@zone = internal global [9216 x i64] zeroinitializer")
         print(r'@tzkey = internal constant [18 x i8] c"TZ\00/etc/localtime\00"')
         print(r'@utc = internal constant [4 x i8] c"GMT\00"')
-        modules.append("dates")
         words = ("Sunday Monday Tuesday Wednesday Thursday Friday Saturday "
                  "January February March April May June July August September October November December AM PM")
         templates = ["%Y-%m-%d", "%H:%M:%S", "%H:%M", "%m/%d/%y",
@@ -465,14 +470,10 @@ def emit(unit, ir):
         encoded = "".join(f"\\{b:02X}" for b in data)
         print(f'@dates = internal constant [{len(data)} x i8] c"{encoded}"')
         print("@datebuf = internal global [26 x i8] zeroinitializer")
-        modules.append("signals")
         print("@npk_handlers = external global [65 x ptr]")
         print("declare void @npk_deliver()")
         print("declare void @npk_restore()")
-        modules.append("execute")
         print(r'@shell = internal constant [30 x i8] c"/bin/sh\00-c\00PATH\00/bin:/usr/bin\00"')
-        modules.append("spawn")
-        modules.append("resources")
         standard_streams(ir)
         error_table()
         if '%"npk.files.Errors" = type { i32, i32 }' not in ir:
@@ -510,7 +511,7 @@ def emit(unit, ir):
             wrapper(module, name, sig, ir)
     if unit == "core":
         variadic_entries(["render", "scan", "execute"])
-    if unit in {"util", "finish"}:
+    if unit in {"util", "finish", "numbers"}:
         print(Path(f"src/x86_64/{unit}.ll").read_text())
 
 

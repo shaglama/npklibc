@@ -72,4 +72,5 @@ int mkostemp(char *, int);
 char *realpath(const char *restrict, char *restrict);
 #endif
 int system(const char *);
+long double strtold(const char *restrict, char **restrict);
 #endif

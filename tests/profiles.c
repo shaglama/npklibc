@@ -1,3 +1,6 @@
+#include <time.h>
+#include <signal.h>
+#include <setjmp.h>
 #include <stdlib.h>
 #include <stdio.h>
 #include <fcntl.h>
@@ -8,7 +11,7 @@
 
 /* These incompatible declarations should only compile when names are hidden. */
 #ifndef _GNU_SOURCE
-int asprintf, vasprintf;
+int asprintf, vasprintf, timegm, strptime, execvpe;
 int clearenv, getpagesize, putenv, pipe2, dup3, mkostemp;
 #ifdef MAP_ANONYMOUS
 #error anonymous mapping leaked
@@ -20,7 +23,7 @@ _Static_assert(sizeof(&clearenv) && sizeof(&getpagesize) && sizeof(&putenv), "ex
 #endif
 
 #if !defined(_GNU_SOURCE) && !defined(_POSIX_C_SOURCE)
-int dprintf, vdprintf, strerror_r;
+int dprintf, vdprintf, strerror_r, popen, pclose, sigaction, sigprocmask, localtime_r, clock_gettime;
 int fdopen, fileno, getdelim, getline, fmemopen, open_memstream, mkstemp, mkdtemp;
 int setenv, unsetenv, posix_memalign, strdup, strndup, strnlen, strtok_r;
 #ifdef SSIZE_MAX

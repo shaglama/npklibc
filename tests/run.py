@@ -9,6 +9,7 @@ import sys
 import tempfile
 import pixels
 import programs
+import system_programs
 import file_programs
 from cc import compile_c, LOCAL, WARNINGS
 
@@ -41,7 +42,7 @@ memcpy memmove memset memchr memcmp strlen strnlen strcmp strncmp strchr strrchr
 isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit
 abs labs llabs imaxabs div ldiv lldiv imaxdiv qsort bsearch rand srand
 __npk_assert_fail abort at_quick_exit atexit exit quick_exit
-atoi atol atoll strtol strtoul strtoll strtoull strtoimax strtoumax
+atoi atol atoll strtold strtol strtoul strtoll strtoull strtoimax strtoumax
 __npk_binary_long __npk_binary_ulong __npk_binary_strtoll __npk_binary_strtoull
 __npk_binary_strtoimax __npk_binary_strtoumax
 getenv setenv putenv unsetenv clearenv
@@ -340,9 +341,14 @@ def compare(root, name, length):
     print(f"{root} {name} {result} across glibc, musl and npklibc")
 
 
+def system(root):
+    system_programs.services(root)
+    system_programs.applications(root, executable)
+
+
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities):
+        for test in (artifacts, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)
