@@ -1,0 +1,27 @@
+// Standalone Nitpick program, linked with the ordinary runtime. The
+// argument is a run of 'x'. Each measured iteration adds exactly one '!'.
+mod:concat;
+
+func:main = int32(cstring[]:argv) {
+    if (argv.len != 2i64) { exit 2i32; }
+    string:prefix = string_from_bytes(argv[1i64].ptr, argv[1i64].len);
+    int64:start = mono_now();
+    for (int64:i in 0i64...10000i64) {
+        string:s = string_concat(prefix, "!");
+        if (s.len != prefix.len + 1i64 || s.ptr[prefix.len] != 33u8) { exit 3i32; }
+    }
+    int64:elapsed = mono_now() - start;
+    string:value = int_to_string(elapsed);
+    if ((write(1i32 =>! fd, value.ptr, value.len) ?| 0i64) != value.len) { exit 4i32; }
+    exit 0i32;
+};
+
+func:failsafe = int32(Error:e) {
+    pick (e) {
+        (HeapOom, HeapBadRequest, StackExhausted, OutOfBounds, IntOverflow, ShiftRange,
+         DivByZero, DivOverflow, RequiresViolated, EnsuresViolated, LimitViolated,
+         DecreasesViolated, Unreachable, WildLeak, MachineFault) { exit 125i32; },
+        (*) { exit 126i32; }
+    }
+    exit 127i32;
+};

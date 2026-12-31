@@ -1,0 +1,37 @@
+// The C locale. The C interface accepts unsigned char values and EOF.
+mod:ctype;
+
+func:digit = bool(int32:c) pure never fails { pass c >= 48i32 && c <= 57i32; };
+func:lower = bool(int32:c) pure never fails { pass c >= 97i32 && c <= 122i32; };
+func:upper = bool(int32:c) pure never fails { pass c >= 65i32 && c <= 90i32; };
+func:alpha = bool(int32:c) pure never fails { pass raw lower(c) || raw upper(c); };
+func:graph = bool(int32:c) pure never fails { pass c >= 33i32 && c <= 126i32; };
+func:flag = int32(bool:b) pure never fails { pass is (b) : 1i32 : 0i32; };
+
+pub func:c_isdigit = int32(int32:c) never fails { pass raw flag(raw digit(c)); };
+pub func:c_islower = int32(int32:c) never fails { pass raw flag(raw lower(c)); };
+pub func:c_isupper = int32(int32:c) never fails { pass raw flag(raw upper(c)); };
+pub func:c_isalpha = int32(int32:c) never fails { pass raw flag(raw alpha(c)); };
+pub func:c_isalnum = int32(int32:c) never fails { pass raw flag(raw alpha(c) || raw digit(c)); };
+pub func:c_isgraph = int32(int32:c) never fails { pass raw flag(raw graph(c)); };
+pub func:c_isprint = int32(int32:c) never fails { pass raw flag(c == 32i32 || raw graph(c)); };
+pub func:c_isblank = int32(int32:c) never fails { pass raw flag(c == 32i32 || c == 9i32); };
+pub func:c_isspace = int32(int32:c) never fails {
+    pass raw flag(c == 32i32 || (c >= 9i32 && c <= 13i32));
+};
+pub func:c_iscntrl = int32(int32:c) never fails {
+    pass raw flag((c >= 0i32 && c < 32i32) || c == 127i32);
+};
+pub func:c_ispunct = int32(int32:c) never fails {
+    pass raw flag(raw graph(c) && !(raw digit(c)) && !(raw alpha(c)));
+};
+pub func:c_isxdigit = int32(int32:c) never fails {
+    int32:folded = c | 32i32;
+    pass raw flag(raw digit(c) || (folded >= 97i32 && folded <= 102i32));
+};
+pub func:c_tolower = int32(int32:c) never fails {
+    pass is (raw upper(c)) : c + 32i32 : c;
+};
+pub func:c_toupper = int32(int32:c) never fails {
+    pass is (raw lower(c)) : c - 32i32 : c;
+};

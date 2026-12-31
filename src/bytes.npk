@@ -1,0 +1,50 @@
+// All extents come from C. For operations on whole ranges, make checked
+// views once. Searches that may stop early must only touch the tested byte.
+mod:bytes;
+
+pub func:c_memcpy = wild uint8->(wild uint8->:dst, wild uint8->:src, int64:n) never fails {
+    uint8[]:out = #wild_slice<uint8>(dst, n);
+    uint8[]:input = #wild_slice<uint8>(src, n);
+    for (int64:i in 0i64...n) { out[i] = input[i]; }
+    pass dst;
+};
+
+// The adapter compares the two machine addresses. Moving backwards is
+// sufficient whenever dst is above src, even for a one-byte overlap.
+pub func:c_memmove = wild uint8->(wild uint8->:dst, wild uint8->:src, int64:n, bool:back) never fails {
+    if (!back) { pass raw c_memcpy(dst, src, n); }
+    uint8[]:out = #wild_slice<uint8>(dst, n);
+    uint8[]:input = #wild_slice<uint8>(src, n);
+    int64:i = n;
+    while (i > 0i64) decreases i {
+        i = i - 1i64;
+        out[i] = input[i];
+    }
+    pass dst;
+};
+
+pub func:c_memset = wild uint8->(wild uint8->:dst, int32:c, int64:n) never fails {
+    uint8[]:out = #wild_slice<uint8>(dst, n);
+    uint8:b = (c & 255i32) =>! uint8;
+    for (int64:i in 0i64...n) { out[i] = b; }
+    pass dst;
+};
+
+pub func:c_memcmp = int32(wild uint8->:a, wild uint8->:b, int64:n) never fails {
+    uint8[]:left = #wild_slice<uint8>(a, n);
+    uint8[]:right = #wild_slice<uint8>(b, n);
+    for (int64:i in 0i64...n) {
+        if (left[i] != right[i]) { pass (left[i] => int32) - (right[i] => int32); }
+    }
+    pass 0i32;
+};
+
+pub func:c_memchr = wild uint8->(wild uint8->:s, int32:c, uint64:n) never fails {
+    uint8:b = (c & 255i32) =>! uint8;
+    int64:i = 0i64;
+    while ((i =>! uint64) < n) unbounded {
+        if (s[i] == b) { pass @s[i]; }
+        i = i + 1i64;
+    }
+    pass NULL;
+};

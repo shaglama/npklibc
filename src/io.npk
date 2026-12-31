@@ -1,0 +1,21 @@
+// Return sys's Result unchanged. The ABI adapter publishes a positive
+// errno on failure and leaves successful short reads and writes alone.
+mod:io;
+
+pub func:c_read = int64(int32:file, wild uint8->:data, int64:n) {
+    Result<int64>:r = sys(0i64, file, data, n);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_write = int64(int32:file, wild uint8->:data, int64:n) {
+    Result<int64>:r = sys(1i64, file, data, n);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_close = int32(int32:file) {
+    Result<int64>:r = sys(3i64, file);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
