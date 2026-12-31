@@ -13,8 +13,9 @@
 #define _IOLBF 1
 #define _IONBF 2
 
-typedef struct __npk_file FILE;
-typedef long fpos_t;
+#include <bits/file.h>
+#include <bits/mbstate.h>
+typedef struct { long __offset; mbstate_t __state; } fpos_t;
 extern FILE *stdin, *stdout, *stderr;
 #define stdin stdin
 #define stdout stdout

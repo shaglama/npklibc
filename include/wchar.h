@@ -6,7 +6,20 @@
 #include <bits/wint.h>
 #define WCHAR_MIN INT_MIN
 #define WCHAR_MAX INT_MAX
+#include <bits/file.h>
+#include <stdarg.h>
 struct tm;
+
+int fwide(FILE *, int);
+wint_t fgetwc(FILE *);
+wint_t getwc(FILE *);
+wint_t getwchar(void);
+wint_t ungetwc(wint_t, FILE *);
+wchar_t *fgetws(wchar_t *restrict, int, FILE *restrict);
+wint_t fputwc(wchar_t, FILE *);
+wint_t putwc(wchar_t, FILE *);
+wint_t putwchar(wchar_t);
+int fputws(const wchar_t *restrict, FILE *restrict);
 
 wint_t btowc(int);
 int wctob(wint_t);
@@ -42,6 +55,7 @@ wchar_t *wmemset(wchar_t *, wchar_t, size_t);
 
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 700)
 #include <bits/locale.h>
+FILE *open_wmemstream(wchar_t **, size_t *);
 size_t mbsnrtowcs(wchar_t *restrict, const char **restrict, size_t, size_t, mbstate_t *restrict);
 size_t wcsnrtombs(char *restrict, const wchar_t **restrict, size_t, size_t, mbstate_t *restrict);
 wchar_t *wcpcpy(wchar_t *restrict, const wchar_t *restrict);

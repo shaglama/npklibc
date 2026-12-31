@@ -308,6 +308,7 @@ func:render = bool(Sink->:out, wild uint8->:fmt, Args->:ap, Heap->:h, int64:work
 };
 
 func:format = int32(int64:kind, int64:dest, int64:n, wild uint8->:fmt, Args->:ap, Heap->:h, int64:work, FP->:fp, Errors->:err) never fails {
+    if (kind == STREAM && !(raw orient(raw stream(dest),-1i64,err))) { pass -1i32; }
     Sink:out = Sink{kind: kind, dest: dest, capacity: n, used: 0i64};
     if (kind == GROWING) { out.dest = 0i64; }
     bool:ok = raw render(@out, fmt, ap, h, work, fp, err);

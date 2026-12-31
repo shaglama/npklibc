@@ -167,6 +167,7 @@ func:byte_field = bool(Source->:src, uint8:c, int64:width, int64:dest, wild uint
 };
 
 func:scan = int32(int64:file, int64:data, wild uint8->:fmt, Args->:ap, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+    if (file != 0i64 && !(raw orient(raw stream(file),-1i64,err))) { pass END; }
     Source:src = Source{file: file, data: data, used: 0i64, pending: EMPTY};
     int32:assigned = 0i32;
     bool:converted = false;

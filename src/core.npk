@@ -18,3 +18,4 @@ use "./signals.npk".*;
 use "./execute.npk".*;
 use "./spawn.npk".*;
 use "./resources.npk".*;
+use "./wio.npk".*;

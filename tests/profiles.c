@@ -41,6 +41,7 @@ _Static_assert(sizeof(&clearenv) && sizeof(&getpagesize) && sizeof(&putenv), "ex
 #endif
 
 #if !defined(_GNU_SOURCE) && !defined(_POSIX_C_SOURCE)
+int open_wmemstream;
 int mbsnrtowcs, wcsnrtombs, wcsdup, wcsnlen, wcpcpy, wcpncpy, wcscasecmp, wcsncasecmp;
 int iswalpha_l, wctype_l, towlower_l, towctrans_l, wcscoll_l, wcsxfrm_l;
 int locale_t, newlocale, duplocale, freelocale, uselocale, nl_langinfo_l;
@@ -61,7 +62,7 @@ _Static_assert(sizeof(locale_t)==8 && sizeof(&uselocale) && sizeof(&newlocale), 
 _Static_assert(sizeof(&strcoll_l) && sizeof(&strftime_l) && sizeof(&isalpha_l), "locale operations");
 _Static_assert(sizeof(&dprintf) && sizeof(&vdprintf), "descriptor formatting");
 _Static_assert(sizeof(&fdopen) && sizeof(&fileno) && sizeof(&getline) && sizeof(&getdelim), "stream I/O");
-_Static_assert(sizeof(&fmemopen) && sizeof(&open_memstream), "memory streams");
+_Static_assert(sizeof(&fmemopen) && sizeof(&open_memstream) && sizeof(&open_wmemstream), "memory streams");
 _Static_assert(SSIZE_MAX == LONG_MAX, "LP64");
 _Static_assert(sizeof(&setenv) && sizeof(&unsetenv) && sizeof(&posix_memalign), "POSIX allocation");
 _Static_assert(sizeof(&strdup) && sizeof(&strndup) && sizeof(&strnlen) && sizeof(&strtok_r), "POSIX strings");

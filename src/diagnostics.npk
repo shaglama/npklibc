@@ -66,6 +66,7 @@ pub func:c_perror = int32(wild uint8->:label, int64->:output, wild int64->:messa
                            Heap->:h, Errors->:err) never fails {
     int32:saved = err.code;
     wild Stream->:f = raw stream(<-output);
+    if (!(raw orient(f,-1i64,err))) { err.code = saved; pass 0i32; }
     bool:ok = true;
     if (label != NULL && label[0i64] != 0u8) {
         int64:len = raw c_strlen(label);

@@ -40,6 +40,7 @@ pub func:c_fmemopen = int64(int64:buf, int64:n, wild uint8->:mode, int64->:list,
     discard(raw attach(p, 0i64 - 1i64, flags, list));
     wild Stream->:f = raw stream(p);
     f.kind = 1i64;
+    f.encoding = -1i64;
     f.policy = 2i64;
     f.base = base;
     f.internal = is (buf == 0i64) : 1i64 : 0i64;
@@ -66,6 +67,7 @@ pub func:c_open_memstream = int64(int64:out, int64:size, int64->:list, Heap->:h,
     discard(raw attach(p, 0i64 - 1i64, 2i64, list));
     wild Stream->:f = raw stream(p);
     f.kind = 2i64;
+    f.encoding = -1i64;
     f.policy = 2i64;
     f.base = base;
     f.size = 128i64;
@@ -77,6 +79,7 @@ pub func:c_open_memstream = int64(int64:out, int64:size, int64->:list, Heap->:h,
 };
 
 pub func:c_getdelim = int64(int64:out, int64:size, int32:sep, wild Stream->:f, int64->:list, Heap->:h, Errors->:err) never fails {
+    if (!(raw orient(f,-1i64,err))) { pass -1i64; }
     if (out == 0i64 || size == 0i64) {
         discard(raw bad(f, err, 22i32));
         pass 0i64 - 1i64;
