@@ -14,6 +14,8 @@ from time import monotonic, sleep
 
 from cc import compile_c
 
+MAX_NAME=".".join(["a"*63]*3+["b"*61])
+
 
 def files(tmp):
     (tmp/"hosts").write_text("# ignored\nbad server.test\n" + "#x\n"*6200 +
@@ -49,8 +51,9 @@ def replies(q,tcp,events):
     name,kind=question(q)
     events.append((name,kind,tcp))
 
-    def answer(*records,flags=0x8180):
-        return q[:2]+pack("!5H",flags,1,len(records),0,0)+q[12:]+b"".join(records)
+    def answer(*records,flags=0x8180,authority=(),additional=()):
+        header=pack("!5H",flags,1,len(records),len(authority),len(additional))
+        return q[:2]+header+q[12:]+b"".join(records+authority+additional)
 
     ip=ip_address("192.0.2.44" if kind==1 else "2001:db8::44").packed
     addr=record(kind,ip)
@@ -82,6 +85,23 @@ def replies(q,tcp,events):
                 wrong[:len(q)-4]+pack("!HH",28,1)+wrong[len(q):],answer(addr)]
     if name=="foreign.test":
         return [answer(record(kind,ip,wire("elsewhere.test")))]
+    if name=="maxalias.test":
+        return [answer(record(5,wire(MAX_NAME)))]
+    if name=="full.test":
+        return [answer(*(record(1,ip[:-1]+bytes([n])) for n in range(1,56)))]
+    if name=="authority.test":
+        return [answer(addr,authority=(addr[:-1],))]
+    if name=="addition.test":
+        return [answer(addr,additional=(addr[:-1],))]
+    if name=="glue.test":
+        return [answer(additional=(addr,))]
+    if name=="zero.test":
+        return [answer(record(5,b"\0"))]
+    if name=="multiple.test":
+        return [answer(addr,record(5,wire("host.test")))]
+    if name in ("chain.test","cycle2.test"):
+        target="chain.test" if name=="cycle2.test" else "cycle2.test"
+        return [answer(record(5,wire(target)))]
     if name=="empty.test":
         return [answer()]
     if name=="retry.test" and events.count((name,kind,tcp))==1:
@@ -96,7 +116,7 @@ def replies(q,tcp,events):
         return [answer(record(16,b"\xff"+b"X"*255+b"\xff"+b"Y"*255),addr)]
     if name=="multi.test":
         return [answer(addr,addr,record(kind,ip[:-1]+b"\x45"))]
-    if name in ("host.test","retry.test","local.office.test"):
+    if name in ("host.test","retry.test","local.office.test",MAX_NAME):
         return [answer(addr)]
     return [answer(flags=0x8183)]
 
@@ -193,6 +213,8 @@ def dns(path,tmp):
         check("4","192.0.2.4","192.0.2.4 8000 192.0.2.4\n")
         check("4","x"*64+".test",-2)
         check("4","a..test",-2)
+        check("4",MAX_NAME+"x",-2)
+        check("4",MAX_NAME+"xx",-2)
         if events:
             raise SystemExit(f"unexpected DNS query {events}")
         host="192.0.2.44 8000 host.test\n"
@@ -234,9 +256,17 @@ def dns(path,tmp):
         check("4","host.test",host)
         if events[-1]!=("host.test",1,True):
             raise SystemExit("use-vc did not use TCP")
+        check("4","full.test","".join(f"192.0.2.{i} 8000 full.test\n" for i in range(1,49)))
+        cfg.write_text(conf)
+        for name in (MAX_NAME+".","maxalias.test"):
+            check("4",name,f"192.0.2.44 8000 {MAX_NAME}\n")
+        check("4","glue.test",-2)
+        for bad in ("authority","addition","zero","multiple","cycle2"):
+            check("4",bad+".test",-4)
+        if sum(name in ("cycle2.test","chain.test") for name,_,_ in events)!=9:
+            raise SystemExit("unexpected cross-message alias limit")
         # Remove the hosts alias to exercise the compressed DNS alias.
         (tmp/"hosts").write_text("")
-        cfg.write_text(conf)
         check("4","alias.test",host)
     with server(AF_INET6) as (endpoint,events):
         cfg.write_text(f"nameserver {endpoint}\noptions attempts:1 timeout:1\n")
