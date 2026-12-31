@@ -216,6 +216,24 @@ def exercise(root, suite=False):
         if libname=="npklibc": flags.append("-DCHECK_NPK")
         compile_c("tests/trans.c",path,libname,"O2" if suite else root.name,cc=cc,flags=flags)
         check(path,libname)
+        demo = root / f"polar-{libname}-{cc}"
+        compile_c("examples/polar.c",demo,libname,"O2" if suite else root.name,cc=cc)
+        for args, status, text in [
+            (["3","4"],0,b"radius 5  angle 53.130102 degrees"),
+            (["-3","-4"],0,b"radius 5  angle -126.8699 degrees"),
+            (["1e300","1e300"],0,b"radius 1.4142136e+300  angle 45 degrees"),
+            (["-1","-0"],0,b"radius 1  angle -180 degrees"),
+            ([],2,b"usage: polar x y"),
+            (["-0","0"],1,b"expected a finite nonzero point"),
+            (["1","nan"],1,b"expected a finite nonzero point"),
+            (["2x","4"],1,b"expected a finite nonzero point"),
+            (["1.7e308","1.7e308"],1,b"radius out of range"),
+        ]:
+            p = subprocess.run([demo,*args],capture_output=True,timeout=10)
+            output = text+b"\n"
+            wanted = (status,b"",output) if status else (0,output,b"")
+            if (p.returncode,p.stdout,p.stderr)!=wanted:
+                raise SystemExit(f"{demo} wrong polar result for {args}: {p!r}")
 
 
 if __name__ == "__main__":
