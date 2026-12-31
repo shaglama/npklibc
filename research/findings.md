@@ -38,3 +38,71 @@ Retest after an allocator change. When the string builder becomes available, add
 | strlen 2,048 | 787.79 | 134.59 | 14.03 |
 
 The long scalar scan is the largest gap here. Inspect how npkc lowers the checked increment and how LLVM vectorizes known-length copies. Keep the no-overread tests and retain the small-input baseline. Recheck off this VM before adopting a CPU-specific path. These measurements alone do not diagnose a compiler defect.
+
+## N03 — short-circuit Result guard
+
+**Known compiler limitation, DEF-399.** The pinned compiler rejects both reads of `r.value` in the guarded form in [guard.npk](guard.npk) with NITPICK-TAINT-001. The first read is the right operand of `&&` after checking `!r.is_error`. The second is in the success branch. An early return on error compiles. This matches the upstream [decision log](https://github.com/alternative-intelligence-cp/nitpick/blob/2ab8d2c4b258d516400371dc8211d513b915d3cf/meta/roadmap/OPEN_DECISIONS.md) entry. The abort path in [finish.npk](../src/finish.npk) unwraps the result with a zero fallback and requires a positive process ID. Recheck both forms on a pin change before simplifying the guard.
+
+```sh
+mkdir -p build/probes
+.tools/npk/npkc research/guard.npk --extra-picky=no-wildx -o build/probes/combined.ll
+sed '/pub func:combined/,/^};/d' research/guard.npk >build/probes/guard.npk
+.tools/npk/npkc build/probes/guard.npk --extra-picky=no-wildx -o build/probes/nested.ll
+```
+
+## N04 — an optimized C caller loses the calloc failure test
+
+**Reproduced in the npkcee to LLVM path.** On 2026-12-30 the adjacent checkout was at `532e5cef` and the npkcee 0.1 executable had SHA-256 `836192c63c78dcc53263ef27e329e364ff4baf75c7b23cd02c89984abfca7ef3`. [calloc.c](calloc.c) requests 2^63 elements of two bytes each. With our library it should return status 0 because the product overflows. GCC 15.2 at both levels and npkcee at O0 give 0. npkcee at O2 gives 1. The optimized object has no reference to calloc. Repeat after `scripts/suite.sh` with the sister binaries on PATH and `LLVM_BIN` set as in the README.
+
+```bash
+mkdir -p build/probes
+flags=(-std=c17 -ffreestanding -fno-builtin -fno-stack-protector -nostdinc -Iinclude)
+for level in 0 2; do
+    npkcee "${flags[@]}" -O"$level" -S -emit-llvm research/calloc.c -o "build/probes/calloc$level.ll"
+    npkcee "${flags[@]}" -O"$level" -c research/calloc.c -o build/probes/calloc.o
+    nm -u build/probes/calloc.o
+    npkld -static --gc-sections -o build/probes/calloc build/suite/crt1.o build/probes/calloc.o build/suite/libc.a
+    build/probes/calloc
+    echo "O$level status $?"
+done
+"$LLVM_BIN/opt" -O2 -S build/probes/calloc0.ll | grep -E 'call .*@calloc|ret i32'
+"$LLVM_BIN/opt" -O2 -disable-simplify-libcalls -S build/probes/calloc0.ll | grep -E 'call .*@calloc|ret i32'
+```
+
+The first opt command also yields an unconditional `ret i32 1` on LLVM 20.1.8. The second preserves the call. Marking the declaration `nobuiltin` also preserved it in this experiment. The function-level `"no-builtins"` string alone was insufficient. This isolates the optimization independently of linking. [heap.c](../tests/heap.c) calls through a volatile function pointer for this case. Remove that indirection once the direct optimized probe returns 0 and the heap test still observes ENOMEM.
+
+## N05 — invalid posix_memalign alignment
+
+With errno initially EDOM and alignment 24, glibc 2.43, musl 1.2.5 and npklibc all return EINVAL without changing the output pointer. On this host musl also changed errno to EINVAL. Our policy preserves errno. The shared test checks the result and pointer. The separate `heap-npklibc policy` case also checks errno on invalid alignment and allocation failure.
+
+## N06 — allocator reuse and mixed lifetimes
+
+**Local tuning evidence.** On the same VM as N01, the first implementation at `03db10e` kept the entire spare arena in the last free list. A 2,048-byte malloc, final-byte write and free took about 42 ns per iteration. Keeping one empty arena separate avoids searching empty lists and relinking that arena on the next allocation. When partial spans exist, search those first.
+
+We tried an unrolled size lookup with four comparisons after the largest size class. It did well with one live allocation but lost ground in a trace with 96 live slots. To separate scheduling delays from CPU work, we timed only `mixed()` in [bytes.c](bytes.c), changing the clock ID from 1 to 3 for thread CPU time. We linked the same GCC O2 object to three versions of the archive. We pinned to CPU 0, rotated the order, warmed up twice and recorded [15 samples](2026-12-30-mixed.csv) of 500,000 replacements per version. The medians were 73.04 ns originally, 74.96 ns with unrolled lookup and 68.86 ns with the [final lookup](../src/heap.npk). We kept the loop and a fast path for spans of at least half an arena. The comparison covers this machine and trace only.
+
+Repeat the kernel and memory observations after `scripts/test.sh` with
+
+```sh
+strace -c -e trace=mmap,munmap,brk build/O2/heap-npklibc burst
+strace -c -e trace=mmap,munmap,brk build/O2/heap-npklibc
+for lib in npklibc musl glibc; do
+    /usr/bin/time -f "$lib peak RSS %M KiB" "build/O2/heap-$lib"
+done
+```
+
+For 10,000 consecutive allocations cycling through 2,047, 2,048 and 2,049 bytes, the whole process made two mmap calls, one for the stack and one for the arena. The full 12,000-operation trace made 253 mmap and 251 munmap calls, consistent with retaining that stack and one empty arena. A single run of the latter peaked at 3,060 KiB for npklibc, 1,584 KiB for musl and 3,812 KiB for glibc. These totals include the executable.
+
+[The final samples](2026-12-30-heap.csv) use the monotonic clock, one warm-up and seven rotated trials per library. Each fixed-size iteration allocates, touches the last byte and frees immediately. There are 100,000 iterations per sample except at 65,536 bytes, where there are 5,000. The mixed row uses 500,000 replacements with sizes from 1 to 4,096. Its zero in the CSV size field indicates a variable size. All figures below are medians in nanoseconds per operation.
+
+| Request | npklibc | musl | glibc |
+| --- | ---: | ---: | ---: |
+| 8 | 18.50 | 277.72 | 6.22 |
+| 64 | 18.67 | 276.39 | 6.39 |
+| 2,047 | 18.37 | 219.25 | 22.93 |
+| 2,048 | 18.30 | 211.04 | 23.24 |
+| 2,049 | 18.45 | 210.57 | 23.17 |
+| 4,096 | 18.46 | 266.43 | 22.74 |
+| 96 live slots, mixed sizes | 58.77 | 534.25 | 76.60 |
+
+On this VM npklibc was faster than both references in the mixed trace and near 2 KiB. Small requests still took nearly three times as long as glibc. These tests do not measure concurrent allocation, fragmentation over long runs or general program speed. In the same run the stock Nitpick string probe rose from 1,778 to 10,211 ns between 2,048 and 2,049 bytes. The separate C heap does not change that runtime behavior.

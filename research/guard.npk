@@ -1,0 +1,15 @@
+// Compare the compound guard with the early return below.
+mod:guard;
+
+pub func:combined = int64() never fails {
+    Result<int64>:r = sys(39i64);
+    if (!r.is_error && r.value > 0i64) { pass r.value; }
+    pass 0i64;
+};
+
+pub func:nested = int64() never fails {
+    Result<int64>:r = sys(39i64);
+    if (r.is_error) { pass 0i64; }
+    if (r.value > 0i64) { pass r.value; }
+    pass 0i64;
+};
