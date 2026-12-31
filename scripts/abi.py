@@ -628,12 +628,12 @@ def emit(unit, ir):
             if f'%"npk.env.{struct}" = type {{ i64, i64 }}' not in ir:
                 sys.exit(f"unexpected environment layout for {struct}")
         print("@envstate = internal global { i64, i64 } zeroinitializer")
-        for struct, shape in {"Heap": "{ [13 x i64], i64, i64 }",
+        for struct, shape in {"Heap": "{ [16 x i64], i64, i64 }",
                               "Block": "{ i64, i64, i64, i64 }",
                               "Links": "{ i64, i64 }"}.items():
             if f'%"npk.heap.{struct}" = type {shape}' not in ir:
                 sys.exit(f"unexpected heap layout for {struct}")
-        print("@heap = internal global { [13 x i64], i64, i64 } zeroinitializer")
+        print("@heap = internal global { [16 x i64], i64, i64 } zeroinitializer")
     if unit == "util":
         modules = ["util", "order"]
         if '%"npk.order.Order" = type { i64, i64, i64, i64, i64, i64, i64 }' not in ir:

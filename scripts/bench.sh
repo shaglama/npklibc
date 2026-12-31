@@ -12,3 +12,4 @@ llc -O2 -filetype=obj -relocation-model=static build/bench/concat.bc -o build/be
 ld.lld -static -o build/bench/concat build/bench/concat.o .tools/npk/npkrt.o
 python3 research/measure.py
 python3 research/wide_io.py
+python3 research/lua_bench.py

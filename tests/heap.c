@@ -65,6 +65,21 @@ int main(int argc, char **argv)
         CHECK((uintptr_t)merged == address);
         free(last);
         free(merged);
+
+        /* When 96- and 112-byte spans are both free, reserve the
+           larger one for a request that cannot fit in the smaller. */
+        void *a = malloc(64), *gap = malloc(1), *b = malloc(80), *end = malloc(1);
+        CHECK(a && b && gap && end);
+        uintptr_t small = (uintptr_t)a, large = (uintptr_t)b;
+        free(a);
+        free(b);
+        a = malloc(64);
+        b = malloc(80);
+        CHECK((uintptr_t)a == small && (uintptr_t)b == large);
+        free(gap);
+        free(end);
+        free(a);
+        free(b);
         return 0;
     }
     if (argc > 1) {
