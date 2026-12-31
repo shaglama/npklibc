@@ -32,3 +32,5 @@ python3 research/pthreads.py --network
 python3 research/pthreads.py --vectors
 python3 research/pthreads.py --vector-sizes
 python3 research/pthreads.py --resolver
+python3 research/sqlite_bench.py
+python3 research/sqlite_bench.py --bytes
