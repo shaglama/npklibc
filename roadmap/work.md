@@ -88,7 +88,7 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 
 | ID | Needs | State | Deliver | Exit test |
 | --- | --- | --- | --- | --- |
-| 601 | 405 104 | open | Static TLS image, guards, per-thread errno and teardown | Independent aligned initializers, zero fill, stack trap and destructor order |
+| 601 | 405 104 | done | [Static TLS image, guards, per-thread errno and teardown](../docs/testing.md#static-thread-local-storage) | Independent aligned initializers, zero fill, stack trap and destructor order |
 | 602 | 601 | open | pthread lifecycle, attributes, join, detach, self and keys | Race startup and exit, reuse IDs, bound mappings and count destructors |
 | 603 | 602 | open | Futex locks, mutex attributes, once and condition variables | Contention, timeout clocks, spurious wakeups and lost wakeup stress |
 | 604 | 603 | open | rwlocks, barriers, spin locks, semaphores, C threads and atomics | Litmus tests with bounded timeouts, try paths, alignments and cancellation points |

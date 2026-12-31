@@ -22,3 +22,4 @@ done
 python3 research/measure.py
 python3 research/wide_io.py
 python3 research/lua_bench.py
+python3 research/tls.py

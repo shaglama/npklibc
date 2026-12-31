@@ -35,11 +35,13 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 
 [Package 509](../docs/testing.md#static-lua) runs the static Lua 5.4.7 interpreter, including all ten built-in libraries. The POSIX 1995, X/Open 500 and GNU profiles expose `flockfile`, `ftrylockfile`, `funlockfile`, `getc_unlocked`, `getchar_unlocked`, `putc_unlocked` and `putchar_unlocked`. Recursive ownership is tested with one thread. Package 605 covers contention and 704 covers loading C modules.
 
+[Package 601](../docs/abi.md#static-thread-local-storage) supports C17 `_Thread_local` in the static executable, a per-thread `errno` and kernel error, compiler stack guards and local C++ thread destructor registration. The [worker tests](../docs/testing.md#static-thread-local-storage) exercise private lifecycle hooks. The public target stays single-threaded until thread creation, synchronization and the shared-state audit are in place.
+
 ## Remaining work
 
 | Area | First package | Remaining work and profiles |
 | --- | --- | --- |
-| Process startup, exit handlers, errno | 003, 006, 110, 204, 305, 405 | 601, 701 for TLS and PIE |
+| Process startup, exit handlers, errno | 003, 006, 110, 204, 305, 405, 601 | 602–605 for public threads, 701 for PIE, 703 for dynamic TLS |
 | string.h, strings.h | 004, 005, 108, 305, 506 | 705, 803, 804 for additional collation data and extensions |
 | ctype.h, locale.h, langinfo.h | 007, 506, 507 | 605 for thread isolation, 705 for external locale data |
 | stddef.h, stdint.h, limits.h, inttypes.h, assert.h, stdbool.h, stdlib.h | 101–110, 407, 409, 502, 507, 508 | 803 for remaining C23 changes |
@@ -47,7 +49,7 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 | unistd.h, fcntl.h, sys/types.h, sys/stat.h, sys/mman.h | 006, 102, 201, 202, 401, 407, 408 | 705, 707, 804 for remaining POSIX I/O, VM, metadata and process options |
 | stdio.h | 203–207, 302–305, 407, 503, 508, 509 | 605, 803, 804 for concurrent stream locking, C23 and positional arguments |
 | dirent.h, libgen.h, glob.h, fnmatch.h, sys/wait.h, spawn.h, sys/resource.h, termios.h | 401–408 | 705, 707 and 804 for Unix options |
-| time.h, sys/time.h, signal.h, setjmp.h | 403–406, 506 | TZif rule tails, thread behavior and POSIX variants in 601–605, 804 |
+| time.h, sys/time.h, signal.h, setjmp.h | 403–406, 506 | TZif rule tails, thread behavior and POSIX variants in 602–605, 804 |
 | math.h, fenv.h, complex.h, tgmath.h | 501, 504, 505 | 802 for the C17 audit and 803 for C23 |
 | wchar.h, wctype.h, uchar.h | 507, 508 | 705 for external data, 803 for C23 qualifiers |
 | pthread.h, threads.h, semaphore.h | 602–605 | Cancellation, interop, process-sharing and optional groups in 804 |
