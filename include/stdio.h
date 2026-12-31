@@ -3,9 +3,57 @@
 #include <stddef.h>
 #include <bits/seek.h>
 
+#define EOF (-1)
+#define BUFSIZ 4096
+#define FOPEN_MAX 16
+#define FILENAME_MAX 4096
+#define TMP_MAX 1073741824
+#define _IOFBF 0
+#define _IOLBF 1
+#define _IONBF 2
+
+typedef struct __npk_file FILE;
+typedef long fpos_t;
+extern FILE *stdin, *stdout, *stderr;
+#define stdin stdin
+#define stdout stdout
+#define stderr stderr
+
 int remove(const char *);
 int rename(const char *, const char *);
-#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE)
+FILE *fopen(const char *restrict, const char *restrict);
+FILE *freopen(const char *restrict, const char *restrict, FILE *restrict);
+int fclose(FILE *);
+int fflush(FILE *);
+void setbuf(FILE *restrict, char *restrict);
+int setvbuf(FILE *restrict, char *restrict, int, size_t);
+size_t fread(void *restrict, size_t, size_t, FILE *restrict);
+size_t fwrite(const void *restrict, size_t, size_t, FILE *restrict);
+int fgetc(FILE *);
+int getc(FILE *);
+int getchar(void);
+int ungetc(int, FILE *);
+char *fgets(char *restrict, int, FILE *restrict);
+int fputc(int, FILE *);
+int putc(int, FILE *);
+int putchar(int);
+int fputs(const char *restrict, FILE *restrict);
+int puts(const char *);
+int feof(FILE *);
+int ferror(FILE *);
+void clearerr(FILE *);
+long ftell(FILE *);
+int fseek(FILE *, long, int);
+int fgetpos(FILE *restrict, fpos_t *restrict);
+int fsetpos(FILE *, const fpos_t *);
+void rewind(FILE *);
+
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+#include <sys/types.h>
 int renameat(int, const char *, int, const char *);
+FILE *fdopen(int, const char *);
+int fileno(FILE *);
+int fseeko(FILE *, off_t, int);
+off_t ftello(FILE *);
 #endif
 #endif

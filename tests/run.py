@@ -20,6 +20,9 @@ __npk_binary_strtoimax __npk_binary_strtoumax
 getenv setenv putenv unsetenv clearenv
 strdup strndup strcat strncat strspn strcspn strpbrk strtok strtok_r strstr
 malloc calloc realloc free aligned_alloc posix_memalign
+stdin stdout stderr fopen fdopen freopen fileno fclose fflush setbuf setvbuf fread fwrite
+fgetc getc getchar ungetc fgets fputc putc putchar fputs puts feof ferror clearerr ftell ftello
+fseek fseeko fgetpos fsetpos rewind
 mkstemp mkostemp mkdtemp remove
 open openat fcntl __npk_openat creat __npk_fcntl lseek dup dup2 dup3 pipe pipe2 access stat lstat fstat fstatat umask mkdir rmdir symlink truncate ftruncate unlink unlinkat rename renameat
 tolower toupper read write close mmap mprotect munmap _exit _Exit __errno_location
@@ -52,7 +55,7 @@ def artifacts(root):
         if unit == "core":
             allowed.add("environ")
         if unit == "finish":
-            allowed.add("_Exit")
+            allowed.update(["_Exit", "fflush"])
         require(set(refs) <= allowed, f"{unit} unexpected calls {refs}")
     # LLVM can lower a loop back to the very libc routine being defined.
     for unit in ("bytes", "strings"):
@@ -192,7 +195,9 @@ def file_case(path, *args, status=0, data=b"", limited=False):
 
 
 def filesystem(root):
-    for name in ("descriptors",):
+    compile_c("tests/buffering.c", root / "buffering", "npklibc", root.name)
+    file_case(root / "buffering", limited=True)
+    for name in ("descriptors", "streams"):
         for lib in ("glibc", "musl", "npklibc"):
             path = root / (name + "-" + lib)
             compile_c(f"tests/{name}.c", path, lib, root.name)
@@ -200,6 +205,13 @@ def filesystem(root):
                 executable(path)
             require(not file_case(path), f"{path} unexpected output")
         print(f"{root} {name} passed across all three libraries")
+
+    for lib in ("glibc", "musl", "npklibc"):
+        path = root / ("standard-" + lib)
+        compile_c("tests/standard.c", path, lib, root.name)
+        for mode, code, expected in (("normal", 21, b"ABlast\n"), ("quick", 22, b""), ("immediate", 23, b"")):
+            p = subprocess.run([path, mode], input=b"\xff", capture_output=True, timeout=5)
+            require((p.returncode, p.stdout, p.stderr) == (code, expected, b"!"), f"standard streams {p}")
 
 
 def differential(root):

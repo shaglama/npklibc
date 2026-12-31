@@ -1,4 +1,5 @@
 ; Call registered C functions only after removing them from the list.
+declare i32 @fflush(ptr)
 declare void @_Exit(i32) noreturn
 
 define internal void @drain(ptr %list, i32 %code) noreturn "split-stack" {
@@ -12,6 +13,12 @@ invoke:
   call void %callback()
   br label %next
 stop:
+  %normal_exit = icmp eq ptr %list, @normal
+  br i1 %normal_exit, label %flush, label %immediate
+flush:
+  call i32 @fflush(ptr null)
+  br label %immediate
+immediate:
   call void @_Exit(i32 %code)
   unreachable
 }
