@@ -5,6 +5,7 @@ import sys
 
 # Literal IR types keep the public signatures independent of compiler output.
 SIGNATURES = {
+    "math": {"__npk_element": "i64 addr i64 i32 i64 addr:fp errno"},
     "va_probe": {"probe": "i64 ptr i32 ptr"},
     "bytes": {
         "memcpy": "ptr ptr ptr i64", "memmove": "ptr ptr ptr i64",
@@ -310,7 +311,7 @@ def wrapper(module, name, sig, ir):
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
     print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_fp_prefix", "__npk_pop", "__npk_quotient", "__npk_sort_step",
+    internal = {"__npk_element", "__npk_fp_prefix", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
     scope = "internal " if name.startswith("vexec") or name in internal else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid {{')
@@ -326,7 +327,14 @@ def wrapper(module, name, sig, ir):
         print("  %back = zext i1 %above to i8")
         values.append("i8 %back")
     for arg in context.split():
-        if arg == "errno":
+        if arg == "fp":
+            print("""  %fp = alloca { i32, i32 }, align 8
+  %flags = getelementptr i32, ptr %fp, i64 1
+  %mode = call i32 @fegetround()
+  store i32 %mode, ptr %fp
+  store i32 0, ptr %flags""")
+            values.append("ptr %fp")
+        elif arg == "errno":
             print("  %slot = call ptr @__errno_location()")
             values.append("ptr %slot")
         elif arg.startswith("&"):
@@ -338,6 +346,14 @@ def wrapper(module, name, sig, ir):
   %ok = icmp eq i32 %err, 0
   br i1 %ok, label %success, label %failed
 success:""")
+    if "fp" in context.split():
+        print("""  %exceptions = load i32, ptr %flags
+  %any = icmp ne i32 %exceptions, 0
+  br i1 %any, label %raise, label %finish
+raise:
+  call i32 @feraiseexcept(i32 %exceptions)
+  br label %finish
+finish:""")
     if ret == "void":
         print("  ret void")
     else:
@@ -510,9 +526,17 @@ def emit(unit, ir):
             for alias, target in (("strtoll", a), ("strtoimax", a), ("strtoull", b), ("strtoumax", b)):
                 print(f"@{prefix}{alias} = alias i64 (ptr, ptr, i32), ptr @{prefix}{target}")
         print("@atoll = alias i64 (ptr), ptr @atol")
+    if unit == "math":
+        if '%"npk.binary.FP" = type { i32, i32 }' not in ir:
+            sys.exit("unexpected floating environment layout")
+        print("declare i32 @fegetround()")
+        print("declare i32 @feraiseexcept(i32)")
     for module in modules:
         for name, sig in SIGNATURES[module].items():
             wrapper(module, name, sig, ir)
+    if unit == "math":
+        import math_abi
+        math_abi.emit()
     if unit == "core":
         variadic_entries(["render", "scan", "execute"])
     if unit in {"util", "finish", "numbers", "io", "core"}:

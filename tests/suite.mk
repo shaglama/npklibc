@@ -1,6 +1,6 @@
 # Run by scripts/suite.sh in this checkout, using the sister binaries on PATH.
 OUT := build/suite
-CORE := build/O2/bytes.o build/O2/strings.o build/O2/ctype.o build/O2/io.o build/O2/core.o build/O2/numbers.o build/O2/util.o build/O2/finish.o
+CORE := build/O2/bytes.o build/O2/strings.o build/O2/ctype.o build/O2/io.o build/O2/core.o build/O2/numbers.o build/O2/util.o build/O2/finish.o build/O2/math.o
 
 $(OUT)/shout: $(OUT)/shout.o $(OUT)/crt1.o $(OUT)/libc.a
 	npkld -static --gc-sections -o $@ $(OUT)/crt1.o $(OUT)/shout.o $(OUT)/libc.a
@@ -14,5 +14,8 @@ $(OUT)/crt1.o: src/x86_64/crt1.asm
 $(OUT)/floor.o: src/x86_64/floor.asm
 	npkasm -f elf64 $< -o $@
 
-$(OUT)/libc.a: $(CORE) $(OUT)/floor.o
-	npkar rcsD $@ $(CORE) $(OUT)/floor.o
+$(OUT)/fenv.o: src/x86_64/fenv.asm
+	npkasm -f elf64 $< -o $@
+
+$(OUT)/libc.a: $(CORE) $(OUT)/floor.o $(OUT)/fenv.o
+	npkar rcsD $@ $(CORE) $(OUT)/floor.o $(OUT)/fenv.o

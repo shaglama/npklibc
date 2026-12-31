@@ -11,6 +11,7 @@ import pixels
 import programs
 import system_programs
 import file_programs
+import floating
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
@@ -64,6 +65,14 @@ mkstemp mkostemp mkdtemp remove
 open openat fcntl __npk_openat creat __npk_fcntl lseek dup dup2 dup3 pipe pipe2 access stat lstat fstat fstatat umask mkdir rmdir symlink truncate ftruncate unlink unlinkat rename renameat
 tolower toupper read write close mmap mprotect munmap _exit _Exit __errno_location
 """.split()
+PUBLIC.extend("""
+fegetround fesetround __npk_rounds feclearexcept fetestexcept feraiseexcept fegetexceptflag
+fesetexceptflag fegetenv feholdexcept fesetenv feupdateenv
+""".split())
+for name in """fabs copysign sqrt ceil floor trunc round rint nearbyint lrint llrint
+lround llround modf frexp ldexp scalbn scalbln ilogb logb
+nextafter nexttoward fmin fmax fdim fmod remainder nan""".split():
+    PUBLIC.extend([name, name+"f", name+"l"])
 FLOOR = "npk_handlers npk_deliver npk_restore npk_raise __morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
 
 
@@ -86,9 +95,11 @@ def artifacts(root):
     require(sorted(exported) == sorted(PUBLIC + FLOOR), f"{root} unexpected exports {exported}")
     require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["__npk_vdso", "_start", "environ", "getpagesize"],
             "unexpected startup symbols")
-    for unit in ("bytes", "ctype", "io", "strings", "core", "numbers", "util", "finish"):
+    for unit in ("bytes", "ctype", "io", "strings", "core", "numbers", "util", "finish", "math"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
         allowed = set(FLOOR + ["__errno_location"])
+        if unit == "math":
+            allowed.update(["fegetround", "feraiseexcept"])
         if unit == "io":
             allowed.add("__npk_vdso")
         if unit == "core":
@@ -356,6 +367,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, floating.exercise, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)
