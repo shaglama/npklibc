@@ -99,7 +99,6 @@ def malformed(path, packed):
 
     if packed:
         table = file_offset(tags[36][1])
-        reject("leading bitmap", (table, 3))
         reject("RELR target", (table, 0))
         end = max(p[3]+p[6] for _, p in ph if p[0] == 1 and p[1] == 6) & ~7
         reject("bitmap past load", (table, end-8), (table+8, 3))
@@ -117,6 +116,12 @@ def malformed(path, packed):
         reject("RELR size", (tags[35][0]+8, 7))
         reject("RELR extent", (tags[36][0]+8, 1 << 55))
         return
+    # Leave all real pointer fixups intact. Use the reserved null dynsym
+    # slot as a one-word RELR stream and repurpose three unused tags.
+    # Replacing the first real entry could also break a callback address,
+    # masking a missing check for a bitmap with no preceding address.
+    reject("leading bitmap", (tags[6][0], 36), (file_offset(tags[6][1]), 3),
+           (tags[5][0], 35), (tags[5][0]+8, 8), (tags[11][0], 37), (tags[11][0]+8, 8))
     rela = file_offset(tags[7][1])
     last = rela+tags[8][1]-24
     reject("unsupported relocation", (last+8, 37))
