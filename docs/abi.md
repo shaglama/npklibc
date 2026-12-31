@@ -26,19 +26,52 @@ C17 §6.2.4 and §6.7.1 give each thread its own instance of a `_Thread_local` o
 2. Align the thread pointer to at least 16 and to the requested TLS alignment. With `a = max(1, p_align)`, the [variant II layout](https://maskray.me/blog/all-about-thread-local-storage) places the first byte at a distance of `p_memsz + ((-p_vaddr - p_memsz) & (a - 1))` below the pointer. Copy exactly `p_filesz` bytes into a fresh anonymous mapping. The zero tail, alignment slack and thread record start clear. Protect the lowest page. A main program without an image keeps its bootstrap record.
 3. Install the final FS base before calling C. Each worker needs a fresh record and its own stack limit. In the [test entry](../tests/tls_clone.asm), Linux [clone](https://man7.org/linux/man-pages/man2/clone.2.html) installs the worker's FS base before executing its first instruction in user space. The template stays unchanged when the initial thread writes its own TLS.
 4. The compiler hooks `__cxa_thread_atexit` and `__cxa_thread_atexit_impl` register a callback and object on a private list. There is only one static image, so the DSO token is unused. Each mapped page holds 255 pairs. Registration returns −1 on allocation failure. [The drain loop](../src/x86_64/tls.ll) pops before calling, releases empty pages and handles new registrations in reverse order. Normal exit runs these callbacks before process-wide `atexit` handlers. Quick and immediate exits skip them.
-5. The creator owns a worker record until kernel exit is confirmed. It can release an unstarted or joined record with no pending callbacks. The current record cannot release itself. The kernel reclaims the last mapping at process exit. None of these steps needs malloc or stdio.
+5. A joiner can release a worker record after the kernel confirms exit. Detached workers have a separate final path described below. The kernel reclaims the last mapping at process exit. None of these steps needs malloc or stdio.
 
-The 128-byte record is private to the matching startup object and archive. The build checks all three Nitpick layouts. The [layout tests](../tests/tls_layout.c) verify the offsets used by C, assembly and LLVM.
+The 144-byte record is private to the matching startup object and archive. **Rebuild and relink both when moving from package 601 to 602.** The build checks the Nitpick layouts. The [layout tests](../tests/tls_layout.c) verify the offsets used by C, assembly and LLVM.
 
 | FS byte offset | Contents |
 | ---: | --- |
 | 0 | Self pointer |
 | 8, 12 | Public `errno` and private kernel error, each 32 bits |
-| 16 | Last Nitpick error site, 32 bits |
+| 16, 20 | Last Nitpick error site and upper bound on key slots in use, each 32 bits |
 | 24, 32 | Mapping base and length, both zero for the bootstrap record |
 | 40 | GCC and Clang stack guard from the first eight bytes of `AT_RANDOM`, with the low byte cleared |
 | 48 | Most recent destructor page |
+| 56, 64 | Public thread ID and next record in the registry |
+| 72, 80 | Lowest usable stack address and size |
+| 88 | Result pointer |
+| 96, 100 | Kernel TID and lifecycle state, each 32 bits |
+| 104 | Private key bindings |
 | 112 | LLVM split-stack lower limit for the active stack |
+| 120 | Guard bytes, or −1 for a borrowed stack |
+| 128, 136 | Inherited signal mask and ID being joined |
+
+## Pthread lifecycle
+
+The static LP64 [pthread.h](../include/pthread.h) defines an unsigned long thread handle, an unsigned int key and a 40-byte attribute object. Use `pthread_equal` to compare live handles. The [registry](../src/pthreads.npk) assigns successive IDs independently of Linux TIDs and mapping addresses. The initial thread has ID 1. A private [lock](../src/thread_lock.npk) uses Nitpick atomics and sleeps on a futex under contention. User routines and destructors run outside this lock. Pthread operations report errors directly and preserve the public errno slot.
+
+**Creation.** [Attributes](../src/thread_attr.npk) default to a joinable thread, inherited scheduling, system scope, an 8 MiB usable stack and an additional 4 KiB guard. The minimum is 16 KiB. Leave more space for large automatic objects and the checked formatting and scanning frames. The first usable page is reserved for the checked-stack trap path. Stack and guard requests round up separately to pages on creation. `pthread_attr_setstack` borrows a region starting at its lowest address. The caller supplies any protection and must keep it live until the worker has stopped. The library ignores the requested guard and never unmaps a borrowed stack.
+
+[Linux clone](https://man7.org/linux/man-pages/man2/clone.2.html) installs FS, sets the parent's TID word and arranges for the kernel to clear it on task exit. The [entry code](../src/x86_64/thread_entry.asm) switches to the new stack. Signals stay blocked during publication. The creator holds the registry lock across clone, applies any explicit scheduling request, publishes the handle and releases the lock. The worker restores its inherited mask before calling the start routine. The routine may finish before `pthread_create` returns. Allocation or clone failure returns `EAGAIN`. A failed scheduler operation aborts the child before user code, waits for it and returns the kernel error. The caller's output handle stays untouched on failure.
+
+The scheduling subset in [sched.h](../include/sched.h) supports `SCHED_OTHER` with priority 0 and `SCHED_FIFO` or `SCHED_RR` with priority 1–99. The kernel decides whether a request is permitted. `PTHREAD_SCOPE_PROCESS` returns `ENOTSUP`. With `_GNU_SOURCE`, `pthread_getattr_np` reads a live thread's stack, guard, detach state and scheduling parameters. Destroy the resulting attribute object after use.
+
+**Exit and ownership.** Returning from a worker and calling [pthread_exit](https://man7.org/linux/man-pages/man3/pthread_exit.3.html) both run TLS callbacks, then key destructors, then publish the result. The last such exit calls `exit(0)`, including process handlers. Returning from `main` or calling `exit` terminates the entire process. Use `pthread_exit` to keep other workers running after the initial thread finishes.
+
+| Situation | Who releases the thread's resources |
+| --- | --- |
+| Join before or after the worker returns | One joiner claims the record under the lock, waits without holding it, then removes the record and obtains the result. |
+| Detach after the worker retired as joinable | The detaching thread claims the record and waits for kernel exit. |
+| Detached at creation or while running | The worker blocks signal delivery, removes its own record, disarms the kernel TID write and finishes in assembly. The final instructions release owned mappings and use the task exit syscall without touching the discarded stack or TLS. |
+
+The [kernel TID clear](https://man7.org/linux/man-pages/man2/set_tid_address.2.html) wakes a shared futex. Waiters recheck atomically after every wake or interruption. The registry diagnoses self-join and direct two-thread join cycles with `EDEADLK`, unknown IDs with `ESRCH` and a second claim or join of a detached thread with `EINVAL`. These diagnostics are local policy. Portable code should only join a live joinable handle once.
+
+The registry keeps at most one default pair from a completed join or late detach. Both anonymous writable regions must first be cleared with [MADV_DONTNEED](https://man7.org/linux/man-pages/man2/madvise.2.html). This drops the private pages while retaining the protected pages and address space. A failed discard, an occupied slot, a borrowed stack, a different stack or guard size, or a TLS mapping larger than 64 KiB leads to release. Reuse installs a fresh ID and reloads the original initializer.
+
+**Thread-specific data.** [Key storage](../src/thread_keys.npk) supports 1,024 simultaneous [keys](https://man7.org/linux/man-pages/man3/pthread_key_create.3p.html). An odd generation identifies a live slot. Each thread maps a 16 KiB table on its first non-null assignment. A deleted key invokes no destructor. Reusing the slot cannot expose bindings with older generations. Teardown clears a value before invoking its destructor, permits new assignments and stops after four passes. The order among keys is unspecified. Exhaustion returns `EAGAIN` for the process key table and `ENOMEM` for private storage. The [limits](../include/limits.h) agree with the corresponding `sysconf` queries. There is no fixed thread-count ceiling.
+
+**Concurrency limits.** Use thread-local data, separate descriptors and buffers, and publish results through join. The allocator, environment, stdio, calendar and locale state and process handlers still need the shared-state audit. Stream lock depth alone provides no exclusion. Mutexes and condition variables start in 603, C threads in 604 and cancellation, fork handling and shared library state in 605.
 
 ## Allocation and ownership
 
@@ -182,5 +215,5 @@ The checked entry frames reserve 12 KiB of stack for parsing or scanning and 18 
 ## Limits of checking
 
 - A C pointer carries no object size. C callers remain responsible for validity, lifetime, overlap and termination. A wild pointer crossing cannot prove these facts. The bounded memory operations use checked Nitpick slices over caller-supplied lengths. The pin limits a manufactured slice to 2^47 elements. Search operations that can terminate early inspect only the requested prefix.
-- The public runtime supports one thread. It owns FS. General constructors, dynamic TLS, the dynamic linker and a public thread API are still open. Use the documented freestanding caller flags and keep the startup object paired with its archive. Do not preload the objects into another libc process.
+- The static runtime owns FS. See the [pthread limits](#pthread-lifecycle) before calling library functions concurrently. General constructors, dynamic TLS and the dynamic linker are still open. Use the documented freestanding caller flags and keep the startup object paired with its archive. Do not preload the objects into another libc process.
 - Runtime checks in the emitted Nitpick IR stay enabled. Compiler checks do not establish safety of the assembly, the C caller or arbitrary C strings. The tests include a trap in an isolated process, page boundaries and the compiler's unoptimized path.

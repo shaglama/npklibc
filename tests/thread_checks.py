@@ -59,4 +59,9 @@ def exercise(root, executable, run, suite=False):
                 check(run(path, limited=True) == b"", f"{path} lifetime under memory pressure")
                 run(path, "reuse", limited=True)
                 run(path, "guard", status=-signal.SIGSEGV)
+                small = root / f"thread_min-{cc}"
+                protect = [] if suite else ["-fstack-protector-all"]
+                compile_c("tests/thread_min.c", small, lib, level, cc, flags=protect)
+                executable(small)
+                run(small, limited=True)
         print(f"{root} {lib} {cc} pthread lifecycle, keys and parallel counts passed", flush=True)
