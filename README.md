@@ -89,6 +89,16 @@ printf 'Aé中🌍' | build/O2/utf8-gcc
 
 It counts individual Unicode scalars, alphabetic characters and the sum of positive `wcwidth` results. Combining characters and multi-character emoji can make the displayed width differ from that sum. Malformed or unfinished input produces a diagnostic and a nonzero exit status.
 
+### Format wide text
+
+The [temperature example](examples/temperatures.c) reads a Celsius value and a name on each line. It uses `fgetwc`, `wcstod`, `iswspace` and `wprintf`. It accepts up to 127 wide characters per record and reports the line number of a malformed entry.
+
+```sh
+printf '18.5 Montréal\n-2　東京\n' | build/O2/temperatures-gcc
+# Montréal  18.5 °C
+# 東京  -2.0 °C
+```
+
 ### Round-trip a pixel
 
 Run `scripts/test.sh` to build the [QOI](https://github.com/phoboslab/qoi) demo and reference programs. The demo reads standard input and writes standard output. It accepts tightly packed RGBA bytes for encoding and returns four bytes per pixel when decoding. Each dimension is limited to 2,048. Use it with trusted test images. The upstream decoder accepts some incomplete streams.
@@ -150,25 +160,29 @@ build/demo/hello
 | Locales | C and C.UTF-8, [locale objects](include/locale.h), [category data](include/langinfo.h), `strcoll`, `strxfrm` and locale-specific calls |
 | Unicode | [UTF-8 conversions](include/uchar.h), [wide strings and memory](include/wchar.h), [classification and case mapping](include/wctype.h), and display widths |
 | Files | `open`, `openat`, `fcntl`, descriptor duplication, pipes, 64-bit offsets, metadata, temporary files and [Linux error numbers](include/errno.h) |
-| Streams | Standard streams, buffered byte and block I/O, positioning, pushback, dynamic lines and memory streams in [stdio.h](include/stdio.h) |
-| Floating point | `strtof`, `strtod`, `strtold`, the [floating environment](include/fenv.h), classification, square roots, rounding, scaling and adjacent values in [math.h](include/math.h) |
+| Streams | Byte and [wide streams](include/wchar.h), buffered I/O, positioning, pushback, dynamic lines and memory streams in [stdio.h](include/stdio.h) |
+| Floating point | Byte and wide input from `strtof` through `wcstold`, the [floating environment](include/fenv.h), classification, square roots, rounding, scaling and adjacent values in [math.h](include/math.h) |
 | Real math | Exponentials, logs, powers, cube roots, hypotenuse, trig and inverse trig in all three precisions. See the [measured error bounds](research/real-math.md). |
 | Special functions | Hyperbolic and inverse hyperbolic functions, error and gamma functions, `fma` and `remquo` |
 | Complex math | All 22 [complex families](include/complex.h) in three precisions, constructors and [type-generic calls](include/tgmath.h) |
-| Formatted I/O | Integer, floating-point, string, character, pointer and count conversions, scansets, bounded and allocated output, descriptors, streams and `va_list` forms |
+| Formatted I/O | Byte and wide `printf` and `scanf` families, `va_list` forms, scansets, bounded output, `asprintf` and `dprintf` |
 | Directories | Directory streams, relative operations, links, permissions, `realpath`, `getopt`, `fnmatch` and `glob` |
-| Time | Clocks, sleep, interval timers, Gregorian calendar, selected local zone rules, C locale date formatting and parsing |
+| Time | Clocks, sleep, interval timers, Gregorian calendar, selected local zone rules, `strftime`, `wcsftime` and `strptime` |
 | Processes | Signals, alternate stacks, non-local jumps, `fork`, the exec family, waits, spawn actions, `system` and `popen` |
 | System | User and group IDs, resource limits, selected `sysconf` queries and terminal modes |
 | Diagnostics | C locale `strerror`, POSIX and GNU `strerror_r`, and `perror` |
 
-Use this with small test programs. Headers are partial. See the [feature profiles and supported interfaces](roadmap/coverage.md). The first seven [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating-point conversion, I/O, real and complex math, type-generic calls, built-in locales, multibyte conversion and wide strings. See the [accuracy results and limits](research/advanced-math.md). Wide streams, wide formatting, wide numeric conversion and Lua remain in this stage. Positional arguments remain open. General TLS, threading, constructors, shared libraries and binary compatibility with existing system libraries are still ahead. The [startup and ABI notes](docs/abi.md) describe the safety limits. Keep these headers and objects in a private build directory.
+Use this with small test programs. Headers are partial. Keep the headers and objects in a private build directory. See the [supported interfaces](roadmap/coverage.md) and [startup and ABI notes](docs/abi.md).
+
+**Recompile callers that use `fpos_t`.** It grew from 8 to 16 bytes so a saved position can hold both the file offset and the conversion state.
+
+The first eight [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating point, real and complex math, type-generic calls, built-in locales, multibyte conversion and wide I/O. See the [math accuracy results](research/advanced-math.md) and [wide I/O measurements](research/findings.md#n22--wide-streams-and-formatted-io). Lua is the last package in this stage. Positional arguments, general TLS, threading, constructors, shared libraries and binary compatibility with existing system libraries remain open.
 
 ## Test it
 
 - `scripts/test.sh` runs the same checks as hosted CI. It also needs Clang, curl, tar, dpkg-deb, MPFR 4 and GNU MPC (`libmpfr.so.6` and `libmpc.so.3` for the Python oracles) and glibc development files with the static archive. It verifies downloads of musl, QOI, xxHash, zlib and chibicc. Process tests use `/bin/sh`, GNU `as`, `/proc/self/fd` and a pseudo-terminal.
 - `scripts/suite.sh` builds and debugs the example with the six sister tools when their binaries are available in adjacent checkouts or on PATH. It also needs the test dependencies above and permission to trace child processes. It compares npkcee and GCC builds of the same tests, image filter, checksum utility, minigzip, directory walker and chibicc.
-- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real and complex math, system calls, locale operations, collation, UTF-8 conversion, character properties, calendar conversion, filename matching and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
+- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real and complex math, system calls, locale operations, collation, UTF-8 conversion, wide streams and formatting, character properties, calendar conversion, filename matching and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
 
 ## Where it fits
 

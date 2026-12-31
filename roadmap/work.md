@@ -81,7 +81,7 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 | 505 | 504 | done | Hyperbolic, special, complex and type-generic mathematics | Check poles, branch cuts, infinities, dispatch and exception behavior by function |
 | 506 | 007 104 | done | C and UTF-8 locale objects, localeconv, collation and time categories | Isolated state, category switches, invalid locale and consistent transformation keys |
 | 507 | 506 | done | uchar, multibyte conversion, wide classification and string routines | Split every UTF-8 length, invalid sequences, reset state, WEOF and surrogate handling |
-| 508 | 507 503 | open | Wide streams, orientation, wide formats and numeric conversions | Mixed orientation refusal, stateful seeks, code point counts and EILSEQ |
+| 508 | 507 503 | done | Wide streams, orientation, wide formats and numeric conversions | Mixed orientation refusal, stateful seeks, code point counts and EILSEQ |
 | 509 | 409 504 503 506 | open | Lua without dynamic modules | Run language tests under fixed locale and timezone, log each omitted module and reason |
 
 ## 6. Concurrency and network programs
