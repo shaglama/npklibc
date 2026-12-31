@@ -37,3 +37,147 @@ pub func:c_munmap = int32(int64:addr, int64:n) {
     if (r.is_error) { fail r.err; }
     pass 0i32;
 };
+
+pub func:c_openat = int32(int32:dir, wild uint8->:path, int32:flags, int32:mode) {
+    Result<int64>:r = sys(257i64, dir, path, flags, mode);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_creat = int32(wild uint8->:path, int32:mode) {
+    Result<int64>:r = sys(257i64, 0i64 - 100i64, path, 577i64, mode);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_fcntl = int32(int32:file, int32:cmd, int64:arg) {
+    Result<int64>:r = sys(72i64, file, cmd, arg);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_lseek = int64(int32:file, int64:offset, int32:whence) {
+    Result<int64>:r = sys(8i64, file, offset, whence);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_dup = int32(int32:file) {
+    Result<int64>:r = sys(32i64, file);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_dup2 = int32(int32:file, int32:dest) {
+    Result<int64>:r = sys(33i64, file, dest);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_dup3 = int32(int32:file, int32:dest, int32:flags) {
+    Result<int64>:r = sys(292i64, file, dest, flags);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_pipe = int32(wild uint8->:pair) {
+    Result<int64>:r = sys(22i64, pair);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_pipe2 = int32(wild uint8->:pair, int32:flags) {
+    Result<int64>:r = sys(293i64, pair, flags);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_access = int32(wild uint8->:path, int32:mode) {
+    Result<int64>:r = sys(21i64, path, mode);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_stat = int32(wild uint8->:path, wild uint8->:buf) {
+    Result<int64>:r = sys(262i64, 0i64 - 100i64, path, buf, 0i64);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_lstat = int32(wild uint8->:path, wild uint8->:buf) {
+    Result<int64>:r = sys(262i64, 0i64 - 100i64, path, buf, 256i64);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_fstat = int32(int32:file, wild uint8->:buf) {
+    Result<int64>:r = sys(5i64, file, buf);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_fstatat = int32(int32:dir, wild uint8->:path, wild uint8->:buf, int32:flags) {
+    Result<int64>:r = sys(262i64, dir, path, buf, flags);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_umask = int32(int32:mode) {
+    Result<int64>:r = sys(95i64, mode);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_mkdir = int32(wild uint8->:path, int32:mode) {
+    Result<int64>:r = sys(83i64, path, mode);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_rmdir = int32(wild uint8->:path) {
+    Result<int64>:r = sys(84i64, path);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_symlink = int32(wild uint8->:path, wild uint8->:dest) {
+    Result<int64>:r = sys(88i64, path, dest);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_truncate = int32(wild uint8->:path, int64:size) {
+    Result<int64>:r = sys(76i64, path, size);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_ftruncate = int32(int32:file, int64:size) {
+    Result<int64>:r = sys(77i64, file, size);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_unlink = int32(wild uint8->:path) {
+    Result<int64>:r = sys(87i64, path);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_unlinkat = int32(int32:dir, wild uint8->:path, int32:flags) {
+    Result<int64>:r = sys(263i64, dir, path, flags);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_rename = int32(wild uint8->:path, wild uint8->:dest) {
+    Result<int64>:r = sys(82i64, path, dest);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_renameat = int32(int32:dir, wild uint8->:path, int32:other, wild uint8->:dest) {
+    Result<int64>:r = sys(264i64, dir, path, other, dest);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};

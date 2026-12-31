@@ -2,7 +2,7 @@
 from pathlib import Path
 from cc import compile_c
 from pixels import exercise
-from run import require, run
+from run import file_case, require, run
 
 root = Path("build/suite")
 for name in ("compare", "numbers", "pixels"):
@@ -21,4 +21,5 @@ for name in ("compare", "numbers", "pixels"):
 for name in ("text", "util", "heap"):
     run(root / name)
 run(root / "heap", "limits", limited=True)
+file_case(root / "descriptors")
 require(run(root / "finish", "m", status=44) == b"CBA", "npkcee handler order")

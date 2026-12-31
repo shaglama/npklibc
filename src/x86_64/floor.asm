@@ -8,6 +8,7 @@ global _exit:function, _Exit:function, __errno_location:function
 section .bss
 last_site: resd 1
 error_number: resd 1
+kernel_error: resd 1           ; private, see files.Errors
 
 section .text
 __errno_location:
@@ -23,6 +24,12 @@ npk_sys6:
     mov r8, r9
     mov r9, [rsp + 8]
     syscall
+    cmp rax, -4095
+    jb .done
+    mov ecx, eax
+    neg ecx
+    mov [kernel_error], ecx
+.done:
     ret
 
 npk_chain_reset:
@@ -46,3 +53,32 @@ _Exit:
 section .note.GNU-split-stack noalloc noexec nowrite progbits
 section .note.GNU-no-split-stack noalloc noexec nowrite progbits
 section .note.GNU-stack noalloc noexec nowrite progbits
+
+; SysV integer varargs arrive in GP registers. Do not consume a mode for
+; calls without O_CREAT or __O_TMPFILE, or a third word for fcntl getters.
+section .text
+extern __npk_openat, __npk_fcntl
+global open:function, openat:function, fcntl:function
+open:
+    mov ecx, edx
+    mov edx, esi
+    mov rsi, rdi
+    mov edi, -100
+openat:
+    test edx, 0x400040
+    jnz .mode
+    xor ecx, ecx
+.mode:
+    jmp __npk_openat
+
+fcntl:
+    cmp esi, 1
+    je .getter
+    cmp esi, 3
+    je .getter
+    cmp esi, 1032
+    jne .forward
+.getter:
+    xor edx, edx
+.forward:
+    jmp __npk_fcntl

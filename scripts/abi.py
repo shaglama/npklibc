@@ -56,7 +56,35 @@ SIGNATURES = {
         "aligned_alloc": "addr i64 i64:heap errno",
         "posix_memalign": "i32 ptr i64 i64:heap",
     },
+    "files": {
+        "remove": "i32 ptr:errno", "mkstemp": "i32 ptr:errno",
+        "mkostemp": "i32 ptr i32:errno", "mkdtemp": "ptr ptr:errno",
+    },
     "io": {
+        "__npk_openat": "i32 i32 ptr i32 i32",
+        "creat": "i32 ptr i32",
+        "__npk_fcntl": "i32 i32 i32 i64",
+        "lseek": "i64 i32 i64 i32",
+        "dup": "i32 i32",
+        "dup2": "i32 i32 i32",
+        "dup3": "i32 i32 i32 i32",
+        "pipe": "i32 ptr",
+        "pipe2": "i32 ptr i32",
+        "access": "i32 ptr i32",
+        "stat": "i32 ptr ptr",
+        "lstat": "i32 ptr ptr",
+        "fstat": "i32 i32 ptr",
+        "fstatat": "i32 i32 ptr ptr i32",
+        "umask": "i32 i32",
+        "mkdir": "i32 ptr i32",
+        "rmdir": "i32 ptr",
+        "symlink": "i32 ptr ptr",
+        "truncate": "i32 ptr i64",
+        "ftruncate": "i32 i32 i64",
+        "unlink": "i32 ptr",
+        "unlinkat": "i32 i32 ptr i32",
+        "rename": "i32 ptr ptr",
+        "renameat": "i32 i32 ptr i32 ptr",
         "read": "i64 i32 ptr i64", "write": "i64 i32 ptr i64", "close": "i32 i32",
         "mmap": "addr addr i64 i32 i32 i32 i64", "mprotect": "i32 addr i64 i32",
         "munmap": "i32 addr i64",
@@ -137,7 +165,9 @@ def emit(unit, ir):
     print('declare ptr @__errno_location()')
     modules = [unit]
     if unit == "core":
-        modules = ["heap", "env", "text"]
+        modules = ["heap", "env", "text", "files"]
+        if '%"npk.files.Errors" = type { i32, i32 }' not in ir:
+            sys.exit("unexpected errno layout")
         print("@environ = external global ptr")
         print("@token = internal global i64 0")
         for struct in ("Owned", "Environment"):

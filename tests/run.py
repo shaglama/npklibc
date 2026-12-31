@@ -5,6 +5,7 @@ import resource
 import signal
 import subprocess
 import sys
+import tempfile
 import pixels
 from cc import compile_c, LOCAL, WARNINGS
 
@@ -19,6 +20,8 @@ __npk_binary_strtoimax __npk_binary_strtoumax
 getenv setenv putenv unsetenv clearenv
 strdup strndup strcat strncat strspn strcspn strpbrk strtok strtok_r strstr
 malloc calloc realloc free aligned_alloc posix_memalign
+mkstemp mkostemp mkdtemp remove
+open openat fcntl __npk_openat creat __npk_fcntl lseek dup dup2 dup3 pipe pipe2 access stat lstat fstat fstatat umask mkdir rmdir symlink truncate ftruncate unlink unlinkat rename renameat
 tolower toupper read write close mmap mprotect munmap _exit _Exit __errno_location
 """.split()
 FLOOR = "npk_raise __morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
@@ -70,8 +73,8 @@ def limit_memory():
     resource.setrlimit(resource.RLIMIT_AS, (24 << 20, 24 << 20))
 
 
-def run(path, *args, status=0, data=b"", limited=False):
-    p = subprocess.run([path, *args], env={"PROBE": "ok"}, input=data,
+def run(path, *args, status=0, data=b"", limited=False, cwd=None):
+    p = subprocess.run([Path(path).absolute(), *args], cwd=cwd, env={"PROBE": "ok"}, input=data,
                        capture_output=True, timeout=30, preexec_fn=limit_memory if limited else None)
     require(p.returncode == status and not p.stderr,
             f"{path} exited {p.returncode}, expected {status}. stderr {p.stderr!r}")
@@ -180,6 +183,25 @@ def qoi(root):
     print(f"{root} QOI matched {len(references[0])} encoded bytes and every decoded pixel")
 
 
+def file_case(path, *args, status=0, data=b"", limited=False):
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        result = run(path, *args, cwd=directory, status=status, data=data, limited=limited)
+        leftovers = list(Path(directory).iterdir())
+        require(not leftovers, f"{path} leftover files {leftovers}")
+        return result
+
+
+def filesystem(root):
+    for name in ("descriptors",):
+        for lib in ("glibc", "musl", "npklibc"):
+            path = root / (name + "-" + lib)
+            compile_c(f"tests/{name}.c", path, lib, root.name)
+            if lib == "npklibc":
+                executable(path)
+            require(not file_case(path), f"{path} unexpected output")
+        print(f"{root} {name} passed across all three libraries")
+
+
 def differential(root):
     compare(root, "compare", 12997)
 
@@ -205,6 +227,6 @@ def compare(root, name, length):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, smoke, allocation, services, termination, differential, qoi):
+        for test in (artifacts, smoke, allocation, services, termination, differential, qoi, filesystem):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)
