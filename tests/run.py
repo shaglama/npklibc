@@ -22,8 +22,8 @@ import thread_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
-pthread_cancel pthread_setcancelstate pthread_setcanceltype pthread_testcancel pthread_kill pthread_sigmask
-__npk_cleanup_push __npk_cleanup_pop
+pthread_atfork pthread_cancel pthread_setcancelstate pthread_setcanceltype pthread_testcancel pthread_kill pthread_sigmask
+__npk_cleanup_push __npk_cleanup_pop __npk_library_lock __npk_library_unlock __npk_shared __npk_fork_snapshot
 pthread_barrierattr_init pthread_barrierattr_destroy pthread_barrierattr_setpshared pthread_barrierattr_getpshared
 pthread_barrier_init pthread_barrier_wait pthread_barrier_destroy
 pthread_spin_init pthread_spin_destroy pthread_spin_lock pthread_spin_trylock pthread_spin_unlock
@@ -170,6 +170,8 @@ def artifacts(root):
         allowed = set(FLOOR + ["__errno_location"])
         if unit in ("math", "real_input", "core", "language", "trans", "advanced"):
             allowed.update(["fegetround", "feraiseexcept"])
+        if unit in ("core", "language", "finish"):
+            allowed.update(["__npk_shared", "__npk_library_lock", "__npk_library_unlock"])
         if unit in ("core", "io"):
             allowed.add("pthread_testcancel")
         if unit == "core":
@@ -181,7 +183,7 @@ def artifacts(root):
         if unit in ("core", "language"):
             allowed.add("environ")
         if unit == "pthreads":
-            allowed.update(["__npk_launch", "__npk_end", "exit"])
+            allowed.update(["__npk_launch", "__npk_end", "exit", "__npk_fork_snapshot"])
         if unit == "thread_entry":
             allowed.add("__npk_start")
         if unit == "finish":

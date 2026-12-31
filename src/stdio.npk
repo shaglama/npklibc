@@ -6,10 +6,11 @@ use "./multibyte.npk".*;
 pub struct:Position = { int64:offset; State:decoder; };
 use "./stream.npk".*;
 use "./heap.npk".*;
+use "./thread_lock.npk".*;
 use "./files.npk".*;
 use "./strings.npk".*;
 
-pub func:c_fopen = int64(int64:path, wild uint8->:mode, int64->:list, Heap->:h, Errors->:err) never fails {
+pub func:c_fopen = int64(int64:path, wild uint8->:mode, StreamList->:list, Heap->:h, Errors->:err) never fails {
     int64:flags = raw parse_mode(mode);
     if (flags == 0i64) { err.code = 22i32; pass 0i64; }
     int64:p = raw reserve(h, err);
@@ -19,7 +20,7 @@ pub func:c_fopen = int64(int64:path, wild uint8->:mode, int64->:list, Heap->:h, 
     pass raw attach(p, file, flags, list);
 };
 
-pub func:c_fdopen = int64(int32:file, wild uint8->:mode, int64->:list, Heap->:h, Errors->:err) never fails {
+pub func:c_fdopen = int64(int32:file, wild uint8->:mode, StreamList->:list, Heap->:h, Errors->:err) never fails {
     int64:flags = raw parse_mode(mode);
     if (flags == 0i64) { err.code = 22i32; pass 0i64; }
     int64:p = raw reserve(h, err);
@@ -28,17 +29,32 @@ pub func:c_fdopen = int64(int32:file, wild uint8->:mode, int64->:list, Heap->:h,
     pass raw attach(p, file => int64, flags, list);
 };
 
-// There is a single possible owner until thread support lands. Track
-// recursion independently on each stream, including stdin/out/err.
-pub func:c_flockfile = int32(wild Stream->:f) never fails {
+// A nonzero owner is the caller's stable thread pointer. Only the owner
+// touches the recursion count. Unlock clears the owner before handoff.
+pub func:c_flockfile = int32(wild Stream->:f, int64->:self) never fails {
+    if (atomic_from_ptr::<int64>(@f.owner).load() != (<-self)) {
+        drop lock(@f.gate);
+        atomic_from_ptr::<int64>(@f.owner).store(<-self);
+    }
     f.locks = f.locks + 1i64;
     pass 0i32;
 };
-pub func:c_ftrylockfile = int32(wild Stream->:f) never fails {
-    pass raw c_flockfile(f);
+pub func:c_ftrylockfile = int32(wild Stream->:f, int64->:self) never fails {
+    if (atomic_from_ptr::<int64>(@f.owner).load() != (<-self)) {
+        if (atomic_from_ptr::<int32>(@f.gate).compare_exchange(0i32,1i32) != 0i32) { pass 1i32; }
+        atomic_from_ptr::<int64>(@f.owner).store(<-self);
+    }
+    f.locks = f.locks + 1i64;
+    pass 0i32;
 };
-pub func:c_funlockfile = int32(wild Stream->:f) never fails {
-    if (f.locks > 0i64) { f.locks = f.locks - 1i64; }
+pub func:c_funlockfile = int32(wild Stream->:f, int64->:self) never fails {
+    if (atomic_from_ptr::<int64>(@f.owner).load() == (<-self)) {
+        f.locks = f.locks - 1i64;
+        if (f.locks == 0i64) {
+            atomic_from_ptr::<int64>(@f.owner).store(0i64);
+            drop unlock(@f.gate);
+        }
+    }
     pass 0i32;
 };
 
@@ -47,20 +63,53 @@ pub func:c_fileno = int32(wild Stream->:f, Errors->:err) never fails {
     pass f.file =>! int32;
 };
 
-pub func:c_fflush = int32(int64:p, int64->:list, Errors->:err) never fails {
-    if (p != 0i64) { pass raw sync(raw stream(p), err); }
-    int64:cur = <-list;
+pub func:c_fflush = int32(int64:p, StreamList->:list, Errors->:err, int64->:self) never fails {
+    if (p != 0i64) {
+        wild Stream->:s = raw stream(p);
+        discard(raw c_flockfile(s,self));
+        int32:answer = raw sync(s,err);
+        discard(raw c_funlockfile(s,self));
+        pass answer;
+    }
+    // Hold the list only until a stream is pinned. A busy stream can
+    // belong to a caller opening or closing another stream, so release
+    // the list and restart instead of waiting under the list lock.
+    drop lock((@list.gate) =>! wild int32->);
+    int64:cur = list.head;
     int32:rc = 0i32;
     while (cur != 0i64) unbounded {
         wild Stream->:f = raw stream(cur);
-        if ((f.direction == 2i64 || f.kind >= 2i64) && (raw sync(f, err)) != 0i32) { rc = 0i32 - 1i32; }
+        if ((raw c_ftrylockfile(f,self)) != 0i32) {
+            drop unlock((@list.gate) =>! wild int32->);
+            discard(sys(24i64) ?| 0i64);
+            drop lock((@list.gate) =>! wild int32->);
+            cur = list.head;
+            continue;
+        }
+        drop unlock((@list.gate) =>! wild int32->);
+        if ((f.direction == 2i64 || f.kind >= 2i64) && (raw sync(f, err)) != 0i32) { rc = -1i32; }
+        drop lock((@list.gate) =>! wild int32->);
         cur = f.next;
+        discard(raw c_funlockfile(f,self));
     }
+    drop unlock((@list.gate) =>! wild int32->);
     pass rc;
 };
 
-pub func:c_fclose = int32(int64:p, int64->:list, Heap->:h, Errors->:err) never fails {
+pub func:c_fclose = int32(int64:p, StreamList->:list, Heap->:h, Errors->:err, int64->:self) never fails {
     wild Stream->:f = raw stream(p);
+    discard(raw c_flockfile(f,self));
+    drop lock((@list.gate) =>! wild int32->);
+    if (list.head == p) { list.head = f.next; }
+    else {
+        int64:cur = list.head;
+        while (cur != 0i64) unbounded {
+            wild Stream->:prev = raw stream(cur);
+            if (prev.next == p) { prev.next = f.next; break; }
+            cur = prev.next;
+        }
+    }
+    drop unlock((@list.gate) =>! wild int32->);
     int32:rc = 0i32;
     if (f.direction == 2i64 || f.kind >= 2i64) { rc = raw sync(f, err); }
     if (f.kind == 0i64) {
@@ -72,24 +121,16 @@ pub func:c_fclose = int32(int64:p, int64->:list, Heap->:h, Errors->:err) never f
         if (r.is_error && rc == 0i32) { rc = raw failed(err); }
         if (f.report != 0i64 && (raw reap(f.report, err)) < 0i32) { rc = -1i32; }
     }
-    if ((<-list) == p) { (<-list) = f.next; }
-    else {
-        int64:cur = <-list;
-        while (cur != 0i64) unbounded {
-            wild Stream->:prev = raw stream(cur);
-            if (prev.next == p) { prev.next = f.next; break; }
-            cur = prev.next;
-        }
-    }
     drop dispose(h, f.owned);
     if (f.internal != 0i64) { drop dispose(h, f.base); }
     if (f.dynamic != 0i64) { drop dispose(h, p); }
-    else { f.file = 0i64 - 1i64; f.access = 0i64; }
+    else { f.file = -1i64; f.access = 0i64; discard(raw c_funlockfile(f,self)); }
     pass rc;
 };
 
-pub func:c_freopen = int64(int64:path, wild uint8->:mode, int64:p, int64->:list, Heap->:h, Errors->:err) never fails {
+pub func:c_freopen = int64(int64:path, wild uint8->:mode, int64:p, StreamList->:list, Heap->:h, Errors->:err, int64->:self) never fails {
     wild Stream->:f = raw stream(p);
+    discard(raw c_flockfile(f,self));
     int64:flags = raw parse_mode(mode);
     discard(raw sync(f, err));
     bool:ok = false;
@@ -124,12 +165,13 @@ pub func:c_freopen = int64(int64:path, wild uint8->:mode, int64:p, int64->:list,
     }
     if (!ok) {
         int32:why = err.code;
-        discard(raw c_fclose(p, list, h, err));
+        discard(raw c_fclose(p, list, h, err, self));
         err.code = why;
         pass 0i64;
     }
     drop dispose(h, f.owned);
     drop initialize(p, f.file, flags);
+    discard(raw c_funlockfile(f,self));
     pass p;
 };
 
@@ -172,7 +214,7 @@ func:extent = int64(wild Stream->:f, int64:width, int64:count, Errors->:err) nev
     pass width * count;
 };
 
-pub func:c_fread = int64(wild uint8->:dest, int64:width, int64:count, wild Stream->:f, int64->:list, Errors->:err) never fails {
+pub func:c_fread = int64(wild uint8->:dest, int64:width, int64:count, wild Stream->:f, StreamList->:list, Errors->:err) never fails {
     int64:n = raw extent(f, width, count, err);
     if (n == 0i64 || !(raw orient(f,-1i64,err))) { pass 0i64; }
     pass (raw receive(f, dest, n, list, err)) / width;
@@ -184,14 +226,14 @@ pub func:c_fwrite = int64(wild uint8->:src, int64:width, int64:count, wild Strea
     pass (raw send(f, src, n, h, err)) / width;
 };
 
-pub func:c_fgetc = int32(wild Stream->:f, int64->:list, Errors->:err) never fails {
+pub func:c_fgetc = int32(wild Stream->:f, StreamList->:list, Errors->:err) never fails {
     if (!(raw orient(f,-1i64,err))) { pass -1i32; }
     uint8:c = 0u8;
     if ((raw receive(f, (@c) =>! wild uint8->, 1i64, list, err)) != 1i64) { pass 0i32 - 1i32; }
     pass c => int32;
 };
 
-pub func:c_getchar = int32(int64->:input, int64->:list, Errors->:err) never fails {
+pub func:c_getchar = int32(int64->:input, StreamList->:list, Errors->:err) never fails {
     pass raw c_fgetc(raw stream(<-input), list, err);
 };
 pub func:c_ungetc = int32(int32:c, wild Stream->:f, Errors->:err) never fails {
@@ -199,7 +241,7 @@ pub func:c_ungetc = int32(int32:c, wild Stream->:f, Errors->:err) never fails {
     pass raw push_back(f, c, err);
 };
 
-pub func:c_fgets = wild uint8->(wild uint8->:dest, int32:n, wild Stream->:f, int64->:list, Errors->:err) never fails {
+pub func:c_fgets = wild uint8->(wild uint8->:dest, int32:n, wild Stream->:f, StreamList->:list, Errors->:err) never fails {
     if (!(raw orient(f,-1i64,err))) { pass NULL; }
     if (n <= 0i32) { pass NULL; }
     int64:i = 0i64;
@@ -274,7 +316,7 @@ pub func:c_rewind = int32(wild Stream->:f, Errors->:err) never fails {
     pass raw c_clearerr(f);
 };
 
-pub func:c_popen = int64(int64:cmd, wild uint8->:mode, int64->:list, int64->:envp, int64:shell,
+pub func:c_popen = int64(int64:cmd, wild uint8->:mode, StreamList->:list, int64->:envp, int64:shell,
                          Heap->:h, Errors->:err) never fails {
     bool:reading = mode[0i64] == 114u8;
     if (mode[0i64] == 0u8) { err.code = 22i32; pass 0i64; }
@@ -291,7 +333,9 @@ pub func:c_popen = int64(int64:cmd, wild uint8->:mode, int64->:list, int64->:env
     int64:target = is (reading) : 1i64 : 0i64;
     int64:child_end = ends[target] => int64;
     int64:parent_end = ends[1i64 - target] => int64;
+    drop lock((@list.gate) =>! wild int32->);
     Result<int64>:r = sys(57i64);
+    drop unlock((@list.gate) =>! wild int32->);
     if (r.is_error) {
         discard(raw failed(err));
         discard(sys(3i64, child_end) ?| 0i64);
@@ -300,7 +344,7 @@ pub func:c_popen = int64(int64:cmd, wild uint8->:mode, int64->:list, int64->:env
         pass 0i64;
     }
     if (r.value == 0i64) {
-        int64:q = <-list;
+        int64:q = list.head;
         while (q != 0i64) unbounded {
             wild Stream->:prev = raw stream(q);
             if (prev.kind == 0i64 && prev.report != 0i64) { discard(sys(3i64, prev.file) ?| 0i64); }
@@ -316,18 +360,18 @@ pub func:c_popen = int64(int64:cmd, wild uint8->:mode, int64->:list, int64->:env
     }
     discard(sys(3i64, child_end) ?| 0i64);
     if (!clo) { discard(sys(72i64, parent_end, 2i64, 0i64) ?| 0i64); }
-    discard(raw attach(p, parent_end, is (reading) : 1i64 : 2i64, list));
+    drop initialize(p,parent_end,is (reading) : 1i64 : 2i64);
     wild Stream->:f = raw stream(p);
     f.report = r.value;
-    pass p;
+    pass raw publish_stream(p,list);
 };
 
-pub func:c_pclose = int32(int64:p, int64->:list, Heap->:h, Errors->:err) never fails {
+pub func:c_pclose = int32(int64:p, StreamList->:list, Heap->:h, Errors->:err, int64->:self) never fails {
     wild Stream->:f = raw stream(p);
     if (f.kind != 0i64 || f.report == 0i64) { err.code = 22i32; pass -1i32; }
     int64:child = f.report;
     f.report = 0i64;
-    int32:rc = raw c_fclose(p, list, h, err);
+    int32:rc = raw c_fclose(p, list, h, err, self);
     int32:status = raw reap(child, err);
     pass is (rc == 0i32) : status : -1i32;
 };

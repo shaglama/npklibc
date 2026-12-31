@@ -15,19 +15,12 @@ pub func:c_fwide = int32(wild Stream->:f, int32:mode, int64:encoding) never fail
     pass is (f.encoding > 0i64) : 1i32 : f.encoding =>! int32;
 };
 
-pub func:c_open_wmemstream = int64(int64:out, int64:size, int64->:list, Heap->:h, Errors->:err) never fails {
-    int64:p = raw c_open_memstream(out,size,list,h,err);
-    if (p != 0i64) {
-        wild Stream->:f = raw stream(p);
-        f.kind = 3i64;
-        f.size = f.size / 4i64;
-        f.encoding = 4i64;
-    }
-    pass p;
+pub func:c_open_wmemstream = int64(int64:out, int64:size, StreamList->:list, Heap->:h, Errors->:err) never fails {
+    pass raw grow_stream(out,size,list,h,err,true);
 };
 
 // Keep a prefix over EAGAIN, reject it at EOF. Only refill on demand.
-pub func:read_wide = int32(wild Stream->:f, int64->:list, Errors->:err) never fails {
+pub func:read_wide = int32(wild Stream->:f, StreamList->:list, Errors->:err) never fails {
     uint8:b = 0u8;
     while (true) unbounded {
         if (f.direction == 1i64 && f.push_size == 0i64 && f.at < f.endpos && f.eof == 0i64) {
@@ -60,11 +53,11 @@ pub func:read_wide = int32(wild Stream->:f, int64->:list, Errors->:err) never fa
     }
 };
 
-pub func:c_fgetwc = int32(wild Stream->:f, int64:encoding, int64->:list, Errors->:err) never fails {
+pub func:c_fgetwc = int32(wild Stream->:f, int64:encoding, StreamList->:list, Errors->:err) never fails {
     if (!(raw orient(f,encoding,err))) { pass -1i32; }
     pass raw read_wide(f,list,err);
 };
-pub func:c_getwchar = int32(int64->:input, int64:encoding, int64->:list, Errors->:err) never fails {
+pub func:c_getwchar = int32(int64->:input, int64:encoding, StreamList->:list, Errors->:err) never fails {
     pass raw c_fgetwc(raw stream(<-input),encoding,list,err);
 };
 
@@ -88,7 +81,7 @@ pub func:c_ungetwc = int32(int32:c, wild Stream->:f, int64:encoding, Errors->:er
 };
 
 pub func:c_fgetws = wild int32->(wild int32->:dest, int32:n, wild Stream->:f, int64:encoding,
-                                  int64->:list, Errors->:err) never fails {
+                                  StreamList->:list, Errors->:err) never fails {
     if (n <= 0i32 || !(raw orient(f,encoding,err))) { pass NULL; }
     int64:i = 0i64;
     while (i < (n => int64) - 1i64) unbounded {

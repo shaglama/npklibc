@@ -22,7 +22,7 @@ struct:Source = { int64:file; int64:data; int64:used; int32:pending; bool:utf; }
 
 // Specialize the scanner for the input unit, so byte scans never have
 // to choose between a byte load and a scalar decoder in the inner loop.
-func:peek<T> = int32(Source->:src, int64->:list, Errors->:err) never fails {
+func:peek<T> = int32(Source->:src, StreamList->:list, Errors->:err) never fails {
     bool:wide = #size_of<T>() == 4i64;
     if (src.pending == EMPTY) {
         if (src.file == 0i64) {
@@ -40,7 +40,7 @@ func:advance = NIL(Source->:src) never fails {
     pass NIL;
 };
 
-func:spaces<T> = NIL(Source->:src, int64->:list, Errors->:err) never fails {
+func:spaces<T> = NIL(Source->:src, StreamList->:list, Errors->:err) never fails {
     bool:utf = #size_of<T>() == 4i64 && src.utf;
     if (src.file == 0i64) {
         int64:i = src.used;
@@ -60,7 +60,7 @@ func:spaces<T> = NIL(Source->:src, int64->:list, Errors->:err) never fails {
 // Called with the first non-space character pending. An incomplete sign
 // or prefix is a matching failure after consuming that prefix.
 func:integer<T> = bool(Source->:src, uint8:c, int64:width, int64:size, int64:dest,
-                    int64->:list, Errors->:err) never fails {
+                    StreamList->:list, Errors->:err) never fails {
     uint64:base = 10u64;
     if (c == 105u8) { base = 0u64; }
     else if (c == 111u8) { base = 8u64; }
@@ -136,7 +136,7 @@ func:word_length = int64(wild uint8->:p, int64:width) never fails {
 };
 
 func:byte_field = bool(Source->:src, uint8:c, int64:width, int64:dest, wild uint8->:fmt,
-                       int64->:at, int64->:list, Errors->:err) never fails {
+                       int64->:at, StreamList->:list, Errors->:err) never fails {
     // sscanf can walk the caller's string directly and copy one span.
     // No stream refill, pushback or per-byte cursor mutation is needed.
     if (src.file == 0i64 && c == 115u8) {
@@ -233,7 +233,7 @@ func:member = bool(int64:fmt, bool:wide, int64:first, int64:stop, int32:c, bool:
 
 // Byte scanf counts consumed bytes for %n even when the destination is
 // wide. A width stops after complete characters, with no extra refill.
-func:read_scalar = int32(Source->:src, int64->:list, Errors->:err) never fails {
+func:read_scalar = int32(Source->:src, StreamList->:list, Errors->:err) never fails {
     State:st = State{pending:0i32,value:0u32};
     while (true) unbounded {
         int32:c = raw peek::<uint8>(src,list,err);
@@ -247,7 +247,7 @@ func:read_scalar = int32(Source->:src, int64->:list, Errors->:err) never fails {
 };
 
 func:character_field<T> = bool(Source->:src, uint8:c, int64:width, bool:wide_dest, int64:dest,
-                            int64:fmt, int64->:at, int64->:list, Errors->:err) never fails {
+                            int64:fmt, int64->:at, StreamList->:list, Errors->:err) never fails {
     bool:wide = #size_of<T>() == 4i64;
     if (src.file == 0i64 && wide && wide_dest && c == 115u8) {
         wild int32->:s = #wild_ptr<int32>(src.data+4i64*src.used);
@@ -325,7 +325,7 @@ func:character_field<T> = bool(Source->:src, uint8:c, int64:width, bool:wide_des
 };
 
 func:scan<T> = int32(int64:file, int64:data, int64:fmt, Args->:ap, int64:encoding,
-                  int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+                  StreamList->:list, int64:work, FP->:fp, Errors->:err) never fails {
     bool:wide = #size_of<T>() == 4i64;
     if (file != 0i64 && !(raw orient(raw stream(file),is (wide) : encoding : -1i64,err))) { pass END; }
     Source:src = Source{file:file,data:data,used:0i64,pending:EMPTY,utf:encoding == 4i64};
@@ -419,22 +419,22 @@ func:scan<T> = int32(int64:file, int64:data, int64:fmt, Args->:ap, int64:encodin
     pass assigned;
 };
 
-pub func:c_vsscanf = int32(int64:data, int64:fmt, Args->:ap, int64:encoding, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+pub func:c_vsscanf = int32(int64:data, int64:fmt, Args->:ap, int64:encoding, StreamList->:list, int64:work, FP->:fp, Errors->:err) never fails {
     pass raw scan::<uint8>(0i64, data, fmt, ap, encoding, list, work, fp, err);
 };
-pub func:c_vfscanf = int32(int64:file, int64:fmt, Args->:ap, int64:encoding, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+pub func:c_vfscanf = int32(int64:file, int64:fmt, Args->:ap, int64:encoding, StreamList->:list, int64:work, FP->:fp, Errors->:err) never fails {
     pass raw scan::<uint8>(file, 0i64, fmt, ap, encoding, list, work, fp, err);
 };
-pub func:c_vscanf = int32(int64:fmt, Args->:ap, int64->:input, int64:encoding, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+pub func:c_vscanf = int32(int64:fmt, Args->:ap, int64->:input, int64:encoding, StreamList->:list, int64:work, FP->:fp, Errors->:err) never fails {
     pass raw c_vfscanf(<-input, fmt, ap, encoding, list, work, fp, err);
 };
 
-pub func:c_vswscanf = int32(int64:data, int64:fmt, Args->:ap, int64:encoding, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+pub func:c_vswscanf = int32(int64:data, int64:fmt, Args->:ap, int64:encoding, StreamList->:list, int64:work, FP->:fp, Errors->:err) never fails {
     pass raw scan::<int32>(0i64, data, fmt, ap, encoding, list, work, fp, err);
 };
-pub func:c_vfwscanf = int32(int64:file, int64:fmt, Args->:ap, int64:encoding, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+pub func:c_vfwscanf = int32(int64:file, int64:fmt, Args->:ap, int64:encoding, StreamList->:list, int64:work, FP->:fp, Errors->:err) never fails {
     pass raw scan::<int32>(file, 0i64, fmt, ap, encoding, list, work, fp, err);
 };
-pub func:c_vwscanf = int32(int64:fmt, Args->:ap, int64->:input, int64:encoding, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+pub func:c_vwscanf = int32(int64:fmt, Args->:ap, int64->:input, int64:encoding, StreamList->:list, int64:work, FP->:fp, Errors->:err) never fails {
     pass raw c_vfwscanf(<-input, fmt, ap, encoding, list, work, fp, err);
 };

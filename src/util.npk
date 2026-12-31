@@ -16,14 +16,17 @@ pub func:c_quotient = int64(int64:n, int64:d, int64->:remainder) never fails {
     pass n / d;
 };
 
-pub func:c_srand = int32(uint32:seed, uint32->:state) never fails {
-    (<-state) = seed;
+pub func:c_srand = int32(uint32:seed, wild uint32->:state) never fails {
+    atomic_from_ptr::<uint32>(state).store(seed);
     pass 0i32;
 };
 
-pub func:c_rand = int32(uint32->:state) never fails {
+pub func:c_rand = int32(wild uint32->:state) never fails {
     // Full-width LCG. Return the high 31 bits.
-    uint32:x = (<-state) *% 1664525u32 +% 1013904223u32;
-    (<-state) = x;
-    pass (x >> 1u32) =>! int32;
+    while (true) unbounded {
+        uint32:v = atomic_from_ptr::<uint32>(state).load();
+        uint32:x = v *% 1664525u32 +% 1013904223u32;
+        if (atomic_from_ptr::<uint32>(state).compare_exchange(v,x) == v) { pass (x >> 1u32) =>! int32; }
+    }
+    pass 0i32;
 };

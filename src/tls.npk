@@ -114,6 +114,7 @@ pub func:make_record = int64(int64:stack_low, Image->:image, int64:spare) never 
     }
     wild Thread->:t = #wild_ptr<Thread>(tp);
     t.address = tp;
+    t.local[1i64] = -1i64; // LC_GLOBAL_LOCALE
     t.base = base;
     t.length = length;
     t.canary = image.canary;
@@ -138,6 +139,7 @@ pub func:c_tls_init = int64(wild int64->:aux, wild Thread->:boot, Image->:image)
     }
     wild Thread->:main_record = #wild_ptr<Thread>(tp);
     main_record.id = 1i64;
+    main_record.local[1i64] = -1i64;
     main_record.stack_addr = boot.stack_low - 4096i64;
     main_record.size = 8388608i64;
     main_record.guard = 4096i64;

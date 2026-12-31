@@ -365,3 +365,61 @@ pub func:c_pthread_getattr_np = int32(int64:id, wild Attr->:a, wild Registry->:r
     drop unlock(@r.gate);
     pass rc;
 };
+
+// The registry gate serializes append. An acquire snapshot defines the
+// immutable prefix shared by all three phases, including a failed fork.
+struct:Hooks = { int64:count; int64[384]:items; };
+pub func:c_pthread_atfork = int32(int64:prepare, int64:parent, int64:child,
+                                  wild Hooks->:hooks, wild Registry->:r) never fails {
+    drop lock(@r.gate);
+    int64:n = atomic_from_ptr::<int64>(@hooks.count).load();
+    if (n == 128i64) { drop unlock(@r.gate); pass 12i32; }
+    hooks.items[3i64*n] = prepare;
+    hooks.items[3i64*n+1i64] = parent;
+    hooks.items[3i64*n+2i64] = child;
+    atomic_from_ptr::<int64>(@hooks.count).store(n+1i64);
+    drop unlock(@r.gate);
+    pass 0i32;
+};
+
+pub func:c_fork_count = int64(wild Hooks->:hooks) never fails {
+    pass atomic_from_ptr::<int64>(@hooks.count).load();
+};
+
+pub func:c_fork_hook = int64(int64:n, int64:i, int32:phase, wild Hooks->:hooks) never fails {
+    int64:slot = is (phase == 0i32) : n-i-1i64 : i;
+    pass hooks.items[slot*3i64+(phase => int64)];
+};
+
+pub func:c_fork_enter = int64(wild Registry->:r, wild KeyTable->:keys,
+                               wild Shared->:shared, wild Thread->:t) never fails {
+    int64:saved = raw block_signals();
+    drop enter(r,t);
+    drop lock(@keys.gate);
+    drop lock(@shared.signals);
+    drop lock(@shared.env);
+    drop lock(@shared.handlers);
+    pass saved;
+};
+
+pub func:c_fork_leave = int32(int32:rc, int64:saved, wild Registry->:r, wild KeyTable->:keys,
+                               wild Shared->:shared, wild Thread->:t) never fails {
+    if (rc == 0i32) {
+        // Only the calling task survives. Preserve its pthread identity
+        // and TLS bindings, but never target a copied Linux TID.
+        t.kernel_id = (sys(218i64, @t.kernel_id) ?| 0i64) =>! int32;
+        t.next = 0i64;
+        t.joining = 0i64;
+        if (t.state == CLAIMED) { t.state = JOINABLE; }
+        t.requested = 0i32;
+        r.head = t.address;
+        r.live = 1i32;
+    }
+    drop unlock(@shared.handlers);
+    drop unlock(@shared.env);
+    drop unlock(@shared.signals);
+    drop unlock(@keys.gate);
+    drop unlock(@r.gate);
+    drop restore_signals(saved);
+    pass 0i32;
+};

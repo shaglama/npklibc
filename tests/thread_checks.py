@@ -41,14 +41,14 @@ def cancellation(root, executable, run, suite=False):
     level = "O2" if suite else root.name
     for lib, cc in callers(suite):
         target = lib == "npklibc"
-        cases = ["sem_cancel", "cancel", "cancel_wait"]
+        cases = ["sem_cancel", "cancel", "cancel_wait", "stream_lock", "shared_libc", "thread_fork"]
         for name in cases:
             path = root / f"{name}-{lib}-{cc}"
             compile_c(f"tests/{name}.c", path, lib, level, cc, flags=["-DNPK"] if target else ["-pthread"])
             if target:
                 executable(path)
             check(run(path) == b"", f"{path} cancellation or shared state")
-        print(f"{root} {lib} {cc} cancellation, cleanup and blocked waits passed", flush=True)
+        print(f"{root} {lib} {cc} cancellation, cleanup, shared state and fork passed", flush=True)
 
 
 def primitives(root, executable, run, suite=False):

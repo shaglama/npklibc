@@ -1,0 +1,77 @@
+"""Thread-owned storage and synchronization at C entry points."""
+
+# Word indices within tls.Thread.local, beyond the fixed FS slots.
+LOCAL = {"lc_state": 0, "tm": 15, "datebuf": 22, "scratch": 26, "token": 30}
+UNLOCKED = {"fgetc": "getc_unlocked", "fputc": "putc_unlocked",
+            "getchar": "getchar_unlocked", "putchar": "putchar_unlocked"}
+
+# Call arguments that name a live FILE. Lifecycle and flush-all need
+# their own locking inside Nitpick because they can change the list.
+STREAMS = {
+    **{name: 0 for name in ("fileno", "setvbuf", "setbuf", "fgetc", "feof", "ferror", "clearerr",
+                            "ftell", "fseek", "fgetpos", "fsetpos", "rewind", "fwide", "fgetwc",
+                            "vfprintf", "vfwprintf", "vfscanf", "vfwscanf")},
+    **{name: 1 for name in ("ungetc", "fputc", "fputs", "ungetwc", "fputwc", "fputws")},
+    **{name: 2 for name in ("fgets", "fgetws", "getline")},
+    **{name: 3 for name in ("fread", "fwrite", "getdelim")},
+}
+
+
+def declarations(unit, multibyte):
+    if unit == "language":
+        states = ["mb_" + k for k, v in multibyte.items() if ":mb_" in v]
+        if len(states) > 13:
+            raise ValueError("implicit conversion states exceed tls.Thread.local")
+        LOCAL.update({key: 2 + i for i, key in enumerate(states)})
+    if unit in ("core", "language", "finish"):
+        print("declare ptr @llvm.thread.pointer()")
+        print("@__npk_shared = external global [3 x i32]")
+        print("declare void @__npk_library_lock(ptr)")
+        print("declare void @__npk_library_unlock(ptr)")
+    if unit == "pthreads":
+        print("@__npk_shared = hidden global [3 x i32] zeroinitializer")
+
+
+def slot(arg):
+    print(f"  %{arg}_tp = call ptr @llvm.thread.pointer()")
+    print(f"  %{arg} = getelementptr i8, ptr %{arg}_tp, i64 {176 + 8 * LOCAL[arg]}")
+    if arg == "lc_state":
+        print("  %global_locale = load atomic i64, ptr @process_locale acquire, align 8")
+        print("  store i64 %global_locale, ptr %lc_state")
+
+
+def enter(name, context):
+    if "environ" in context:
+        print("  %gate = getelementptr i32, ptr @__npk_shared, i64 1")
+        print("  call void @__npk_library_lock(ptr %gate)")
+    if name in ("atexit", "at_quick_exit", "__npk_pop"):
+        print("  %gate = getelementptr i32, ptr @__npk_shared, i64 2")
+        print("  call void @__npk_library_lock(ptr %gate)")
+
+
+def stream(name, context):
+    if name in STREAMS:
+        pointer = f"%a{STREAMS[name]}"
+    else:
+        standard = {"stdin", "stdout", "stderr"}.intersection(context)
+        if not standard or name.endswith("_unlocked"):
+            return None
+        print(f"  %file = load ptr, ptr @{standard.pop()}")
+        pointer = "%file"
+    print(f"  call void @flockfile(ptr {pointer})")
+    return pointer
+
+
+def leave(name, context, pointer):
+    if pointer:
+        print(f"  call void @funlockfile(ptr {pointer})")
+    if name == "setlocale":
+        print("  %new_locale = load i64, ptr %lc_state")
+        print("  store atomic i64 %new_locale, ptr @process_locale release, align 8")
+    if "environ" in context or name in ("atexit", "at_quick_exit", "__npk_pop"):
+        print("  call void @__npk_library_unlock(ptr %gate)")
+    # Stream transfers return through Nitpick first, so incomplete output,
+    # temporary storage and implicit lock ownership have been handled.
+    if pointer and name not in ("fileno", "feof", "ferror", "clearerr", "fwide", "ftell", "fgetpos",
+                                "setbuf", "setvbuf") or name in ("fflush", "fclose", "pclose", "vdprintf"):
+        print("  call void @pthread_testcancel()")

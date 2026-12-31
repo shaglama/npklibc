@@ -146,3 +146,41 @@ task:
   call void @__npk_end(i32 %action)
   unreachable
 }
+
+declare i32 @__npk_fork_snapshot()
+
+define internal void @run_hooks(i64 %count, i32 %phase) "split-stack" {
+entry:
+  br label %step
+step:
+  %index = phi i64 [0, %entry], [%next, %advance]
+  %done = icmp eq i64 %index, %count
+  br i1 %done, label %stop, label %lookup
+lookup:
+  %hook = call ptr @__npk_fork_hook(i64 %count, i64 %index, i32 %phase)
+  %skip = icmp eq ptr %hook, null
+  br i1 %skip, label %advance, label %invoke
+invoke:
+  call void %hook()
+  br label %advance
+advance:
+  %next = add i64 %index, 1
+  br label %step
+stop:
+  ret void
+}
+
+define i32 @fork() "split-stack" {
+  %n = call i64 @__npk_fork_count()
+  call void @run_hooks(i64 %n, i32 0)
+  %mask = call i64 @__npk_fork_enter()
+  %rc = call i32 @__npk_fork_snapshot()
+  %slot = call ptr @__errno_location()
+  %error = load i32, ptr %slot
+  call void @__npk_fork_leave(i32 %rc, i64 %mask)
+  %child = icmp eq i32 %rc, 0
+  %phase = select i1 %child, i32 2, i32 1
+  call void @run_hooks(i64 %n, i32 %phase)
+  store i32 %error, ptr %slot
+  ret i32 %rc
+}

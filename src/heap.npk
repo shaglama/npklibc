@@ -1,11 +1,13 @@
-// Single-thread heap. The C entry adapter owns the zero-initialized bin heads.
+// Shared heap. The C entry adapter owns the zero-initialized bin heads.
 // All addresses are LP64 user addresses. The only source of new storage is mmap.
 mod:heap;
+use "./thread_lock.npk".*;
 
 pub struct:Heap = {
     int64[16]:heads;
     int64:free_spans;
     int64:spare;
+    int32:gate;
 };
 
 // A negative span denotes a free block. prev is the size of the left
@@ -129,6 +131,13 @@ func:allocate = int64(Heap->:h, int64:size, int64:alignment) never fails {
         pass data;
     }
     int64:need = (n + HEADER + 15i64) & (~15i64);
+    drop lock((@h.gate) =>! wild int32->);
+    int64:answer = raw small_block(h, size, need);
+    drop unlock((@h.gate) =>! wild int32->);
+    pass answer;
+};
+
+func:small_block = int64(Heap->:h, int64:size, int64:need) never fails {
     int64:p = raw take(h, need);
     if (p == 0i64) { pass 0i64; }
     wild Block->:b = raw block(p);
@@ -146,6 +155,14 @@ func:allocate = int64(Heap->:h, int64:size, int64:alignment) never fails {
 
 pub func:dispose = NIL(Heap->:h, int64:data) never fails {
     if (data == 0i64) { pass NIL; }
+    // A neighbor's split or coalescing can write this block's prev.
+    drop lock((@h.gate) =>! wild int32->);
+    drop release_block(h, data);
+    drop unlock((@h.gate) =>! wild int32->);
+    pass NIL;
+};
+
+func:release_block = NIL(Heap->:h, int64:data) never fails {
     int64:p = data - HEADER;
     wild Block->:b = raw block(p);
     int64:n = b.span;

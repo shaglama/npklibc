@@ -6,7 +6,7 @@ use "./files.npk".*;
 use "./heap.npk".*;
 use "./strings.npk".*;
 
-pub func:c_tmpfile = int64(int64->:list, Heap->:h, Errors->:err) never fails {
+pub func:c_tmpfile = int64(StreamList->:list, Heap->:h, Errors->:err) never fails {
     int64:p = raw reserve(h, err);
     if (p == 0i64) { pass 0i64; }
     uint8[5]:dir = [47u8, 116u8, 109u8, 112u8, 0u8];
@@ -27,7 +27,7 @@ pub func:c_tmpfile = int64(int64->:list, Heap->:h, Errors->:err) never fails {
     pass raw attach(p, file => int64, 3i64, list);
 };
 
-pub func:c_fmemopen = int64(int64:buf, int64:n, wild uint8->:mode, int64->:list, Heap->:h, Errors->:err) never fails {
+pub func:c_fmemopen = int64(int64:buf, int64:n, wild uint8->:mode, StreamList->:list, Heap->:h, Errors->:err) never fails {
     int64:flags = raw parse_mode(mode);
     if (flags == 0i64 || n < 0i64 || n > 140737488355328i64) { err.code = 22i32; pass 0i64; }
     int64:p = raw reserve(h, err);
@@ -37,7 +37,7 @@ pub func:c_fmemopen = int64(int64:buf, int64:n, wild uint8->:mode, int64->:list,
         base = raw c_calloc(n, 1i64, h, @err.code);
         if (base == 0i64) { drop dispose(h, p); pass 0i64; }
     }
-    discard(raw attach(p, 0i64 - 1i64, flags, list));
+    drop initialize(p, -1i64, flags);
     wild Stream->:f = raw stream(p);
     f.kind = 1i64;
     f.encoding = -1i64;
@@ -55,16 +55,20 @@ pub func:c_fmemopen = int64(int64:buf, int64:n, wild uint8->:mode, int64->:list,
         f.length = raw c_strnlen(data, n =>! uint64);
         f.pos = f.length;
     }
-    pass p;
+    pass raw publish_stream(p, list);
 };
 
-pub func:c_open_memstream = int64(int64:out, int64:size, int64->:list, Heap->:h, Errors->:err) never fails {
+pub func:c_open_memstream = int64(int64:out, int64:size, StreamList->:list, Heap->:h, Errors->:err) never fails {
+    pass raw grow_stream(out,size,list,h,err,false);
+};
+
+pub func:grow_stream = int64(int64:out, int64:size, StreamList->:list, Heap->:h, Errors->:err, bool:wide) never fails {
     if (out == 0i64 || size == 0i64) { err.code = 22i32; pass 0i64; }
     int64:p = raw reserve(h, err);
     if (p == 0i64) { pass 0i64; }
     int64:base = raw c_calloc(1i64, 128i64, h, @err.code);
     if (base == 0i64) { drop dispose(h, p); pass 0i64; }
-    discard(raw attach(p, 0i64 - 1i64, 2i64, list));
+    drop initialize(p, -1i64, 2i64);
     wild Stream->:f = raw stream(p);
     f.kind = 2i64;
     f.encoding = -1i64;
@@ -75,10 +79,15 @@ pub func:c_open_memstream = int64(int64:out, int64:size, int64->:list, Heap->:h,
     f.pos = 0i64;
     f.report = out;
     f.extent = size;
-    pass p;
+    if (wide) {
+        f.kind = 3i64;
+        f.size = f.size / 4i64;
+        f.encoding = 4i64;
+    }
+    pass raw publish_stream(p, list);
 };
 
-pub func:c_getdelim = int64(int64:out, int64:size, int32:sep, wild Stream->:f, int64->:list, Heap->:h, Errors->:err) never fails {
+pub func:c_getdelim = int64(int64:out, int64:size, int32:sep, wild Stream->:f, StreamList->:list, Heap->:h, Errors->:err) never fails {
     if (!(raw orient(f,-1i64,err))) { pass -1i64; }
     if (out == 0i64 || size == 0i64) {
         discard(raw bad(f, err, 22i32));
@@ -119,6 +128,6 @@ pub func:c_getdelim = int64(int64:out, int64:size, int32:sep, wild Stream->:f, i
     pass used;
 };
 
-pub func:c_getline = int64(int64:out, int64:size, wild Stream->:f, int64->:list, Heap->:h, Errors->:err) never fails {
+pub func:c_getline = int64(int64:out, int64:size, wild Stream->:f, StreamList->:list, Heap->:h, Errors->:err) never fails {
     pass raw c_getdelim(out, size, 10i32, f, list, h, err);
 };
