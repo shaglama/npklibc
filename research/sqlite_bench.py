@@ -16,7 +16,7 @@ parser.add_argument("--reuse-engine", action="store_true", help="reuse the curre
 parser.add_argument("--base", type=Path, help="relink the same caller with an older crt1.o and libc.a")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--single-thread", action="store_true", help="disable SQLite mutexes before opening a database")
-mode.add_argument("--bytes", action="store_true", help="measure the isolated fill and copy loops instead")
+mode.add_argument("--bytes", action="store_true", help="measure isolated fill, copy and comparison loops instead")
 args = parser.parse_args()
 root = Path("build/bench/bulk" if args.bytes else "build/bench/sqlite")
 root.mkdir(parents=True, exist_ok=True)
@@ -42,7 +42,7 @@ expected = [(op, size, count) for size in (64, 2047, 2048, 2049, 8193)
 if args.bytes:
     expected = [(op+"+"+off, size, 4000000//(size+8)+500)
                 for size in (0,1,8,16,32,64,256,2047,2048,2049,4096,65536)
-                for off in ("0","1") for op in ("memset","memcpy")]
+                for off in ("0","1") for op in ("memset","memcpy","equal","first","last")]
 samples = {}
 flags = ["--single-thread"] if args.single_thread else []
 for trial in range(8):

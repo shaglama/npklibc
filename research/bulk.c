@@ -34,6 +34,24 @@ int main(void)
             for (size_t i=0;i<n;i++) if (dst[off+i]!=src[i]) return 4;
             printf("memset+%zu %zu %zu %lu\n",off,n,reps,fill);
             printf("memcpy+%zu %zu %zu %lu\n",off,n,reps,copy);
+            for (int mode=0;mode<3;mode++) {
+                size_t pos=mode==2 && n ? n-1 : 0;
+                if (mode && n) dst[off+pos]^=255;
+                int sign=(dst[off+pos]>src[pos])-(dst[off+pos]<src[pos]);
+                if (!n) sign=0;
+                int sum=0;
+                start=now();
+                for (size_t j=0;j<reps;j++) {
+                    __asm__ volatile ("" ::: "memory");
+                    int r=memcmp(dst+off,src,n);
+                    sum+=(r>0)-(r<0);
+                }
+                unsigned long compare=now()-start;
+                if (sum!=sign*(int)reps) return 5;
+                if (mode && n) dst[off+pos]^=255;
+                const char *what=mode==0 ? "equal" : mode==1 ? "first" : "last";
+                printf("%s+%zu %zu %zu %lu\n",what,off,n,reps,compare);
+            }
         }
     }
     return 0;
