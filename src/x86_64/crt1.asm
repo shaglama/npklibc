@@ -3,13 +3,22 @@
 bits 64
 default rel
 global _start:function, environ:data, getpagesize:function, __npk_vdso:data
-extern main, _Exit, exit, __npk_tls_init
+global __npk_fini:function
+global __dso_handle:data weak hidden
+extern main, _Exit, exit, __npk_tls_init, __ehdr_start
+extern __preinit_array_start, __preinit_array_end, __init_array_start, __init_array_end
+extern __fini_array_start, __fini_array_end
+%ifdef STATIC_PIE
+extern __npk_relocate
+%endif
 
 section .bss
 align 16
 tcb: resb 432                   ; tls.Thread, also used before reading PT_TLS
 environ: resq 1
 __npk_vdso: resq 1
+fini_cursor: resq 1
+__dso_handle: resq 1            ; static image token for __cxa_thread_atexit
 page_size: resd 1
 
 section .text
@@ -74,6 +83,34 @@ _start:
     js .failed
     ; Nitpick can now use checked frames. A program without a static
     ; TLS image keeps this bootstrap record for the life of main.
+    ; Use the linker's bounds for both modes. All references before
+    ; relocation are PC-relative. Keep the stack aligned for calls.
+    lea rax, [__fini_array_end]
+    push rax
+    lea rax, [__fini_array_start]
+    push rax
+    lea rax, [__init_array_end]
+    push rax
+    lea rax, [__init_array_start]
+    push rax
+    lea rax, [__preinit_array_end]
+    push rax
+    lea rax, [__preinit_array_start]
+    push rax
+    lea rsi, [__ehdr_start]
+%ifdef STATIC_PIE
+    mov rdi, r13
+    lea rdx, [_start]
+    mov rcx, rsp
+    call __npk_relocate
+    test rax, rax
+    js .failed
+    mov rsi, rax
+%else
+    cmp word [rsi + 16], 2       ; ET_EXEC only
+    jne .failed
+    xor esi, esi
+%endif
     mov rdi, r13
     call __npk_tls_init
     test rax, rax
@@ -98,6 +135,26 @@ _start:
     mov r10d, 8
     syscall
     add rsp, 8
+    mov rax, [rsp + 40]
+    mov [fini_cursor], rax
+    xor r13d, r13d
+.array:
+    mov r14, [rsp + r13]
+    mov r15, [rsp + r13 + 8]
+.next_init:
+    cmp r14, r15
+    jae .complete
+    mov rdi, [r12]
+    lea rsi, [r12 + 8]
+    mov rdx, [environ]
+    call [r14]
+    add r14, 8
+    jmp .next_init
+.complete:
+    add r13, 16
+    cmp r13, 32
+    jb .array
+    add rsp, 48
     mov rdi, [r12]
     lea rsi, [r12 + 8]
     mov rdx, [environ]
@@ -108,8 +165,26 @@ _start:
     mov edi, 126
     jmp _Exit
 
+; Remove the next finalizer before invoking it, even on nested exit.
+__npk_fini:
+    sub rsp, 8
+.next:
+    mov rax, [fini_cursor]
+    lea rcx, [__fini_array_start]
+    cmp rax, rcx
+    jbe .done
+    sub rax, 8
+    mov [fini_cursor], rax
+    call [rax]
+    jmp .next
+.done:
+    add rsp, 8
+    ret
+
 getpagesize:
     mov eax, [page_size]
     ret
 
+section .note.GNU-split-stack noalloc noexec nowrite progbits
+section .note.GNU-no-split-stack noalloc noexec nowrite progbits
 section .note.GNU-stack noalloc noexec nowrite progbits

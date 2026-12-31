@@ -5,6 +5,7 @@ import sqlite3
 import subprocess
 from tempfile import TemporaryDirectory
 
+import pie_checks
 from cc import LOCAL, MUSL, compile_c
 
 SOURCE = Path("build/sqlite")
@@ -19,7 +20,7 @@ FLAGS = ["-Ibuild/sqlite", "-D_GNU_SOURCE", "-DSQLITE_OMIT_LOAD_EXTENSION=1",
 def engine(root, lib, cc="gcc"):
     level = "O2" if cc=="npkcee" else root.name
     obj = root/f"sqlite-engine-{lib}-{cc}.o"
-    headers = LOCAL if lib=="npklibc" else []
+    headers = [*LOCAL, "-fPIE"] if lib=="npklibc" else []
     if lib=="musl":
         headers = ["-nostdinc", "-isystem", MUSL/"include/x86_64-linux-musl"]
     subprocess.run([cc, "-std=c17", "-"+level, "-fno-builtin", "-U_FORTIFY_SOURCE",
@@ -33,7 +34,10 @@ def build(root, lib, cc, executable):
     cli = root/f"sqlite3-{lib}-{cc}"
     work = root/f"sqlite_work-{lib}-{cc}"
     # Keep the project's strict warning policy on our own callers.
-    compile_c(SOURCE/"shell.c", cli, lib, level, cc, flags=[*FLAGS,"-w"], extra_objects=[obj])
+    flags = [*FLAGS, "-w"]
+    if lib=="npklibc":
+        flags.append("-fPIE")
+    compile_c(SOURCE/"shell.c", cli, lib, level, cc, flags=flags, extra_objects=[obj])
     compile_c("tests/sqlite_work.c", work, lib, level, cc, flags=FLAGS, extra_objects=[obj])
     for path in (cli, work):
         if lib=="npklibc":
@@ -174,4 +178,14 @@ def exercise(root,executable,suite=False):
             tmp=Path(temp)
             shell(cli,tmp)
             transactions(work,tmp)
+        if lib=="npklibc":
+            # Relink the exact same engine and shell objects as static PIE.
+            pie = root/f"sqlite3-pie-{cc}"
+            ld = "npkld" if suite else "ld.lld"
+            pie_checks.link(root, Path(str(cli)+".o"), pie, ld, pie_checks.PACK,
+                            extra=[root/f"sqlite-engine-{lib}-{cc}.o"])
+            pie_checks.inspect(pie, True)
+            with TemporaryDirectory(dir=root) as temp:
+                shell(pie, Path(temp))
+            print(f"{pie} packed PIE SQLite shell passed", flush=True)
         print(f"{root} {lib} {cc} SQLite shell, locks, journal recovery, WAL readers and reopen passed",flush=True)

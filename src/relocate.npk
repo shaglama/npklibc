@@ -1,0 +1,289 @@
+// One kernel-mapped, zero-origin ELF64 image, before static TLS exists.
+// All offsets stay in link-time coordinates until a checked access.
+mod:relocate;
+
+fixed int64:LIMIT = 140737488355328i64;
+fixed int64:RO = 4i64;
+fixed int64:RX = 5i64;
+fixed int64:RW = 6i64;
+
+struct:Image = {
+    int64:base; int64:count;
+    int64:dynamic; int64:bytes;
+    int64:seal; int64:length;
+};
+
+struct:Tables = {
+    int64:rela; int64:explicit_size;
+    int64:relr; int64:packed_size;
+};
+
+struct:Window = { int64:first; int64:last; };
+
+// RO/RX ranges must be backed by bytes in the file. A relocation
+// destination may also be in the zero-filled part of a writable load.
+func:segment = int64(Image->:im, int64:at, int64:n, int64:flags, int64:offset) never fails {
+    if (at < 0i64 || n < 0i64 || at >= LIMIT || n > LIMIT - at) { pass 0i64; }
+    for (int64:i in 0i64...im.count) {
+        int64:addr = im.base + 64i64 + 56i64*i;
+        wild int64->:p = #wild_ptr<int64>(addr);
+        if (p[0i64] != (1i64 | (flags << 32i64)) || at < p[2i64]) { continue; }
+        int64:d = at - p[2i64];
+        int64:extent = is (flags == RW && offset < 0i64) : p[5i64] : p[4i64];
+        if (n <= extent && d <= extent - n && (offset < 0i64 || offset == p[1i64] + d)) { pass addr; }
+    }
+    pass 0i64;
+};
+
+func:contains = bool(Image->:im, int64:at, int64:n, int64:flags, int64:offset) never fails {
+    pass (raw segment(im, at, n, flags, offset)) != 0i64;
+};
+
+func:headers = bool(Image->:im, wild int64->:aux, int64:entry) never fails {
+    wild uint16->:e = #wild_ptr<uint16>(im.base);
+    wild int64->:h = #wild_ptr<int64>(im.base);
+    if (e[0i64] != 17791u16 || e[1i64] != 17996u16 || e[2i64] != 258u16 ||
+        e[8i64] != 3u16 || e[9i64] != 62u16 || h[3i64] != entry - im.base ||
+        h[4i64] != 64i64 || e[27i64] != 56u16) { pass false; }
+    im.count = e[28i64] => int64;
+    int64:matched = 0i64;
+    for (int64:i in 0i64...64i64) {
+        int64:key = aux[2i64*i];
+        if (key == 0i64) { break; }
+        int64:v = aux[2i64*i + 1i64];
+        if (key == 3i64 && v == im.base + 64i64) { matched = matched | 1i64; }
+        if (key == 4i64 && v == 56i64) { matched = matched | 2i64; }
+        if (key == 5i64 && v == im.count) { matched = matched | 4i64; }
+        if (key == 9i64 && v == entry) { matched = matched | 8i64; }
+    }
+    if (matched != 15i64) { pass false; }
+    int64:file = -1i64;
+    for (int64:i in 0i64...im.count) {
+        wild int64->:p = #wild_ptr<int64>(im.base + 64i64 + 56i64*i);
+        int64:kind = p[0i64] & 4294967295i64;
+        if (kind == 3i64) { pass false; } // PT_INTERP
+        if (kind == 1i64 || kind == 2i64 || kind == 1685382482i64) {
+            if (p[1i64] < 0i64 || p[1i64] >= LIMIT || p[2i64] < 0i64 || p[2i64] >= LIMIT ||
+                p[4i64] < 0i64 || p[5i64] < p[4i64] || p[5i64] > LIMIT - p[2i64]) { pass false; }
+        }
+        if (kind == 1i64 && ((p[1i64] ^ p[2i64]) & 4095i64) != 0i64) { pass false; }
+        if (kind == 2i64) { // PT_DYNAMIC
+            if (file >= 0i64 || (p[2i64] & 7i64) != 0i64 || p[4i64] % 16i64 != 0i64) { pass false; }
+            file = p[1i64];
+            im.dynamic = p[2i64];
+            im.bytes = p[4i64];
+        }
+        if (kind == 1685382482i64) { // PT_GNU_RELRO
+            if (im.length != 0i64 || p[5i64] == 0i64) { pass false; }
+            im.seal = p[2i64];
+            im.length = p[5i64];
+        }
+    }
+    pass file >= 0i64 && (raw contains(im, 0i64, 64i64 + 56i64*im.count, RO, 0i64)) &&
+         (raw contains(im, h[3i64], 1i64, RX, -1i64)) &&
+         (raw contains(im, im.dynamic, im.bytes, RW, file)) &&
+         (im.length == 0i64 || ((raw contains(im, im.seal, 1i64, RW, -1i64)) &&
+          (raw contains(im, im.seal + im.length - 1i64, 1i64, RW, -1i64))));
+};
+
+// The assembly entry passes three [start,end) pairs from the linker.
+// Dynamic metadata cannot select a different set of callbacks.
+func:tables = bool(Image->:im, Tables->:t, wild int64->:bounds) never fails {
+    wild int64->:tags = #wild_ptr<int64>(im.base + im.dynamic);
+    int64:seen = 0i64;
+    int64:hint = -1i64;
+    bool:ended = false;
+    for (int64:i in 0i64...(im.bytes / 16i64)) {
+        int64:k = tags[2i64*i];
+        int64:v = tags[2i64*i + 1i64];
+        if (k == 0i64) { ended = true; break; }
+        if (k == 1879048185i64) { // DT_RELACOUNT
+            if (hint >= 0i64 || v < 0i64) { pass false; }
+            hint = v;
+            continue;
+        }
+        // Hash, symbol and string tables, DT_DEBUG, BIND_NOW and FLAGS_1.
+        if (k == 4i64 || k == 5i64 || k == 6i64 || k == 10i64 || k == 11i64 ||
+            k == 21i64 || k == 24i64 || k == 1879047925i64 || k == 1879048187i64) { continue; }
+        if (k == 30i64 && (v & 4i64) == 0i64) { continue; } // no DF_TEXTREL
+        if (k < 0i64 || k > 37i64 || v < 0i64) { pass false; }
+        int64:bit = 1i64 << k;
+        if ((seen & bit) != 0i64) { pass false; }
+        seen = seen | bit;
+        if (k == 7i64) { t.rela = v; continue; }
+        if (k == 8i64) { t.explicit_size = v; continue; }
+        if (k == 9i64 && v == 24i64) { continue; }
+        if (k == 35i64) { t.packed_size = v; continue; }
+        if (k == 36i64) { t.relr = v; continue; }
+        if (k == 37i64 && v == 8i64) { continue; }
+        if (k == 32i64 || k == 25i64 || k == 26i64) {
+            int64:j = is (k == 32i64) : 0i64 : 2i64*(k - 24i64);
+            if (v != bounds[j] - im.base) { pass false; }
+            continue;
+        }
+        if (k == 33i64 || k == 27i64 || k == 28i64) {
+            int64:j = is (k == 33i64) : 0i64 : 2i64*(k - 26i64);
+            if (v != bounds[j+1i64] - bounds[j]) { pass false; }
+            continue;
+        }
+        // Includes dependencies, PLT, text, REL and unknown relocation formats.
+        pass false;
+    }
+    // Require both tags of every nonempty array, and reject a lone tag.
+    for (int64:i in 0i64...3i64) {
+        int64:addr_tag = is (i == 0i64) : 32i64 : 24i64 + i;
+        int64:size_tag = is (i == 0i64) : 33i64 : 26i64 + i;
+        bool:present = (seen & (1i64 << addr_tag)) != 0i64;
+        if (present != ((seen & (1i64 << size_tag)) != 0i64) ||
+            (!present && bounds[2i64*i] != bounds[2i64*i+1i64])) { pass false; }
+    }
+    int64:a = (seen >> 7i64) & 7i64;
+    int64:b = (seen >> 35i64) & 7i64;
+    if (!ended || t.rela >= LIMIT || t.relr >= LIMIT || (a != 0i64 && a != 7i64) || (b != 0i64 && b != 7i64) ||
+        t.explicit_size % 24i64 != 0i64 || hint > t.explicit_size / 24i64 ||
+        ((t.rela | t.relr | t.packed_size) & 7i64) != 0i64) { pass false; }
+    pass (t.explicit_size == 0i64 || (raw contains(im, t.rela, t.explicit_size, RO, -1i64))) &&
+         (t.packed_size == 0i64 || (raw contains(im, t.relr, t.packed_size, RO, -1i64)));
+};
+
+// Cache start offsets that fit a full word and cannot straddle PT_DYNAMIC.
+func:window = bool(Image->:im, Window->:w, int64:at) never fails {
+    int64:addr = raw segment(im, at, 8i64, RW, -1i64);
+    if (addr == 0i64) { pass false; }
+    wild int64->:p = #wild_ptr<int64>(addr);
+    w.first = p[2i64];
+    w.last = w.first + p[5i64] - 8i64;
+    if (at < im.dynamic) {
+        if (w.last > im.dynamic - 8i64) { w.last = im.dynamic - 8i64; }
+        pass at <= w.last;
+    }
+    if (w.first < im.dynamic + im.bytes) { w.first = im.dynamic + im.bytes; }
+    pass at >= w.first;
+};
+
+// Packed C structs can leave a pointer unaligned. Do not promise LLVM
+// word alignment for those fields.
+func:store = NIL(int64:addr, int64:value) never fails {
+    if ((addr & 7i64) == 0i64) {
+        wild int64->:word = #wild_ptr<int64>(addr);
+        word[0i64] = value;
+    } else {
+        wild uint8->:bytes = #wild_ptr<uint8>(addr);
+        for (int64:j in 0i64...8i64) { bytes[j] = (value >> (8i64*j)) =>! uint8; }
+    }
+    pass NIL;
+};
+
+func:implicit = bool(Image->:im, Window->:w, int64:at, bool:apply) never fails {
+    if ((at < w.first || at > w.last) && !(raw window(im, w, at))) { pass false; }
+    int64:addr = im.base + at;
+    int64:v = 0i64;
+    if ((at & 7i64) == 0i64) {
+        wild int64->:word = #wild_ptr<int64>(addr);
+        v = word[0i64];
+    } else {
+        wild uint8->:bytes = #wild_ptr<uint8>(addr);
+        uint64:bits = 0u64;
+        for (int64:j in 0i64...8i64) { bits = bits | ((bytes[j] => uint64) << ((8i64*j) =>! uint64)); }
+        v = bits =>! int64;
+    }
+    if (v > 9223372036854775807i64 - im.base || v < 0i64 - im.base) { pass false; }
+    if (apply) { drop store(addr, im.base + v); }
+    pass true;
+};
+
+func:walk = bool(Image->:im, Tables->:t, bool:apply) never fails {
+    // Process RELR before RELA. A bitmap advances 63 words even when
+    // the last several bits are clear.
+    Window:w = Window{first:0i64, last:-1i64};
+    int64:next = -1i64;
+    wild int64->:packed = #wild_ptr<int64>(im.base + t.relr);
+    for (int64:i in 0i64...(t.packed_size / 8i64)) {
+        int64:slot = packed[i];
+        if ((slot & 1i64) == 0i64) {
+            if (!(raw implicit(im, @w, slot, apply))) { pass false; }
+            next = slot + 8i64;
+        } else {
+            if (next < 0i64 || next >= LIMIT) { pass false; }
+            // A full bitmap inside the current window needs only one
+            // bounds check for the entire aligned run.
+            if (slot == -1i64 && (next & 7i64) == 0i64 && next >= w.first && next + 496i64 <= w.last) {
+                wild int64->:words = #wild_ptr<int64>(im.base + next);
+                for (int64:j in 0i64...63i64) {
+                    int64:v = words[j];
+                    if (v > 9223372036854775807i64 - im.base || v < 0i64 - im.base) { pass false; }
+                    if (apply) { words[j] = im.base + v; }
+                }
+                next = next + 504i64;
+                continue;
+            }
+            uint64:bits = (slot =>! uint64) >> 1u64;
+            for (int64:j in 0i64...63i64) {
+                if (bits == 0u64) { break; }
+                if ((bits & 1u64) != 0u64 && !(raw implicit(im, @w, next + j*8i64, apply))) { pass false; }
+                bits = bits >> 1u64;
+            }
+            next = next + 504i64;
+        }
+    }
+    wild int64->:rela = #wild_ptr<int64>(im.base + t.rela);
+    for (int64:i in 0i64...(t.explicit_size / 24i64)) {
+        // Full r_info includes a zero symbol index and R_X86_64_RELATIVE.
+        int64:at = rela[3i64*i];
+        int64:v = rela[3i64*i+2i64];
+        if (apply) {
+            // The entire explicit table is in a read-only LOAD.
+            drop store(im.base + at, im.base + v);
+        } else {
+            if (rela[3i64*i+1i64] != 8i64 || v > 9223372036854775807i64 - im.base ||
+                v < 0i64 - im.base) { pass false; }
+            if ((at < w.first || at > w.last) && !(raw window(im, @w, at))) { pass false; }
+        }
+    }
+    pass true;
+};
+
+func:callbacks = bool(Image->:im, wild int64->:bounds) never fails {
+    for (int64:i in 0i64...3i64) {
+        int64:address = bounds[2i64*i];
+        int64:n = bounds[2i64*i+1i64] - address;
+        if (n == 0i64) { continue; }
+        if (((address | n) & 7i64) != 0i64 || !(raw contains(im, address-im.base, n, RW, -1i64))) { pass false; }
+        wild int64->:functions = #wild_ptr<int64>(address);
+        for (int64:j in 0i64...(n / 8i64)) {
+            if (functions[j] < im.base || !(raw contains(im, functions[j]-im.base, 1i64, RX, -1i64))) { pass false; }
+        }
+    }
+    pass true;
+};
+
+// A high-alignment TLS template can put a hole between two RW loads
+// in GNU ld's RELRO interval. Protect only mapped pages. Leave a final
+// partial page writable for ordinary data.
+func:protect = bool(Image->:im) never fails {
+    if (im.length == 0i64) { pass true; }
+    int64:start = im.seal & -4096i64;
+    int64:stop = (im.seal + im.length) & -4096i64;
+    for (int64:i in 0i64...im.count) {
+        wild int64->:p = #wild_ptr<int64>(im.base + 64i64 + 56i64*i);
+        if (p[0i64] != (1i64 | (RW << 32i64)) || p[5i64] == 0i64) { continue; }
+        int64:lo = p[2i64] & -4096i64;
+        int64:hi = (p[2i64] + p[5i64] + 4095i64) & -4096i64;
+        if (lo < start) { lo = start; }
+        if (hi > stop) { hi = stop; }
+        if (hi > lo && (sys(10i64, im.base + lo, hi - lo, 1i64) ?| -1i64) != 0i64) { pass false; }
+    }
+    pass true;
+};
+
+pub func:c_relocate = int64(wild int64->:aux, int64:base, int64:entry, wild int64->:bounds) never fails {
+    if (base <= 0i64 || (base & 4095i64) != 0i64 || base > 9223372036854775807i64 - LIMIT) { pass -1i64; }
+    Image:im = Image{base:base, count:0i64, dynamic:0i64, bytes:0i64, seal:0i64, length:0i64};
+    Tables:t = Tables{rela:0i64, explicit_size:0i64, relr:0i64, packed_size:0i64};
+    if (!(raw headers(@im, aux, entry)) || !(raw tables(@im, @t, bounds))) { pass -1i64; }
+    // Validate both complete streams before the first relocation write.
+    if (!(raw walk(@im, @t, false)) || !(raw walk(@im, @t, true)) ||
+        !(raw callbacks(@im, bounds))) { pass -1i64; }
+    if (!(raw protect(@im))) { pass -1i64; }
+    pass base;
+};

@@ -272,3 +272,21 @@ For a local interoperability check, run `python3 research/sqlite_exchange.py` af
 In repeated cold starts both glibc and musl sometimes returned `SQLITE_BUSY` when four read-only connections raced to initialize the WAL index. That behavior precedes the snapshot test. The warm-up read in step 5 removed the race in 50 repeats each on both references and on four npklibc builds. There is no retry loop or busy timeout. The separate contention test in step 3 still requires `SQLITE_BUSY`.
 
 The [measurements](../research/findings.md#n32--static-sqlite) cover prepared operations and memory primitives. The correctness gate sets no timing threshold.
+
+## Static PIE
+
+[The entry tests](../tests/pie_checks.py) run before the application suites. Build with `scripts/test.sh` to check GCC and Clang at O0 and O2, each linked by both LLD and GNU ld. `scripts/suite.sh` runs the same npklibc cases with npkcee, npkasm, npkar, npkmake and npkld. To repeat just the entry tests after building, put LLVM 20 on PATH and run the following from the checkout.
+
+```sh
+ulimit -c 0
+LC_ALL=C PYTHONPATH=tests python3 -c 'from pathlib import Path; import pie_checks; pie_checks.exercise(Path("build/O2"))'
+```
+
+- [The C fixture](../tests/pie.c) checks initialized and zero TLS, pointer-valued TLS in another thread, an interior pointer, a packed struct and a dense pointer vector. Repeat with a separate [8 KiB-aligned TLS image](../tests/tls_image.c), which can split GNU ld’s RELRO span across two writable segments. A preinitializer checks argc, argv and envp. Two constructors run by priority. The main program writes its mapped base as eight binary bytes. The test requires page alignment and at least two distinct addresses across fresh PIE processes when Linux address randomization is enabled. Fixed addresses must repeat.
+- Native glibc and pinned musl use their own static PIE startup objects and the same caller for the portable checks. Ignore the address field only after checking it. Normal return and `exit` must produce `12MACba`, quick exit `12MQ` and immediate exit `12M`. npklibc additionally checks the leading `P` for preinit, nested exit from a finalizer and an isolated write to relocated read-only data that must receive SIGSEGV.
+- Inspect ELF type, stack and load flags, imports, dynamic tags and relocations. Exercise ordinary RELA, [packed RELR](https://sourceware.org/binutils/docs/ld/Options.html), a stripped whole-archive link, empty callback arrays and a link without RELRO. Reject a mismatched entry object. [Both archives](../scripts/test.sh) and both entry objects must rebuild byte for byte.
+- Modify only copies under the build directory. Leave the kernel load mappings intact. Require silent status 126 for bad tags, sizes, addresses, widths, symbol indices, non-code callbacks, out-of-range bitmaps and unsupported relocation kinds. A standalone bitmap in the null symbol slot keeps every genuine fixup intact, so a bad callback cannot mask a missing RELR check.
+- GCC and Clang also build the [freestanding C++ TLS caller](../examples/tls.cpp) with `-fPIE`. Link the same object at a fixed address and as packed PIE. Destructors must print `OK` in reverse registration order without a C++ runtime library.
+- [SQLite](../tests/sqlite_checks.py) reuses each npklibc shell and engine object pair for a packed PIE link. It reruns the [shell queries](#static-sqlite) in a fresh directory, including the inventory transaction, reopen and integrity check. The journal, locking and WAL harness still runs against the fixed executable.
+
+See [the ABI contract](abi.md#static-pie) for the startup order and [N33](../research/findings.md#n33--static-pie) for fixed, ordinary and packed startup costs.

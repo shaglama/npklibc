@@ -18,6 +18,7 @@ import locale_checks
 import wide_checks
 import lua_checks
 import tls_checks
+import pie_checks
 import thread_checks
 import network_checks
 import message_checks
@@ -175,12 +176,18 @@ def symbols(path, flag):
 
 
 def artifacts(root):
-    exported = symbols(root / "libc.a", "--defined-only")
-    require(sorted(exported) == sorted(PUBLIC + FLOOR), f"{root} unexpected exports {exported}")
-    require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["__npk_vdso", "_start", "environ", "getpagesize"],
-            "unexpected startup symbols")
+    startup = ["__dso_handle", "__npk_fini", "__npk_vdso", "_start", "environ", "getpagesize"]
+    for archive, entry, extra in (("libc.a", "crt1.o", []), ("libc-pie.a", "rcrt1.o", ["__npk_relocate"])):
+        exported = symbols(root / archive, "--defined-only")
+        require(sorted(exported) == sorted(PUBLIC + FLOOR + extra), f"{root / archive} unexpected exports")
+        require(sorted(symbols(root / entry, "--defined-only")) == startup, f"{entry} unexpected startup symbols")
+    imports = symbols(root / "pic/relocate.o", "--undefined-only")
+    require(set(imports) <= {"npk_sys6", "__morestack", "npk_chain_reset", "npk_raise", "npk_trap"},
+            f"unexpected relocation bootstrap calls {imports}")
     for unit in ("bytes", "ctype", "io", "net", "strings", "core", "language", "numbers", "util", "finish", "pthreads", "thread_entry", "math", "real_input", "trans", "advanced"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
+        if unit != "thread_entry":
+            refs += symbols(root / "pic" / (unit + ".o"), "--undefined-only")
         allowed = set(FLOOR + ["__errno_location"])
         if unit in ("math", "real_input", "core", "language", "trans", "advanced"):
             allowed.update(["fegetround", "feraiseexcept"])
@@ -201,10 +208,10 @@ def artifacts(root):
         if unit == "thread_entry":
             allowed.add("__npk_start")
         if unit == "finish":
-            allowed.update(["_Exit", "fflush", "__npk_tls_dtors"])
+            allowed.update(["_Exit", "fflush", "__npk_tls_dtors", "__npk_fini"])
         require(set(refs) <= allowed, f"{unit} unexpected calls {refs}")
     # LLVM can lower a loop back to the very libc routine being defined.
-    for unit in ("bytes", "strings"):
+    for unit in ("bytes", "strings", "pic/bytes", "pic/strings"):
         relocs = output("readelf", "-rW", root / (unit + ".o"))
         for line in relocs.splitlines():
             fields = line.split()
@@ -493,6 +500,10 @@ def threads(root):
     thread_checks.exercise(root, executable, run)
 
 
+def pie(root):
+    pie_checks.exercise(root)
+
+
 def tls(root):
     tls_checks.exercise(root, executable, run)
 
@@ -509,6 +520,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)
