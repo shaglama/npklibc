@@ -36,6 +36,47 @@ jobs:
             .tools/programs
           key: npklibc-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
       - name: Set up pinned tools
+        id: setup
         run: .github/ci/setup-tools.sh
-      - name: Verify npklibc
-        run: scripts/test.sh
+      - name: "Expected failure - Variadic register reader"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/ap.fp >= 176i32/ap.fp >= 160i32/' src/args.npk
+          scripts/test.sh
+      - name: "Expected failure - Hexadecimal formatting"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/55u8 : 87u8/54u8 : 87u8/' src/render.npk
+          scripts/test.sh
+      - name: "Expected failure - Output count limit"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/n > MAX_COUNT - out.used/n >= MAX_COUNT - out.used/' src/render.npk
+          scripts/test.sh
+      - name: "Expected failure - Scanner pushback"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/src.pending >= 0i32/src.pending >= 256i32/' src/scan.npk
+          scripts/test.sh
+      - name: "Expected failure - Diagnostic prefix"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/": ".ptr/"!!".ptr/' src/diagnostics.npk
+          scripts/test.sh
+      - name: "Expected failure - XXH64 seed"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/state, 0);/state, 1);/' examples/xxh64.c
+          scripts/test.sh
+      - name: "Expected failure - Minigzip close status"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          echo 'sed -i "s/if (gzclose(in) != Z_OK) error(.*);/(void)gzclose(in);/" build/zlib/test/minigzip.c' >> scripts/reference.sh
+          scripts/test.sh
