@@ -50,6 +50,19 @@ build/O2/polar-npklibc-gcc -1 -0
 # radius 1  angle -180 degrees
 ```
 
+### Take both square roots of a complex number
+
+The [roots demo](examples/roots.c) uses `sqrt` from [tgmath.h](include/tgmath.h). Its complex argument selects `csqrt`. The first root is the principal value. On the negative real axis the sign of the imaginary zero tells the library which side the input approached from.
+
+```sh
+build/O2/roots-npklibc-gcc 3 4
+# 2+1i
+# -2-1i
+build/O2/roots-npklibc-gcc -4 -0
+# 0-2i
+# -0+2i
+```
+
 ### Round-trip a pixel
 
 Run `scripts/test.sh` to build the [QOI](https://github.com/phoboslab/qoi) demo and reference programs. The demo reads standard input and writes standard output. It accepts tightly packed RGBA bytes for encoding and returns four bytes per pixel when decoding. Each dimension is limited to 2,048. Use it with trusted test images. The upstream decoder accepts some incomplete streams.
@@ -112,6 +125,8 @@ build/demo/hello
 | Streams | Standard streams, buffered byte and block I/O, positioning, pushback, dynamic lines and memory streams in [stdio.h](include/stdio.h) |
 | Floating point | `strtof`, `strtod`, `strtold`, the [floating environment](include/fenv.h), classification, square roots, rounding, scaling and adjacent values in [math.h](include/math.h) |
 | Real math | Exponentials, logs, powers, cube roots, hypotenuse, trig and inverse trig in all three precisions. See the [measured error bounds](research/real-math.md). |
+| Special functions | Hyperbolic and inverse hyperbolic functions, error and gamma functions, `fma` and `remquo` |
+| Complex math | All 22 [complex families](include/complex.h) in three precisions, constructors and [type-generic calls](include/tgmath.h) |
 | Formatted I/O | Integer, floating-point, string, character, pointer and count conversions, scansets, bounded and allocated output, descriptors, streams and `va_list` forms |
 | Directories | Directory streams, relative operations, links, permissions, `realpath`, `getopt`, `fnmatch` and `glob` |
 | Time | Clocks, sleep, interval timers, Gregorian calendar, selected local zone rules, C locale date formatting and parsing |
@@ -119,13 +134,13 @@ build/demo/hello
 | System | User and group IDs, resource limits, selected `sysconf` queries and terminal modes |
 | Diagnostics | C locale `strerror`, POSIX and GNU `strerror_r`, and `perror` |
 
-Use this with small test programs. Headers are partial. See the [feature profiles and supported interfaces](roadmap/coverage.md). The first four [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating-point conversion, I/O and real math. Hyperbolic, special and complex functions, locales, wide characters and Lua remain in this stage. Positional arguments remain open. General TLS, threading, constructors, shared libraries and binary compatibility with existing system libraries are still ahead. The [startup and ABI notes](docs/abi.md) describe the safety limits. Keep these headers and objects in a private build directory.
+Use this with small test programs. Headers are partial. See the [feature profiles and supported interfaces](roadmap/coverage.md). The first five [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating-point conversion, I/O, real and complex math and type-generic calls. See the [accuracy results and limits](research/advanced-math.md). Locales, wide characters and Lua remain in this stage. Positional arguments remain open. General TLS, threading, constructors, shared libraries and binary compatibility with existing system libraries are still ahead. The [startup and ABI notes](docs/abi.md) describe the safety limits. Keep these headers and objects in a private build directory.
 
 ## Test it
 
-- `scripts/test.sh` runs the same checks as hosted CI. It also needs Clang, curl, tar, dpkg-deb, MPFR 4 (`libmpfr.so.6` for the Python oracle) and glibc development files with the static archive. It verifies downloads of musl, QOI, xxHash, zlib and chibicc. Process tests use `/bin/sh`, GNU `as`, `/proc/self/fd` and a pseudo-terminal.
+- `scripts/test.sh` runs the same checks as hosted CI. It also needs Clang, curl, tar, dpkg-deb, MPFR 4 and GNU MPC (`libmpfr.so.6` and `libmpc.so.3` for the Python oracles) and glibc development files with the static archive. It verifies downloads of musl, QOI, xxHash, zlib and chibicc. Process tests use `/bin/sh`, GNU `as`, `/proc/self/fd` and a pseudo-terminal.
 - `scripts/suite.sh` builds and debugs the example with the six sister tools when their binaries are available in adjacent checkouts or on PATH. It also needs the test dependencies above and permission to trace child processes. It compares npkcee and GCC builds of the same tests, image filter, checksum utility, minigzip, directory walker and chibicc.
-- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real math, system calls, calendar conversion, filename matching and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
+- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real and complex math, system calls, calendar conversion, filename matching and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
 
 ## Where it fits
 

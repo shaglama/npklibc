@@ -4,7 +4,7 @@ Count a function only when its declaration, definition and observable behavior a
 
 ## Current scope
 
-Stages 0 through 4 and packages 501–504 cover the static, single-threaded Linux x86-64 target. The [export check](../tests/run.py) lists the exact symbols, including private ABI support. [Runtime notes](../docs/abi.md) describe storage, error handling and exit policies. The C17 areas exercised include 7.2, 7.4–7.8, 7.12, 7.16, 7.18–7.22 and 7.24. All remain subject to a full profile audit.
+Stages 0 through 4 and packages 501–505 cover the static, single-threaded Linux x86-64 target. The [export check](../tests/run.py) lists the exact symbols, including private ABI support. [Runtime notes](../docs/abi.md) describe storage, error handling and exit policies. The C17 areas exercised include 7.2–7.8, 7.12, 7.16, 7.18–7.22 and 7.24–7.25. All remain subject to a full profile audit.
 
 | Caller profile | What the headers expose |
 | --- | --- |
@@ -23,7 +23,9 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 
 [Floating-point support](../docs/abi.md#floating-point-formats-and-environment) includes `float.h`, `fenv.h`, `strtof`, `strtod`, `strtold`, `atof` and the floating-point format families. [math.h](../include/math.h) exposes classification and comparison macros and float, double and long double forms of square root, absolute value, sign copying, min/max, positive difference, integer rounding, scaling, adjacent values, exponent and fraction extraction, NaN construction, `fmod` and `remainder`. These link from `libc.a`.
 
-[Package 504](../research/real-math.md) adds the float, double and long double forms of `exp`, `exp2`, `expm1`, `log`, `log2`, `log10`, `log1p`, `pow`, `cbrt`, `hypot`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan` and `atan2`. These cover the circular and inverse circular functions in C17 7.12.4, additional operations in 7.12.6 and the rest of 7.12.7. The [implementation notes](../docs/abi.md#real-functions) describe ranges and exception handling. Hyperbolic, special and complex functions, `fma`, `remquo`, type-generic dispatch and complete special-value handling remain open.
+[Package 504](../research/real-math.md) adds the float, double and long double forms of `exp`, `exp2`, `expm1`, `log`, `log2`, `log10`, `log1p`, `pow`, `cbrt`, `hypot`, `sin`, `cos`, `tan`, `asin`, `acos`, `atan` and `atan2`. These cover the circular and inverse circular functions in C17 7.12.4, additional operations in 7.12.6 and the rest of 7.12.7. The [implementation notes](../docs/abi.md#real-functions) describe ranges and exception handling.
+
+[Package 505](../research/advanced-math.md) covers the hyperbolic and inverse hyperbolic families, error and gamma functions, `fma` and `remquo` in all three formats. [complex.h](../include/complex.h) provides the 22 complex families of C17 7.3, the imaginary unit and the three constructors. [tgmath.h](../include/tgmath.h) selects real or complex calls by argument type under 7.25. Optional imaginary types, a full special-value and exception audit, and C23 extensions remain open.
 
 ## Remaining work
 
@@ -38,7 +40,7 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 | stdio.h | 203–207, 302–305, 407, 503 | 508, 605, 803, 804 for wide and locked streams, C23 and positional arguments |
 | dirent.h, libgen.h, glob.h, fnmatch.h, sys/wait.h, spawn.h, sys/resource.h, termios.h | 401–408 | 705, 707 and 804 for Unix options |
 | time.h, sys/time.h, signal.h, setjmp.h | 403–406 | Locale fields, TZif rule tails, thread behavior and POSIX variants in 506, 601–605, 804 |
-| math.h, fenv.h, complex.h, tgmath.h | 501, 504 | 505 for remaining real functions, complex and generic interfaces, 803 for C23 |
+| math.h, fenv.h, complex.h, tgmath.h | 501, 504, 505 | 802 for the C17 audit and 803 for C23 |
 | wchar.h, wctype.h, uchar.h | 507, 508 | Locale data, conversion variants and feature macros in 705, 803 |
 | pthread.h, threads.h, semaphore.h | 602–605 | Cancellation, interop, process-sharing and optional groups in 804 |
 | sys/socket.h, netdb.h, arpa/inet.h, poll.h, sys/select.h | 606–608 | Socket options, protocols and Linux-specific APIs in 804 |
