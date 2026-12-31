@@ -92,3 +92,17 @@ diff:
 define {t} @nan{suffix}(ptr %tag) "split-stack" {{
   ret {t} {qnan}
 }}""")
+
+
+def conversions():
+    for name, (t, _, _, width) in zip(("strtof", "strtod", "strtold"), FORMATS):
+        print(f"""define {t} @{name}(ptr %s, ptr %end) "split-stack" {{
+  %slot = alloca {t}, align 16
+  call i32 @__npk_parse_real(ptr %s, ptr %end, ptr %slot, i64 {width})
+  %result = load {t}, ptr %slot
+  ret {t} %result
+}}""")
+    print("""define double @atof(ptr %s) "split-stack" {
+  %value = call double @strtod(ptr %s, ptr null)
+  ret double %value
+}""")

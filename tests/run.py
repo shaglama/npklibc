@@ -48,7 +48,7 @@ memcpy memmove memset memchr memcmp strlen strnlen strcmp strncmp strchr strrchr
 isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit
 abs labs llabs imaxabs div ldiv lldiv imaxdiv qsort bsearch rand srand
 __npk_assert_fail abort at_quick_exit atexit exit quick_exit
-atoi atol atoll strtold strtol strtoul strtoll strtoull strtoimax strtoumax
+atoi atol atoll strtold strtod strtof atof strtol strtoul strtoll strtoull strtoimax strtoumax
 __npk_binary_long __npk_binary_ulong __npk_binary_strtoll __npk_binary_strtoull
 __npk_binary_strtoimax __npk_binary_strtoumax
 getenv setenv putenv unsetenv clearenv
@@ -95,10 +95,10 @@ def artifacts(root):
     require(sorted(exported) == sorted(PUBLIC + FLOOR), f"{root} unexpected exports {exported}")
     require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["__npk_vdso", "_start", "environ", "getpagesize"],
             "unexpected startup symbols")
-    for unit in ("bytes", "ctype", "io", "strings", "core", "numbers", "util", "finish", "math"):
+    for unit in ("bytes", "ctype", "io", "strings", "core", "numbers", "util", "finish", "math", "real_input"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
         allowed = set(FLOOR + ["__errno_location"])
-        if unit == "math":
+        if unit in ("math", "real_input"):
             allowed.update(["fegetround", "feraiseexcept"])
         if unit == "io":
             allowed.add("__npk_vdso")

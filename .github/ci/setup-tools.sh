@@ -15,6 +15,6 @@ done <<< "$LLVM_DEBS"
 if [[ ${NPKLIBC_CI_SKIP_APT:-0} != 1 ]]; then
     [[ ${RUNNER_ENVIRONMENT:-} == github-hosted ]] || die "local trial requires NPKLIBC_CI_SKIP_APT=1"
     sudo apt-get update -qq
-    sudo apt-get install -y -qq --no-install-recommends nasm "${debs[@]}"
+    sudo apt-get install -y -qq --no-install-recommends nasm libmpfr6 "${debs[@]}"
 fi
 scripts/toolchain.sh

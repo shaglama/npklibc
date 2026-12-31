@@ -47,8 +47,8 @@ SIGNATURES = {
         "atexit": "i32 addr:normal", "at_quick_exit": "i32 addr:quick",
         "__npk_pop": "addr ptr", "abort": "void", "__npk_assert_fail": "void ptr ptr i32 ptr",
     },
+    "real_input": {"__npk_parse_real": "i32 addr addr addr i64:work fp errno"},
     "numbers": {
-        "__npk_fp_prefix": "i64 addr addr ptr",
         "strtol": "i64 addr addr i32:errno", "strtoul": "i64 addr addr i32:errno",
         "__npk_binary_long": "i64 addr addr i32:errno", "__npk_binary_ulong": "i64 addr addr i32:errno",
         "atol": "i64 addr:errno", "atoi": "i32 addr:errno",
@@ -306,12 +306,12 @@ def wrapper(module, name, sig, ir):
     symbol = f"npk.{module}.c_{name.removeprefix('__npk_').removeprefix('__')}"
     if name == "memmove":
         n_args.append("i8")
-    n_args.extend("i64" if arg.startswith("&") else "ptr" for arg in context.split())
+    n_args.extend("i64" if arg == "work" or arg.startswith("&") else "ptr" for arg in context.split())
     expected = f'define {result} @"{symbol}"({params(n_args)}) "split-stack" null_pointer_is_valid {{'
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
     print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_element", "__npk_fp_prefix", "__npk_pop", "__npk_quotient", "__npk_sort_step",
+    internal = {"__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
     scope = "internal " if name.startswith("vexec") or name in internal else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid {{')
@@ -327,7 +327,11 @@ def wrapper(module, name, sig, ir):
         print("  %back = zext i1 %above to i8")
         values.append("i8 %back")
     for arg in context.split():
-        if arg == "fp":
+        if arg == "work":
+            print("  %work = alloca [12288 x i8], align 16")
+            print("  %addr = ptrtoint ptr %work to i64")
+            values.append("i64 %addr")
+        elif arg == "fp":
             print("""  %fp = alloca { i32, i32 }, align 8
   %flags = getelementptr i32, ptr %fp, i64 1
   %mode = call i32 @fegetround()
@@ -526,7 +530,7 @@ def emit(unit, ir):
             for alias, target in (("strtoll", a), ("strtoimax", a), ("strtoull", b), ("strtoumax", b)):
                 print(f"@{prefix}{alias} = alias i64 (ptr, ptr, i32), ptr @{prefix}{target}")
         print("@atoll = alias i64 (ptr), ptr @atol")
-    if unit == "math":
+    if unit in ("math", "real_input"):
         if '%"npk.binary.FP" = type { i32, i32 }' not in ir:
             sys.exit("unexpected floating environment layout")
         print("declare i32 @fegetround()")
@@ -539,7 +543,10 @@ def emit(unit, ir):
         math_abi.emit()
     if unit == "core":
         variadic_entries(["render", "scan", "execute"])
-    if unit in {"util", "finish", "numbers", "io", "core"}:
+    if unit == "real_input":
+        import math_abi
+        math_abi.conversions()
+    if unit in {"util", "finish", "io", "core"}:
         print(Path(f"src/x86_64/{unit}.ll").read_text())
 
 
