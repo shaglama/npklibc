@@ -8,6 +8,15 @@ use "./ctype.npk".*;
 use "./files.npk".*;
 use "./bytes.npk".*;
 
+// Neither built-in LC_TIME has alternative eras or digits. E and O
+// therefore select the ordinary form of the following directive.
+func:conversion = uint8(wild uint8->:f, int64->:index) never fails {
+    int64:i = <-index;
+    if (f[i] == 69u8 || f[i] == 79u8) { i = i + 1i64; }
+    (<-index) = i + 1i64;
+    pass f[i];
+};
+
 func:composite = int64(uint8:c) never fails {
     if (c == 70u8) { pass 0i64; }
     if (c == 84u8 || c == 88u8) { pass 1i64; }
@@ -66,8 +75,7 @@ pub func:c_strftime = int64(wild uint8->:dest, int64:cap, wild uint8->:fmt, wild
             continue;
         }
         if (c != 37u8) { dest[n] = c; n = n + 1i64; continue; }
-        c = f[i];
-        i = i + 1i64;
+        c = raw conversion(f,@i);
         int64:sub = raw composite(c);
         if (sub >= 0i64) {
             back = i;
@@ -163,7 +171,7 @@ pub func:c_strptime = wild uint8->(wild uint8->:s, wild uint8->:fmt, wild TM->:t
             continue;
         }
         bool:directive = c == 37u8;
-        if (directive) { c = f[i]; i = i + 1i64; }
+        if (directive) { c = raw conversion(f,@i); }
         if ((!directive && (raw c_isspace(c => int32)) != 0i32) || (directive && (c == 110u8 || c == 116u8))) {
             while ((raw c_isspace(s[j] => int32)) != 0i32) unbounded { j = j + 1i64; }
             continue;

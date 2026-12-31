@@ -2,6 +2,7 @@
 """Emit the C side of the pinned Nitpick ABI. Never rewrite compiler output."""
 from pathlib import Path
 import sys
+import locale_abi
 
 # Literal IR types keep the public signatures independent of compiler output.
 SIGNATURES = {
@@ -21,6 +22,7 @@ SIGNATURES = {
     },
     "strings": {
         "strlen": "i64 ptr", "strnlen": "i64 ptr i64",
+        "strcoll": "i32 ptr ptr", "strxfrm": "i64 ptr ptr i64",
         "strcmp": "i32 ptr ptr", "strncmp": "i32 ptr ptr i64",
         "strchr": "ptr ptr i32", "strrchr": "ptr ptr i32",
         "strcpy": "ptr ptr ptr", "strncpy": "ptr ptr ptr i64",
@@ -28,6 +30,17 @@ SIGNATURES = {
     "ctype": dict.fromkeys(
         "isalnum isalpha isblank iscntrl isdigit isgraph islower isprint "
         "ispunct isspace isupper isxdigit tolower toupper".split(), "i32 i32"),
+    "locales": {
+        "setlocale": "addr i32 addr:lc_state &lc_names lc_keys environ errno",
+        "localeconv": "addr:&lc_conv",
+        "__npk_mb_cur_max": "i64:lc_state",
+        "newlocale": "addr i32 addr addr:&lc_names lc_keys environ errno",
+        "duplocale": "addr addr:lc_state &lc_names errno",
+        "freelocale": "void addr",
+        "uselocale": "addr addr:lc_state &lc_names errno",
+        "nl_langinfo": "addr i32:lc_state lc_names lc_text lc_time",
+        "nl_langinfo_l": "addr i32 addr:&lc_names lc_text lc_time",
+    },
     "env": {
         "getenv": "addr addr:environ",
         "setenv": "i32 addr addr i32:environ envstate heap errno",
@@ -299,7 +312,7 @@ def params(types):
     return ", ".join(f"{t} %a{i}" for i, t in enumerate(types))
 
 
-def wrapper(module, name, sig, ir):
+def wrapper(module, name, sig, ir, explicit_locale=False):
     # 'addr' crosses as a C pointer and an LP64 integer in Nitpick.
     # Arguments after a colon are private context, absent from the C prototype.
     api, _, context = sig.partition(":")
@@ -317,7 +330,11 @@ def wrapper(module, name, sig, ir):
     expected = f'define {result} @"{symbol}"({params(n_args)}) "split-stack" null_pointer_is_valid {{'
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
-    print(f'declare {result} @{symbol}({", ".join(n_args)})')
+    if explicit_locale:
+        c_args.append("ptr")
+        name += "_l"
+    else:
+        print(f'declare {result} @{symbol}({", ".join(n_args)})')
     internal = {"__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
     scope = "internal " if name.startswith("vexec") or name in internal else ""
@@ -464,10 +481,11 @@ def emit(unit, ir):
     if unit == "advanced":
         modules.append("ordinary")
     if unit == "core":
-        modules = ["heap", "env", "text", "files", "stdio", "extended", "render", "scan",
+        modules = ["heap", "env", "locales", "text", "files", "stdio", "extended", "render", "scan",
                    "diagnostics", "directory", "match", "expand", "clocks", "calendar",
                    "dates", "signals", "execute", "spawn", "resources"]
         for struct, shape in {
+            "locales.LocaleState": "i64, i64",
             "spawn.Attributes": "i32, i32, i64, i64",
             "spawn.Actions": "i64, i64, i64",
             "spawn.Action": "i64, i64, i64, i64, i32, i32",
@@ -508,6 +526,7 @@ def emit(unit, ir):
         data += b"".join(t.encode().ljust(32, b"\0") for t in templates)
         encoded = "".join(f"\\{b:02X}" for b in data)
         print(f'@dates = internal constant [{len(data)} x i8] c"{encoded}"')
+        locale_abi.tables(words.split())
         print("@datebuf = internal global [26 x i8] zeroinitializer")
         print("@npk_handlers = external global [65 x ptr]")
         print("declare void @npk_deliver()")
@@ -544,6 +563,8 @@ def emit(unit, ir):
             a, b = ("long", "ulong") if prefix else ("strtol", "strtoul")
             for alias, target in (("strtoll", a), ("strtoimax", a), ("strtoull", b), ("strtoumax", b)):
                 print(f"@{prefix}{alias} = alias i64 (ptr, ptr, i32), ptr @{prefix}{target}")
+        print("@strtoll_l = alias i64 (ptr, ptr, i32, ptr), ptr @strtol_l")
+        print("@strtoull_l = alias i64 (ptr, ptr, i32, ptr), ptr @strtoul_l")
         print("@atoll = alias i64 (ptr), ptr @atol")
     if unit in ("math", "real_input", "core", "trans", "advanced"):
         if '%"npk.binary.FP" = type { i32, i32 }' not in ir:
@@ -553,6 +574,8 @@ def emit(unit, ir):
     for module in modules:
         for name, sig in SIGNATURES[module].items():
             wrapper(module, name, sig, ir)
+            if locale_abi.invariant(module, name):
+                wrapper(module, name, sig, ir, explicit_locale=True)
     if unit == "trans":
         import trans_abi
         trans_abi.emit()

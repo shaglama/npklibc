@@ -2,6 +2,9 @@
 #define NPKLIBC_STDLIB_H
 #include <stddef.h>
 
+size_t __npk_mb_cur_max(void);
+#define MB_CUR_MAX (__npk_mb_cur_max())
+
 #define RAND_MAX 2147483647
 int rand(void);
 void srand(unsigned int);
@@ -76,4 +79,14 @@ double atof(const char *);
 float strtof(const char *restrict, char **restrict);
 double strtod(const char *restrict, char **restrict);
 long double strtold(const char *restrict, char **restrict);
+#ifdef _GNU_SOURCE
+#include <bits/locale.h>
+long strtol_l(const char *restrict, char **restrict, int, locale_t);
+unsigned long strtoul_l(const char *restrict, char **restrict, int, locale_t);
+long long strtoll_l(const char *restrict, char **restrict, int, locale_t);
+unsigned long long strtoull_l(const char *restrict, char **restrict, int, locale_t);
+float strtof_l(const char *restrict, char **restrict, locale_t);
+double strtod_l(const char *restrict, char **restrict, locale_t);
+long double strtold_l(const char *restrict, char **restrict, locale_t);
+#endif
 #endif

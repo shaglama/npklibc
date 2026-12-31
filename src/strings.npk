@@ -71,3 +71,19 @@ pub func:c_strncpy = wild uint8->(wild uint8->:dst, wild uint8->:src, int64:n) n
     }
     pass dst;
 };
+
+// The C ordering is unsigned byte order. Lexicographic UTF-8 has
+// the same order for scalar values, so both profiles use identity keys.
+pub func:c_strcoll = int32(wild uint8->:a, wild uint8->:b) never fails {
+    pass raw c_strcmp(a, b);
+};
+pub func:c_strxfrm = int64(wild uint8->:dst, wild uint8->:src, uint64:n) never fails {
+    int64:i = 0i64;
+    while ((i =>! uint64) < n) unbounded {
+        uint8:b = src[i];
+        dst[i] = b;
+        if (b == 0u8) { pass i; }
+        i = i + 1i64;
+    }
+    pass i + (raw c_strlen((@src[i]) =>! wild uint8->));
+};

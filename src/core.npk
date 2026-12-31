@@ -2,6 +2,7 @@
 mod:core;
 use "./heap.npk".*;
 use "./env.npk".*;
+use "./locales.npk".*;
 use "./text.npk".*;
 use "./files.npk".*;
 use "./stdio.npk".*;

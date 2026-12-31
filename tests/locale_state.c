@@ -66,7 +66,7 @@ static int combinations(void) {
         for (int change=0;change<64;change++) {
             locale_t base=duplocale(copy);
             CHECK(base);
-            int flag=(bits+change)&1;
+            int flag=(change^(change>>1)^bits)&1;
             locale_t changed=newlocale(change,name(flag),base);
             CHECK(!object(changed,flag?(bits|change):(bits&~change)));
             freelocale(changed);
@@ -89,8 +89,8 @@ static int environment(void) {
     CHECK(!object(mix,21));
     CHECK(!setenv("LC_ALL","C",1) && setlocale(LC_ALL,"") && !global(0));
     CHECK(!setenv("LC_ALL","C.UTF8",1) && setlocale(LC_TIME,"") && !global(LC_TIME_MASK));
-    locale_t x=newlocale(LC_MONETARY_MASK,"",duplocale(mix));
-    CHECK(!object(x,21|LC_MONETARY_MASK));
+    locale_t x=newlocale(LC_NUMERIC_MASK,"",duplocale(mix));
+    CHECK(!object(x,21|LC_NUMERIC_MASK));
     freelocale(x);
     CHECK(!unsetenv("LC_ALL") && !setenv("LC_MESSAGES","unavailable",1));
     errno=0;

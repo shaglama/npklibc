@@ -1,3 +1,7 @@
+#include <ctype.h>
+#include <langinfo.h>
+#include <locale.h>
+#include <strings.h>
 #include <time.h>
 #include <signal.h>
 #include <setjmp.h>
@@ -12,17 +16,27 @@
 /* These incompatible declarations should only compile when names are hidden. */
 #ifndef _GNU_SOURCE
 int asprintf, vasprintf, timegm, strptime, execvpe;
+int strptime_l, strtol_l, strtoul_l, strtoll_l, strtoull_l, strtof_l, strtod_l, strtold_l;
+#ifdef NL_LOCALE_NAME
+#error GNU locale names leaked
+#endif
 int clearenv, getpagesize, putenv, pipe2, dup3, mkostemp;
 #ifdef MAP_ANONYMOUS
 #error anonymous mapping leaked
 #endif
 #else
+_Static_assert(sizeof(&strptime_l) && sizeof(&strtod_l) && sizeof(&strtoul_l), "GNU locale calls");
 _Static_assert(sizeof(&asprintf) && sizeof(&vasprintf), "allocated formatting");
 _Static_assert(MAP_ANONYMOUS == 32, "Linux mapping flag");
 _Static_assert(sizeof(&clearenv) && sizeof(&getpagesize) && sizeof(&putenv), "extensions");
 #endif
 
 #if !defined(_GNU_SOURCE) && !defined(_POSIX_C_SOURCE)
+int locale_t, newlocale, duplocale, freelocale, uselocale, nl_langinfo_l;
+int strcoll_l, strxfrm_l, strcasecmp_l, strncasecmp_l, strerror_l, strftime_l, isalpha_l, toupper_l;
+#if defined(LC_ALL_MASK) || defined(LC_MESSAGES) || defined(LC_GLOBAL_LOCALE)
+#error POSIX locale names leaked
+#endif
 int dprintf, vdprintf, strerror_r, popen, pclose, sigaction, sigprocmask, localtime_r, clock_gettime;
 int fdopen, fileno, getdelim, getline, fmemopen, open_memstream, mkstemp, mkdtemp;
 int setenv, unsetenv, posix_memalign, strdup, strndup, strnlen, strtok_r;
@@ -30,6 +44,8 @@ int setenv, unsetenv, posix_memalign, strdup, strndup, strnlen, strtok_r;
 #error POSIX limit leaked
 #endif
 #else
+_Static_assert(sizeof(locale_t)==8 && sizeof(&uselocale) && sizeof(&newlocale), "locale objects");
+_Static_assert(sizeof(&strcoll_l) && sizeof(&strftime_l) && sizeof(&isalpha_l), "locale operations");
 _Static_assert(sizeof(&dprintf) && sizeof(&vdprintf), "descriptor formatting");
 _Static_assert(sizeof(&fdopen) && sizeof(&fileno) && sizeof(&getline) && sizeof(&getdelim), "stream I/O");
 _Static_assert(sizeof(&fmemopen) && sizeof(&open_memstream), "memory streams");
