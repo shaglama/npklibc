@@ -90,6 +90,18 @@ int main(void)
         if (wcslen(s)!=n-1 || wcschr(s,0)!=s+n-1 || wcpcpy(out,s)!=out+n-1) return 20;
         if (wcsxfrm(out,s,n)!=n-1 || wcscmp(s,out) || wcsstr(s,out)!=s) return 21;
     }
+    /* A string field can finish exactly at the width or at an earlier
+       terminator. Neither case permits reading the following page. */
+    for (int i=1;i<=64;i++) {
+        char fmt[16], text[65];
+        char *s=pages+8192-i;
+        memset(s,'a',i);
+        int n=-1;
+        if (snprintf(fmt,sizeof fmt,"%%%ds%%n",i)<0) return 35;
+        if (sscanf(s,fmt,text,&n)!=1 || n!=i || memcmp(text,s,i) || text[i]) return 36;
+        s[i-1]=0;
+        if (i>1 && (sscanf(s,"%64s%n",text,&n)!=1 || n!=i-1 || strcmp(text,s))) return 37;
+    }
     /* Precision and width may be the only bounds on these arrays.
        Place data, output and a format string next to the guard. */
     char *last=pages+8192-4;

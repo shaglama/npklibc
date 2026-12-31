@@ -13,7 +13,9 @@ static char bytes[4*8192+1];
 
 int main(void) {
     if (!setlocale(LC_ALL,"C.UTF-8")) return 1;
-    static const size_t sizes[]={16,256,2047,2048,2049,8192};
+    /* 512 wchar_t units occupy 2048 bytes on this target. Also keep
+       the 2048-element boundary distinct from the byte boundary. */
+    static const size_t sizes[]={16,256,511,512,513,2047,2048,2049,8192};
     static const wchar_t alphabet[]=L"Aé中🌍";
     for (size_t j=0;j<sizeof sizes/sizeof *sizes;j++) {
         int n=sizes[j], reps=131072/n;

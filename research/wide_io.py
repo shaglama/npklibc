@@ -50,7 +50,7 @@ out = Path("build/bench/wide")
 out.mkdir(parents=True, exist_ok=True)
 samples = {}
 measure("wide_io", ["fputws", "fgetws", "swprintf-ls", "swscanf-ls", "snprintf-ls",
-                    "swprintf-s", "fputws-mem"], 6, args.base, "base")
+                    "swprintf-s", "fputws-mem"], 9, args.base, "base")
 measure("format", ["snprintf", "sscanf"], 7, args.previous, "previous")
 with (out / "samples.csv").open("w") as f:
     writer = csv.writer(f, lineterminator="\n")

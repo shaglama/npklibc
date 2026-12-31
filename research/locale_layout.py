@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure locale calls with the same input and four different code placements."""
+"""Measure locale and formatting calls with the same input and four different code placements."""
 import argparse
 import csv
 import os
@@ -25,14 +25,23 @@ def link(archive, path, padding):
     symbols = subprocess.check_output(["nm", path], text=True)
     addresses = {parts[2]: int(parts[0], 16) % 64 for line in symbols.splitlines()
                  if len(parts := line.split()) == 3 and parts[1] in ("T", "t")}
-    return tuple(addresses[name] for name in functions)
+    # Package 508 specialized the byte formatters by input type.
+    return tuple(addresses[name if name in addresses else name + "<uint8>"] for name in functions)
 
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--unicode", action="store_true", help="compare UTF-8 string conversion kernels")
-parser.add_argument("objects", type=Path, nargs="*", help="additional builds of the same archive member")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--format", action="store_true", help="compare byte formatting and scanning using whole libc.a files")
+mode.add_argument("--unicode", action="store_true", help="compare UTF-8 string conversion kernels")
+parser.add_argument("objects", type=Path, nargs="*", help="additional archive members or, with --format, archives")
 args = parser.parse_args()
-if args.unicode:
+sizes = 6
+if args.format:
+    member, source, target = "libc.a", "format.c", "format-layout"
+    functions = ("npk.render.format", "npk.scan.scan")
+    operations = ("snprintf", "sscanf")
+    header, record, sizes = 0, struct.Struct("<4Q"), 7
+elif args.unicode:
     member, source, target = "language.o", "unicode.c", "unicode-layout"
     functions = ("npk.multibyte.c_mbsnrtowcs", "npk.multibyte.c_wcsnrtombs")
     header, record = 56, struct.Struct("<7Q")
@@ -55,8 +64,12 @@ if any(obj.name != member for obj in objects) or len({p.parent.name for p in obj
 runs = []
 for i, obj in enumerate(objects):
     archive = root / f"variant{i}.a"
-    shutil.copyfile(build / "libc.a", archive)
-    subprocess.run(["ar", "rcsD", archive, obj], check=True)
+    if args.format:
+        # The earlier core and locale objects use a different stream ABI.
+        shutil.copyfile(obj, archive)
+    else:
+        shutil.copyfile(build / "libc.a", archive)
+        subprocess.run(["ar", "rcsD", archive, obj], check=True)
     offsets = set()
     for padding in (16, 32, 48, 64):
         path = root / f"caller-{i}-{padding}"
@@ -71,8 +84,8 @@ for trial in range(8):
     index = trial % len(runs)
     for path, label, positions in runs[index:] + runs[:index]:
         data = subprocess.check_output([path], timeout=30)
-        if len(data) != header + 6 * record.size:
-            raise SystemExit(f"{path} incomplete locale benchmark")
+        if len(data) != header + sizes * record.size:
+            raise SystemExit(f"{path} incomplete benchmark")
         if trial:
             for size, count, *values in record.iter_unpack(data[header:]):
                 for i, op in enumerate(operations):
