@@ -9,13 +9,18 @@ pub struct:Image = {
 pub struct:Thread = {
     int64:address;                         // FS+0
     int32:code; int32:kernel;              // FS+8 and +12 (files.Errors)
-    int32:site; int32:reserved;
+    int32:site; int32:key_limit;
     int64:base; int64:length;
     uint64:canary;                         // FS+40, GCC and Clang
     int64:callbacks;
-    int64[7]:padding;
+    int64:id; int64:next;
+    int64:stack_addr; int64:size;               // FS+72, +80, low address and usable bytes
+    int64:outcome;
+    int32:kernel_id; int32:state;                // FS+96, cleared by Linux on exit
+    int64:specific;
     int64:stack_low;                       // FS+112, LLVM split stack
-    int64:unused;
+    int64:guard;                           // -1 for caller-supplied stacks
+    int64:mask; int64:joining;
 };
 
 // No source bytes for an all-.tbss program. The rest of PT_TLS can
@@ -113,14 +118,22 @@ pub func:c_tls_create = int64(int64:stack_low, Image->:image) never fails {
 // The template is read-only after startup. No heap or libc calls here.
 pub func:c_tls_init = int64(wild int64->:aux, wild Thread->:boot, Image->:image) never fails {
     if (!(raw layout(aux, image))) { pass 0i64; }
+    int64:tp = boot.address;
     if (image.distance == 0i64) {
         boot.canary = image.canary;
-        pass boot.address;
+    } else {
+        tp = raw c_tls_create(boot.stack_low, image);
+        if (tp == 0i64) { pass 0i64; }
     }
-    pass raw c_tls_create(boot.stack_low, image);
+    wild Thread->:main_record = #wild_ptr<Thread>(tp);
+    main_record.id = 1i64;
+    main_record.stack_addr = boot.stack_low - 4096i64;
+    main_record.size = 8388608i64;
+    main_record.guard = 4096i64;
+    pass tp;
 };
 
-// Only the creator may reclaim a never-started or joined thread.
+// Only the owner may reclaim a never-started or joined thread.
 pub func:c_tls_release = int32(int64:tp, wild Thread->:owner) never fails {
     if (tp == 0i64 || tp == owner.address) { pass 1i32; }
     wild Thread->:t = #wild_ptr<Thread>(tp);

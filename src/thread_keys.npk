@@ -1,0 +1,98 @@
+mod:thread_keys;
+use "./thread_lock.npk".*;
+use "./tls.npk".*;
+
+// An odd generation denotes a live slot. Each binding carries the exact
+// generation it was created with. Deletion never traverses other threads.
+pub struct:KeyTable = {
+    int32:gate; int32:reserved;
+    int64[1024]:generation; int64[1024]:destructor;
+};
+
+struct:Bindings = { int64[1024]:stamp; int64[1024]:value; };
+pub struct:Cursor = { int64:index; int64:rounds; int64:arg; };
+
+pub func:c_pthread_key_create = int32(int32->:out, int64:fn, wild KeyTable->:keys) never fails {
+    drop lock(@keys.gate);
+    for (int64:i in 0i64...1024i64) {
+        int64:g = atomic_from_ptr::<int64>(@keys.generation[i]).load();
+        if ((g & 1i64) == 0i64) {
+            keys.destructor[i] = fn;
+            atomic_from_ptr::<int64>(@keys.generation[i]).store(g + 1i64);
+            (<-out) = i =>! int32;
+            drop unlock(@keys.gate);
+            pass 0i32;
+        }
+    }
+    drop unlock(@keys.gate);
+    pass 11i32;
+};
+
+pub func:c_pthread_key_delete = int32(int32:k, wild KeyTable->:keys) never fails {
+    if (k < 0i32 || k >= 1024i32) { pass 22i32; }
+    drop lock(@keys.gate);
+    int64:g = atomic_from_ptr::<int64>(@keys.generation[k]).load();
+    if ((g & 1i64) == 0i64) {
+        drop unlock(@keys.gate);
+        pass 22i32;
+    }
+    atomic_from_ptr::<int64>(@keys.generation[k]).store(g + 1i64);
+    keys.destructor[k] = 0i64;
+    drop unlock(@keys.gate);
+    pass 0i32;
+};
+
+pub func:c_pthread_getspecific = int64(int32:k, wild KeyTable->:keys, wild Thread->:t) never fails {
+    if (k < 0i32 || k >= t.key_limit) { pass 0i64; }
+    wild Bindings->:b = #wild_ptr<Bindings>(t.specific);
+    int64:g = atomic_from_ptr::<int64>(@keys.generation[k]).load();
+    if ((g & 1i64) == 0i64 || g != b.stamp[k]) { pass 0i64; }
+    pass b.value[k];
+};
+
+pub func:c_pthread_setspecific = int32(int32:k, int64:v, wild KeyTable->:keys, wild Thread->:t) never fails {
+    if (k < 0i32 || k >= 1024i32) { pass 22i32; }
+    int64:g = atomic_from_ptr::<int64>(@keys.generation[k]).load();
+    if ((g & 1i64) == 0i64) { pass 22i32; }
+    if (t.specific == 0i64) {
+        if (v == 0i64) { pass 0i32; }
+        t.specific = sys(9i64, 0i64, #size_of<Bindings>(), 3i64, 34i64, 0i64 - 1i64, 0i64) ?| 0i64;
+        if (t.specific == 0i64) { pass 12i32; }
+    }
+    wild Bindings->:b = #wild_ptr<Bindings>(t.specific);
+    b.stamp[k] = g;
+    b.value[k] = v;
+    if (k >= t.key_limit) { t.key_limit = k + 1i32; }
+    pass 0i32;
+};
+
+// Clear the binding and drop the table lock before crossing back into C.
+// A callback can repopulate its own slot, delete a key or create a thread.
+pub func:c_key_pop = int64(Cursor->:c, wild KeyTable->:keys, wild Thread->:t) never fails {
+    if (t.specific == 0i64) { pass 0i64; }
+    wild Bindings->:b = #wild_ptr<Bindings>(t.specific);
+    while (c.rounds < 4i64) unbounded {
+        bool:resuming = c.index != 0i64;
+        while (c.index < (t.key_limit => int64)) unbounded {
+            int64:i = c.index;
+            c.index = i + 1i64;
+            if (b.value[i] == 0i64) { continue; }
+            c.arg = b.value[i];
+            b.value[i] = 0i64;
+            drop lock(@keys.gate);
+            int64:fn = 0i64;
+            if (atomic_from_ptr::<int64>(@keys.generation[i]).load() == b.stamp[i]) {
+                fn = keys.destructor[i];
+            }
+            drop unlock(@keys.gate);
+            if (fn != 0i64) { pass fn; }
+        }
+        if (!resuming) { break; }
+        c.index = 0i64;
+        c.rounds = c.rounds + 1i64;
+    }
+    discard(sys(11i64, t.specific, #size_of<Bindings>()) ?| 0i64);
+    t.specific = 0i64;
+    t.key_limit = 0i32;
+    pass 0i64;
+};

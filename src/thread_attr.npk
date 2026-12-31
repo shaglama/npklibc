@@ -1,0 +1,119 @@
+mod:thread_attr;
+
+// A nonzero address is the low end of a borrowed stack.
+pub struct:Attr = {
+    int64:stack_addr; int64:size; int64:guard;
+    int32:detached; int32:explicit_sched; int32:policy; int32:priority;
+};
+
+pub func:c_pthread_attr_init = int32(wild Attr->:a) never fails {
+    a.stack_addr = 0i64;
+    a.size = 8388608i64;
+    a.guard = 4096i64;
+    a.detached = 0i32;
+    a.explicit_sched = 0i32;
+    a.policy = 0i32;
+    a.priority = 0i32;
+    pass 0i32;
+};
+
+pub func:c_pthread_attr_destroy = int32(wild Attr->:a) never fails {
+    pass raw c_pthread_attr_init(a);
+};
+
+pub func:c_pthread_attr_setdetachstate = int32(wild Attr->:a, int32:v) never fails {
+    if (v != 0i32 && v != 1i32) { pass 22i32; }
+    a.detached = v;
+    pass 0i32;
+};
+
+pub func:c_pthread_attr_getdetachstate = int32(wild Attr->:a, int32->:v) never fails {
+    (<-v) = a.detached;
+    pass 0i32;
+};
+
+pub func:c_pthread_attr_setguardsize = int32(wild Attr->:a, int64:n) never fails {
+    if (n < 0i64 || n >= 140737488355328i64) { pass 22i32; }
+    a.guard = n;
+    pass 0i32;
+};
+
+pub func:c_pthread_attr_getguardsize = int32(wild Attr->:a, int64->:n) never fails {
+    (<-n) = a.guard;
+    pass 0i32;
+};
+
+func:valid_stack = bool(int64:base, int64:n) never fails {
+    pass base >= 0i64 && n >= 16384i64 && n < 140737488355328i64 && base <= 140737488355328i64 - n;
+};
+
+pub func:c_pthread_attr_setstacksize = int32(wild Attr->:a, int64:n) never fails {
+    if (!(raw valid_stack(a.stack_addr, n))) { pass 22i32; }
+    a.size = n;
+    pass 0i32;
+};
+
+pub func:c_pthread_attr_getstacksize = int32(wild Attr->:a, int64->:n) never fails {
+    (<-n) = a.size;
+    pass 0i32;
+};
+
+pub func:c_pthread_attr_setstack = int32(wild Attr->:a, int64:base, int64:n) never fails {
+    if (base == 0i64 || !(raw valid_stack(base, n))) { pass 22i32; }
+    a.stack_addr = base;
+    a.size = n;
+    pass 0i32;
+};
+
+pub func:c_pthread_attr_getstack = int32(wild Attr->:a, int64->:base, int64->:n) never fails {
+    (<-base) = a.stack_addr;
+    (<-n) = a.size;
+    pass 0i32;
+};
+
+pub func:c_pthread_attr_setscope = int32(wild Attr->:a, int32:v) never fails {
+    if (v == 1i32) { pass 95i32; } // ENOTSUP, Linux has system scope
+    if (v != 0i32) { pass 22i32; }
+    pass 0i32;
+};
+
+pub func:c_pthread_attr_getscope = int32(wild Attr->:a, int32->:v) never fails {
+    (<-v) = 0i32;
+    pass 0i32;
+};
+
+pub func:c_pthread_attr_setinheritsched = int32(wild Attr->:a, int32:v) never fails {
+    if (v != 0i32 && v != 1i32) { pass 22i32; }
+    a.explicit_sched = v;
+    pass 0i32;
+};
+
+pub func:c_pthread_attr_getinheritsched = int32(wild Attr->:a, int32->:v) never fails {
+    (<-v) = a.explicit_sched;
+    pass 0i32;
+};
+
+pub func:c_pthread_attr_setschedpolicy = int32(wild Attr->:a, int32:v) never fails {
+    if (v < 0i32 || v > 2i32) { pass 22i32; }
+    a.policy = v;
+    pass 0i32;
+};
+
+pub func:c_pthread_attr_getschedpolicy = int32(wild Attr->:a, int32->:v) never fails {
+    (<-v) = a.policy;
+    pass 0i32;
+};
+
+pub func:c_pthread_attr_setschedparam = int32(wild Attr->:a, int32->:v) never fails {
+    int32:p = <-v;
+    if (a.policy == 0i32) {
+        if (p != 0i32) { pass 22i32; }
+    } else if (p < 1i32 || p > 99i32) { pass 22i32; }
+    a.priority = p;
+    pass 0i32;
+};
+
+pub func:c_pthread_attr_getschedparam = int32(wild Attr->:a, int32->:v) never fails {
+    (<-v) = a.priority;
+    pass 0i32;
+};

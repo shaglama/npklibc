@@ -13,11 +13,16 @@
 #include <fcntl.h>
 #include <string.h>
 #include <limits.h>
+#if !defined(_POSIX_C_SOURCE) && !defined(_GNU_SOURCE) && defined(PTHREAD_KEYS_MAX)
+#error pthread limits leaked
+#endif
+#include <pthread.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
 /* These incompatible declarations should only compile when names are hidden. */
 #ifndef _GNU_SOURCE
+int pthread_getattr_np;
 int asprintf, vasprintf, timegm, strptime, execvpe;
 int wcstol_l, wcstoll_l, wcstoul_l, wcstoull_l, wcstof_l, wcstod_l, wcstold_l;
 int wmempcpy, wcschrnul, wcswcs;
@@ -33,6 +38,7 @@ int clearenv, getpagesize, putenv, pipe2, dup3, mkostemp;
 #error anonymous mapping leaked
 #endif
 #else
+_Static_assert(sizeof(&pthread_getattr_np) && sizeof(pthread_attr_t)==40, "thread attributes");
 _Static_assert(sizeof(char8_t)==1 && sizeof(&c8rtomb) && sizeof(&mbrtoc8), "UTF-8 units");
 _Static_assert(sizeof(&wcwidth) && sizeof(&wmempcpy) && sizeof(&wcschrnul), "wide extensions");
 _Static_assert(sizeof(&wcstol_l) && sizeof(&wcstold_l), "wide numeric locale calls");

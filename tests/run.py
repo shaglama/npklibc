@@ -18,9 +18,18 @@ import locale_checks
 import wide_checks
 import lua_checks
 import tls_checks
+import thread_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+pthread_create pthread_join pthread_detach pthread_exit pthread_self pthread_equal pthread_getattr_np
+pthread_key_create pthread_key_delete pthread_getspecific pthread_setspecific
+pthread_attr_init pthread_attr_destroy pthread_attr_getstack pthread_attr_setstack
+pthread_attr_getstacksize pthread_attr_setstacksize pthread_attr_getguardsize pthread_attr_setguardsize
+pthread_attr_getscope pthread_attr_setscope pthread_attr_getdetachstate pthread_attr_setdetachstate
+pthread_attr_getinheritsched pthread_attr_setinheritsched pthread_attr_getschedparam pthread_attr_setschedparam
+pthread_attr_getschedpolicy pthread_attr_setschedpolicy
+__npk_launch __npk_start __npk_end
 __stack_chk_fail __stack_chk_fail_local __cxa_thread_atexit __cxa_thread_atexit_impl
 __npk_tls_init __npk_tls_create __npk_tls_release __npk_tls_dtors
 flockfile ftrylockfile funlockfile getc_unlocked getchar_unlocked putc_unlocked putchar_unlocked
@@ -131,7 +140,7 @@ def artifacts(root):
     require(sorted(exported) == sorted(PUBLIC + FLOOR), f"{root} unexpected exports {exported}")
     require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["__npk_vdso", "_start", "environ", "getpagesize"],
             "unexpected startup symbols")
-    for unit in ("bytes", "ctype", "io", "strings", "core", "language", "numbers", "util", "finish", "tls", "math", "real_input", "trans", "advanced"):
+    for unit in ("bytes", "ctype", "io", "strings", "core", "language", "numbers", "util", "finish", "pthreads", "thread_entry", "math", "real_input", "trans", "advanced"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
         allowed = set(FLOOR + ["__errno_location"])
         if unit in ("math", "real_input", "core", "language", "trans", "advanced"):
@@ -144,6 +153,10 @@ def artifacts(root):
             allowed.add("__npk_vdso")
         if unit in ("core", "language"):
             allowed.add("environ")
+        if unit == "pthreads":
+            allowed.update(["__npk_launch", "__npk_end", "exit"])
+        if unit == "thread_entry":
+            allowed.add("__npk_start")
         if unit == "finish":
             allowed.update(["_Exit", "fflush", "__npk_tls_dtors"])
         require(set(refs) <= allowed, f"{unit} unexpected calls {refs}")
@@ -399,6 +412,10 @@ def compare(root, name, length):
     print(f"{root} {name} {result} across glibc, musl and npklibc")
 
 
+def threads(root):
+    thread_checks.exercise(root, executable, run)
+
+
 def tls(root):
     tls_checks.exercise(root, executable, run)
 
@@ -415,6 +432,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)
