@@ -1,0 +1,237 @@
+// C locale formatting and parsing. One level of substitution expands
+// composite directives. The internal templates contain only primitives.
+mod:dates;
+use "./calendar.npk".*;
+use "./strings.npk".*;
+use "./match.npk".*;
+use "./ctype.npk".*;
+use "./files.npk".*;
+use "./bytes.npk".*;
+
+func:composite = int64(uint8:c) never fails {
+    if (c == 70u8) { pass 0i64; }
+    if (c == 84u8 || c == 88u8) { pass 1i64; }
+    if (c == 82u8) { pass 2i64; }
+    if (c == 68u8 || c == 120u8) { pass 3i64; }
+    if (c == 99u8) { pass 4i64; }
+    if (c == 114u8) { pass 5i64; }
+    pass -1i64;
+};
+func:numeric = int64(uint8:c, wild TM->:t) never fails {
+    int64:y = (t.year => int64) + 1900i64;
+    if (c == 89u8) { pass y; }
+    if (c == 121u8) { pass (y % 100i64 + 100i64) % 100i64; }
+    if (c == 67u8) { pass y / 100i64; }
+    if (c == 109u8) { pass (t.month => int64) + 1i64; }
+    if (c == 100u8 || c == 101u8) { pass t.mday => int64; }
+    if (c == 72u8) { pass t.hour => int64; }
+    if (c == 73u8) { pass ((t.hour => int64) + 11i64) % 12i64 + 1i64; }
+    if (c == 77u8) { pass t.minute => int64; }
+    if (c == 83u8) { pass t.sec => int64; }
+    if (c == 106u8) { pass (t.yday => int64) + 1i64; }
+    if (c == 119u8) { pass t.wday => int64; }
+    if (c == 117u8) { pass is (t.wday == 0i32) : 7i64 : t.wday => int64; }
+    if (c == 85u8) { pass ((t.yday => int64) + 7i64 - (t.wday => int64)) / 7i64; }
+    if (c == 87u8) { pass ((t.yday => int64) + 7i64 - ((t.wday => int64) + 6i64) % 7i64) / 7i64; }
+    pass -9223372036854775807i64;
+};
+func:width = int64(uint8:c) never fails {
+    if (c == 89u8 || c == 122u8) { pass 4i64; }
+    if (c == 106u8) { pass 3i64; }
+    if (c == 119u8 || c == 117u8) { pass 1i64; }
+    pass 2i64;
+};
+func:word = int64(uint8:c, wild TM->:t, int64:data) never fails {
+    if (c == 90u8) { pass t.zone; }
+    if (c == 112u8) { pass data + (is (t.hour < 12i32) : 304i64 : 320i64); }
+    if ((c == 97u8 || c == 65u8) && t.wday >= 0i32 && t.wday < 7i32) { pass data + (t.wday => int64) * 16i64; }
+    if ((c == 98u8 || c == 66u8 || c == 104u8) && t.month >= 0i32 && t.month < 12i32) {
+        pass data + 112i64 + (t.month => int64) * 16i64;
+    }
+    pass 0i64;
+};
+pub func:c_strftime = int64(wild uint8->:dest, int64:cap, wild uint8->:fmt, wild TM->:t, int64:data) never fails {
+    int64:n = 0i64;
+    int64:i = 0i64;
+    int64:back = -1i64;
+    wild uint8->:f = fmt;
+    while (n < cap) unbounded {
+        uint8:c = f[i];
+        i = i + 1i64;
+        if (c == 0u8) {
+            if (back < 0i64) { dest[n] = 0u8; pass n; }
+            i = back;
+            back = -1i64;
+            f = fmt;
+            continue;
+        }
+        if (c != 37u8) { dest[n] = c; n = n + 1i64; continue; }
+        c = f[i];
+        i = i + 1i64;
+        int64:sub = raw composite(c);
+        if (sub >= 0i64) {
+            back = i;
+            i = 0i64;
+            f = #wild_ptr<uint8>(data + 336i64 + sub * 32i64);
+            continue;
+        }
+        if (c == 37u8 || c == 110u8 || c == 116u8) {
+            dest[n] = is (c == 37u8) : 37u8 : (is (c == 110u8) : 10u8 : 9u8);
+            n = n + 1i64;
+            continue;
+        }
+        int64:p = raw word(c, t, data);
+        if (p != 0i64) {
+            wild uint8->:s = #wild_ptr<uint8>(p);
+            int64:len = raw c_strlen(s);
+            if (c == 97u8 || c == 98u8 || c == 104u8) { len = 3i64; }
+            if (len >= cap - n) { pass 0i64; }
+            discard(raw c_memcpy((@dest[n]) =>! wild uint8->, s, len));
+            n = n + len;
+            continue;
+        }
+        int64:v = raw numeric(c, t);
+        if (c == 122u8) {
+            dest[n] = is (t.offset < 0i64) : 45u8 : 43u8;
+            n = n + 1i64;
+            int64:mins = t.offset / 60i64;
+            if (mins < 0i64) { mins = 0i64 - mins; }
+            v = mins / 60i64 * 100i64 + mins % 60i64;
+        }
+        if (v == -9223372036854775807i64) { pass 0i64; }
+        if (v < 0i64) { dest[n] = 45u8; n = n + 1i64; v = 0i64 - v; }
+        int64:w = raw width(c);
+        int64:divisor = 1i64;
+        while (v / divisor >= 10i64) unbounded { divisor = divisor * 10i64; }
+        int64:pos = n;
+        while (divisor > 0i64) decreases divisor {
+            if (n >= cap) { pass 0i64; }
+            dest[n] = 48u8 + ((v / divisor) =>! uint8);
+            v = v % divisor;
+            divisor = divisor / 10i64;
+            n = n + 1i64;
+        }
+        if (n - pos < w) {
+            if (w >= cap - pos) { pass 0i64; }
+            int64:pad = w - (n - pos);
+            discard(raw c_memmove((@dest[pos + pad]) =>! wild uint8->, (@dest[pos]) =>! wild uint8->, n - pos, true));
+            discard(raw c_memset((@dest[pos]) =>! wild uint8->, is (c == 101u8) : 32i32 : 48i32, pad));
+            n = n + pad;
+        }
+    }
+    pass 0i64;
+};
+
+pub func:c_asctime_r = wild uint8->(wild TM->:t, wild uint8->:buf, int64:data, Errors->:err) never fails {
+    if ((raw c_strftime(buf, 26i64, #wild_ptr<uint8>(data + 528i64), t, data)) != 25i64) {
+        err.code = 75i32;
+        pass NULL;
+    }
+    pass buf;
+};
+pub func:c_asctime = wild uint8->(wild TM->:t, wild uint8->:buf, int64:data, Errors->:err) never fails {
+    pass raw c_asctime_r(t, buf, data, err);
+};
+pub func:c_ctime_r = wild uint8->(int64->:stamp, wild uint8->:buf, int64:data, int64:cache, int64:key,
+                                  int64->:envp, int64:utc, Errors->:err) never fails {
+    TM:t = TM{sec:0i32, minute:0i32, hour:0i32, mday:0i32, month:0i32, year:0i32,
+              wday:0i32, yday:0i32, dst:0i32, pad:0i32, offset:0i64, zone:0i64};
+    wild TM->:p = (@t) =>! wild TM->;
+    if ((raw c_localtime_r(stamp, p, cache, key, envp, utc, err)) == NULL) { pass NULL; }
+    pass raw c_asctime_r(p, buf, data, err);
+};
+pub func:c_ctime = wild uint8->(int64->:stamp, wild uint8->:buf, int64:data, int64:cache, int64:key,
+                                int64->:envp, int64:utc, Errors->:err) never fails {
+    pass raw c_ctime_r(stamp, buf, data, cache, key, envp, utc, err);
+};
+
+pub func:c_strptime = wild uint8->(wild uint8->:s, wild uint8->:fmt, wild TM->:t, int64:data) never fails {
+    int64:i = 0i64;
+    int64:j = 0i64;
+    int64:back = -1i64;
+    wild uint8->:f = fmt;
+    int32:fields = 0i32;
+    int32:pm = -1i32;
+    while (true) unbounded {
+        uint8:c = f[i];
+        i = i + 1i64;
+        if (c == 0u8) {
+            if (back < 0i64) { break; }
+            i = back;
+            back = -1i64;
+            f = fmt;
+            continue;
+        }
+        bool:directive = c == 37u8;
+        if (directive) { c = f[i]; i = i + 1i64; }
+        if ((!directive && (raw c_isspace(c => int32)) != 0i32) || (directive && (c == 110u8 || c == 116u8))) {
+            while ((raw c_isspace(s[j] => int32)) != 0i32) unbounded { j = j + 1i64; }
+            continue;
+        }
+        if (!directive || c == 37u8) {
+            if (s[j] != c) { pass NULL; }
+            j = j + 1i64;
+            continue;
+        }
+        int64:sub = raw composite(c);
+        if (sub >= 0i64) {
+            back = i;
+            i = 0i64;
+            f = #wild_ptr<uint8>(data + 336i64 + sub * 32i64);
+            continue;
+        }
+        if (c == 97u8 || c == 65u8 || c == 98u8 || c == 66u8 || c == 104u8 || c == 112u8) {
+            int64:start = is (c == 112u8) : 19i64 : (is (c == 97u8 || c == 65u8) : 0i64 : 7i64);
+            int64:last = is (start == 19i64) : 21i64 : (is (start == 0i64) : 7i64 : 19i64);
+            bool:found = false;
+            for (int64:k in start...last) {
+                wild uint8->:name = #wild_ptr<uint8>(data + k * 16i64);
+                int64:n = raw c_strlen(name);
+                wild uint8->:at = (@s[j]) =>! wild uint8->;
+                if ((raw c_strncasecmp(at, name, n =>! uint64)) != 0i32) {
+                    if (n <= 3i64 || (raw c_strncasecmp(at, name, 3u64)) != 0i32) { continue; }
+                    n = 3i64;
+                }
+                j = j + n;
+                if (start == 19i64) { pm = (k - start) =>! int32; }
+                else if (start == 0i64) { t.wday = k =>! int32; }
+                else { t.month = (k - start) =>! int32; fields = fields | 2i32; }
+                found = true;
+                break;
+            }
+            if (!found) { pass NULL; }
+            continue;
+        }
+        while (s[j] == 32u8) unbounded { j = j + 1i64; }
+        int32:v = 0i32;
+        int64:first = j;
+        int64:limit_digits = raw width(c);
+        while (j - first < limit_digits && s[j] >= 48u8 && s[j] <= 57u8) unbounded {
+            v = v * 10i32 + (s[j] => int32) - 48i32;
+            j = j + 1i64;
+        }
+        if (first == j) { pass NULL; }
+        if (c == 89u8 || c == 121u8) {
+            if (c == 121u8) { v = v + (is (v < 69i32) : 2000i32 : 1900i32); }
+            t.year = v - 1900i32;
+            fields = fields | 1i32;
+        } else if (c == 109u8 && v >= 1i32 && v <= 12i32) { t.month = v - 1i32; fields = fields | 2i32; }
+        else if ((c == 100u8 || c == 101u8) && v >= 1i32 && v <= 31i32) { t.mday = v; fields = fields | 4i32; }
+        else if (c == 72u8 && v < 24i32) { t.hour = v; }
+        else if (c == 73u8 && v >= 1i32 && v <= 12i32) { t.hour = v % 12i32; }
+        else if (c == 77u8 && v < 60i32) { t.minute = v; }
+        else if (c == 83u8 && v <= 60i32) { t.sec = v; }
+        else if (c == 119u8 && v <= 6i32) { t.wday = v; }
+        else if (c == 106u8 && v >= 1i32 && v <= 366i32) { t.yday = v - 1i32; }
+        else { pass NULL; }
+    }
+    if (pm == 1i32) { t.hour = t.hour + 12i32; }
+    if (fields == 7i32) {
+        int64:y = (t.year => int64) + 1900i64;
+        int64:d = (t.mday => int64) - 1i64;
+        for (int64:m in 0i64...(t.month => int64)) { d = d + (raw month_days(y, m)); }
+        t.yday = d =>! int32;
+        t.wday = (raw weekday((raw jan(y)) + d)) =>! int32;
+    }
+    pass @s[j];
+};

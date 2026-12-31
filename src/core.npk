@@ -12,3 +12,6 @@ use "./diagnostics.npk".*;
 use "./directory.npk".*;
 use "./match.npk".*;
 use "./expand.npk".*;
+use "./clocks.npk".*;
+use "./calendar.npk".*;
+use "./dates.npk".*;

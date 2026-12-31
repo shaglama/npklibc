@@ -117,7 +117,38 @@ SIGNATURES = {
         "glob": "i32 ptr i32 addr ptr:heap errno",
         "globfree": "void ptr:heap",
     },
+    "clocks": {
+        "clock_nanosleep": "i32 i32 i32 ptr ptr:errno",
+        "sleep": "i32 i32",
+        "timespec_get": "i32 ptr i32",
+        "clock": "i64",
+    },
+    "calendar": {
+        "gmtime": "ptr ptr:tm &utc errno",
+        "gmtime_r": "ptr ptr ptr:&utc errno",
+        "timegm": "i64 ptr:&utc errno",
+        "tzset": "void:&zone &tzkey environ",
+        "localtime": "ptr ptr:tm &zone &tzkey environ &utc errno",
+        "localtime_r": "ptr ptr ptr:&zone &tzkey environ &utc errno",
+        "mktime": "i64 ptr:&zone &tzkey environ &utc errno",
+    },
+    "dates": {
+        "asctime_r": "ptr ptr ptr:&dates errno",
+        "asctime": "ptr ptr:datebuf &dates errno",
+        "ctime_r": "ptr ptr ptr:&dates &zone &tzkey environ &utc errno",
+        "ctime": "ptr ptr:datebuf &dates &zone &tzkey environ &utc errno",
+        "strftime": "i64 ptr i64 ptr ptr:&dates",
+        "strptime": "ptr ptr ptr ptr:&dates",
+    },
     "io": {
+        "time": "i64 ptr",
+        "clock_gettime": "i32 i32 ptr",
+        "clock_getres": "i32 i32 ptr",
+        "nanosleep": "i32 ptr ptr",
+        "gettimeofday": "i32 ptr ptr",
+        "getitimer": "i32 i32 ptr",
+        "setitimer": "i32 i32 ptr ptr",
+        "alarm": "i32 i32",
         "fchmodat": "i32 i32 ptr i32 i32",
         "chdir": "i32 ptr",
         "fchdir": "i32 i32",
@@ -189,7 +220,7 @@ def wrapper(module, name, sig, ir):
     symbol = f"npk.{module}.c_{name.removeprefix('__npk_').removeprefix('__')}"
     if name == "memmove":
         n_args.append("i8")
-    n_args.extend(["ptr"] * len(context.split()))
+    n_args.extend("i64" if arg.startswith("&") else "ptr" for arg in context.split())
     expected = f'define {result} @"{symbol}"({params(n_args)}) "split-stack" null_pointer_is_valid {{'
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
@@ -211,6 +242,8 @@ def wrapper(module, name, sig, ir):
         if arg == "errno":
             print("  %slot = call ptr @__errno_location()")
             values.append("ptr %slot")
+        elif arg.startswith("&"):
+            values.append(f"i64 ptrtoint (ptr @{arg[1:]} to i64)")
         else:
             values.append(f"ptr @{arg}")
     print(f"""  %r = call {result} @{symbol}({", ".join(values)})
@@ -319,6 +352,34 @@ def emit(unit, ir):
         print("@optopt = global i32 63")
         print("@optpos = internal global i64 0")
         modules.append("expand")
+        modules.append("clocks")
+        print("""define double @difftime(i64 %end, i64 %start) {
+  %later = icmp sge i64 %end, %start
+  %a = sub i64 %end, %start
+  %b = sub i64 %start, %end
+  %n = select i1 %later, i64 %a, i64 %b
+  %abs = uitofp i64 %n to double
+  %negative = fneg double %abs
+  %diff = select i1 %later, double %abs, double %negative
+  ret double %diff
+}""")
+        modules.append("calendar")
+        if '%"npk.calendar.TM" = type { ' + "i32, " * 10 + 'i64, i64 }' not in ir:
+            sys.exit("unexpected struct tm layout")
+        print("@tm = internal global [7 x i64] zeroinitializer")
+        print("@zone = internal global [9216 x i64] zeroinitializer")
+        print(r'@tzkey = internal constant [18 x i8] c"TZ\00/etc/localtime\00"')
+        print(r'@utc = internal constant [4 x i8] c"GMT\00"')
+        modules.append("dates")
+        words = ("Sunday Monday Tuesday Wednesday Thursday Friday Saturday "
+                 "January February March April May June July August September October November December AM PM")
+        templates = ["%Y-%m-%d", "%H:%M:%S", "%H:%M", "%m/%d/%y",
+                     "%a %b %e %H:%M:%S %Y", "%I:%M:%S %p", "%a %b %e %H:%M:%S %Y\n"]
+        data = b"".join(w.encode().ljust(16, b"\0") for w in words.split())
+        data += b"".join(t.encode().ljust(32, b"\0") for t in templates)
+        encoded = "".join(f"\\{b:02X}" for b in data)
+        print(f'@dates = internal constant [{len(data)} x i8] c"{encoded}"')
+        print("@datebuf = internal global [26 x i8] zeroinitializer")
         standard_streams(ir)
         error_table()
         if '%"npk.files.Errors" = type { i32, i32 }' not in ir:

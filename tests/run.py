@@ -13,6 +13,10 @@ import file_programs
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+asctime_r asctime ctime_r ctime strftime strptime
+gmtime gmtime_r timegm tzset localtime localtime_r mktime
+clock_nanosleep sleep timespec_get clock difftime
+time clock_gettime clock_getres nanosleep gettimeofday getitimer setitimer alarm
 glob globfree
 getopt fnmatch strcasecmp strncasecmp optarg optind opterr optopt
 opendir fdopendir closedir readdir rewinddir telldir seekdir dirfd getcwd

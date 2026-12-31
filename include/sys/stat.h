@@ -2,7 +2,7 @@
 #define NPKLIBC_SYS_STAT_H
 #include <sys/types.h>
 
-struct timespec { time_t tv_sec; long tv_nsec; };
+#include <bits/timespec.h>
 struct stat {
     dev_t st_dev;
     ino_t st_ino;

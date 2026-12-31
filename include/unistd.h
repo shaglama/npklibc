@@ -52,4 +52,6 @@ int fdatasync(int);
 extern char *optarg;
 extern int optind, opterr, optopt;
 int getopt(int, char *const [], const char *);
+unsigned sleep(unsigned);
+unsigned alarm(unsigned);
 #endif
