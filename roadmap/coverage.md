@@ -45,7 +45,9 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 
 [Package 605](../docs/testing.md#cancellation-and-shared-state) adds `pthread_cancel`, `pthread_testcancel`, `pthread_setcancelstate`, `pthread_setcanceltype`, `pthread_atfork` and paired cleanup macros in [pthread.h](../include/pthread.h). [signal.h](../include/signal.h) exposes `pthread_kill` and `pthread_sigmask` with POSIX 1995, X/Open 500 or GNU visibility. The [cancellation points](../docs/abi.md#cancellation-and-fork) and [shared state rules](../docs/abi.md#shared-library-state) cover the static target. A full audit of optional cancellation points, signal safety and remaining process-wide data belongs to 804.
 
-[Package 606](../docs/testing.md#sockets-and-readiness) covers [Linux socket calls and waits](../docs/abi.md#sockets-and-readiness), IPv4 and IPv6 text conversion, byte order and legacy IPv4 functions. Tests use the loopback interfaces and Unix sockets. See the [binary relay](../examples/relay.c) for partial transfers and half close. Message vectors and descriptor passing follow in 607, name and service resolution in 608.
+[Package 606](../docs/testing.md#sockets-and-readiness) covers [Linux socket calls and waits](../docs/abi.md#sockets-and-readiness), IPv4 and IPv6 text conversion, byte order and legacy IPv4 functions. Tests use the loopback interfaces and Unix sockets. See the [binary relay](../examples/relay.c) for partial transfers and half close. Name and service resolution follow in 608.
+
+[Package 607](../docs/testing.md#vectors-and-messages) adds [positioned and vectored I/O](../include/sys/uio.h), six large-file aliases, socket messages and batches, descriptor passing, peer credentials and timestamps. See the [header profiles and control buffer layout](../docs/abi.md#vectors-and-messages) and [fdcat](../examples/fdcat.c).
 
 ## Remaining work
 
@@ -56,14 +58,14 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 | ctype.h, locale.h, langinfo.h | 007, 506, 507, 605 | 705 for external locale data |
 | stddef.h, stdint.h, limits.h, inttypes.h, assert.h, stdbool.h, stdlib.h | 101–110, 407, 409, 502, 507, 508 | 803 for remaining C23 changes |
 | float.h, stdarg.h, stdalign.h, stdnoreturn.h, iso646.h, stdatomic.h | 301, 501, 604, 802 | Check compiler ownership and implement remaining macros |
-| unistd.h, fcntl.h, sys/types.h, sys/stat.h, sys/mman.h | 006, 102, 201, 202, 401, 407, 408 | 705, 707, 804 for remaining POSIX I/O, VM, metadata and process options |
+| unistd.h, fcntl.h, sys/types.h, sys/stat.h, sys/mman.h, sys/uio.h | 006, 102, 201, 202, 401, 407, 408, 607 | 705, 707, 804 for remaining POSIX I/O, VM, metadata and process options |
 | stdio.h | 203–207, 302–305, 407, 503, 508, 509, 605 | 803, 804 for C23 and positional arguments |
 | dirent.h, libgen.h, glob.h, fnmatch.h, sys/wait.h, spawn.h, sys/resource.h, termios.h | 401–408 | 705, 707 and 804 for Unix options |
 | time.h, sys/time.h, signal.h, setjmp.h | 403–406, 506, 605 | TZif rule tails and remaining POSIX variants in 804 |
 | math.h, fenv.h, complex.h, tgmath.h | 501, 504, 505 | 802 for the C17 audit and 803 for C23 |
 | wchar.h, wctype.h, uchar.h | 507, 508 | 705 for external data, 803 for C23 qualifiers |
 | pthread.h, sched.h, threads.h, semaphore.h | 602–605 | Named semaphores and scheduling in 706. Priority protocols, shared mutexes and conditions and profile audit in 804 |
-| sys/socket.h, sys/un.h, netinet/in.h, netinet/tcp.h, arpa/inet.h | 606, 607 | Message vectors and ancillary data in 607. More options and protocols in 804 |
+| sys/socket.h, sys/un.h, netinet/in.h, netinet/tcp.h, arpa/inet.h | 606, 607 | More options and protocols in 804 |
 | poll.h, sys/poll.h, sys/select.h, sys/epoll.h | 606 | Additional Linux flags and profile audit in 804 |
 | netdb.h | 608 | Host and service lookup, DNS |
 | dlfcn.h, pwd.h, grp.h, iconv.h, regex.h, aio.h, mqueue.h | 704–706 | POSIX and GNU matrix in 804 |

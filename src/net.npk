@@ -101,6 +101,33 @@ pub func:c_recvfrom = int64(int32:file, wild uint8->:data, int64:n, int32:flags,
     pass r.value;
 };
 
+// The Linux message layouts are shared with C. The kernel updates the
+// flags, address and control lengths, and each completed batch length.
+pub func:c_sendmsg = int64(int32:file, wild uint8->:msg, int32:flags) {
+    Result<int64>:r = sys(GUARDED + 46i64, file, msg, flags);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_recvmsg = int64(int32:file, wild uint8->:msg, int32:flags) {
+    Result<int64>:r = sys(GUARDED + 47i64, file, msg, flags);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_sendmmsg = int32(int32:file, wild uint8->:batch, uint32:count, int32:flags) {
+    Result<int64>:r = sys(GUARDED + 307i64, file, batch, count, flags);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+// Unlike ppoll, recvmmsg takes an in/out timeout.
+pub func:c_recvmmsg = int32(int32:file, wild uint8->:batch, uint32:count, int32:flags, wild uint8->:timeout) {
+    Result<int64>:r = sys(GUARDED + 299i64, file, batch, count, flags, timeout);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
 pub func:c_epoll_create = int32(int32:size) {
     Result<int64>:r = sys(213i64, size);
     if (r.is_error) { fail r.err; }
