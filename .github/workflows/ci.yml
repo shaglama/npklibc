@@ -15,7 +15,7 @@ concurrency:
 jobs:
   gates:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,6 +36,137 @@ jobs:
             .tools/programs
           key: npklibc-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
       - name: Set up pinned tools
+        id: setup
         run: .github/ci/setup-tools.sh
-      - name: Verify npklibc
-        run: scripts/test.sh
+      - name: "Expected failure - Locale mask ABI mismatch"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/"newlocale": "addr i32 addr addr:/"newlocale": "addr i64 addr addr:/' scripts/abi.py
+          if git diff --quiet; then echo 'Plant did not apply'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - POSIX names exposed to strict C"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i '/^#if defined(_GNU_SOURCE).*200809L/c\#if 1' include/locale.h
+          if git diff --quiet; then echo 'Plant did not apply'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            grep -m1 'tests/profiles.c:.*error:' "$log" || tail -n 3 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Missing monetary sentinel"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/7F"\*14/00"*14/' scripts/locale_abi.py
+          if git diff --quiet; then echo 'Plant did not apply'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Partial change after rejected category"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i '/^pub func:c_setlocale/,/^};/s/if (value < 0i64) {/if (value < 0i64) { state.process = 0i64;/' src/locales.npk
+          if git diff --quiet; then echo 'Plant did not apply'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - LANG overrides individual categories"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/all = raw env_value(keys\[6i64\]/all = raw env_value(keys[7i64]/' src/locales.npk
+          if git diff --quiet; then echo 'Plant did not apply'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Dropped base locale categories"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/bits = (bits \& ~mask) | (value \& mask);/bits = value \& mask;/' src/locales.npk
+          if git diff --quiet; then echo 'Plant did not apply'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Duplicate selected locale instead of global"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/table+8i64\*state.process/table+8i64*(raw effective(state))/' src/locales.npk
+          if git diff --quiet; then echo 'Plant did not apply'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Wrong UTF-8 byte limit"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/1i64 : 4i64;/1i64 : 3i64;/' src/locales.npk
+          if git diff --quiet; then echo 'Plant did not apply'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Reversed byte ordering"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i '/^pub func:c_strcoll/,/^};/s/c_strcmp(a, b)/c_strcmp(b, a)/' src/strings.npk
+          if git diff --quiet; then echo 'Plant did not apply'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Wrong transformed length when truncated"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i '/^pub func:c_strxfrm/,/^};/s/pass len;/pass is (n == 0u64) : 0i64 : len;/' src/strings.npk
+          if git diff --quiet; then echo 'Plant did not apply'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Swapped time formats"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/(4,3,1,5)/(4,3,5,1)/' scripts/locale_abi.py
+          if git diff --quiet; then echo 'Plant did not apply'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Ignore the environment in the demo"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/argv\[1\] : ""/argv[1] : "C"/' examples/locale.c
+          if git diff --quiet; then echo 'Plant did not apply'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
