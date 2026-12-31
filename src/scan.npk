@@ -8,6 +8,7 @@ use "./args.npk".*;
 use "./bytes.npk".*;
 use "./stdio.npk".*;
 use "./wio.npk".*;
+use "./wstrings.npk".*;
 use "./multibyte.npk".*;
 use "./space.npk".*;
 use "./stream.npk".*;
@@ -217,6 +218,20 @@ func:read_scalar = int32(Source->:src, int64->:list, Errors->:err) never fails {
 
 func:character_field = bool(Source->:src, uint8:c, int64:width, bool:wide_dest, int64:dest,
                             int64:fmt, int64->:at, int64->:list, Errors->:err) never fails {
+    if (src.file == 0i64 && src.wide && wide_dest && c == 115u8) {
+        wild int32->:s = #wild_ptr<int32>(src.data+4i64*src.used);
+        int64:k = 0i64;
+        while (k < width && s[k] != 0i32 && !(raw wide_space(s[k],src.utf))) unbounded { k = k + 1i64; }
+        if (k == 0i64) { pass false; }
+        if (dest != 0i64) {
+            wild int32->:ws = #wild_ptr<int32>(dest);
+            discard(raw c_wmemcpy(ws,s,k));
+            ws[k] = 0i32;
+        }
+        src.used = src.used + k;
+        src.pending = EMPTY;
+        pass true;
+    }
     int64:first = <-at;
     int64:stop = first;
     bool:negate = false;

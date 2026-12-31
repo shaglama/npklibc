@@ -167,7 +167,7 @@ pub func:publish = NIL(wild Stream->:f) never fails {
 
 pub func:sync = int32(wild Stream->:f, Errors->:err) never fails {
     if (f.kind != 0i64) {
-        if (f.pos >= f.push_size) { f.pos = f.pos - f.push_size; }
+        f.pos = is (f.pos >= f.push_size) : f.pos - f.push_size : 0i64;
         drop reset_input(f);
         f.direction = 0i64;
         drop publish(f);
@@ -205,9 +205,11 @@ pub func:begin_io = bool(wild Stream->:f, int64:dir, Errors->:err) never fails {
 };
 
 pub func:push_back = int32(wild Stream->:f, int32:c, Errors->:err) never fails {
-    if (c == -1i32 || f.push_size != 0i64 || !(raw begin_io(f, 1i64, err))) { pass -1i32; }
-    f.pushed = (c & 255i32) => int64;
-    f.push_size = 1i64;
+    if (c == -1i32 || f.push_size >= 4i64 || !(raw begin_io(f, 1i64, err))) { pass -1i32; }
+    // A failed byte conversion can look ahead into an encoded character
+    // restored by a preceding wide scanset. Prepend to the remaining tail.
+    f.pushed = (f.pushed << 8i64) | ((c & 255i32) => int64);
+    f.push_size = f.push_size + 1i64;
     f.eof = 0i64;
     pass c & 255i32;
 };

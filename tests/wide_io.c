@@ -70,6 +70,7 @@ static int orientation(void) {
     CHECK(ungetwc(0x1f30d,f)==0x1f30d && ftell(f)==5);
     CHECK(!fseek(f,0,SEEK_CUR) && getwc(f)==0x1f30d && getwc(f)=='\n');
     CHECK(getwc(f)==WEOF && feof(f) && ungetwc(0,f)==0 && getwc(f)==0);
+    CHECK(ungetwc('b',f)=='b' && ungetwc('a',f)=='a' && getwc(f)=='a' && getwc(f)=='b');
     CHECK(!fclose(f));
     f=fmemopen(&one,1,"w");
     CHECK(f && fwide(f,1)<0 && fputwc(0,f)==WEOF && !fclose(f));

@@ -108,9 +108,74 @@ static int streams(void) {
     return 0;
 }
 
+#ifdef NPKLIBC
+static int limits(void) {
+    int n=-1, value;
+    wchar_t w[24]={1,2,3,4};
+    char bytes[32];
+    CHECK(swprintf(w,0,L"%n",&n)<0 && n==-1 && w[0]==1);
+    CHECK(swprintf(w,3,L"abcd%n",&n)<0 && n==-1 && w[2]==0 && w[3]==4);
+    CHECK(swprintf(w,1,L"")==0 && !w[0]);
+    errno=0;
+    CHECK(swprintf(w,8,L"%*d",INT_MIN,42)<0 && errno==EOVERFLOW);
+    CHECK(swprintf(w,8,L"%.*s",0,"\xff")==0 && !*w);
+    CHECK(swprintf(w,8,L"%.1s","A\xff")==1 && !wcscmp(w,L"A"));
+    CHECK(swprintf(w,8,L"%s","\xed\xa0\x80")<0 && errno==EILSEQ);
+    errno=0;
+    CHECK(swprintf(w,8,L"%c",255)<0 && errno==EILSEQ);
+    CHECK(swprintf(w,8,L"%S%C",L"é",0x4e2d)==2 && !wcscmp(w,L"é中"));
+    wchar_t invalid[]={0xd800,0};
+    errno=0;
+    CHECK(snprintf(bytes,sizeof bytes,"%ls",invalid)<0 && errno==EILSEQ);
+    CHECK(snprintf(bytes,sizeof bytes,"%.0ls",invalid)==0 && !bytes[0]);
+    for (int i=0;i<=10;i++) {
+        memset(bytes,'!',sizeof bytes);
+        CHECK(snprintf(bytes,i,"%ls",L"é中🌍")==9 && bytes[i]=='!');
+        if (i) CHECK(!memcmp(bytes,"é中🌍",i-1) && !bytes[i-1]);
+    }
+    char *text=NULL;
+    CHECK(asprintf(&text,"%lc/%ls",0x4e2d,L"é🌍")==10 && !strcmp(text,"中/é🌍"));
+    free(text);
+    CHECK(swscanf(L"中ΩΩβ",L"%*lc%l[Α-Ω]%n",w,&n)==1 && !wcscmp(w,L"ΩΩ") && n==3);
+    CHECK(swscanf(L"é中🌍",L"%[^🌍]%n",bytes,&n)==1 && !strcmp(bytes,"é中") && n==2);
+    CHECK(sscanf("A中!","%2ls%n",w,&n)==1 && n==4 && !wcscmp(w,L"A中"));
+    CHECK(sscanf("é中!","%l[é中]%n",w,&n)==1 && n==5 && !wcscmp(w,L"é中"));
+    errno=0;
+    CHECK(sscanf("\xf0\x9f","%lc",w)==EOF && errno==EILSEQ);
+    CHECK(sscanf("1 \xff","%d %lc",&value,w)==1 && value==1 && errno==EILSEQ);
+    CHECK(setlocale(LC_CTYPE,"C"));
+    errno=0;
+    CHECK(swscanf(L"é",L"%s",bytes)==EOF && errno==EILSEQ);
+    CHECK(setlocale(LC_CTYPE,"C.UTF-8"));
+    FILE *f=tmpfile();
+    CHECK(f && fwide(f,-1)<0 && fwprintf(f,L"x")<0 && fwscanf(f,L"%d",&value)==EOF);
+    CHECK(ferror(f) && errno==EINVAL && ftell(f)==0 && !fclose(f));
+
+    int p[2];
+    CHECK(!pipe2(p,O_NONBLOCK));
+    f=fdopen(p[0],"r");
+    CHECK(f && write(p[1],"é中",5)==5);
+    CHECK(fwscanf(f,L"%2ls%n",w,&n)==1 && n==2 && !wcscmp(w,L"é中") && !ferror(f));
+    CHECK(write(p[1],"12🌍",6)==6 && fwscanf(f,L"%d",&value)==1 && value==12);
+    CHECK(fgetwc(f)==0x1f30d && !ferror(f));
+    CHECK(!close(p[1]) && !fclose(f));
+    CHECK(!pipe2(p,O_NONBLOCK));
+    f=fdopen(p[0],"r");
+    CHECK(f && write(p[1],"ab🌍",6)==6);
+    CHECK(fscanf(f,"%l[a-z]%n",w,&n)==1 && n==2 && !wcscmp(w,L"ab"));
+    CHECK(fscanf(f,"%d",&value)==0);  /* Must put the lead byte back ahead of the tail. */
+    CHECK(fread(bytes,1,4,f)==4 && !memcmp(bytes,"🌍",4) && !ferror(f));
+    CHECK(!close(p[1]) && !fclose(f));
+    return 0;
+}
+#endif
+
 int main(void) {
     CHECK(setlocale(LC_ALL,"C.UTF-8"));
     CHECK(!formatting() && !scanning() && !streams());
+#ifdef NPKLIBC
+    CHECK(!limits());
+#endif
     CHECK(!fflush(stdout));
     return 0;
 }

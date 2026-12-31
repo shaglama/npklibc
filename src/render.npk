@@ -8,6 +8,7 @@ use "./bytes.npk".*;
 use "./strings.npk".*;
 use "./stream.npk".*;
 use "./wio.npk".*;
+use "./wstrings.npk".*;
 use "./multibyte.npk".*;
 use "./files.npk".*;
 use "./heap.npk".*;
@@ -72,6 +73,19 @@ func:wide_span = bool(Sink->:out, wild int32->:ws, wild uint8->:s, int64:n, int3
     int64:take = n;
     if (out.kind == BOUNDED && n >= out.capacity - out.used) {
         take = out.capacity - out.used - 1i64;
+    }
+    if (ws != NULL && out.kind == BOUNDED) {
+        discard(raw c_wmemcpy(#wild_ptr<int32>(out.dest+4i64*out.used),ws,take));
+        out.used = out.used + take;
+        pass take == n;
+    }
+    if (ws != NULL && out.kind == STREAM) {
+        wild Stream->:f = raw stream(out.dest);
+        if (f.kind == 3i64) {
+            if ((raw store_units(f,ws =>! wild uint8->,n,h,err)) != n) { pass false; }
+            out.used = out.used + n;
+            pass true;
+        }
     }
     for (int64:i in 0i64...take) {
         int32:c = fill;
@@ -306,7 +320,13 @@ func:transcode = int64(Sink->:out, int64:value, int64:maximum, bool:writing, Hea
             int64:k = raw decode_scalar(#wild_ptr<uint8>(value+at),4u64,(@state) =>! wild State->,out.utf,@err.code);
             if (k == 0i64) { break; }
             if (k < 0i64) { err.code = 84i32; pass -1i64; }
-            if (writing && !(raw wide_span(out,NULL,NULL,1i64,state.value =>! int32,h,err))) { pass -1i64; }
+            if (writing) {
+                if (out.kind == BOUNDED && out.used+1i64 < out.capacity) {
+                    wild int32->:ws = #wild_ptr<int32>(out.dest);
+                    ws[out.used] = state.value =>! int32;
+                    out.used = out.used + 1i64;
+                } else if (!(raw wide_span(out,NULL,NULL,1i64,state.value =>! int32,h,err))) { pass -1i64; }
+            }
             at = at + k;
             n = n + 1i64;
         } else {
@@ -315,7 +335,10 @@ func:transcode = int64(Sink->:out, int64:value, int64:maximum, bool:writing, Hea
             int64:k = raw encoded_length(c,out.utf);
             if (k < 0i64) { err.code = 84i32; pass -1i64; }
             if (k > maximum - n) { break; }
-            if (writing) {
+            if (writing && out.kind == BOUNDED && k < out.capacity - out.used) {
+                drop put_scalar(#wild_ptr<uint8>(out.dest+out.used),c,k);
+                out.used = out.used + k;
+            } else if (writing) {
                 drop put_scalar((@buf[0i64]) =>! wild uint8->,c,k);
                 if (!(raw emit(out,(@buf[0i64]) =>! wild uint8->,k,0i32,h,err))) { pass -1i64; }
             }
