@@ -181,3 +181,140 @@ pub func:c_renameat = int32(int32:dir, wild uint8->:path, int32:other, wild uint
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
+
+pub func:c_chdir = int32(wild uint8->:a0) {
+    Result<int64>:r = sys(80i64, a0);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_fchdir = int32(int32:a0) {
+    Result<int64>:r = sys(81i64, a0);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_mkdirat = int32(int32:a0, wild uint8->:a1, int32:a2) {
+    Result<int64>:r = sys(258i64, a0, a1, a2);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_link = int32(wild uint8->:a0, wild uint8->:a1) {
+    Result<int64>:r = sys(86i64, a0, a1);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_linkat = int32(int32:a0, wild uint8->:a1, int32:a2, wild uint8->:a3, int32:a4) {
+    Result<int64>:r = sys(265i64, a0, a1, a2, a3, a4);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_symlinkat = int32(wild uint8->:a0, int32:a1, wild uint8->:a2) {
+    Result<int64>:r = sys(266i64, a0, a1, a2);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_readlink = int64(wild uint8->:a0, wild uint8->:a1, int64:a2) {
+    Result<int64>:r = sys(89i64, a0, a1, a2);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_readlinkat = int64(int32:a0, wild uint8->:a1, wild uint8->:a2, int64:a3) {
+    Result<int64>:r = sys(267i64, a0, a1, a2, a3);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_chmod = int32(wild uint8->:a0, int32:a1) {
+    Result<int64>:r = sys(90i64, a0, a1);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_fchmod = int32(int32:a0, int32:a1) {
+    Result<int64>:r = sys(91i64, a0, a1);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_chown = int32(wild uint8->:a0, int32:a1, int32:a2) {
+    Result<int64>:r = sys(92i64, a0, a1, a2);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_fchown = int32(int32:a0, int32:a1, int32:a2) {
+    Result<int64>:r = sys(93i64, a0, a1, a2);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_lchown = int32(wild uint8->:a0, int32:a1, int32:a2) {
+    Result<int64>:r = sys(94i64, a0, a1, a2);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_fchownat = int32(int32:a0, wild uint8->:a1, int32:a2, int32:a3, int32:a4) {
+    Result<int64>:r = sys(260i64, a0, a1, a2, a3, a4);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_utimensat = int32(int32:a0, wild uint8->:a1, wild uint8->:a2, int32:a3) {
+    Result<int64>:r = sys(280i64, a0, a1, a2, a3);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_futimens = int32(int32:a0, wild uint8->:a1) {
+    Result<int64>:r = sys(280i64, a0, 0i64, a1, 0i64);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_faccessat = int32(int32:a0, wild uint8->:a1, int32:a2, int32:a3) {
+    Result<int64>:r = sys(439i64, a0, a1, a2, a3);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_mkfifo = int32(wild uint8->:a0, int32:a1) {
+    Result<int64>:r = sys(133i64, a0, (a1|4096i32), 0i64);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_mkfifoat = int32(int32:a0, wild uint8->:a1, int32:a2) {
+    Result<int64>:r = sys(259i64, a0, a1, (a2|4096i32), 0i64);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_fsync = int32(int32:a0) {
+    Result<int64>:r = sys(74i64, a0);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_fdatasync = int32(int32:a0) {
+    Result<int64>:r = sys(75i64, a0);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_fchmodat = int32(int32:dir, wild uint8->:path, int32:mode, int32:flags) {
+    if (flags == 0i32) {
+        Result<int64>:plain = sys(268i64, dir, path, mode);
+        if (plain.is_error) { fail plain.err; }
+        pass 0i32;
+    }
+    Result<int64>:r = sys(452i64, dir, path, mode, flags);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};

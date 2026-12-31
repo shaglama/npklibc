@@ -1,0 +1,160 @@
+mod:match;
+use "./strings.npk".*;
+use "./ctype.npk".*;
+
+func:fold = uint8(uint8:c, int32:flags) never fails {
+    if ((flags & 16i32) != 0i32 && c >= 65u8 && c <= 90u8) { pass c + 32u8; }
+    pass c;
+};
+pub func:c_strncasecmp = int32(wild uint8->:a, wild uint8->:b, uint64:n) never fails {
+    int64:i = 0i64;
+    while ((i =>! uint64) < n) unbounded {
+        int32:d = ((raw fold(a[i], 16i32)) => int32) - ((raw fold(b[i], 16i32)) => int32);
+        if (d != 0i32 || a[i] == 0u8) { pass d; }
+        i = i + 1i64;
+    }
+    pass 0i32;
+};
+pub func:c_strcasecmp = int32(wild uint8->:a, wild uint8->:b) never fails {
+    pass raw c_strncasecmp(a, b, ~0u64);
+};
+
+pub func:c_getopt = int32(int32:argc, wild int64->:argv, wild uint8->:spec,
+                          int64->:arg, int32->:idx, int32->:report, int32->:opt, int64->:cursor) never fails {
+    (<-arg) = 0i64;
+    if ((<-idx) <= 0i32) { (<-idx) = 1i32; (<-cursor) = 0i64; }
+    if ((<-idx) >= argc) { pass -1i32; }
+    int64:p = argv[(<-idx) => int64];
+    wild uint8->:word = #wild_ptr<uint8>(p);
+    int64:i = <-cursor;
+    if (i == 0i64) {
+        if (word[0i64] != 45u8 || word[1i64] == 0u8) { pass -1i32; }
+        if (word[1i64] == 45u8 && word[2i64] == 0u8) { (<-idx) = (<-idx) + 1i32; pass -1i32; }
+        i = 1i64;
+    }
+    uint8:c = word[i];
+    i = i + 1i64;
+    bool:last = word[i] == 0u8;
+    if (last) { (<-idx) = (<-idx) + 1i32; (<-cursor) = 0i64; }
+    else { (<-cursor) = i; }
+    int64:j = is (spec[0i64] == 43u8) : 1i64 : 0i64;
+    bool:quiet = spec[j] == 58u8;
+    while (spec[j] != 0u8 && spec[j] != c) unbounded { j = j + 1i64; }
+    bool:missing = false;
+    if (spec[j] != 0u8 && c != 58u8) {
+        if (spec[j + 1i64] != 58u8) { pass c => int32; }
+        if (!last) {
+            (<-arg) = p + i;
+            (<-cursor) = 0i64;
+            (<-idx) = (<-idx) + 1i32;
+            pass c => int32;
+        }
+        if (spec[j + 2i64] == 58u8) { pass c => int32; }
+        if ((<-idx) < argc) {
+            (<-arg) = argv[(<-idx) => int64];
+            (<-idx) = (<-idx) + 1i32;
+            pass c => int32;
+        }
+        missing = true;
+    }
+    (<-opt) = c => int32;
+    if (!quiet && (<-report) != 0i32) {
+        if (missing) { discard(sys(1i64, 2i64, "missing argument: ".ptr =>! wild uint8->, 18i64) ?| 0i64); }
+        else { discard(sys(1i64, 2i64, "unknown option: ".ptr =>! wild uint8->, 16i64) ?| 0i64); }
+        discard(sys(1i64, 2i64, @c, 1i64) ?| 0i64);
+        discard(sys(1i64, 2i64, "\n".ptr =>! wild uint8->, 1i64) ?| 0i64);
+    }
+    pass is (quiet && missing) : 58i32 : 63i32;
+};
+
+func:category = bool(wild uint8->:p, int32:c) never fails {
+    if ((raw c_strncmp(p, "alnum:]".ptr =>! wild uint8->, 7u64)) == 0i32) { pass (raw c_isalnum(c)) != 0i32; }
+    if ((raw c_strncmp(p, "alpha:]".ptr =>! wild uint8->, 7u64)) == 0i32) { pass (raw c_isalpha(c)) != 0i32; }
+    if ((raw c_strncmp(p, "blank:]".ptr =>! wild uint8->, 7u64)) == 0i32) { pass (raw c_isblank(c)) != 0i32; }
+    if ((raw c_strncmp(p, "cntrl:]".ptr =>! wild uint8->, 7u64)) == 0i32) { pass (raw c_iscntrl(c)) != 0i32; }
+    if ((raw c_strncmp(p, "digit:]".ptr =>! wild uint8->, 7u64)) == 0i32) { pass (raw c_isdigit(c)) != 0i32; }
+    if ((raw c_strncmp(p, "graph:]".ptr =>! wild uint8->, 7u64)) == 0i32) { pass (raw c_isgraph(c)) != 0i32; }
+    if ((raw c_strncmp(p, "lower:]".ptr =>! wild uint8->, 7u64)) == 0i32) { pass (raw c_islower(c)) != 0i32; }
+    if ((raw c_strncmp(p, "print:]".ptr =>! wild uint8->, 7u64)) == 0i32) { pass (raw c_isprint(c)) != 0i32; }
+    if ((raw c_strncmp(p, "punct:]".ptr =>! wild uint8->, 7u64)) == 0i32) { pass (raw c_ispunct(c)) != 0i32; }
+    if ((raw c_strncmp(p, "space:]".ptr =>! wild uint8->, 7u64)) == 0i32) { pass (raw c_isspace(c)) != 0i32; }
+    if ((raw c_strncmp(p, "upper:]".ptr =>! wild uint8->, 7u64)) == 0i32) { pass (raw c_isupper(c)) != 0i32; }
+    if ((raw c_strncmp(p, "xdigit:]".ptr =>! wild uint8->, 8u64)) == 0i32) { pass (raw c_isxdigit(c)) != 0i32; }
+    pass false;
+};
+
+func:bracket = bool(wild uint8->:p, int64->:at, uint8:ch, int32:flags) never fails {
+    int64:i = <-at;
+    bool:negate = p[i] == 33u8 || p[i] == 94u8;
+    if (negate) { i = i + 1i64; }
+    int64:first = i;
+    bool:found = false;
+    bool:esc = (flags & 2i32) == 0i32;
+    uint8:c = raw fold(ch, flags);
+    while (p[i] != 0u8) unbounded {
+        if (p[i] == 93u8 && i != first) { (<-at) = i + 1i64; pass found != negate; }
+        if (p[i] == 91u8 && p[i + 1i64] == 58u8) {
+            int64:j = i + 2i64;
+            while (p[j] != 0u8 && p[j] != 58u8) unbounded { j = j + 1i64; }
+            if (p[j] == 58u8 && p[j + 1i64] == 93u8) {
+                if (raw category((@p[i + 2i64]) =>! wild uint8->, ch => int32)) { found = true; }
+                i = j + 2i64;
+                continue;
+            }
+        }
+        if (esc && p[i] == 92u8 && p[i + 1i64] != 0u8) { i = i + 1i64; }
+        uint8:lo = raw fold(p[i], flags);
+        i = i + 1i64;
+        uint8:hi = lo;
+        if (p[i] == 45u8 && p[i + 1i64] != 0u8 && p[i + 1i64] != 93u8) {
+            i = i + 1i64;
+            if (esc && p[i] == 92u8 && p[i + 1i64] != 0u8) { i = i + 1i64; }
+            hi = raw fold(p[i], flags);
+            i = i + 1i64;
+        }
+        if (c >= lo && c <= hi) { found = true; }
+    }
+    pass ch == 91u8;
+};
+
+// A later star supersedes the earlier retry point. A pathname separator
+// commits the preceding component, so retry never crosses it.
+pub func:c_fnmatch = int32(wild uint8->:p, wild uint8->:s, int32:flags) never fails {
+    bool:path = (flags & 1i32) != 0i32;
+    int64:i = 0i64;
+    int64:j = 0i64;
+    int64:star = -1i64;
+    int64:retry_at = 0i64;
+    while (true) unbounded {
+        uint8:c = p[i];
+        uint8:ch = s[j];
+        if (c == 0u8 && (ch == 0u8 || (ch == 47u8 && (flags & 8i32) != 0i32))) { pass 0i32; }
+        bool:leading = ch == 46u8 && (flags & 4i32) != 0i32 && (j == 0i64 || (path && s[j - 1i64] == 47u8));
+        bool:wild_ok = !leading && !(path && ch == 47u8);
+        if (c == 42u8 && !leading) {
+            i = i + 1i64;
+            star = i;
+            retry_at = j;
+            continue;
+        }
+        bool:matches = false;
+        if (ch != 0u8 && c != 0u8) {
+            i = i + 1i64;
+            if (c == 63u8) { matches = wild_ok; }
+            else if (c == 91u8) { matches = wild_ok && (raw bracket(p, @i, ch, flags)); }
+            else {
+                if (c == 92u8 && (flags & 2i32) == 0i32) { c = p[i]; i = i + 1i64; }
+                matches = (raw fold(c, flags)) == (raw fold(ch, flags));
+            }
+        }
+        if (matches) {
+            if (path && ch == 47u8) { star = -1i64; }
+            j = j + 1i64;
+        } else if (star >= 0i64 && s[retry_at] != 0u8 && !(path && s[retry_at] == 47u8)) {
+            retry_at = retry_at + 1i64;
+            j = retry_at;
+            i = star;
+        } else { pass 1i32; }
+    }
+    pass 1i32;
+};

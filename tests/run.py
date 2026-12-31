@@ -13,6 +13,14 @@ import file_programs
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+glob globfree
+getopt fnmatch strcasecmp strncasecmp optarg optind opterr optopt
+opendir fdopendir closedir readdir rewinddir telldir seekdir dirfd getcwd
+realpath basename dirname
+fchmodat
+chdir fchdir mkdirat link linkat symlinkat readlink readlinkat chmod
+fchmod chown fchown lchown fchownat utimensat futimens faccessat mkfifo
+mkfifoat fsync fdatasync
 memcpy memmove memset memchr memcmp strlen strnlen strcmp strncmp strchr strrchr strcpy strncpy
 isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit
 abs labs llabs imaxabs div ldiv lldiv imaxdiv qsort bsearch rand srand

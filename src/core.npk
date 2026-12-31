@@ -9,3 +9,6 @@ use "./extended.npk".*;
 use "./render.npk".*;
 use "./scan.npk".*;
 use "./diagnostics.npk".*;
+use "./directory.npk".*;
+use "./match.npk".*;
+use "./expand.npk".*;

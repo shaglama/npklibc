@@ -51,4 +51,9 @@ int open(const char *, int, ...);
 int openat(int, const char *, int, ...);
 int creat(const char *, mode_t);
 int fcntl(int, int, ...);
+#define AT_SYMLINK_FOLLOW 0x400
+#define AT_EACCESS 0x200
+#ifdef _GNU_SOURCE
+#define AT_EMPTY_PATH 0x1000
+#endif
 #endif

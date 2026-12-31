@@ -93,7 +93,53 @@ SIGNATURES = {
         "remove": "i32 ptr:errno", "mkstemp": "i32 ptr:errno",
         "mkostemp": "i32 ptr i32:errno", "mkdtemp": "ptr ptr:errno",
     },
+    "directory": {
+        "opendir": "addr ptr:heap errno",
+        "fdopendir": "addr i32:heap errno",
+        "closedir": "i32 addr:heap errno",
+        "readdir": "addr addr:errno",
+        "rewinddir": "void ptr:errno",
+        "telldir": "i64 ptr",
+        "seekdir": "void ptr i64:errno",
+        "dirfd": "i32 ptr",
+        "getcwd": "addr addr i64:heap errno",
+        "realpath": "addr ptr addr:heap errno",
+        "basename": "ptr ptr:dot",
+        "dirname": "ptr ptr:dot",
+    },
+    "match": {
+        "getopt": "i32 i32 ptr ptr:optarg optind opterr optopt optpos",
+        "fnmatch": "i32 ptr ptr i32",
+        "strcasecmp": "i32 ptr ptr",
+        "strncasecmp": "i32 ptr ptr i64",
+    },
+    "expand": {
+        "glob": "i32 ptr i32 addr ptr:heap errno",
+        "globfree": "void ptr:heap",
+    },
     "io": {
+        "fchmodat": "i32 i32 ptr i32 i32",
+        "chdir": "i32 ptr",
+        "fchdir": "i32 i32",
+        "mkdirat": "i32 i32 ptr i32",
+        "link": "i32 ptr ptr",
+        "linkat": "i32 i32 ptr i32 ptr i32",
+        "symlinkat": "i32 ptr i32 ptr",
+        "readlink": "i64 ptr ptr i64",
+        "readlinkat": "i64 i32 ptr ptr i64",
+        "chmod": "i32 ptr i32",
+        "fchmod": "i32 i32 i32",
+        "chown": "i32 ptr i32 i32",
+        "fchown": "i32 i32 i32 i32",
+        "lchown": "i32 ptr i32 i32",
+        "fchownat": "i32 i32 ptr i32 i32 i32",
+        "utimensat": "i32 i32 ptr ptr i32",
+        "futimens": "i32 i32 ptr",
+        "faccessat": "i32 i32 ptr i32 i32",
+        "mkfifo": "i32 ptr i32",
+        "mkfifoat": "i32 i32 ptr i32",
+        "fsync": "i32 i32",
+        "fdatasync": "i32 i32",
         "__npk_openat": "i32 i32 ptr i32 i32",
         "creat": "i32 ptr i32",
         "__npk_fcntl": "i32 i32 i32 i64",
@@ -262,6 +308,17 @@ def emit(unit, ir):
     modules = [unit]
     if unit == "core":
         modules = ["heap", "env", "text", "files", "stdio", "extended", "render", "scan", "diagnostics"]
+        modules.append("directory")
+        print("@dot = internal global [2 x i8] [i8 46, i8 0]")
+        if '%"npk.directory.Directory" = type { i64, i64, i64, i64 }' not in ir:
+            sys.exit("unexpected DIR layout")
+        modules.append("match")
+        print("@optarg = global ptr null")
+        print("@optind = global i32 1")
+        print("@opterr = global i32 1")
+        print("@optopt = global i32 63")
+        print("@optpos = internal global i64 0")
+        modules.append("expand")
         standard_streams(ir)
         error_table()
         if '%"npk.files.Errors" = type { i32, i32 }' not in ir:
