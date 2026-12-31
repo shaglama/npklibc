@@ -11,6 +11,14 @@ int getpagesize(void);
 #endif
 ssize_t read(int, void *, size_t);
 ssize_t write(int, const void *, size_t);
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || _POSIX_C_SOURCE >= 200809L || _XOPEN_SOURCE >= 500
+ssize_t pread(int, void *, size_t, off_t);
+ssize_t pwrite(int, const void *, size_t, off_t);
+#endif
+#if defined(_GNU_SOURCE) || defined(_LARGEFILE64_SOURCE)
+ssize_t pread64(int, void *, size_t, off64_t);
+ssize_t pwrite64(int, const void *, size_t, off64_t);
+#endif
 int close(int);
 _Noreturn void _exit(int);
 
@@ -93,6 +101,8 @@ long sysconf(int);
 #define _SC_PAGESIZE 30
 #define _SC_PAGE_SIZE _SC_PAGESIZE
 #define _SC_SEM_VALUE_MAX 33
+#define _SC_IOV_MAX 60
+#define _SC_UIO_MAXIOV _SC_IOV_MAX
 #define _SC_THREAD_DESTRUCTOR_ITERATIONS 73
 #define _SC_THREAD_KEYS_MAX 74
 #define _SC_THREAD_STACK_MIN 75

@@ -17,6 +17,18 @@
 #include <sys/time.h>
 #include <sys/epoll.h>
 #include <sys/poll.h>
+#include <sys/uio.h>
+
+_Static_assert(sizeof(struct iovec)==16 && offsetof(struct iovec,iov_len)==8, "scatter vector");
+_Static_assert(sizeof(struct msghdr)==56 && _Alignof(struct msghdr)==8 &&
+               offsetof(struct msghdr,msg_name)==0 && offsetof(struct msghdr,msg_namelen)==8 &&
+               offsetof(struct msghdr,msg_iov)==16 && offsetof(struct msghdr,msg_iovlen)==24 &&
+               offsetof(struct msghdr,msg_control)==32 && offsetof(struct msghdr,msg_controllen)==40 &&
+               offsetof(struct msghdr,msg_flags)==48, "message");
+_Static_assert(sizeof(struct cmsghdr)==16 && _Alignof(struct cmsghdr)==8 &&
+               offsetof(struct cmsghdr,cmsg_level)==8 && offsetof(struct cmsghdr,cmsg_type)==12, "control");
+_Static_assert(CMSG_LEN(0)==16 && CMSG_LEN(1)==17 && CMSG_SPACE(1)==24 && CMSG_SPACE(9)==32,
+               "ancillary alignment");
 
 _Static_assert(sizeof(struct sockaddr)==16 && sizeof(socklen_t)==4 && sizeof(sa_family_t)==2, "socket");
 _Static_assert(sizeof(struct sockaddr_storage)==128 && _Alignof(struct sockaddr_storage)==8, "storage");

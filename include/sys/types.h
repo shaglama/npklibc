@@ -3,6 +3,9 @@
 #include <stddef.h>
 typedef long ssize_t;
 typedef long off_t;
+#if defined(_GNU_SOURCE) || defined(_LARGEFILE64_SOURCE)
+typedef long off64_t;
+#endif
 typedef long time_t, blkcnt_t, blksize_t;
 typedef unsigned long dev_t, ino_t, nlink_t;
 typedef unsigned int mode_t, uid_t, gid_t;

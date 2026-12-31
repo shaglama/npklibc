@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
+#include <time.h>
 #define CHECK(e) do { if (!(e)) _Exit(__LINE__); } while (0)
 
 union control {
@@ -127,9 +128,13 @@ static void combined(int a,int b,int fd)
 
 static void truncated(int a,int b,int fd)
 {
-    /* Bracket the next free descriptor to catch leaked rights. */
-    int first=dup(fd);
-    CHECK(first>=0 && !close(first));
+    /* Check all three slots, including those after an installed right. */
+    int slots[3];
+    for (int i=0;i<3;i++) {
+        slots[i]=dup(fd);
+        CHECK(slots[i]>=0);
+    }
+    for (int i=0;i<3;i++) CHECK(!close(slots[i]));
     for (int n=0;n<=3;n++) {
         CHECK(transfer(a,fd,3)==1);
         char ch;
@@ -150,13 +155,34 @@ static void truncated(int a,int b,int fd)
                 CHECK(fcntl(fds[i],F_GETFD)==0 && !close(fds[i]));
             }
         }
-        CHECK(dup(fd)==first && !close(first));
+        for (int i=0;i<3;i++) CHECK(fcntl(slots[i],F_GETFD)==-1 && errno==EBADF);
     }
+}
+
+static void timestamp(void)
+{
+    int p[2],on=1;
+    CHECK(!socketpair(AF_UNIX,SOCK_DGRAM,0,p));
+    CHECK(!setsockopt(p[1],SOL_SOCKET,SO_TIMESTAMPNS,&on,sizeof on));
+    CHECK(send(p[0],"T",1,0)==1);
+    char ch=0;
+    struct iovec v={&ch,1};
+    union control ctrl={0};
+    struct msghdr m={.msg_iov=&v,.msg_iovlen=1,.msg_control=ctrl.bytes,.msg_controllen=sizeof ctrl.bytes};
+    CHECK(recvmsg(p[1],&m,0)==1 && ch=='T' && !(m.msg_flags&MSG_CTRUNC));
+    struct cmsghdr *h=CMSG_FIRSTHDR(&m);
+    struct timespec stamp;
+    CHECK(h && h->cmsg_level==SOL_SOCKET && h->cmsg_type==SCM_TIMESTAMPNS);
+    CHECK(h->cmsg_len==CMSG_LEN(sizeof stamp) && !CMSG_NXTHDR(&m,h));
+    memcpy(&stamp,CMSG_DATA(h),sizeof stamp);
+    CHECK(stamp.tv_sec>0 && stamp.tv_nsec>=0 && stamp.tv_nsec<1000000000);
+    CHECK(!close(p[0]) && !close(p[1]));
 }
 
 int main(void)
 {
     layout();
+    timestamp();
     int p[2];
     CHECK(!socketpair(AF_UNIX,SOCK_SEQPACKET,0,p));
     int fd=open("shared",O_RDWR|O_CREAT|O_EXCL,0600);

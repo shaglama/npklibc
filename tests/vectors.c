@@ -54,7 +54,9 @@ static void offsets(int fd)
 #ifdef NPK
     CHECK(pwrite64(fd,"Q",1,high)==1 && pread64(fd,buf,1,high)==1 && buf[0]=='Q');
     CHECK(pwritev64(fd,v,3,high)==4 && preadv64(fd,r,2,high)==4 && !memcmp(buf,"XYZ!",4));
-    CHECK(pwritev64v2(fd,v,3,high+4,0)==4 && preadv64v2(fd,r,2,high+4,0)==4);
+    CHECK(pwritev64v2(fd,v,3,high+4,0)==4);
+    memset(buf,0,sizeof buf);
+    CHECK(preadv64v2(fd,r,2,high+4,0)==4 && !memcmp(buf,"XYZ!",4));
     CHECK(lseek(fd,0,SEEK_CUR)==17);
 #endif
 }

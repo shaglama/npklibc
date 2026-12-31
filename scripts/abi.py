@@ -17,6 +17,8 @@ SIGNATURES = {
         "inet_pton": "i32 i32 ptr ptr:current", "inet_ntop": "ptr i32 ptr ptr i32:current",
     },
     "net": {
+        "sendmsg": "i64 i32 ptr i32", "recvmsg": "i64 i32 ptr i32",
+        "sendmmsg": "i32 i32 ptr i32 i32", "recvmmsg": "i32 i32 ptr i32 i32 ptr",
         "socket": "i32 i32 i32 i32", "socketpair": "i32 i32 i32 i32 ptr",
         "bind": "i32 i32 ptr i32", "listen": "i32 i32 i32", "shutdown": "i32 i32 i32",
         "getsockname": "i32 i32 ptr ptr", "getpeername": "i32 i32 ptr ptr",
@@ -401,6 +403,10 @@ SIGNATURES = {
     },
     "vdso": {"__npk_resolve_clock": "addr addr ptr"},
     "io": {
+        "pread": "i64 i32 ptr i64 i64", "pwrite": "i64 i32 ptr i64 i64",
+        "readv": "i64 i32 ptr i32", "writev": "i64 i32 ptr i32",
+        "preadv": "i64 i32 ptr i32 i64", "pwritev": "i64 i32 ptr i32 i64",
+        "preadv2": "i64 i32 ptr i32 i64 i32", "pwritev2": "i64 i32 ptr i32 i64 i32",
         "getuid": "i32",
         "geteuid": "i32",
         "getgid": "i32",
@@ -629,6 +635,8 @@ normal:""")
     if module in ("io", "net"):
         if name in {"read", "write", "__npk_openat", "creat", "__npk_fcntl", "fsync", "fdatasync",
                     "nanosleep", "pause", "sigsuspend", "tcdrain", "wait", "waitpid",
+                    "pread", "pwrite", "readv", "writev", "preadv", "pwritev", "preadv2", "pwritev2",
+                    "sendmsg", "recvmsg", "sendmmsg", "recvmmsg",
                     "accept", "accept4", "connect", "recv", "send", "recvfrom", "sendto",
                     "poll", "ppoll", "select", "pselect", "epoll_wait", "epoll_pwait", "epoll_pwait2"}:
             print("""  %interrupted = icmp eq i32 %err, -125
@@ -733,6 +741,12 @@ def emit(unit, ir):
         sys.exit("unexpected SysV va_list layout")
     shared_abi.declarations(unit, SIGNATURES["multibyte"])
     modules = ["io", "vdso"] if unit == "io" else [unit]
+    if unit == "io":
+        # off_t and off64_t have the same representation on this target.
+        for op in ("pread", "pwrite"):
+            print(f"@{op}64 = alias i64 (i32, ptr, i64, i64), ptr @{op}")
+            print(f"@{op}v64 = alias i64 (i32, ptr, i32, i64), ptr @{op}v")
+            print(f"@{op}v64v2 = alias i64 (i32, ptr, i32, i64, i32), ptr @{op}v2")
     if unit == "net":
         modules.append("inet")
         print("declare ptr @llvm.thread.pointer()")

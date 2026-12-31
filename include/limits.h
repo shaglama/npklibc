@@ -36,4 +36,8 @@
 #define PATH_MAX 4096
 #define PIPE_BUF 4096
 #endif
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+#define IOV_MAX 1024
+#define _XOPEN_IOV_MAX 16
+#endif
 #endif

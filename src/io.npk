@@ -15,6 +15,58 @@ pub func:c_write = int64(int32:file, wild uint8->:data, int64:n) {
     pass r.value;
 };
 
+// One call per transfer. Never emulate an offset with lseek or split
+// a vector into multiple operations on a shared open file description.
+pub func:c_pread = int64(int32:file, wild uint8->:data, int64:n, int64:offset) {
+    Result<int64>:r = sys(4096i64 + 17i64, file, data, n, offset);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_pwrite = int64(int32:file, wild uint8->:data, int64:n, int64:offset) {
+    Result<int64>:r = sys(4096i64 + 18i64, file, data, n, offset);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_readv = int64(int32:file, wild uint8->:vec, int32:count) {
+    Result<int64>:r = sys(4096i64 + 19i64, file, vec, count);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_writev = int64(int32:file, wild uint8->:vec, int32:count) {
+    Result<int64>:r = sys(4096i64 + 20i64, file, vec, count);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+// On x86-64 the low offset word already holds all 64 bits. Keep the
+// high word slot so v2 flags arrive in the sixth syscall argument.
+pub func:c_preadv = int64(int32:file, wild uint8->:vec, int32:count, int64:offset) {
+    Result<int64>:r = sys(4096i64 + 295i64, file, vec, count, offset, 0i64);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_pwritev = int64(int32:file, wild uint8->:vec, int32:count, int64:offset) {
+    Result<int64>:r = sys(4096i64 + 296i64, file, vec, count, offset, 0i64);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_preadv2 = int64(int32:file, wild uint8->:vec, int32:count, int64:offset, int32:flags) {
+    Result<int64>:r = sys(4096i64 + 327i64, file, vec, count, offset, 0i64, flags);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_pwritev2 = int64(int32:file, wild uint8->:vec, int32:count, int64:offset, int32:flags) {
+    Result<int64>:r = sys(4096i64 + 328i64, file, vec, count, offset, 0i64, flags);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
 pub func:c_close = int32(int32:file) {
     Result<int64>:r = sys(3i64, file);
     if (r.is_error) { fail r.err; }
