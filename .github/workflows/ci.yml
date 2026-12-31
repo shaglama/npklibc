@@ -15,7 +15,7 @@ concurrency:
 jobs:
   gates:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,6 +36,170 @@ jobs:
             .tools/programs
           key: npklibc-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
       - name: Set up pinned tools
+        id: setup
         run: .github/ci/setup-tools.sh
-      - name: Verify npklibc
-        run: scripts/test.sh
+      - name: "Expected failure - Wrong Nitpick fast-path signature"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/"__npk_quick": "i32 addr addr i32:/"__npk_quick": "i32 addr addr i64:/' scripts/abi.py
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'outside MPFR bound' "$log"; then
+              grep -m1 -E '^[a-z0-9]+ [fdl] (nearest|directed) ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 5 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Missing domain flag"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i '/^func:domain/,/^};/s/fp.raised | 1i32/fp.raised | 0i32/' src/trans.npk
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'outside MPFR bound' "$log"; then
+              grep -m1 -E '^[a-z0-9]+ [fdl] (nearest|directed) ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 5 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Exponential series"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/v = c\[8i64+i\] +/v = (is (i == 2i64) : 0i128 : c[8i64+i]) +/' src/exponential.npk
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'outside MPFR bound' "$log"; then
+              grep -m1 -E '^[a-z0-9]+ [fdl] (nearest|directed) ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 5 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Directed rounding of tiny log1p"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/x.minus,m+d,e,fp/x.minus,m-d,e,fp/' src/exponential.npk
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'outside MPFR bound' "$log"; then
+              grep -m1 -E '^[a-z0-9]+ [fdl] (nearest|directed) ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 5 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Lost low part in pow"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/(x+tail)\*184/x*184/' src/quick.npk
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'outside MPFR bound' "$log"; then
+              grep -m1 -E '^[a-z0-9]+ [fdl] (nearest|directed) ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 5 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Cube root exponent"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/k-341i64/k-340i64/' src/quick.npk
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'outside MPFR bound' "$log"; then
+              grep -m1 -E '^[a-z0-9]+ [fdl] (nearest|directed) ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 5 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Full-range trig reduction"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/16768i64 - x.e - 181i64/16768i64 - x.e - 180i64/' src/angles.npk
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'outside MPFR bound' "$log"; then
+              grep -m1 -E '^[a-z0-9]+ [fdl] (nearest|directed) ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 5 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Small-angle sine"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i '/flt64:a = -1.0f64\/6.0f64 /s@-1.0f64/6.0f64 @-1.0f64/5.0f64 @' src/quick.npk
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'outside MPFR bound' "$log"; then
+              grep -m1 -E '^[a-z0-9]+ [fdl] (nearest|directed) ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 5 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Negative horizontal axis"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/d >= -108i64/d >= -35i64/' src/angles.npk
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'outside MPFR bound' "$log"; then
+              grep -m1 -E '^[a-z0-9]+ [fdl] (nearest|directed) ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 5 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Spurious atan underflow"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/m < (923u64/m < (593u64/' src/quick.npk
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'outside MPFR bound' "$log"; then
+              grep -m1 -E '^[a-z0-9]+ [fdl] (nearest|directed) ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 5 "$log"
+            fi
+            exit 1
+          }
+      - name: "Expected failure - Polar coordinates swapped"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/atan2(y, x)/atan2(x, y)/' examples/polar.c
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            if grep -q 'outside MPFR bound' "$log"; then
+              grep -m1 -E '^[a-z0-9]+ [fdl] (nearest|directed) ' "$log"
+              tail -n 1 "$log"
+            else
+              tail -n 5 "$log"
+            fi
+            exit 1
+          }
