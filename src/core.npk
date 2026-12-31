@@ -2,9 +2,6 @@
 mod:core;
 use "./heap.npk".*;
 use "./env.npk".*;
-use "./locales.npk".*;
-use "./multibyte.npk".*;
-use "./wide.npk".*;
 use "./text.npk".*;
 use "./wstrings.npk".*;
 use "./files.npk".*;
@@ -17,8 +14,6 @@ use "./directory.npk".*;
 use "./match.npk".*;
 use "./expand.npk".*;
 use "./clocks.npk".*;
-use "./calendar.npk".*;
-use "./dates.npk".*;
 use "./signals.npk".*;
 use "./execute.npk".*;
 use "./spawn.npk".*;

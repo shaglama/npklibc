@@ -119,7 +119,7 @@ def artifacts(root):
     require(sorted(exported) == sorted(PUBLIC + FLOOR), f"{root} unexpected exports {exported}")
     require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["__npk_vdso", "_start", "environ", "getpagesize"],
             "unexpected startup symbols")
-    for unit in ("bytes", "ctype", "io", "strings", "core", "numbers", "util", "finish", "math", "real_input", "trans", "advanced"):
+    for unit in ("bytes", "ctype", "io", "strings", "core", "language", "numbers", "util", "finish", "math", "real_input", "trans", "advanced"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
         allowed = set(FLOOR + ["__errno_location"])
         if unit in ("math", "real_input", "core", "trans", "advanced"):
@@ -128,7 +128,7 @@ def artifacts(root):
             allowed.update(name+s for name in ("hypot","atan2") for s in ("f","","l"))
         if unit == "io":
             allowed.add("__npk_vdso")
-        if unit == "core":
+        if unit in ("core", "language"):
             allowed.add("environ")
         if unit == "finish":
             allowed.update(["_Exit", "fflush"])

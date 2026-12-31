@@ -519,29 +519,13 @@ def emit(unit, ir):
         modules.append("quick")
     if unit == "advanced":
         modules.append("ordinary")
-    if unit == "core":
-        modules = ["heap", "env", "locales", "multibyte", "wide", "wstrings", "text", "files", "stdio", "extended", "render", "scan",
-                   "diagnostics", "directory", "match", "expand", "clocks", "calendar",
-                   "dates", "signals", "execute", "spawn", "resources"]
-        for struct, shape in {
-            "locales.LocaleState": "i64, i64",
-            "multibyte.State": "i32, i32",
-            "spawn.Attributes": "i32, i32, i64, i64",
-            "spawn.Actions": "i64, i64, i64",
-            "spawn.Action": "i64, i64, i64, i64, i32, i32",
-            "expand.Paths": "i64, i64, i64, i64",
-            "expand.Cursor": 'i64, ' * 8 + '%"npk.expand.Paths", %"npk.expand.Paths"',
-        }.items():
-            if f'%"npk.{struct}" = type {{ {shape} }}' not in ir:
-                sys.exit(f"unexpected layout for {struct}")
-        print("@dot = internal global [2 x i8] [i8 46, i8 0]")
-        if '%"npk.directory.Directory" = type { i64, i64, i64, i64 }' not in ir:
-            sys.exit("unexpected DIR layout")
-        print("@optarg = global ptr null")
-        print("@optind = global i32 1")
-        print("@opterr = global i32 1")
-        print("@optopt = global i32 63")
-        print("@optpos = internal global i64 0")
+    if unit == "language":
+        modules = ["locales", "multibyte", "wide", "calendar", "dates"]
+        if '%"npk.locales.LocaleState" = type { i64, i64 }' not in ir:
+            sys.exit("unexpected locale state layout")
+        if '%"npk.multibyte.State" = type { i32, i32 }' not in ir:
+            sys.exit("unexpected mbstate_t layout")
+        print("@environ = external global ptr")
         print("""define double @difftime(i64 %end, i64 %start) {
   %later = icmp sge i64 %end, %start
   %a = sub i64 %end, %start
@@ -572,6 +556,27 @@ def emit(unit, ir):
             if ":mb_" in sig:
                 print(f"@mb_{name} = internal global {{ i32, i32 }} zeroinitializer")
         print("@datebuf = internal global [26 x i8] zeroinitializer")
+    if unit == "core":
+        modules = ["heap", "env", "wstrings", "text", "files", "stdio", "extended", "render", "scan",
+                   "diagnostics", "directory", "match", "expand", "clocks",
+                   "signals", "execute", "spawn", "resources"]
+        for struct, shape in {
+            "spawn.Attributes": "i32, i32, i64, i64",
+            "spawn.Actions": "i64, i64, i64",
+            "spawn.Action": "i64, i64, i64, i64, i32, i32",
+            "expand.Paths": "i64, i64, i64, i64",
+            "expand.Cursor": 'i64, ' * 8 + '%"npk.expand.Paths", %"npk.expand.Paths"',
+        }.items():
+            if f'%"npk.{struct}" = type {{ {shape} }}' not in ir:
+                sys.exit(f"unexpected layout for {struct}")
+        print("@dot = internal global [2 x i8] [i8 46, i8 0]")
+        if '%"npk.directory.Directory" = type { i64, i64, i64, i64 }' not in ir:
+            sys.exit("unexpected DIR layout")
+        print("@optarg = global ptr null")
+        print("@optind = global i32 1")
+        print("@opterr = global i32 1")
+        print("@optopt = global i32 63")
+        print("@optpos = internal global i64 0")
         print("@npk_handlers = external global [65 x ptr]")
         print("declare void @npk_deliver()")
         print("declare void @npk_restore()")

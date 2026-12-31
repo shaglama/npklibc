@@ -1,0 +1,7 @@
+// Calendar data and locale selection are private to this compilation unit.
+mod:language;
+use "./locales.npk".*;
+use "./multibyte.npk".*;
+use "./wide.npk".*;
+use "./calendar.npk".*;
+use "./dates.npk".*;
