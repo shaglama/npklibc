@@ -3,6 +3,7 @@ set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/common.sh
 export LC_ALL=C TZ=UTC
+ulimit -c 0  # isolated guard-page probes intentionally receive SIGSEGV
 python3 scripts/check-plan.py
 scripts/reference.sh
 scripts/build.sh -O0

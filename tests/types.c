@@ -1,0 +1,31 @@
+#include <limits.h>
+#include <stdint.h>
+#include <inttypes.h>
+#include <stddef.h>
+#include <stdbool.h>
+#include <stdlib.h>
+#include <sys/types.h>
+#include <unistd.h>
+
+#define TYPE(T, U) _Static_assert(_Generic((T)0, U: 1, default: 0), #T)
+TYPE(ptrdiff_t, long);
+TYPE(size_t, unsigned long);
+TYPE(ssize_t, long);
+TYPE(off_t, long);
+TYPE(int8_t, signed char);
+TYPE(uint16_t, unsigned short);
+TYPE(int32_t, int);
+TYPE(int64_t, long);
+TYPE(uintptr_t, unsigned long);
+TYPE(intmax_t, long);
+TYPE(wchar_t, int);
+_Static_assert(INT_MIN == (-2147483647 - 1) && CHAR_BIT == 8, "limits");
+_Static_assert(INT64_MIN == LONG_MIN && UINT64_MAX == SIZE_MAX, "LP64");
+_Static_assert(ULLONG_MAX == UINTMAX_C(18446744073709551615), "constant suffix");
+_Static_assert(sizeof(UINT32_C(1)) == 4 && sizeof(INT64_C(2)) == 8, "width");
+_Static_assert(_Alignof(max_align_t) == 16 && sizeof(max_align_t) == 32, "max alignment");
+struct sample { int i; max_align_t data; };
+_Static_assert(offsetof(struct sample, data) == 16, "field layout");
+_Static_assert(sizeof("%" PRId64) == 4, "long decimal format");
+_Static_assert(true && !false, "boolean constants");
+int main(void) { return 0; }

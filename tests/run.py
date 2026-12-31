@@ -1,16 +1,27 @@
 #!/usr/bin/env python3
 """Check the static artifacts, entry path and observable C behavior."""
 from pathlib import Path
+import resource
+import signal
 import subprocess
 import sys
+import pixels
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
 memcpy memmove memset memchr memcmp strlen strnlen strcmp strncmp strchr strrchr strcpy strncpy
 isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit
-tolower toupper read write close _exit _Exit __errno_location
+abs labs llabs imaxabs div ldiv lldiv imaxdiv qsort bsearch rand srand
+__npk_assert_fail abort at_quick_exit atexit exit quick_exit
+atoi atol atoll strtol strtoul strtoll strtoull strtoimax strtoumax
+__npk_binary_long __npk_binary_ulong __npk_binary_strtoll __npk_binary_strtoull
+__npk_binary_strtoimax __npk_binary_strtoumax
+getenv setenv putenv unsetenv clearenv
+strdup strndup strcat strncat strspn strcspn strpbrk strtok strtok_r strstr
+malloc calloc realloc free aligned_alloc posix_memalign
+tolower toupper read write close mmap mprotect munmap _exit _Exit __errno_location
 """.split()
-FLOOR = "__morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
+FLOOR = "npk_raise __morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
 
 
 def require(condition, message):
@@ -30,11 +41,16 @@ def symbols(path, flag):
 def artifacts(root):
     exported = symbols(root / "libc.a", "--defined-only")
     require(sorted(exported) == sorted(PUBLIC + FLOOR), f"{root} unexpected exports {exported}")
-    require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["_start", "environ"],
+    require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["_start", "environ", "getpagesize"],
             "unexpected startup symbols")
-    for unit in ("bytes", "ctype", "io", "strings"):
+    for unit in ("bytes", "ctype", "io", "strings", "core", "numbers", "util", "finish"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
-        require(set(refs) <= set(FLOOR + ["__errno_location"]), f"{unit} unexpected calls {refs}")
+        allowed = set(FLOOR + ["__errno_location"])
+        if unit == "core":
+            allowed.add("environ")
+        if unit == "finish":
+            allowed.add("_Exit")
+        require(set(refs) <= allowed, f"{unit} unexpected calls {refs}")
     # LLVM can lower a loop back to the very libc routine being defined.
     for unit in ("bytes", "strings"):
         relocs = output("readelf", "-rW", root / (unit + ".o"))
@@ -42,15 +58,21 @@ def artifacts(root):
             fields = line.split()
             if len(fields) >= 5 and fields[2].startswith("R_X86_64_"):
                 require(fields[4] not in PUBLIC, f"recursive libc relocation in {unit}: {line}")
-    for path in sorted(Path("include").glob("*.h")):
+    for path in sorted(Path("include").rglob("*.h")):
         subprocess.run(["gcc", *WARNINGS, *LOCAL, "-fsyntax-only", "-xc", "-"],
-                       input=f"#include <{path.name}>\n#include <{path.name}>\n", text=True, check=True)
+                       input=f"#include <{path.relative_to('include')}>\n#include <{path.relative_to('include')}>\n", text=True, check=True)
     subprocess.run(["gcc", *WARNINGS, *LOCAL, "-fsyntax-only", "tests/layout.c"], check=True)
+    for flags in ([], ["-D_POSIX_C_SOURCE=200809L"], ["-D_GNU_SOURCE"]):
+        subprocess.run(["gcc", *WARNINGS, *LOCAL, *flags, "-fsyntax-only", "tests/profiles.c"], check=True)
 
 
-def run(path, *args, status=0, data=b""):
+def limit_memory():
+    resource.setrlimit(resource.RLIMIT_AS, (24 << 20, 24 << 20))
+
+
+def run(path, *args, status=0, data=b"", limited=False):
     p = subprocess.run([path, *args], env={"PROBE": "ok"}, input=data,
-                       capture_output=True, timeout=30)
+                       capture_output=True, timeout=30, preexec_fn=limit_memory if limited else None)
     require(p.returncode == status and not p.stderr,
             f"{path} exited {p.returncode}, expected {status}. stderr {p.stderr!r}")
     return p.stdout
@@ -70,7 +92,7 @@ def smoke(root):
                     root / "libc.a"], check=True)
     run(stack, status=41)
     run(stack, "second", status=41)
-    for name in ("entry", "guards", "trap", "shout"):
+    for name in ("entry", "guards", "trap", "shout", "map", "types"):
         source = ("examples/" if name == "shout" else "tests/") + name + ".c"
         compile_c(source, root / name, "npklibc", root.name)
         executable(root / name)
@@ -79,28 +101,110 @@ def smoke(root):
     require(run(root / "shout", "Nitpick", "C") == b"NITPICK C\n", "wrong demo output")
     run(root / "trap", status=125)
     run(root / "guards")
+    run(root / "map")
+    run(root / "map", "guard", status=-11)
+    run(root / "map", "unmapped", status=-11)
+
+
+def allocation(root):
+    for lib in ("glibc", "musl", "npklibc"):
+        path = root / ("heap-" + lib)
+        compile_c("tests/heap.c", path, lib, root.name)
+        run(path)
+        run(path, "limits", limited=True)
+        if lib == "npklibc":
+            executable(path)
+            run(path, "policy")
+            run(path, "burst", limited=True)
+
+
+def inhibit_abort():
+    signal.signal(signal.SIGABRT, signal.SIG_IGN)
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGABRT})
+
+
+def termination(root):
+    for lib in ("glibc", "musl", "npklibc"):
+        path = root / ("finish-" + lib)
+        compile_c("tests/finish.c", path, lib, root.name)
+        for mode, status, expected in (("q", 40, b"AB"), ("i", 41, b""),
+                                       ("e", 43, b"BA"), ("m", 44, b"CBA")):
+            require(run(path, mode, status=status) == expected, f"{path} {mode} handler order")
+        run(path, "a", status=-6)
+        p = subprocess.run([path, "f"], capture_output=True, timeout=5)
+        require(p.returncode == -6 and not p.stdout and
+                all(s in p.stderr for s in (b"finish.c", b"main", b"argc == 0")),
+                f"wrong assertion outcome {p}")
+        if lib == "npklibc":
+            require(run(path, "r", status=42) == b"RA", "recursive exit")
+            require(run(path, "l", status=45) == b"A" * 64, "exit handler capacity")
+            p = subprocess.run([path, "a"], preexec_fn=inhibit_abort, capture_output=True, timeout=5)
+            require(p.returncode == -signal.SIGABRT and not p.stdout, "blocked or ignored abort")
+    compile_c("tests/finish.c", root / "disabled", "npklibc", root.name, flags=["-DNDEBUG"])
+    require(run(root / "disabled", "f", status=5) == b"A", "NDEBUG assertion evaluated")
+
+
+def services(root):
+    for standard in ("c17", "c2x"):
+        path = root / ("binary-" + standard)
+        compile_c("tests/binary.c", path, "npklibc", root.name, standard=standard)
+        run(path)
+    compile_c("tests/pressure.c", root / "pressure", "npklibc", root.name)
+    run(root / "pressure", limited=True)
+    for name, length in (("text", 0), ("util", 0), ("numbers", 29376)):
+        compare(root, name, length)
+
+
+def qoi(root):
+    references = []
+    for lib in ("glibc", "musl", "npklibc"):
+        path = root / ("pixels-" + lib)
+        compile_c("examples/pixels.c", path, lib, root.name, flags=["-I.tools/qoi"])
+        if lib == "npklibc":
+            executable(path)
+            # Input fits, the codec's output allocation will exceed RLIMIT_AS.
+            require(not run(path, "encode", "2048", "1024", data=bytes(8 << 20),
+                            limited=True, status=4), "QOI failure emitted output")
+        references.append(pixels.exercise(run, path))
+    require(references[0] == references[1] == references[2], "QOI encoders disagree")
+    (root / "qoi.trace").write_bytes(references[0])
+    fail = root / "pixel_fail"
+    compile_c("tests/pixel_fail.c", fail, "npklibc", root.name, flags=["-I.tools/qoi"])
+    for step in ("1", "2"):
+        require(not run(fail, step, "encode", "1", "1", data=bytes(4), status=4),
+                f"QOI encoder allocation failure {step}")
+        require(not run(fail, step, "decode", data=references[0][:4096], status=4),
+                f"QOI decoder input allocation failure {step}")
+    require(not run(fail, "2", "decode", data=pixels.BLACK, status=4),
+            "QOI decoder output allocation failure")
+    print(f"{root} QOI matched {len(references[0])} encoded bytes and every decoded pixel")
 
 
 def differential(root):
+    compare(root, "compare", 12997)
+
+
+def compare(root, name, length):
     traces = []
     for lib in ("glibc", "musl", "npklibc"):
-        path = root / ("compare-" + lib)
-        compile_c("tests/compare.c", path, lib, root.name)
+        path = root / (name + "-" + lib)
+        compile_c(f"tests/{name}.c", path, lib, root.name)
         if lib == "npklibc":
             executable(path)
         data = run(path)
-        (root / (lib + ".trace")).write_bytes(data)
-        require(len(data) == 12997, f"{path} incomplete transcript")
+        (root / (name + "-" + lib + ".trace")).write_bytes(data)
+        require(len(data) == length, f"{path} incomplete transcript")
         if traces and traces[0] != data:
             offset = next(i for i, (a, b) in enumerate(zip(traces[0], data)) if a != b)
             sys.exit(f"{path} differs from glibc at byte {offset}, see {root}/*.trace")
         traces.append(data)
-    print(f"{root} matched all {len(traces[0])} bytes across glibc, musl and npklibc")
+    result = f"matched all {length} bytes" if length else "passed"
+    print(f"{root} {name} {result} across glibc, musl and npklibc")
 
 
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, smoke, differential):
+        for test in (artifacts, smoke, allocation, services, termination, differential, qoi):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

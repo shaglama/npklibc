@@ -2,18 +2,40 @@
 ; and environ. Give the C program its own stack with a guard page.
 bits 64
 default rel
-global _start:function, environ:data
-extern main, _Exit
+global _start:function, environ:data, getpagesize:function
+extern main, _Exit, exit
 
 section .bss
 align 16
 tcb: resb 120                   ; self at +0, LLVM split-stack limit at +112
 environ: resq 1
+page_size: resd 1
 
 section .text
 _start:
     xor ebp, ebp
     mov r12, rsp
+    ; Find AT_PAGESZ beyond argv and the NUL-terminated environment.
+    mov rcx, [r12]
+    lea rdx, [r12 + rcx*8 + 16]
+    mov [environ], rdx
+.env:
+    cmp qword [rdx], 0
+    lea rdx, [rdx + 8]
+    jne .env
+.aux:
+    mov rcx, [rdx]
+    test rcx, rcx
+    jz .failed
+    cmp rcx, 6
+    je .page
+    add rdx, 16
+    jmp .aux
+.page:
+    cmp qword [rdx + 8], 4096   ; allocator and guard layout require this ABI
+    jne .failed
+    mov eax, [rdx + 8]
+    mov [page_size], eax
     mov eax, 9                  ; mmap 8 MiB plus a page
     xor edi, edi
     mov esi, 0x801000
@@ -43,13 +65,16 @@ _start:
     js .failed
     mov rdi, [r12]
     lea rsi, [r12 + 8]
-    lea rdx, [rsi + rdi*8 + 8]
-    mov [environ], rdx
+    mov rdx, [environ]
     call main
     mov edi, eax
-    jmp _Exit
+    call exit
 .failed:
     mov edi, 126
     jmp _Exit
+
+getpagesize:
+    mov eax, [page_size]
+    ret
 
 section .note.GNU-stack noalloc noexec nowrite progbits

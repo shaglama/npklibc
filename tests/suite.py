@@ -1,0 +1,24 @@
+"""Local end-to-end checks with npkcee callers and the suite archive."""
+from pathlib import Path
+from cc import compile_c
+from pixels import exercise
+from run import require, run
+
+root = Path("build/suite")
+for name in ("compare", "numbers", "pixels"):
+    src = "examples/pixels.c" if name == "pixels" else f"tests/{name}.c"
+    host = root / (name + "-host")
+    target = root / name
+    compile_c(src, host, "glibc", flags=["-I.tools/qoi"])
+    check = exercise if name == "pixels" else lambda runner, path: runner(path)
+    expected = check(run, host)
+    actual = check(run, target)
+    (root / (name + "-host.trace")).write_bytes(expected)
+    (root / (name + "-npkcee.trace")).write_bytes(actual)
+    require(expected == actual, f"npkcee {name} differs from glibc")
+    print(f"npkcee {name} matched {len(actual)} bytes")
+
+for name in ("text", "util", "heap"):
+    run(root / name)
+run(root / "heap", "limits", limited=True)
+require(run(root / "finish", "m", status=44) == b"CBA", "npkcee handler order")

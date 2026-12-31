@@ -19,3 +19,21 @@ pub func:c_close = int32(int32:file) {
     if (r.is_error) { fail r.err; }
     pass 0i32;
 };
+
+pub func:c_mmap = int64(int64:addr, int64:n, int32:prot_bits, int32:flags, int32:file, int64:offset) {
+    Result<int64>:r = sys(9i64, addr, n, prot_bits, flags, file, offset);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_mprotect = int32(int64:addr, int64:n, int32:prot_bits) {
+    Result<int64>:r = sys(10i64, addr, n, prot_bits);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
+
+pub func:c_munmap = int32(int64:addr, int64:n) {
+    Result<int64>:r = sys(11i64, addr, n);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};

@@ -1,0 +1,144 @@
+mod:text;
+use "./heap.npk".*;
+use "./strings.npk".*;
+
+pub func:c_strndup = int64(wild uint8->:s, uint64:n, Heap->:h, int32->:err) never fails {
+    int64:len = raw c_strnlen(s, n);
+    int64:p = raw c_malloc(len + 1i64, h, err);
+    if (p != 0i64) {
+        wild uint8->:out = #wild_ptr<uint8>(p);
+        for (int64:i in 0i64...len) { out[i] = s[i]; }
+        out[len] = 0u8;
+    }
+    pass p;
+};
+
+pub func:c_strdup = int64(wild uint8->:s, Heap->:h, int32->:err) never fails {
+    pass raw c_strndup(s, ~0u64, h, err);
+};
+
+pub func:c_strncat = wild uint8->(wild uint8->:dst, wild uint8->:src, uint64:n) never fails {
+    int64:at = raw c_strlen(dst);
+    int64:i = 0i64;
+    while ((i =>! uint64) < n && src[i] != 0u8) unbounded {
+        dst[at + i] = src[i];
+        i = i + 1i64;
+    }
+    dst[at + i] = 0u8;
+    pass dst;
+};
+
+pub func:c_strcat = wild uint8->(wild uint8->:dst, wild uint8->:src) never fails {
+    pass raw c_strncat(dst, src, ~0u64);
+};
+
+func:span = int64(wild uint8->:s, wild uint8->:group, bool:accept) never fails {
+    uint64[4]:bits = [0u64, 0u64, 0u64, 0u64];
+    int64:j = 0i64;
+    while (group[j] != 0u8) unbounded {
+        int64:c = group[j] => int64;
+        bits[c / 64i64] = bits[c / 64i64] | (1u64 << ((c & 63i64) =>! uint64));
+        j = j + 1i64;
+    }
+    int64:i = 0i64;
+    while (s[i] != 0u8) unbounded {
+        int64:c = s[i] => int64;
+        uint64:bit = 1u64 << ((c & 63i64) =>! uint64);
+        if (((bits[c / 64i64] & bit) != 0u64) != accept) { break; }
+        i = i + 1i64;
+    }
+    pass i;
+};
+
+pub func:c_strspn = int64(wild uint8->:s, wild uint8->:group) never fails {
+    pass raw span(s, group, true);
+};
+
+pub func:c_strcspn = int64(wild uint8->:s, wild uint8->:group) never fails {
+    pass raw span(s, group, false);
+};
+
+pub func:c_strpbrk = wild uint8->(wild uint8->:s, wild uint8->:group) never fails {
+    int64:i = raw span(s, group, false);
+    if (s[i] == 0u8) { pass NULL; }
+    pass @s[i];
+};
+
+pub func:c_strtok_r = int64(int64:input, wild uint8->:sep, int64->:saved) never fails {
+    int64:at = is (input != 0i64) : input : (<-saved);
+    if (at == 0i64) { pass 0i64; }
+    at = at + raw span(#wild_ptr<uint8>(at), sep, true);
+    wild uint8->:s = #wild_ptr<uint8>(at);
+    if (s[0i64] == 0u8) { (<-saved) = 0i64; pass 0i64; }
+    int64:stop = raw span(s, sep, false);
+    if (s[stop] == 0u8) { (<-saved) = 0i64; }
+    else { s[stop] = 0u8; (<-saved) = at + stop + 1i64; }
+    pass at;
+};
+
+pub func:c_strtok = int64(int64:input, wild uint8->:sep, int64->:saved) never fails {
+    pass raw c_strtok_r(input, sep, saved);
+};
+
+// Two-Way search. Compute the critical split using maximal suffixes
+// under both byte orders. The split is the length of the left half.
+func:suffix = int64(wild uint8->:s, int64:n, bool:reverse, int64->:period) never fails {
+    int64:left = 0i64;
+    int64:right = 1i64;
+    int64:k = 0i64;
+    int64:p = 1i64;
+    while (right + k < n) unbounded {
+        uint8:a = s[left + k];
+        uint8:b = s[right + k];
+        if (a == b) {
+            k = k + 1i64;
+            if (k == p) { right = right + p; k = 0i64; }
+        } else if ((a > b) != reverse) {
+            right = right + k + 1i64;
+            k = 0i64;
+            p = right - left;
+        } else {
+            left = right;
+            right = left + 1i64;
+            k = 0i64;
+            p = 1i64;
+        }
+    }
+    (<-period) = p;
+    pass left;
+};
+
+pub func:c_strstr = wild uint8->(wild uint8->:s, wild uint8->:word) never fails {
+    if (word[0i64] == 0u8) { pass s; }
+    if (word[1i64] == 0u8) { pass raw c_strchr(s, word[0i64] => int32); }
+    int64:m = raw c_strlen(word);
+    int64:n = raw c_strlen(s);
+    if (m > n) { pass NULL; }
+    int64:step = 0i64;
+    int64:other = 0i64;
+    int64:cut = raw suffix(word, m, false, @step);
+    int64:second = raw suffix(word, m, true, @other);
+    if (second > cut) { cut = second; step = other; }
+    int64:reuse = m - step;
+    if (step + cut > m || (raw c_strncmp(word, @word[step], cut =>! uint64)) != 0i32) {
+        step = is (cut > m - cut) : cut : m - cut + 1i64;
+        reuse = 0i64;
+    }
+    int64:matched = 0i64;
+    int64:pos = 0i64;
+    while (pos <= n - m) decreases n - pos {
+        int64:i = is (matched > cut) : matched : cut;
+        while (i < m && word[i] == s[pos + i]) decreases m - i { i = i + 1i64; }
+        if (i < m) {
+            pos = pos + (i - cut + 1i64);
+            matched = 0i64;
+        } else {
+            i = cut;
+            while (i > matched && word[i - 1i64] == s[pos + i - 1i64]) decreases i { i = i - 1i64; }
+            if (i <= matched) { pass @s[pos]; }
+            pos = pos + step;
+            matched = reuse;
+        }
+    }
+    pass NULL;
+};

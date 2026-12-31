@@ -14,6 +14,7 @@ from cc import compile_c
 
 root = Path("build/bench")
 libs = ["npklibc", "musl", "glibc"]
+# The CSV records zero in the byte column for the mixed-size trace.
 cpu = min(os.sched_getaffinity(0))
 os.sched_setaffinity(0, {cpu})
 print(platform.release(), next(line for line in Path("/proc/cpuinfo").read_text().splitlines()
@@ -27,9 +28,14 @@ samples = {}
 for trial in range(8):  # first round warms everything up
     for lib in libs[trial % 3:] + libs[:trial % 3]:
         data = subprocess.check_output([root / lib], timeout=30)
-        for n, offset, reps, scan, copy in struct.iter_unpack("<5Q", data):
+        for n, offset, reps, scan, copy, cycles, elapsed in struct.iter_unpack("<7Q", data):
             if trial:
+                if not reps:
+                    samples.setdefault(("mixed", n, offset, lib), []).append(elapsed / cycles)
+                    continue
                 samples.setdefault(("memcpy", n, offset, lib), []).append(copy / reps)
+                if cycles:
+                    samples.setdefault(("malloc+free", n, 0, lib), []).append(elapsed / cycles)
                 if not offset:
                     samples.setdefault(("strlen", n, 0, lib), []).append(scan / reps)
     for n in (2047, 2048, 2049):

@@ -1,7 +1,7 @@
 ; Only the runtime entry points reachable from this C archive.
 bits 64
 default rel
-global npk_sys6:function, npk_chain_reset:function, npk_trap:function
+global npk_raise:function, npk_sys6:function, npk_chain_reset:function, npk_trap:function
 global __morestack:function, __morestack_non_split:function
 global _exit:function, _Exit:function, __errno_location:function
 
@@ -33,6 +33,7 @@ npk_chain_reset:
 ; and last_site is available to a debugger at npk_trap.
 __morestack:
 __morestack_non_split:
+npk_raise:
 npk_trap:
     mov edi, 125
 _exit:

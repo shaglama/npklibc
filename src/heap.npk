@@ -1,0 +1,232 @@
+// Single-thread heap. The C entry adapter owns the zero-initialized bin heads.
+// All addresses are LP64 user addresses. The only source of new storage is mmap.
+mod:heap;
+
+pub struct:Heap = {
+    int64[13]:heads;
+    int64:free_spans;
+    int64:spare;
+};
+
+// A negative span denotes a free block. prev is the size of the left
+// neighbor, zero at the start of an arena, -1 for a dedicated mapping.
+struct:Block = {
+    int64:span;
+    int64:prev;
+    int64:base;
+    int64:used;
+};
+struct:Links = { int64:left; int64:right; };
+
+fixed int64:HEADER = 32i64;
+fixed int64:MINIMUM = 48i64;
+fixed int64:ARENA = 262144i64;
+fixed int64:SMALL = 65536i64;
+fixed int64:LIMIT = 140737488355328i64; // checked slice ceiling
+fixed int32:NO_MEMORY = 12i32;
+fixed int32:INVALID = 22i32;
+
+func:block = wild Block->(int64:p) never fails { pass #wild_ptr<Block>(p); };
+func:links = wild Links->(int64:p) never fails { pass #wild_ptr<Links>(p + HEADER); };
+
+func:map_bytes = int64(int64:n) never fails {
+    Result<int64>:r = sys(9i64, 0i64, n, 3i64, 34i64, 0i64 - 1i64, 0i64);
+    if (r.is_error) { pass 0i64; }
+    pass r.value;
+};
+
+func:unmap_bytes = NIL(int64:p, int64:n) never fails {
+    Result<int64>:r = sys(11i64, p, n);
+    if (r.is_error) { !!! HeapBadRequest; }
+    pass NIL;
+};
+
+// Logarithmic bins starting at 32 bytes, with a first-fit search in
+// the initial bin. Every later bin holds only larger spans.
+func:bin = int64(int64:n) never fails {
+    // Most splits of a fresh arena leave a span in the largest bin.
+    if (n >= ARENA / 2i64) { pass 12i64; }
+    int64:k = 0i64;
+    int64:x = n >> 6i64;
+    while (x != 0i64) decreases x {
+        x = x >> 1i64;
+        k = k + 1i64;
+    }
+    pass k;
+};
+
+func:unlink = NIL(Heap->:h, int64:p) never fails {
+    wild Links->:l = raw links(p);
+    if (l.left == 0i64) {
+        h.heads[raw bin(0i64 - (raw block(p)).span)] = l.right;
+    } else { wild Links->:before = raw links(l.left); before.right = l.right; }
+    if (l.right != 0i64) { wild Links->:after = raw links(l.right); after.left = l.left; }
+    h.free_spans = h.free_spans - 1i64;
+    pass NIL;
+};
+
+func:put = NIL(Heap->:h, int64:p, int64:n) never fails {
+    wild Block->:b = raw block(p);
+    b.span = 0i64 - n;
+    if (p + n < b.base + ARENA) { wild Block->:after = raw block(p + n); after.prev = n; }
+    int64:k = raw bin(n);
+    wild Links->:l = raw links(p);
+    l.left = 0i64;
+    l.right = h.heads[k];
+    if (l.right != 0i64) { wild Links->:after = raw links(l.right); after.left = p; }
+    h.heads[k] = p;
+    h.free_spans = h.free_spans + 1i64;
+    pass NIL;
+};
+
+func:take = int64(Heap->:h, int64:need) never fails {
+    // Prefer partial arenas. The spare stays outside the bins so the
+    // empty-heap path needs neither a search nor a pair of list updates.
+    if (h.free_spans != 0i64) {
+        for (int64:k in (raw bin(need))...13i64) {
+            int64:p = h.heads[k];
+            while (p != 0i64) unbounded {
+                if (0i64 - (raw block(p)).span >= need) {
+                    drop unlink(h, p);
+                    pass p;
+                }
+                p = (raw links(p)).right;
+            }
+        }
+    }
+    if (h.spare != 0i64) {
+        int64:p = h.spare;
+        h.spare = 0i64;
+        pass p;
+    }
+    int64:p = raw map_bytes(ARENA);
+    if (p != 0i64) {
+        wild Block->:b = raw block(p);
+        b.base = p;
+        b.span = 0i64 - ARENA;
+        b.prev = 0i64;
+    }
+    pass p;
+};
+
+func:allocate = int64(Heap->:h, int64:size, int64:alignment) never fails {
+    // A size_t with the top bit set arrives as a negative int64.
+    if (size < 0i64 || size > LIMIT || alignment > LIMIT) { pass 0i64; }
+    int64:n = is (size == 0i64) : 1i64 : size;
+    if (n > SMALL || alignment > 16i64) {
+        int64:len = (n + HEADER + alignment - 1i64 + 4095i64) & (~4095i64);
+        int64:base = raw map_bytes(len);
+        if (base == 0i64) { pass 0i64; }
+        int64:data = (base + HEADER + alignment - 1i64) & (~(alignment - 1i64));
+        wild Block->:m = raw block(data - HEADER);
+        m.span = len;
+        m.prev = 0i64 - 1i64;
+        m.base = base;
+        m.used = size;
+        pass data;
+    }
+    int64:need = (n + HEADER + 15i64) & (~15i64);
+    int64:p = raw take(h, need);
+    if (p == 0i64) { pass 0i64; }
+    wild Block->:b = raw block(p);
+    int64:total = 0i64 - b.span;
+    if (total - need >= MINIMUM) {
+        wild Block->:tail = raw block(p + need);
+        tail.prev = need;
+        tail.base = b.base;
+        drop put(h, p + need, total - need);
+        b.span = need;
+    } else { b.span = total; }
+    b.used = size;
+    pass p + HEADER;
+};
+
+pub func:dispose = NIL(Heap->:h, int64:data) never fails {
+    if (data == 0i64) { pass NIL; }
+    int64:p = data - HEADER;
+    wild Block->:b = raw block(p);
+    int64:n = b.span;
+    if (n <= 0i64) { !!! HeapBadRequest; }
+    if (b.prev < 0i64) { drop unmap_bytes(b.base, n); pass NIL; }
+    int64:next = p + n;
+    if (next < b.base + ARENA && (raw block(next)).span < 0i64) {
+        drop unlink(h, next);
+        n = n - (raw block(next)).span;
+    }
+    if (b.prev > 0i64 && (raw block(p - b.prev)).span < 0i64) {
+        p = p - b.prev;
+        drop unlink(h, p);
+        n = n - (raw block(p)).span;
+    }
+    // Keep one hot empty arena. A second empty arena goes back to Linux.
+    if (n == ARENA) {
+        if (h.spare != 0i64) { drop unmap_bytes(p, n); pass NIL; }
+        wild Block->:empty = raw block(p);
+        empty.span = 0i64 - ARENA;
+        h.spare = p;
+        pass NIL;
+    }
+    drop put(h, p, n);
+    pass NIL;
+};
+
+pub func:c_malloc = int64(int64:size, Heap->:h, int32->:err) never fails {
+    int64:p = raw allocate(h, size, 16i64);
+    if (p == 0i64) { (<-err) = NO_MEMORY; }
+    pass p;
+};
+
+pub func:c_free = int32(int64:data, Heap->:h) never fails {
+    drop dispose(h, data);
+    pass 0i32;
+};
+
+pub func:c_calloc = int64(int64:count, int64:width, Heap->:h, int32->:err) never fails {
+    if (count == 0i64 || width == 0i64) { pass raw c_malloc(0i64, h, err); }
+    if (count < 0i64 || width < 0i64 || count > LIMIT / width) {
+        (<-err) = NO_MEMORY;
+        pass 0i64;
+    }
+    int64:n = count * width;
+    int64:p = raw c_malloc(n, h, err);
+    // Dedicated anonymous mappings are already zero-filled.
+    if (p != 0i64 && n <= SMALL) {
+        uint8[]:bytes = #wild_slice<uint8>(#wild_ptr<uint8>(p), n);
+        for (int64:i in 0i64...n) { bytes[i] = 0u8; }
+    }
+    pass p;
+};
+
+pub func:c_realloc = int64(int64:data, int64:size, Heap->:h, int32->:err) never fails {
+    if (data == 0i64) { pass raw c_malloc(size, h, err); }
+    if (size == 0i64) { drop dispose(h, data); pass 0i64; }
+    wild Block->:b = raw block(data - HEADER);
+    if (size > 0i64 && size <= b.used) { b.used = size; pass data; }
+    int64:p = raw c_malloc(size, h, err);
+    if (p == 0i64) { pass 0i64; }
+    uint8[]:src = #wild_slice<uint8>(#wild_ptr<uint8>(data), b.used);
+    uint8[]:out = #wild_slice<uint8>(#wild_ptr<uint8>(p), size);
+    for (int64:i in 0i64...src.len) { out[i] = src[i]; }
+    drop dispose(h, data);
+    pass p;
+};
+
+func:power_two = bool(int64:n) never fails { pass n > 0i64 && (n & (n - 1i64)) == 0i64; };
+
+pub func:c_aligned_alloc = int64(int64:alignment, int64:n, Heap->:h, int32->:err) never fails {
+    if (!(raw power_two(alignment)) || n % alignment != 0i64) {
+        (<-err) = INVALID;
+        pass 0i64;
+    }
+    int64:p = raw allocate(h, n, alignment);
+    if (p == 0i64) { (<-err) = NO_MEMORY; }
+    pass p;
+};
+
+pub func:c_posix_memalign = int32(int64->:out, int64:alignment, int64:n, Heap->:h) never fails {
+    if (alignment < 8i64 || !(raw power_two(alignment))) { pass INVALID; }
+    int64:p = raw allocate(h, n, alignment);
+    if (p == 0i64) { pass NO_MEMORY; }
+    (<-out) = p;
+    pass 0i32;
+};
