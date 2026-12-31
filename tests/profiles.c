@@ -21,6 +21,20 @@
 #include <threads.h>
 #include <sys/mman.h>
 #include <unistd.h>
+#include <sys/time.h>
+#include <arpa/inet.h>
+#include <poll.h>
+#include <sys/epoll.h>
+#if defined(_GNU_SOURCE) || _POSIX_C_SOURCE >= 202405L || _XOPEN_SOURCE >= 800
+_Static_assert(sizeof(&accept4) && sizeof(&ppoll), "extended socket and poll interfaces");
+#else
+int accept4, ppoll;
+#endif
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE)
+_Static_assert(sizeof(&inet_aton) && sizeof(&inet_network) && sizeof(&inet_makeaddr), "legacy IPv4");
+#else
+int inet_aton, inet_network, inet_makeaddr, inet_netof, inet_lnaof;
+#endif
 
 _Static_assert(sizeof(struct __npk_cleanup)==24 && offsetof(struct __npk_cleanup,__routine)==8 &&
                offsetof(struct __npk_cleanup,__argument)==16, "cleanup layout");

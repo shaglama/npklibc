@@ -10,6 +10,24 @@
 #include <threads.h>
 #include <semaphore.h>
 #include <stdatomic.h>
+#include <netinet/in.h>
+#include <arpa/inet.h>
+#include <sys/un.h>
+#include <sys/select.h>
+#include <sys/time.h>
+#include <sys/epoll.h>
+#include <sys/poll.h>
+
+_Static_assert(sizeof(struct sockaddr)==16 && sizeof(socklen_t)==4 && sizeof(sa_family_t)==2, "socket");
+_Static_assert(sizeof(struct sockaddr_storage)==128 && _Alignof(struct sockaddr_storage)==8, "storage");
+_Static_assert(sizeof(struct sockaddr_in)==16 && offsetof(struct sockaddr_in,sin_addr)==4, "IPv4");
+_Static_assert(sizeof(struct in6_addr)==16 && _Alignof(struct in6_addr)==4, "IPv6 address");
+_Static_assert(sizeof(struct sockaddr_in6)==28 && offsetof(struct sockaddr_in6,sin6_scope_id)==24, "IPv6");
+_Static_assert(sizeof(struct sockaddr_un)==110 && offsetof(struct sockaddr_un,sun_path)==2, "Unix");
+_Static_assert(sizeof(nfds_t)==8 && sizeof(struct pollfd)==8 && offsetof(struct pollfd,revents)==6, "poll");
+_Static_assert(sizeof(fd_set)==128 && FD_SETSIZE==1024 && _Alignof(fd_set)==8, "descriptor set");
+_Static_assert(sizeof(struct epoll_event)==12 && offsetof(struct epoll_event,data)==4 &&
+               _Alignof(struct epoll_event)==1 && sizeof(epoll_data_t)==8, "packed epoll");
 
 _Static_assert(sizeof(pthread_rwlock_t)==8 && _Alignof(pthread_rwlock_t)==4, "read-write lock");
 _Static_assert(sizeof(pthread_barrier_t)==16 && offsetof(pthread_barrier_t,__count)==8, "barrier");

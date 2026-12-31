@@ -45,6 +45,8 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 
 [Package 605](../docs/testing.md#cancellation-and-shared-state) adds `pthread_cancel`, `pthread_testcancel`, `pthread_setcancelstate`, `pthread_setcanceltype`, `pthread_atfork` and paired cleanup macros in [pthread.h](../include/pthread.h). [signal.h](../include/signal.h) exposes `pthread_kill` and `pthread_sigmask` with POSIX 1995, X/Open 500 or GNU visibility. The [cancellation points](../docs/abi.md#cancellation-and-fork) and [shared state rules](../docs/abi.md#shared-library-state) cover the static target. A full audit of optional cancellation points, signal safety and remaining process-wide data belongs to 804.
 
+[Package 606](../docs/testing.md#sockets-and-readiness) covers [Linux socket calls and waits](../docs/abi.md#sockets-and-readiness), IPv4 and IPv6 text conversion, byte order and legacy IPv4 functions. Tests use the loopback interfaces and Unix sockets. See the [binary relay](../examples/relay.c) for partial transfers and half close. Message vectors and descriptor passing follow in 607, name and service resolution in 608.
+
 ## Remaining work
 
 | Area | First package | Remaining work and profiles |
@@ -61,6 +63,8 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 | math.h, fenv.h, complex.h, tgmath.h | 501, 504, 505 | 802 for the C17 audit and 803 for C23 |
 | wchar.h, wctype.h, uchar.h | 507, 508 | 705 for external data, 803 for C23 qualifiers |
 | pthread.h, sched.h, threads.h, semaphore.h | 602–605 | Named semaphores and scheduling in 706. Priority protocols, shared mutexes and conditions and profile audit in 804 |
-| sys/socket.h, netdb.h, arpa/inet.h, poll.h, sys/select.h | 606–608 | Socket options, protocols and Linux-specific APIs in 804 |
+| sys/socket.h, sys/un.h, netinet/in.h, netinet/tcp.h, arpa/inet.h | 606, 607 | Message vectors and ancillary data in 607. More options and protocols in 804 |
+| poll.h, sys/poll.h, sys/select.h, sys/epoll.h | 606 | Additional Linux flags and profile audit in 804 |
+| netdb.h | 608 | Host and service lookup, DNS |
 | dlfcn.h, pwd.h, grp.h, iconv.h, regex.h, aio.h, mqueue.h | 704–706 | POSIX and GNU matrix in 804 |
 | stdbit.h, stdckdint.h | 803 | Compiler coordination and C23 conformance |

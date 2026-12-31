@@ -19,9 +19,14 @@ import wide_checks
 import lua_checks
 import tls_checks
 import thread_checks
+import network_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+htons ntohs htonl ntohl in6addr_any in6addr_loopback inet_pton inet_ntop
+inet_addr inet_aton inet_ntoa inet_network inet_makeaddr inet_netof inet_lnaof
+socket socketpair bind connect listen accept accept4 getsockname getpeername getsockopt setsockopt shutdown
+recv send recvfrom sendto poll ppoll select pselect epoll_create epoll_create1 epoll_ctl epoll_wait epoll_pwait epoll_pwait2
 pthread_atfork pthread_cancel pthread_setcancelstate pthread_setcanceltype pthread_testcancel pthread_kill pthread_sigmask
 __npk_cleanup_push __npk_cleanup_pop __npk_library_lock __npk_library_unlock __npk_shared __npk_fork_snapshot
 pthread_barrierattr_init pthread_barrierattr_destroy pthread_barrierattr_setpshared pthread_barrierattr_getpshared
@@ -165,14 +170,14 @@ def artifacts(root):
     require(sorted(exported) == sorted(PUBLIC + FLOOR), f"{root} unexpected exports {exported}")
     require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["__npk_vdso", "_start", "environ", "getpagesize"],
             "unexpected startup symbols")
-    for unit in ("bytes", "ctype", "io", "strings", "core", "language", "numbers", "util", "finish", "pthreads", "thread_entry", "math", "real_input", "trans", "advanced"):
+    for unit in ("bytes", "ctype", "io", "net", "strings", "core", "language", "numbers", "util", "finish", "pthreads", "thread_entry", "math", "real_input", "trans", "advanced"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
         allowed = set(FLOOR + ["__errno_location"])
         if unit in ("math", "real_input", "core", "language", "trans", "advanced"):
             allowed.update(["fegetround", "feraiseexcept"])
         if unit in ("core", "language", "finish"):
             allowed.update(["__npk_shared", "__npk_library_lock", "__npk_library_unlock"])
-        if unit in ("core", "io"):
+        if unit in ("core", "io", "net"):
             allowed.add("pthread_testcancel")
         if unit == "core":
             allowed.add("__npk_mb_cur_max")
@@ -441,6 +446,10 @@ def compare(root, name, length):
     print(f"{root} {name} {result} across glibc, musl and npklibc")
 
 
+def network(root):
+    network_checks.exercise(root, executable, run)
+
+
 def primitives(root):
     thread_checks.cancellation(root, executable, run)
     thread_checks.primitives(root, executable, run)
@@ -470,6 +479,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

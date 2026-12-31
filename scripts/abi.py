@@ -8,6 +8,29 @@ import wide_abi
 
 # Literal IR types keep the public signatures independent of compiler output.
 SIGNATURES = {
+    "inet": {
+        "htons": "i16 i16", "htonl": "i32 i32",
+        # The SysV ABI passes and returns a single-field struct in_addr as i32.
+        "inet_addr": "i32 ptr", "inet_aton": "i32 ptr ptr", "inet_ntoa": "ptr i32:ntoa",
+        "inet_network": "i32 ptr", "inet_makeaddr": "i32 i32 i32",
+        "inet_netof": "i32 i32", "inet_lnaof": "i32 i32",
+        "inet_pton": "i32 i32 ptr ptr:current", "inet_ntop": "ptr i32 ptr ptr i32:current",
+    },
+    "net": {
+        "socket": "i32 i32 i32 i32", "socketpair": "i32 i32 i32 i32 ptr",
+        "bind": "i32 i32 ptr i32", "listen": "i32 i32 i32", "shutdown": "i32 i32 i32",
+        "getsockname": "i32 i32 ptr ptr", "getpeername": "i32 i32 ptr ptr",
+        "getsockopt": "i32 i32 i32 i32 ptr ptr", "setsockopt": "i32 i32 i32 i32 ptr i32",
+        "connect": "i32 i32 ptr i32", "accept": "i32 i32 ptr ptr",
+        "accept4": "i32 i32 ptr ptr i32", "send": "i64 i32 ptr i64 i32",
+        "recv": "i64 i32 ptr i64 i32", "sendto": "i64 i32 ptr i64 i32 ptr i32",
+        "recvfrom": "i64 i32 ptr i64 i32 ptr ptr", "epoll_create": "i32 i32",
+        "epoll_create1": "i32 i32", "epoll_ctl": "i32 i32 i32 i32 ptr",
+        "epoll_wait": "i32 i32 ptr i32 i32", "poll": "i32 ptr i64 i32:current",
+        "ppoll": "i32 ptr i64 ptr ptr:current", "select": "i32 i32 ptr ptr ptr ptr:current",
+        "pselect": "i32 i32 ptr ptr ptr ptr ptr:current", "epoll_pwait": "i32 i32 ptr i32 i32 ptr",
+        "epoll_pwait2": "i32 i32 ptr i32 ptr ptr",
+    },
     "ordinary": {"__npk_ordinary": "i32 addr i32:&ordinary",
                  "__npk_fast_plane": "i32 addr i32:&ordinary"},
     "advanced": {"__npk_special": "i32 addr addr addr i64 i32:&constants &coeff fp errno",
@@ -603,9 +626,11 @@ normal:""")
         else:
             print(f"  ret {ret} %value")
     print("failed:")
-    if module == "io":
+    if module in ("io", "net"):
         if name in {"read", "write", "__npk_openat", "creat", "__npk_fcntl", "fsync", "fdatasync",
-                    "nanosleep", "pause", "sigsuspend", "tcdrain", "wait", "waitpid"}:
+                    "nanosleep", "pause", "sigsuspend", "tcdrain", "wait", "waitpid",
+                    "accept", "accept4", "connect", "recv", "send", "recvfrom", "sendto",
+                    "poll", "ppoll", "select", "pselect", "epoll_wait", "epoll_pwait", "epoll_pwait2"}:
             print("""  %interrupted = icmp eq i32 %err, -125
   br i1 %interrupted, label %check_cancel, label %publish
 check_cancel:
@@ -698,12 +723,24 @@ def emit(unit, ir):
     print('target triple = "x86_64-unknown-linux-gnu"')
     print('declare void @npk_trap(i32) noreturn')
     print('declare ptr @__errno_location()')
-    if unit in ("io", "core"):
+    if unit == "net":
+        if ('%"npk.net.Interval" = type { i64, i64 }' not in ir or
+                '%"npk.net.MaskArg" = type { ptr, i64 }' not in ir):
+            sys.exit("unexpected network wait layout")
+    if unit in ("io", "net", "core"):
         print("declare void @pthread_testcancel()")
     if unit in ("core", "va_probe") and '%"npk.args.Args" = type { i32, i32, i64, i64 }' not in ir:
         sys.exit("unexpected SysV va_list layout")
     shared_abi.declarations(unit, SIGNATURES["multibyte"])
     modules = ["io", "vdso"] if unit == "io" else [unit]
+    if unit == "net":
+        modules.append("inet")
+        print("declare ptr @llvm.thread.pointer()")
+        print("@ntoa = internal thread_local(localexec) global [16 x i8] zeroinitializer")
+        print("@in6addr_any = constant [16 x i8] zeroinitializer, align 4")
+        print("@in6addr_loopback = constant [16 x i8] [" + "i8 0, " * 15 + "i8 1], align 4")
+        print("@ntohs = alias i16 (i16), ptr @htons")
+        print("@ntohl = alias i32 (i32), ptr @htonl")
     if unit == "trans":
         modules.append("quick")
     if unit == "advanced":

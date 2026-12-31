@@ -812,3 +812,45 @@ source scripts/common.sh
 env -i PATH="$PATH" LC_ALL=C TZ=UTC NPK_MEASURE=K \
     python3 research/pthreads.py --shared --base DIRECTORY
 ```
+
+## N29 — networking
+
+[Package 606](../docs/testing.md#sockets-and-readiness) adds [numeric addresses](../src/inet.npk) and [Linux socket and wait calls](../src/net.npk). On this machine all six address conversions and all five socket and readiness measurements came within 10% of the faster reference or beat it. The exported `htonl` call was 0.24 ns slower than glibc. Its timing varied with the link layout.
+
+### Address and socket timings
+
+[The workload](network.c) calls `htonl` through the exported symbol. It parses and prints `192.0.2.135`, `2001:db8:45::abcd:1` and `::ffff:192.0.2.135` with a full-size output buffer. Each conversion loop has 250,000 iterations. Each of the other loops has 40,000 iterations. One send-receive pair transfers 64 bytes through a Unix stream. The idle epoll instance watches an empty socket. For the three ready waits a byte stays queued on the same socket. Each timeout is zero. This measures CPU time on one thread, with no network transit or scheduler handoff.
+
+The host was a 16-CPU Xeon Gold 6146 KVM guest running Linux 7.0.0-56. We used CPU 0, GCC 15.2 at O2 with builtins disabled, LLVM 20.1.8, Nitpick 2ab8d2c4, glibc 2.43 and musl 1.2.5. Other builds shared the machine. The [driver](pthreads.py) rotates library order after every pass, discarding a warm-up for each. [First run](2026-12-31-network.csv) and [repeat](2026-12-31-network-repeat.csv) each supply seven samples per cell. The table gives the pooled median and range in nanoseconds. The last column is the tuned median relative to the smaller reference median. Negative values mean less time.
+
+| Operation | [Initial](https://github.com/shaglama/npklibc/commit/ec715ec50f4944485de549aad152075805ea1e89) | [Tuned](https://github.com/shaglama/npklibc/commit/848ea0f373f5ad47bc225fc32c70cab6ca9b4382) | glibc | musl | vs faster |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| `htonl` | 1.05 (1.03–1.92) | 1.29 (1.29–1.71) | 1.05 (1.03–1.22) | 1.37 (1.29–2.52) | +23.2% |
+| `parse4` | 14.25 (14.05–26.27) | 13.38 (13.29–14.12) | 25.89 (25.59–27.70) | 14.22 (13.76–18.55) | -5.9% |
+| `parse6` | 36.40 (36.13–70.12) | 32.85 (32.58–34.59) | 57.99 (57.66–67.04) | 76.91 (76.61–90.68) | -43.4% |
+| `parse-mapped` | 36.96 (36.25–66.26) | 31.08 (30.36–32.98) | 59.64 (59.31–62.21) | 60.85 (59.43–70.42) | -47.9% |
+| `print4` | 17.20 (16.16–33.04) | 8.14 (7.86–8.93) | 7.67 (7.44–8.17) | 480.83 (475.69–562.08) | +6.1% |
+| `print6` | 35.10 (34.76–66.01) | 23.13 (22.68–24.46) | 27.09 (26.64–28.50) | 1,094.85 (1,051.68–1,242.69) | -14.6% |
+| `print-mapped` | 31.92 (31.38–44.25) | 16.85 (16.43–18.10) | 29.57 (29.16–31.56) | 1,446.14 (1,388.00–1,685.37) | -43.0% |
+| `send-recv` | 2,072.68 (2,019.60–2,528.38) | 2,039.37 (2,029.51–2,171.43) | 2,034.92 (2,010.53–2,187.08) | 2,143.08 (2,020.70–2,554.58) | +0.2% |
+| `poll` | 734.91 (730.58–776.33) | 745.91 (732.07–773.90) | 731.39 (729.27–775.43) | 767.09 (731.76–903.53) | +2.0% |
+| `select` | 833.46 (824.89–929.64) | 835.00 (824.08–976.91) | 832.89 (830.04–884.98) | 866.12 (825.84–972.44) | +0.3% |
+| `epoll` | 754.36 (749.72–884.19) | 760.25 (751.08–883.33) | 753.36 (749.07–791.82) | 795.23 (761.28–897.83) | +0.9% |
+| `idle-epoll` | 637.77 (634.65–686.34) | 642.15 (635.58–668.96) | 636.86 (632.82–676.39) | 677.83 (647.13–777.18) | +0.8% |
+
+**What changed.** The initial wrapper called `__errno_location` even for successful conversions. Passing the existing thread pointer lets Nitpick set `Thread.code` only on errors. The first formatter always built text on the stack and copied it. The tuned version writes directly at capacities of at least 16 bytes for IPv4 and 40 for IPv6. Shorter buffers still stage the result and check the actual length including the terminator before copying. A 200-byte digit-pair table and a helper with fixed output offsets reduce the cost of each decimal octet. IPv6 formatting emits the words before and after the longest zero run separately, with a dedicated dotted suffix for mapped and compatible addresses. No general Nitpick string construction or allocator is involved.
+
+The largest improvement was IPv4 output, down 52.7% to 8.14 ns. IPv6 output dropped 34.1% and mapped output 47.2%. The common [guard-page checks](../tests/inet.c) passed before and after these changes. The same inputs repeat within each timed loop. Vary the addresses, buffer sizes and readiness sets and rerun on a different CPU before extrapolating these figures to applications.
+
+GNU `size` reported 17,163 bytes of text and 34,360 bytes of data plus BSS in the tuned binary, compared with 16,615 and 34,920 initially. The static glibc and musl binaries had 710,051 and 27,164 bytes of text respectively. Separate `strace -qq -c -e sendto,recvfrom,poll,ppoll,select,pselect6,epoll_wait,epoll_pwait,epoll_pwait2` runs counted 240,001 calls in each binary. Each used 40,001 sends including the ready byte, 40,000 receives, 40,000 polls, 40,000 selects and 80,000 epoll waits. Glibc used `pselect6` for select and musl used `epoll_pwait` for epoll waits.
+
+### Byte-swap layout
+
+The initial and tuned [32-bit swaps](../src/inet.npk) compile to the same five bytes, `89 f8 0f c8 c3` (`mov`, `bswap`, `ret`). The ordinary timed binaries put the call and function at different addresses. To isolate placement, [the layout probe](network_layout.py) relinks the same caller and archive eight times with 16 through 128 bytes of unexecuted padding. It verifies a fixed call address and checks the instructions at each new target. On logical CPU 3 the [seven-sample medians](2026-12-31-network-layout.csv) ranged from 1.084 to 1.524 ns. The call stayed at `0x201ad0`. Targets at offsets 32 and 48 within a 64-byte block were faster in both repetitions of that pattern. This establishes sensitivity to placement on this host. The underlying CPU mechanism remains open. Keep the ordinary link and repeat this probe after changing compiler, linker or CPU.
+
+To reproduce after `scripts/build.sh -O2` and `scripts/reference.sh`, run the following from the repository root with LLVM 20 on PATH. For a paired comparison append `--base DIR` to the first command, where DIR contains the initial `libc.a` and matching `crt1.o`. The optional layout probe uses GNU binutils, LLD and the caller object produced by the first command. Select an available logical CPU if CPU 3 is unavailable.
+
+```sh
+python3 research/pthreads.py --network
+taskset -c 3 python3 research/network_layout.py
+```

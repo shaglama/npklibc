@@ -68,6 +68,17 @@ The [thread interfaces](docs/abi.md#locks-barriers-and-semaphores) also support 
 
 [The cancellation example in the tests](tests/cancel_wait.c) shows how to arrange cleanup around a wait. A worker locks a mutex, registers an unlock callback and waits on a condition. If the main thread calls `pthread_cancel`, the worker reacquires the mutex before running the callback. The joiner receives `PTHREAD_CANCELED`. See [cancellation points and fork handlers](docs/abi.md#cancellation-and-fork) for the supported calls and limits.
 
+### Relay bytes through a local socket
+
+After `scripts/test.sh`, pass a file through the [relay](examples/relay.c) and compare the result.
+
+```sh
+build/O2/relay-npklibc-gcc <build/O2/libc.a >build/echo.a
+cmp build/O2/libc.a build/echo.a
+```
+
+The parent and child share a Unix socket pair. The parent uses `poll` to drain replies while it sends more input. At end of input it closes just the write direction and reads the remaining replies. This works with embedded zeroes and files larger than the socket buffers.
+
 ### Try thread-local storage
 
 After `scripts/test.sh`, the [freestanding C++ example](examples/tls.cpp) prints `OK` as three local `thread_local` objects are destroyed in reverse order. It uses the same static archive as the C examples, with no C++ library.
@@ -220,6 +231,7 @@ build/demo/hello
 | Threads | [pthread.h](include/pthread.h) lifecycle, attributes, identities, keys, destructors, [cancellation, cleanup, thread signals and fork handlers](docs/abi.md#cancellation-and-fork), plus GNU `pthread_getattr_np` |
 | Synchronization | [Private mutexes, owner recovery, once and condition variables](docs/abi.md#pthread-synchronization), [read-write locks, spin locks, barriers and unnamed semaphores](docs/abi.md#locks-barriers-and-semaphores) |
 | C concurrency | [threads.h](include/threads.h) and [stdatomic.h](include/stdatomic.h) |
+| Networking | [IPv4, IPv6 and Unix sockets](docs/abi.md#sockets-and-readiness), [numeric addresses and byte order](include/arpa/inet.h), `poll`, `select` and Linux `epoll` |
 | Static TLS | [ELF initializers, zero fill, per-thread errno, stack guards and teardown](docs/abi.md#static-thread-local-storage) |
 | Memory | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr` |
 | Allocation | `malloc`, `calloc`, `realloc`, `free`, `aligned_alloc`, `posix_memalign`, memory mappings and protection |
@@ -246,13 +258,13 @@ Use this with small test programs. Headers are partial. Keep the headers and obj
 
 **Recompile callers that use `fpos_t`.** It grew from 8 to 16 bytes so a saved position can hold both the file offset and the conversion state.
 
-The nine [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating point, real and complex math, type-generic calls, built-in locales, multibyte conversion, wide I/O and [static Lua](docs/testing.md#static-lua). See the [math accuracy results](research/advanced-math.md), [wide I/O measurements](research/findings.md#n22--wide-streams-and-formatted-io) and [Lua measurements](research/findings.md#n23--lua-small-heap-spans-and-checked-shift-loops). Stage 6 covers static TLS, pthread lifecycle and synchronization, unnamed semaphores, C threads, atomics, cancellation and shared libc state. Named semaphores, positional arguments, general constructors, dynamic TLS, shared libraries and binary compatibility with existing system libraries remain open.
+The nine [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating point, real and complex math, type-generic calls, built-in locales, multibyte conversion, wide I/O and [static Lua](docs/testing.md#static-lua). See the [math accuracy results](research/advanced-math.md), [wide I/O measurements](research/findings.md#n22--wide-streams-and-formatted-io) and [Lua measurements](research/findings.md#n23--lua-small-heap-spans-and-checked-shift-loops). Stage 6 covers static TLS, pthread lifecycle and synchronization, unnamed semaphores, C threads, atomics, cancellation, shared libc state, sockets and event waits. Message vectors, name resolution, named semaphores, positional arguments, general constructors, dynamic TLS, shared libraries and binary compatibility with existing system libraries remain open.
 
 ## Test it
 
 - `scripts/test.sh` runs the same checks as hosted CI. It also needs Clang, the C++ front ends for both compilers, curl, tar, dpkg-deb, MPFR 4 and GNU MPC (`libmpfr.so.6` and `libmpc.so.3` for the Python oracles) and glibc development files with the static archive. It verifies downloads of musl, QOI, xxHash, zlib, chibicc and Lua. Process tests use `/bin/sh`, GNU `as`, `/proc/self/fd` and a pseudo-terminal. Worker tests need Linux `clone` and futexes.
 - `scripts/suite.sh` builds and debugs the example with the six sister tools when their binaries are available in adjacent checkouts or on PATH. It also needs the test dependencies above and permission to trace child processes. It compares npkcee and GCC builds of the same tests, image filter, checksum utility, minigzip, directory walker and chibicc. It runs the Lua language tests and byte counter under npkcee. The local thread checks include the histogram and parallel sort.
-- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real and complex math, system calls, locale operations, collation, UTF-8 conversion, wide streams and formatting, character properties, calendar conversion, filename matching, Lua workloads, [static TLS](research/findings.md#n24--static-tls), [pthread lifecycle](research/findings.md#n25--pthread-lifecycle), [synchronization](research/findings.md#n26--pthread-synchronization), [barriers and semaphore handoffs](research/findings.md#n27--locks-barriers-and-semaphores), [shared library costs](research/findings.md#n28--cancellation-and-shared-state) and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
+- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real and complex math, system calls, locale operations, collation, UTF-8 conversion, wide streams and formatting, character properties, calendar conversion, filename matching, Lua workloads, [static TLS](research/findings.md#n24--static-tls), [pthread lifecycle](research/findings.md#n25--pthread-lifecycle), [synchronization](research/findings.md#n26--pthread-synchronization), [barriers and semaphore handoffs](research/findings.md#n27--locks-barriers-and-semaphores), [shared library costs](research/findings.md#n28--cancellation-and-shared-state), [socket and address conversion costs](research/findings.md#n29--networking) and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
 
 ## Where it fits
 

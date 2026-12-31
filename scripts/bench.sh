@@ -28,3 +28,4 @@ python3 research/pthreads.py --sync
 python3 research/pthreads.py --primitives
 # Keep the environment length and key position fixed for the getenv loop.
 env -i PATH="$PATH" LC_ALL=C TZ=UTC NPK_MEASURE=K python3 research/pthreads.py --shared
+python3 research/pthreads.py --network
