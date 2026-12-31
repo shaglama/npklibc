@@ -21,6 +21,8 @@ __npk_binary_strtoimax __npk_binary_strtoumax
 getenv setenv putenv unsetenv clearenv
 strdup strndup strcat strncat strspn strcspn strpbrk strtok strtok_r strstr
 malloc calloc realloc free aligned_alloc posix_memalign
+perror strerror strerror_r __xpg_strerror_r
+scanf fscanf sscanf vscanf vfscanf vsscanf
 printf fprintf snprintf sprintf dprintf asprintf vprintf vfprintf vsnprintf vsprintf vdprintf vasprintf
 tmpfile getline getdelim open_memstream fmemopen
 stdin stdout stderr fopen fdopen freopen fileno fclose fflush setbuf setvbuf fread fwrite
@@ -252,8 +254,26 @@ def applications(root):
         file_programs.exercise(run, copy, image, root / "pixels-glibc")
 
 
+def check_diagnostics(path):
+    p = subprocess.run([path], capture_output=True, timeout=5, env={"LC_ALL": "C"})
+    expected = b"input: No such file or directory\nInvalid argument\nNo such file or directory\n"
+    require((p.returncode, p.stdout, p.stderr) == (0, b"", expected), f"diagnostics mismatch {p}")
+
+
+def diagnostics(root):
+    for lib in ("glibc", "musl", "npklibc"):
+        path = root / ("diagnostics-" + lib)
+        compile_c("tests/diagnostics.c", path, lib, root.name)
+        check_diagnostics(path)
+        if lib != "musl":
+            gnu = root / ("diagnostics-gnu-" + lib)
+            compile_c("tests/diagnostics.c", gnu, lib, root.name, flags=["-D_GNU_SOURCE"])
+            check_diagnostics(gnu)
+
+
 def formatting(root):
     compare(root, "render", 12430)
+    compare(root, "scan", 0)
     limits = root / "render_limits"
     compile_c("tests/render_limits.c", limits, "npklibc", root.name)
     run(limits, limited=True)
@@ -284,6 +304,6 @@ def compare(root, name, length):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, applications):
+        for test in (artifacts, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

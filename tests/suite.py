@@ -3,10 +3,11 @@ from pathlib import Path
 from cc import compile_c
 from pixels import exercise
 import file_programs
-from run import file_case, require, run, variadic
+from run import file_case, require, run, variadic, check_diagnostics
 
 root = Path("build/suite")
 variadic(Path("build/O2"), ["npkcee"], root)
+check_diagnostics(root / "diagnostics")
 for name in ("compare", "numbers", "render", "pixels"):
     src = "examples/pixels.c" if name == "pixels" else f"tests/{name}.c"
     host = root / (name + "-host")
@@ -20,7 +21,7 @@ for name in ("compare", "numbers", "render", "pixels"):
     require(expected == actual, f"npkcee {name} differs from glibc")
     print(f"npkcee {name} matched {len(actual)} bytes")
 
-for name in ("text", "util", "heap"):
+for name in ("text", "util", "heap", "scan"):
     run(root / name)
 run(root / "heap", "limits", limited=True)
 file_case(root / "descriptors")

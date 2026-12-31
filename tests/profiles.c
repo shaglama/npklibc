@@ -20,7 +20,7 @@ _Static_assert(sizeof(&clearenv) && sizeof(&getpagesize) && sizeof(&putenv), "ex
 #endif
 
 #if !defined(_GNU_SOURCE) && !defined(_POSIX_C_SOURCE)
-int dprintf, vdprintf;
+int dprintf, vdprintf, strerror_r;
 int fdopen, fileno, getdelim, getline, fmemopen, open_memstream, mkstemp, mkdtemp;
 int setenv, unsetenv, posix_memalign, strdup, strndup, strnlen, strtok_r;
 #ifdef SSIZE_MAX

@@ -1,0 +1,214 @@
+// One pending byte is enough to preserve the first nonmatching character.
+// Do not refill on advance. A width-limited field on a pipe must finish
+// without waiting for another byte.
+mod:scan;
+use "./args.npk".*;
+use "./stdio.npk".*;
+use "./stream.npk".*;
+use "./files.npk".*;
+use "./numbers.npk".*;
+use "./ctype.npk".*;
+
+fixed int32:EMPTY = -2i32;
+fixed int32:END = -1i32;
+struct:Source = { int64:file; int64:data; int64:used; int32:pending; };
+
+func:peek = int32(Source->:src, int64->:list, Errors->:err) never fails {
+    if (src.pending == EMPTY) {
+        if (src.file == 0i64) {
+            wild uint8->:p = #wild_ptr<uint8>(src.data);
+            int32:c = p[src.used] => int32;
+            src.pending = is (c == 0i32) : END : c;
+        } else { src.pending = raw c_fgetc(raw stream(src.file), list, err); }
+    }
+    pass src.pending;
+};
+
+func:advance = NIL(Source->:src) never fails {
+    src.used = src.used + 1i64;
+    src.pending = EMPTY;
+    pass NIL;
+};
+
+func:spaces = NIL(Source->:src, int64->:list, Errors->:err) never fails {
+    while ((raw c_isspace(raw peek(src, list, err))) != 0i32) unbounded { drop advance(src); }
+    pass NIL;
+};
+
+// Called with the first non-space character pending. An incomplete sign
+// or prefix is a matching failure after consuming that prefix.
+func:integer = bool(Source->:src, uint8:c, int64:width, int64:size, int64:dest,
+                    int64->:list, Errors->:err) never fails {
+    uint64:base = 10u64;
+    if (c == 105u8) { base = 0u64; }
+    else if (c == 111u8) { base = 8u64; }
+    else if (c == 120u8 || c == 88u8 || c == 112u8) { base = 16u64; }
+    else if (c == 98u8) { base = 2u64; }
+    else if (c != 100u8 && c != 117u8) { err.code = 22i32; pass false; }
+    int64:remaining = width;
+    if (c == 112u8 && src.pending == 40i32) {
+        string:nil_text = "(nil)";
+        wild uint8->:p = nil_text.ptr =>! wild uint8->;
+        for (int64:i in 0i64...5i64) {
+            if (i >= width || (raw peek(src, list, err)) != (p[i] => int32)) { pass false; }
+            drop advance(src);
+        }
+        if (dest != 0i64) { drop store_int(dest, 8i64, 0i64); }
+        pass true;
+    }
+    bool:minus = src.pending == 45i32;
+    if (minus || src.pending == 43i32) {
+        drop advance(src);
+        remaining = remaining - 1i64;
+    }
+    bool:seen = false;
+    if (remaining > 0i64 && (raw peek(src, list, err)) == 48i32) {
+        drop advance(src);
+        remaining = remaining - 1i64;
+        seen = true;
+        if (remaining > 0i64 && (base == 0u64 || base == 2u64 || base == 16u64)) {
+            int32:prefix = (raw peek(src, list, err)) | 32i32;
+            if ((prefix == 120i32 && base != 2u64) || (prefix == 98i32 && base == 2u64)) {
+                drop advance(src);
+                remaining = remaining - 1i64;
+                seen = false;
+                if (prefix == 120i32) { base = 16u64; }
+            }
+        }
+        if (base == 0u64) { base = 8u64; }
+    }
+    if (base == 0u64) { base = 10u64; }
+    uint64:v = 0u64;
+    while (remaining > 0i64) decreases remaining {
+        int32:ch = raw peek(src, list, err);
+        if (ch == END) { break; }
+        uint64:d = raw digit(ch =>! uint8);
+        if (d >= base) { break; }
+        v = v *% base +% d;
+        seen = true;
+        drop advance(src);
+        remaining = remaining - 1i64;
+    }
+    if (seen && dest != 0i64) {
+        if (minus) { v = 0u64 -% v; }
+        drop store_int(dest, is (c == 112u8) : 8i64 : size, v =>! int64);
+    }
+    pass seen;
+};
+
+func:byte_field = bool(Source->:src, uint8:c, int64:width, int64:dest, wild uint8->:fmt,
+                       int64->:at, int64->:list, Errors->:err) never fails {
+    uint64[4]:bits = [0u64, 0u64, 0u64, 0u64];
+    bool:negate = false;
+    if (c == 91u8) {
+        int64:i = <-at;
+        negate = fmt[i] == 94u8;
+        if (negate) { i = i + 1i64; }
+        int64:first = i;
+        while (i == first || fmt[i] != 93u8) unbounded {
+            if (fmt[i] == 0u8) { err.code = 22i32; pass false; }
+            int64:lo = fmt[i] => int64;
+            int64:hi = lo;
+            i = i + 1i64;
+            if (fmt[i] == 45u8 && fmt[i + 1i64] != 93u8 && (fmt[i + 1i64] => int64) >= lo) {
+                hi = fmt[i + 1i64] => int64;
+                i = i + 2i64;
+            }
+            for (int64:j in lo...(hi + 1i64)) {
+                bits[j / 64i64] = bits[j / 64i64] | (1u64 << ((j & 63i64) =>! uint64));
+            }
+        }
+        (<-at) = i + 1i64;
+    }
+    int64:n = 0i64;
+    while (n < width) unbounded {
+        int32:ch = raw peek(src, list, err);
+        if (ch == END) { break; }
+        if (c == 115u8 && (raw c_isspace(ch)) != 0i32) { break; }
+        if (c == 91u8) {
+            int64:j = ch => int64;
+            uint64:bit = 1u64 << ((j & 63i64) =>! uint64);
+            if (((bits[j / 64i64] & bit) != 0u64) == negate) { break; }
+        }
+        if (dest != 0i64) {
+            wild uint8->:out = #wild_ptr<uint8>(dest);
+            out[n] = ch =>! uint8;
+        }
+        drop advance(src);
+        n = n + 1i64;
+    }
+    if (c == 99u8) { pass n == width; }
+    if (n == 0i64) { pass false; }
+    if (dest != 0i64) {
+        wild uint8->:out = #wild_ptr<uint8>(dest);
+        out[n] = 0u8;
+    }
+    pass true;
+};
+
+func:scan = int32(int64:file, int64:data, wild uint8->:fmt, Args->:ap, int64->:list, Errors->:err) never fails {
+    Source:src = Source{file: file, data: data, used: 0i64, pending: EMPTY};
+    int32:assigned = 0i32;
+    bool:converted = false;
+    int64:i = 0i64;
+    while (fmt[i] != 0u8) unbounded {
+        uint8:c = fmt[i];
+        i = i + 1i64;
+        if ((raw c_isspace(c => int32)) != 0i32) {
+            drop spaces(@src, list, err);
+            continue;
+        }
+        if (c != 37u8 || fmt[i] == 37u8) {
+            if (c == 37u8) { i = i + 1i64; drop spaces(@src, list, err); }
+            int32:ch = raw peek(@src, list, err);
+            if (ch != (c => int32)) {
+                if (ch == END && !converted) { assigned = END; }
+                break;
+            }
+            drop advance(@src);
+            if (c == 37u8) { converted = true; }
+            continue;
+        }
+        bool:suppress = fmt[i] == 42u8;
+        if (suppress) { i = i + 1i64; }
+        int64:width = raw decimal_field(fmt, @i);
+        int64:size = raw field_size(fmt, @i);
+        c = fmt[i];
+        if (c == 0u8 || width > 2147483647i64) { err.code = 22i32; break; }
+        i = i + 1i64;
+        if (width == 0i64) { width = is (c == 99u8) : 1i64 : 2147483647i64; }
+        if (c == 110u8) {
+            if (!suppress) { drop store_int(raw next_arg(ap), size, src.used); }
+            converted = true;
+            continue;
+        }
+        if (c != 99u8 && c != 91u8) { drop spaces(@src, list, err); }
+        if ((raw peek(@src, list, err)) == END) {
+            if (!converted) { assigned = END; }
+            break;
+        }
+        int64:dest = 0i64;
+        if (!suppress) { dest = raw next_arg(ap); }
+        if (c == 99u8 || c == 115u8 || c == 91u8) {
+            if (size != 4i64) { err.code = 22i32; break; }
+            if (!(raw byte_field(@src, c, width, dest, fmt, @i, list, err))) {
+                if (src.pending == END && !converted) { assigned = END; }
+                break;
+            }
+        } else if (!(raw integer(@src, c, width, size, dest, list, err))) { break; }
+        converted = true;
+        if (!suppress) { assigned = assigned + 1i32; }
+    }
+    if (file != 0i64 && src.pending >= 0i32) { discard(raw push_back(raw stream(file), src.pending, err)); }
+    pass assigned;
+};
+
+pub func:c_vsscanf = int32(int64:data, wild uint8->:fmt, Args->:ap, int64->:list, Errors->:err) never fails {
+    pass raw scan(0i64, data, fmt, ap, list, err);
+};
+pub func:c_vfscanf = int32(int64:file, wild uint8->:fmt, Args->:ap, int64->:list, Errors->:err) never fails {
+    pass raw scan(file, 0i64, fmt, ap, list, err);
+};
+pub func:c_vscanf = int32(wild uint8->:fmt, Args->:ap, int64->:input, int64->:list, Errors->:err) never fails {
+    pass raw c_vfscanf(<-input, fmt, ap, list, err);
+};

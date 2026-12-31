@@ -57,6 +57,14 @@ SIGNATURES = {
         "aligned_alloc": "addr i64 i64:heap errno",
         "posix_memalign": "i32 ptr i64 i64:heap",
     },
+    "diagnostics": {
+        "strerror": "ptr i32:messages scratch", "strerror_r": "ptr i32 ptr i64:messages",
+        "__xpg_strerror_r": "i32 i32 ptr i64:messages", "perror": "void ptr:stderr messages heap errno",
+    },
+    "scan": {
+        "vsscanf": "i32 addr ptr ptr:streams errno", "vfscanf": "i32 addr ptr ptr:streams errno",
+        "vscanf": "i32 ptr ptr:stdin streams errno",
+    },
     "render": {
         "vsnprintf": "i32 addr i64 ptr ptr:heap errno", "vsprintf": "i32 addr ptr ptr:heap errno",
         "vfprintf": "i32 addr ptr ptr:heap errno", "vprintf": "i32 ptr ptr:stdout heap errno",
@@ -132,7 +140,7 @@ def wrapper(module, name, sig, ir):
     c_args = [ctype.get(t, t) for t in args]
     n_args = [native.get(t, t) for t in args]
     result = f"{{ {n_ret}, i32 }}"
-    symbol = f"npk.{module}.c_{name.removeprefix('__npk_')}"
+    symbol = f"npk.{module}.c_{name.removeprefix('__npk_').removeprefix('__')}"
     if name == "memmove":
         n_args.append("i8")
     n_args.extend(["ptr"] * len(context.split()))
@@ -205,6 +213,21 @@ def variadic_entries(modules):
 }}''')
 
 
+def error_table():
+    messages = ["ptr null"] * 134
+    for line in Path("src/x86_64/errors.txt").read_text().splitlines():
+        key, text = line.split(" ", 1)
+        code = int(key)
+        if not text.isascii() or '"' in text or "\\" in text or messages[code] != "ptr null":
+            sys.exit(f"invalid errno entry {key}")
+        print(f'@msg{code} = private constant [{len(text)+1} x i8] c"{text}\\00"')
+        messages[code] = f"ptr @msg{code}"
+    if [i for i, p in enumerate(messages) if p == "ptr null"] != [41, 58]:
+        sys.exit("unexpected gaps in Linux errno table")
+    print(f"@messages = internal constant [134 x ptr] [{', '.join(messages)}]")
+    print("@scratch = internal global [32 x i8] zeroinitializer")
+
+
 def standard_streams(ir):
     # Keep the C globals ready even before the first call into the library.
     # stream.initialize() uses this same header and inline buffer for fopen.
@@ -238,8 +261,9 @@ def emit(unit, ir):
         sys.exit("unexpected SysV va_list layout")
     modules = [unit]
     if unit == "core":
-        modules = ["heap", "env", "text", "files", "stdio", "extended", "render"]
+        modules = ["heap", "env", "text", "files", "stdio", "extended", "render", "scan", "diagnostics"]
         standard_streams(ir)
+        error_table()
         if '%"npk.files.Errors" = type { i32, i32 }' not in ir:
             sys.exit("unexpected errno layout")
         print("@environ = external global ptr")
@@ -274,7 +298,7 @@ def emit(unit, ir):
         for name, sig in SIGNATURES[module].items():
             wrapper(module, name, sig, ir)
     if unit == "core":
-        variadic_entries(["render"])
+        variadic_entries(["render", "scan"])
     if unit in {"util", "finish"}:
         print(Path(f"src/x86_64/{unit}.ll").read_text())
 
