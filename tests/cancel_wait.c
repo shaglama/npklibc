@@ -7,7 +7,7 @@
 #include <time.h>
 #include <unistd.h>
 #define CHECK(x) do { if (!(x)) _Exit(__LINE__); } while (0)
-static pthread_mutex_t m=PTHREAD_MUTEX_INITIALIZER;
+static pthread_mutex_t m;
 static pthread_cond_t c=PTHREAD_COND_INITIALIZER;
 static sem_t s,ready;
 static int mode,unlocked,fd[2];
@@ -61,6 +61,10 @@ static void *waiter(void *v)
 
 int main(void)
 {
+    pthread_mutexattr_t attr;
+    CHECK(!pthread_mutexattr_init(&attr));
+    CHECK(!pthread_mutexattr_settype(&attr,PTHREAD_MUTEX_ERRORCHECK));
+    CHECK(!pthread_mutex_init(&m,&attr) && !pthread_mutexattr_destroy(&attr));
     CHECK(!pipe(fd) && !sem_init(&s,0,0) && !sem_init(&ready,0,0));
     for (int pass=0;pass<2;pass++) for (mode=0;mode<10;mode++) {
         if (mode==4) CHECK(!pthread_create(&child,NULL,other,&s));
