@@ -1,0 +1,253 @@
+// Shared parsing for the hosts, services and resolver files. Mutable
+// storage belongs to one lookup. Never keep a lock across file or DNS I/O.
+mod:netdb;
+use "./heap.npk".*;
+use "./strings.npk".*;
+use "./bytes.npk".*;
+use "./match.npk".*;
+use "./inet.npk".*;
+use "./tls.npk".*;
+
+pub fixed int32:NONAME = -2i32;
+pub fixed int32:AGAIN = -3i32;
+pub fixed int32:BAD_REPLY = -4i32;
+pub fixed int32:NO_MEMORY_DB = -10i32;
+pub fixed int32:SYSTEM_DB = -11i32;
+pub fixed int32:INTERRUPTED_DB = -4095i32;
+
+pub func:octets = wild uint8->(int64:p) never fails { pass #wild_ptr<uint8>(p); };
+pub func:len8 = int64(int64:p) never fails { pass raw c_strlen(raw octets(p)); };
+pub func:copy8 = NIL(int64:dst, int64:src, int64:n) never fails {
+    discard(raw c_memcpy(raw octets(dst),raw octets(src),n));
+    pass NIL;
+};
+pub func:clear8 = NIL(int64:dst, int64:n) never fails {
+    discard(raw c_memset(raw octets(dst),0i32,n));
+    pass NIL;
+};
+pub func:same_name = bool(int64:a, int64:b) never fails {
+    pass (raw c_strcasecmp(raw octets(a),raw octets(b))) == 0i32;
+};
+pub func:decimal = int64(int64:p, int64:maximum) never fails {
+    wild uint8->:s = raw octets(p);
+    int64:v = 0i64;
+    if (s[0i64] == 0u8) { pass -1i64; }
+    int64:i = 0i64;
+    while (s[i] != 0u8) unbounded {
+        if (s[i] < 48u8 || s[i] > 57u8) { pass -1i64; }
+        v = v*10i64 + ((s[i]-48u8) => int64);
+        if (v > maximum) { pass -2i64; }
+        i = i + 1i64;
+    }
+    pass v;
+};
+
+pub func:digits10 = int64(int64:p, int64:value) never fails {
+    wild uint8->:out = raw octets(p);
+    int64:k = 1i64;
+    while (value/k >= 10i64) unbounded { k = k*10i64; }
+    int64:n = 0i64;
+    while (k > 0i64) decreases k {
+        out[n] = 48u8 + (((value/k)%10i64) =>! uint8);
+        n = n+1i64;
+        k = k/10i64;
+    }
+    out[n] = 0u8;
+    pass n;
+};
+
+pub func:system_error = int32(Thread->:self) never fails {
+    self.code = self.kernel;
+    pass SYSTEM_DB;
+};
+
+// Return a terminated snapshot, zero for an absent file or a negative
+// EAI result. Leave room for a sentinel even on an exact block boundary.
+pub func:snapshot = int64(int64:path, Heap->:h, Thread->:self) never fails {
+    int64:file = sys(2i64,path,526336i64,0i64) ?| -1i64;
+    if (file < 0i64) {
+        if (self.kernel == 2i32 || self.kernel == 13i32) { pass 0i64; }
+        pass (raw system_error(self)) => int64;
+    }
+    int64:cap = 16384i64;
+    int64:buf = raw c_malloc(cap+1i64,h,@self.code);
+    int64:used = 0i64;
+    int32:rc = NO_MEMORY_DB;
+    while (buf != 0i64) unbounded {
+        int64:n = sys(0i64,file,buf+used,cap-used) ?| -1i64;
+        if (n < 0i64 && self.kernel == 4i32) { continue; }
+        if (n < 0i64) { rc = raw system_error(self); break; }
+        if (n == 0i64) { rc = 0i32; break; }
+        used = used+n;
+        if (used == cap) {
+            if (cap == 4194304i64) { self.code = 27i32; rc = SYSTEM_DB; break; }
+            cap = cap*2i64;
+            int64:next = raw c_realloc(buf,cap+1i64,h,@self.code);
+            if (next == 0i64) { break; }
+            buf = next;
+        }
+    }
+    discard(sys(3i64,file) ?| -1i64);
+    if (rc != 0i32) { drop dispose(h,buf); pass rc => int64; }
+    wild uint8->:data = raw octets(buf);
+    data[used] = 0u8;
+    pass buf;
+};
+
+pub func:line = int64(int64->:cursor) never fails {
+    int64:start = <-cursor;
+    wild uint8->:s = raw octets(start);
+    if (s[0i64] == 0u8) { pass 0i64; }
+    int64:n = 0i64;
+    while (s[n] != 0u8 && s[n] != 10u8) unbounded {
+        if (s[n] == 35u8) { s[n] = 0u8; }
+        n = n+1i64;
+    }
+    (<-cursor) = start+n;
+    if (s[n] == 10u8) { s[n] = 0u8; (<-cursor) = start+n+1i64; }
+    pass start;
+};
+
+pub func:field = int64(int64->:cursor) never fails {
+    int64:start = <-cursor;
+    wild uint8->:s = raw octets(start);
+    int64:i = 0i64;
+    while (s[i] != 0u8 && s[i] <= 32u8) unbounded { i = i+1i64; }
+    if (s[i] == 0u8) { pass 0i64; }
+    int64:p = start+i;
+    while (s[i] > 32u8) unbounded { i = i+1i64; }
+    (<-cursor) = start+i;
+    if (s[i] != 0u8) { s[i] = 0u8; (<-cursor) = start+i+1i64; }
+    pass p;
+};
+
+// Each record has a family and scope followed by 16 address bytes.
+// Reserve 48 records, then 256 bytes each for canonical and working names.
+pub struct:Addresses = { int64:base; int64:count; int32:mask; };
+pub func:add_address = bool(Addresses->:set, int32:family, int64:data, uint32:scope) never fails {
+    int32:bit = is (family == 2i32) : 1i32 : 2i32;
+    if ((set.mask & bit) == 0i32) { pass false; }
+    int64:size = is (family == 2i32) : 4i64 : 16i64;
+    for (int64:i in 0i64...set.count) {
+        int64:p = set.base+i*32i64;
+        if ((#wild_ptr<int32>(p))[0i64] == family && (#wild_ptr<uint32>(p))[1i64] == scope &&
+            (raw c_memcmp(raw octets(p+8i64),raw octets(data),size)) == 0i32) { pass true; }
+    }
+    if (set.count == 48i64) { pass true; }
+    int64:p = set.base+set.count*32i64;
+    wild int32->:af = #wild_ptr<int32>(p);
+    wild uint32->:zone = #wild_ptr<uint32>(p);
+    af[0i64] = family;
+    zone[1i64] = scope;
+    drop copy8(p+8i64,data,size);
+    set.count = set.count+1i64;
+    pass true;
+};
+
+pub func:host_file = int32(int64:path, int64:key, int32:reverse, Addresses->:set,
+                           Heap->:h, Thread->:self) never fails {
+    int64:buf = raw snapshot(path,h,self);
+    if (buf <= 0i64) { pass buf =>! int32; }
+    int64:cursor = buf;
+    int64:tmp = set.base+2048i64;
+    while (true) unbounded {
+        int64:row = raw line(@cursor);
+        if (row == 0i64) { break; }
+        int64:ip = raw field(@row);
+        int64:name = raw field(@row);
+        if (name == 0i64 || (raw len8(name)) > 253i64) { continue; }
+        if (reverse == 0i32) {
+            int64:word = name;
+            while (word != 0i64 && !(raw same_name(word,key))) unbounded { word = raw field(@row); }
+            if (word == 0i64) { continue; }
+        }
+        int32:family = 2i32;
+        if ((raw c_inet_pton(family,raw octets(ip),raw octets(tmp),self)) != 1i32) {
+            family = 10i32;
+            if ((raw c_inet_pton(family,raw octets(ip),raw octets(tmp),self)) != 1i32) { continue; }
+        }
+        if (reverse != 0i32) {
+            if (family != reverse) { continue; }
+            int64:n = is (family == 2i32) : 4i64 : 16i64;
+            if ((raw c_memcmp(raw octets(key),raw octets(tmp),n)) != 0i32) { continue; }
+        }
+        bool:first = set.count == 0i64;
+        if ((raw add_address(set,family,tmp,0u32)) && first) {
+            discard(raw c_strcpy(raw octets(set.base+1536i64),raw octets(name)));
+            if (reverse != 0i32) { break; }
+        }
+    }
+    drop dispose(h,buf);
+    pass 0i32;
+};
+
+pub struct:Ports = { int32:tcp; int32:udp; };
+pub func:protocol = int32(int64:p) never fails {
+    if (p == 0i64) { pass 0i32; }
+    wild uint8->:s = raw octets(p);
+    if ((raw len8(p)) != 3i64) { pass -1i32; }
+    if ((raw c_strncmp(s,"tcp".ptr =>! wild uint8->,3u64)) == 0i32) { pass 1i32; }
+    if ((raw c_strncmp(s,"udp".ptr =>! wild uint8->,3u64)) == 0i32) { pass 2i32; }
+    pass -1i32;
+};
+
+// A name may have different TCP and UDP ports. An optional result buffer
+// receives the first matching primary name and its alias vector for servent.
+pub func:service_file = int32(int64:path, int64:key, int32:port, int32:kind, Ports->:ports,
+                              int64:out, Heap->:h, Thread->:self) never fails {
+    int64:buf = raw snapshot(path,h,self);
+    if (buf <= 0i64) { pass buf =>! int32; }
+    int64:cursor = buf;
+    while (true) unbounded {
+        int64:row = raw line(@cursor);
+        if (row == 0i64) { break; }
+        int64:name = raw field(@row);
+        int64:spec = raw field(@row);
+        if (spec == 0i64) { continue; }
+        wild uint8->:s = raw octets(spec);
+        int64:k = 0i64;
+        while (s[k] >= 48u8 && s[k] <= 57u8) unbounded { k = k+1i64; }
+        if (s[k] != 47u8) { continue; }
+        s[k] = 0u8;
+        int64:n = raw decimal(spec,65535i64);
+        if (n < 0i64 || (port >= 0i32 && n != (port => int64))) { continue; }
+        int64:proto = spec+k+1i64;
+        int32:t = raw protocol(proto);
+        if (t < 0i32 || (kind != 0i32 && kind != t)) { continue; }
+        if (key != 0i64) {
+            int64:rest = row;
+            int64:word = name;
+            while (word != 0i64 && !(raw same_name(word,key))) unbounded { word = raw field(@rest); }
+            if (word == 0i64) { continue; }
+        }
+        if ((raw len8(name)) > 255i64) { continue; }
+        if (t == 1i32 && ports.tcp < 0i32) { ports.tcp = n =>! int32; }
+        if (t == 2i32 && ports.udp < 0i32) { ports.udp = n =>! int32; }
+        if (out != 0i64) {
+            wild int64->:entry = #wild_ptr<int64>(out);
+            entry[0i64] = out+32i64;
+            entry[1i64] = out+296i64;
+            entry[2i64] = (raw c_htons(n =>! uint16)) => int64;
+            entry[3i64] = out+288i64;
+            discard(raw c_strcpy(raw octets(out+32i64),raw octets(name)));
+            drop copy8(out+288i64,proto,4i64);
+            int64:pos = out+432i64;
+            int64:i = 0i64;
+            while (i < 16i64) unbounded {
+                int64:a = raw field(@row);
+                if (a == 0i64) { break; }
+                int64:size = (raw len8(a))+1i64;
+                if (pos+size > out+1024i64) { break; }
+                entry[37i64+i] = pos;
+                drop copy8(pos,a,size);
+                pos = pos+size;
+                i = i+1i64;
+            }
+            entry[37i64+i] = 0i64;
+            break;
+        }
+        if (kind != 0i32 || (ports.tcp >= 0i32 && ports.udp >= 0i32)) { break; }
+    }
+    drop dispose(h,buf);
+    pass 0i32;
+};

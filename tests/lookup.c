@@ -6,6 +6,7 @@
 #include <pthread.h>
 #include <errno.h>
 #include <unistd.h>
+#include <time.h>
 #define CHECK(c) do { if (!(c)) _Exit(__LINE__); } while (0)
 
 static void files(void)
@@ -82,7 +83,8 @@ static void *worker(void *data)
         CHECK(s && !strcmp(s->s_aliases[0],"www") && s->s_port==htons(8000+id));
         CHECK(!strcmp(host->h_name,name));
         h_errno=id+1;
-        CHECK(!usleep(100));
+        struct timespec wait={0,100000};
+        CHECK(!nanosleep(&wait,NULL));
         CHECK(h_errno==id+1 && !strcmp(host->h_name,name) && s->s_port==htons(8000+id));
     }
     return data;

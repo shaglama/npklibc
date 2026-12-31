@@ -102,6 +102,13 @@ static void errors(void)
     CHECK(getnameinfo((void *)&a,sizeof a,host,1,port,1,4096)==EAI_BADFLAGS);
     CHECK(getnameinfo((void *)&a,sizeof a,NULL,0,NULL,0,0)==EAI_NONAME);
     freeaddrinfo(NULL);
+    struct addrinfo cfg={.ai_flags=AI_ADDRCONFIG|AI_PASSIVE,.ai_socktype=SOCK_STREAM};
+    int rc=getaddrinfo(NULL,"0",&cfg,&list);
+    CHECK(!rc || rc==EAI_NONAME);
+    if (!rc) {
+        CHECK(list && (list->ai_family==AF_INET || list->ai_family==AF_INET6));
+        freeaddrinfo(list);
+    }
 #endif
 }
 

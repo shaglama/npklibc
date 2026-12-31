@@ -1,0 +1,78 @@
+#ifndef NPKLIBC_NETDB_H
+#define NPKLIBC_NETDB_H
+#include <netinet/in.h>
+
+struct hostent {
+    char *h_name;
+    char **h_aliases;
+    int h_addrtype, h_length;
+    char **h_addr_list;
+};
+struct servent {
+    char *s_name;
+    char **s_aliases;
+    int s_port;
+    char *s_proto;
+};
+struct servent *getservbyname(const char *, const char *);
+struct servent *getservbyport(int, const char *);
+
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_BSD_SOURCE)
+#define h_addr h_addr_list[0]
+#define HOST_NOT_FOUND 1
+#define TRY_AGAIN 2
+#define NO_RECOVERY 3
+#define NO_DATA 4
+#define NO_ADDRESS NO_DATA
+int *__h_errno_location(void);
+#define h_errno (*__h_errno_location())
+const char *hstrerror(int);
+struct hostent *gethostbyname(const char *);
+struct hostent *gethostbyname2(const char *, int);
+struct hostent *gethostbyaddr(const void *, socklen_t, int);
+#define NI_MAXHOST 1025
+#define NI_MAXSERV 32
+#endif
+
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || _POSIX_C_SOURCE >= 200112L || _XOPEN_SOURCE >= 600
+struct addrinfo {
+    int ai_flags, ai_family, ai_socktype, ai_protocol;
+    socklen_t ai_addrlen;
+    struct sockaddr *ai_addr;
+    char *ai_canonname;
+    struct addrinfo *ai_next;
+};
+#define AI_PASSIVE 1
+#define AI_CANONNAME 2
+#define AI_NUMERICHOST 4
+#define AI_V4MAPPED 8
+#define AI_ALL 16
+#define AI_ADDRCONFIG 32
+#define AI_NUMERICSERV 1024
+#define NI_NUMERICHOST 1
+#define NI_NUMERICSERV 2
+#define NI_NOFQDN 4
+#define NI_NAMEREQD 8
+#define NI_DGRAM 16
+#define EAI_BADFLAGS (-1)
+#define EAI_NONAME (-2)
+#define EAI_AGAIN (-3)
+#define EAI_FAIL (-4)
+#define EAI_FAMILY (-6)
+#define EAI_SOCKTYPE (-7)
+#define EAI_SERVICE (-8)
+#define EAI_MEMORY (-10)
+#define EAI_SYSTEM (-11)
+#define EAI_OVERFLOW (-12)
+#ifdef _GNU_SOURCE
+#define EAI_NODATA (-5)
+#define EAI_ADDRFAMILY (-9)
+#endif
+int getaddrinfo(const char *restrict, const char *restrict, const struct addrinfo *restrict,
+                struct addrinfo **restrict);
+void freeaddrinfo(struct addrinfo *);
+const char *gai_strerror(int);
+int getnameinfo(const struct sockaddr *restrict, socklen_t, char *restrict, socklen_t,
+                char *restrict, socklen_t, int);
+#endif
+#endif

@@ -1,0 +1,90 @@
+// The legacy APIs borrow separate per-thread buffers for host and
+// service data. Copy every pointer target before freeing file snapshots.
+mod:legacy_db;
+use "./resolver.npk".*;
+use "./netdb.npk".*;
+use "./heap.npk".*;
+use "./inet.npk".*;
+use "./tls.npk".*;
+
+pub func:c_hstrerror = int64(int32:code, int64:table) never fails {
+    if (code < 1i32 || code > 4i32) { pass table; }
+    pass table+(code => int64)*64i64;
+};
+
+func:host = int64(int64:key, int32:family, bool:reverse, Heap->:h, Thread->:self,
+                   int64:paths, int64:work, int64:out, int32->:err) never fails {
+    if (family != 2i32 && family != 10i32) { (<-err) = 3i32; pass 0i64; }
+    int32:mask = is (family == 2i32) : 1i32 : 2i32;
+    Addresses:set = Addresses{base:work,count:0i64,mask:mask};
+    int32:rc = 0i32;
+    if (reverse) {
+        rc = raw reverse_host(key,family,paths,work,h,self);
+        if (rc == 0i32) { discard(raw add_address(@set,family,key,0u32)); }
+    } else { rc = raw forward(key,2i32,paths,@set,h,self); }
+    if (rc != 0i32 || set.count == 0i64) {
+        (<-err) = 3i32;
+        if (rc == AGAIN) { (<-err) = 2i32; }
+        if (rc == NONAME) { (<-err) = 1i32; }
+        if (rc == -9i32 || rc == -5i32) { (<-err) = 4i32; }
+        pass 0i64;
+    }
+    int64:width = is (family == 2i32) : 4i64 : 16i64;
+    wild int64->:v = #wild_ptr<int64>(out);
+    v[0i64] = out+32i64;
+    v[1i64] = out+288i64;
+    v[2i64] = (family => int64) | (width << 32i64);
+    v[3i64] = out+560i64;
+    int64:canon = work+1536i64;
+    drop copy8(out+32i64,canon,(raw len8(canon))+1i64);
+    v[36i64] = 0i64;
+    if (!reverse && !(raw same_name(canon,key))) {
+        drop copy8(out+304i64,key,(raw len8(key))+1i64);
+        v[36i64] = out+304i64;
+        v[37i64] = 0i64;
+    }
+    for (int64:i in 0i64...set.count) {
+        v[70i64+i] = out+960i64+i*16i64;
+        drop copy8(v[70i64+i],work+i*32i64+8i64,width);
+    }
+    v[70i64+set.count] = 0i64;
+    (<-err) = 0i32;
+    pass out;
+};
+
+pub func:c_gethostbyname = int64(int64:key, Heap->:h, Thread->:self, int64:paths,
+                                 int64:work, int64:out, int32->:err) never fails {
+    pass raw host(key,2i32,false,h,self,paths,work,out,err);
+};
+pub func:c_gethostbyname2 = int64(int64:key, int32:family, Heap->:h, Thread->:self, int64:paths,
+                                  int64:work, int64:out, int32->:err) never fails {
+    pass raw host(key,family,false,h,self,paths,work,out,err);
+};
+pub func:c_gethostbyaddr = int64(int64:key, uint32:n, int32:family, Heap->:h, Thread->:self,
+                                 int64:paths, int64:work, int64:out, int32->:err) never fails {
+    if ((family == 2i32 && n != 4u32) || (family == 10i32 && n != 16u32)) {
+        (<-err) = 3i32;
+        pass 0i64;
+    }
+    pass raw host(key,family,true,h,self,paths,work,out,err);
+};
+
+func:lookup = int64(int64:key, int32:port, int64:proto, Heap->:h, Thread->:self,
+                     int64:paths, int64:out) never fails {
+    int32:kind = raw protocol(proto);
+    if (kind < 0i32) { pass 0i64; }
+    Ports:ports = Ports{tcp:-1i32,udp:-1i32};
+    int32:rc = raw service_file(paths+32i64,key,port,kind,@ports,out,h,self);
+    if (rc != 0i32 || (ports.tcp < 0i32 && ports.udp < 0i32)) { pass 0i64; }
+    pass out;
+};
+
+pub func:c_getservbyname = int64(int64:key, int64:proto, Heap->:h, Thread->:self,
+                                 int64:paths, int64:out) never fails {
+    pass raw lookup(key,-1i32,proto,h,self,paths,out);
+};
+pub func:c_getservbyport = int64(int32:port, int64:proto, Heap->:h, Thread->:self,
+                                 int64:paths, int64:out) never fails {
+    if (port < 0i32 || port > 65535i32) { pass 0i64; }
+    pass raw lookup(0i64,(raw c_htons(port =>! uint16)) => int32,proto,h,self,paths,out);
+};

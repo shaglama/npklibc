@@ -24,6 +24,8 @@ import message_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+getaddrinfo freeaddrinfo getnameinfo gai_strerror __npk_dbpaths
+gethostbyname gethostbyname2 gethostbyaddr __h_errno_location hstrerror getservbyname getservbyport
 pread pwrite readv writev preadv pwritev preadv2 pwritev2 pread64 pwrite64 preadv64 pwritev64 preadv64v2 pwritev64v2
 sendmsg recvmsg sendmmsg recvmmsg
 htons ntohs htonl ntohl in6addr_any in6addr_loopback inet_pton inet_ntop
@@ -183,7 +185,7 @@ def artifacts(root):
         if unit in ("core", "io", "net"):
             allowed.add("pthread_testcancel")
         if unit == "core":
-            allowed.add("__npk_mb_cur_max")
+            allowed.update(["__npk_mb_cur_max", "pthread_exit"])
         if unit == "advanced":
             allowed.update(name+s for name in ("hypot","atan2") for s in ("f","","l"))
         if unit == "io":
