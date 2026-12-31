@@ -1,0 +1,8 @@
+// Compact LC_CTYPE space predicate for wide scanners and numeric
+// conversions. Its ranges are tested against iswspace across Unicode.
+mod:space;
+pub func:wide_space = bool(int32:c, bool:utf) pure never fails {
+    if (c <= 127i32) { pass c == 32i32 || (c >= 9i32 && c <= 13i32); }
+    pass utf && (c == 5760i32 || (c >= 8192i32 && c <= 8202i32 && c != 8199i32) ||
+                 c == 8232i32 || c == 8233i32 || c == 8287i32 || c == 12288i32);
+};

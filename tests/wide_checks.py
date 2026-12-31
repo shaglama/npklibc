@@ -9,7 +9,7 @@ from cc import compile_c
 def exercise(root, suite=False):
     level = "O2" if suite else root.name
     compilers = ["npkcee"] if suite else ["gcc", "clang"]
-    for name, size in [("multibyte", 1074), ("wide", 360), ("wide_io", 27)]:
+    for name, size in [("multibyte", 1074), ("wide", 360), ("wide_io", 27), ("wide_numbers", 650)]:
         expected = None
         for lib, cc in [("glibc", "gcc"), ("musl", "gcc")] + [("npklibc", c) for c in compilers]:
             path = root / f"{name}-{lib}-{cc}"

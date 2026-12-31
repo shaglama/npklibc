@@ -21,6 +21,21 @@ wint_t putwc(wchar_t, FILE *);
 wint_t putwchar(wchar_t);
 int fputws(const wchar_t *restrict, FILE *restrict);
 
+#if __STDC_VERSION__ > 201710L
+#define wcstol __npk_binary_wcstol
+#define wcstoul __npk_binary_wcstoul
+#define wcstoll __npk_binary_wcstoll
+#define wcstoull __npk_binary_wcstoull
+#endif
+long wcstol(const wchar_t *restrict, wchar_t **restrict, int);
+unsigned long wcstoul(const wchar_t *restrict, wchar_t **restrict, int);
+long long wcstoll(const wchar_t *restrict, wchar_t **restrict, int);
+unsigned long long wcstoull(const wchar_t *restrict, wchar_t **restrict, int);
+float wcstof(const wchar_t *restrict, wchar_t **restrict);
+double wcstod(const wchar_t *restrict, wchar_t **restrict);
+long double wcstold(const wchar_t *restrict, wchar_t **restrict);
+size_t wcsftime(wchar_t *restrict, size_t, const wchar_t *restrict, const struct tm *restrict);
+
 wint_t btowc(int);
 int wctob(wint_t);
 int mbsinit(const mbstate_t *);
@@ -55,6 +70,7 @@ wchar_t *wmemset(wchar_t *, wchar_t, size_t);
 
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 700)
 #include <bits/locale.h>
+size_t wcsftime_l(wchar_t *restrict, size_t, const wchar_t *restrict, const struct tm *restrict, locale_t);
 FILE *open_wmemstream(wchar_t **, size_t *);
 size_t mbsnrtowcs(wchar_t *restrict, const char **restrict, size_t, size_t, mbstate_t *restrict);
 size_t wcsnrtombs(char *restrict, const wchar_t **restrict, size_t, size_t, mbstate_t *restrict);
@@ -74,6 +90,13 @@ int wcwidth(wchar_t);
 int wcswidth(const wchar_t *, size_t);
 #endif
 #ifdef _GNU_SOURCE
+long wcstol_l(const wchar_t *restrict, wchar_t **restrict, int, locale_t);
+unsigned long wcstoul_l(const wchar_t *restrict, wchar_t **restrict, int, locale_t);
+long long wcstoll_l(const wchar_t *restrict, wchar_t **restrict, int, locale_t);
+unsigned long long wcstoull_l(const wchar_t *restrict, wchar_t **restrict, int, locale_t);
+float wcstof_l(const wchar_t *restrict, wchar_t **restrict, locale_t);
+double wcstod_l(const wchar_t *restrict, wchar_t **restrict, locale_t);
+long double wcstold_l(const wchar_t *restrict, wchar_t **restrict, locale_t);
 wchar_t *wmempcpy(wchar_t *restrict, const wchar_t *restrict, size_t);
 wchar_t *wcschrnul(const wchar_t *, wchar_t);
 wchar_t *wcswcs(const wchar_t *, const wchar_t *);

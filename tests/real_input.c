@@ -4,6 +4,7 @@
 #include <math.h>
 #include <string.h>
 #include <stdio.h>
+#include <wchar.h>
 
 #define CHECK(x) do { if (!(x)) return __LINE__; } while (0)
 static char line[50000];
@@ -41,6 +42,18 @@ int main(void) {
         else { x.l=strtold(s,&end); n=10; }
         int range=errno==ERANGE;
         CHECK(*end=='!' && end[1]=='\n' && !end[2]);
+#ifdef NPKLIBC_WCHAR_H
+        static wchar_t wide[50000];
+        wchar_t *stop;
+        size_t k=0;
+        do { wide[k]=(unsigned char)s[k]; } while (s[k++]);
+        union { float f; double d; long double l; } y;
+        errno=0;
+        if (n==4) y.f=wcstof(wide,&stop);
+        else if (n==8) y.d=wcstod(wide,&stop);
+        else y.l=wcstold(wide,&stop);
+        CHECK((errno==ERANGE)==range && stop-wide==end-s && !memcmp(&x,&y,n));
+#endif
         CHECK(fwrite(&x,1,n,stdout)==n && putchar(range)==range);
     }
     return ferror(stdin) || fflush(stdout);

@@ -99,6 +99,14 @@ SIGNATURES = {
         "__npk_pop": "addr ptr", "abort": "void", "__npk_assert_fail": "void ptr ptr i32 ptr",
     },
     "real_input": {"__npk_parse_real": "i32 addr addr addr i64:work fp errno"},
+    "wnumbers": {
+        "wcstol": "i64 addr addr i32:lc_state errno", "wcstoul": "i64 addr addr i32:lc_state errno",
+        "__npk_binary_wcstol": "i64 addr addr i32:lc_state errno",
+        "__npk_binary_wcstoul": "i64 addr addr i32:lc_state errno",
+        "wcstol_l": "i64 addr addr i32 addr:&lc_names errno",
+        "wcstoul_l": "i64 addr addr i32 addr:&lc_names errno",
+        "__npk_parse_wide": "i32 addr addr addr i64 addr:lc_state &lc_names work fp errno",
+    },
     "numbers": {
         "strtol": "i64 addr addr i32:errno", "strtoul": "i64 addr addr i32:errno",
         "__npk_binary_long": "i64 addr addr i32:errno", "__npk_binary_ulong": "i64 addr addr i32:errno",
@@ -199,6 +207,7 @@ SIGNATURES = {
         "asctime": "ptr ptr:datebuf &dates errno",
         "ctime_r": "ptr ptr ptr:&dates &zone &tzkey environ &utc errno",
         "ctime": "ptr ptr:datebuf &dates &zone &tzkey environ &utc errno",
+        "wcsftime": "i64 ptr i64 ptr ptr:&dates",
         "strftime": "i64 ptr i64 ptr ptr:&dates",
         "strptime": "ptr ptr ptr ptr:&dates",
     },
@@ -378,7 +387,7 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
         name += "_l"
     else:
         print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
+    internal = {"__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
     scope = "internal " if name.startswith("vexec") or name in internal else ""
     # Specialize the shared rounding body for the constant format and
@@ -537,7 +546,7 @@ def emit(unit, ir):
     if unit == "advanced":
         modules.append("ordinary")
     if unit == "language":
-        modules = ["locales", "multibyte", "wide", "calendar", "dates"]
+        modules = ["locales", "multibyte", "wide", "calendar", "dates", "wnumbers"]
         if '%"npk.locales.LocaleState" = type { i64, i64 }' not in ir:
             sys.exit("unexpected locale state layout")
         if '%"npk.multibyte.State" = type { i32, i32 }' not in ir:
@@ -632,7 +641,14 @@ def emit(unit, ir):
         print("@strtoll_l = alias i64 (ptr, ptr, i32, ptr), ptr @strtol_l")
         print("@strtoull_l = alias i64 (ptr, ptr, i32, ptr), ptr @strtoul_l")
         print("@atoll = alias i64 (ptr), ptr @atol")
-    if unit in ("math", "real_input", "core", "trans", "advanced"):
+    if unit == "language":
+        for prefix in ("", "__npk_binary_"):
+            for alias, target in (("wcstoll", "wcstol"), ("wcstoimax", "wcstol"),
+                                  ("wcstoull", "wcstoul"), ("wcstoumax", "wcstoul")):
+                print(f"@{prefix}{alias} = alias i64 (ptr, ptr, i32), ptr @{prefix}{target}")
+        print("@wcstoll_l = alias i64 (ptr, ptr, i32, ptr), ptr @wcstol_l")
+        print("@wcstoull_l = alias i64 (ptr, ptr, i32, ptr), ptr @wcstoul_l")
+    if unit in ("math", "real_input", "core", "language", "trans", "advanced"):
         if '%"npk.binary.FP" = type { i32, i32 }' not in ir:
             sys.exit("unexpected floating environment layout")
         print("declare i32 @fegetround()")
@@ -656,9 +672,9 @@ def emit(unit, ir):
         math_abi.emit()
     if unit == "core":
         variadic_entries(["render", "scan", "execute"])
-    if unit == "real_input":
+    if unit in ("real_input", "language"):
         import math_abi
-        math_abi.conversions()
+        math_abi.conversions(wide=unit == "language")
     if unit in {"util", "finish", "io", "core"}:
         print(Path(f"src/x86_64/{unit}.ll").read_text())
 
