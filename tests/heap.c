@@ -91,7 +91,9 @@ int main(int argc, char **argv)
     CHECK(z);
     for (int i = 0; i < 257 * 31; ++i) CHECK(z[i] == 0);
     free(z);
-    CHECK(!calloc(huge / 2 + 1, 2) && errno == ENOMEM);
+    /* Keep the call observable under npkcee -O2. See research/calloc.c. */
+    void *(*volatile allocate)(size_t, size_t) = calloc;
+    CHECK(!allocate(huge / 2 + 1, 2) && errno == ENOMEM);
     p = aligned_alloc(4096, 8192);
     CHECK(p && (uintptr_t)p % 4096 == 0);
     free(p);

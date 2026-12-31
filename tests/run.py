@@ -4,6 +4,7 @@ from pathlib import Path
 import resource
 import subprocess
 import sys
+import pixels
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
@@ -43,7 +44,12 @@ def artifacts(root):
             "unexpected startup symbols")
     for unit in ("bytes", "ctype", "io", "strings", "core", "numbers", "util", "finish"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
-        require(set(refs) <= set(FLOOR + ["__errno_location", "environ", "_Exit"]), f"{unit} unexpected calls {refs}")
+        allowed = set(FLOOR + ["__errno_location"])
+        if unit == "core":
+            allowed.add("environ")
+        if unit == "finish":
+            allowed.add("_Exit")
+        require(set(refs) <= allowed, f"{unit} unexpected calls {refs}")
     # LLVM can lower a loop back to the very libc routine being defined.
     for unit in ("bytes", "strings"):
         relocs = output("readelf", "-rW", root / (unit + ".o"))
@@ -55,6 +61,8 @@ def artifacts(root):
         subprocess.run(["gcc", *WARNINGS, *LOCAL, "-fsyntax-only", "-xc", "-"],
                        input=f"#include <{path.relative_to('include')}>\n#include <{path.relative_to('include')}>\n", text=True, check=True)
     subprocess.run(["gcc", *WARNINGS, *LOCAL, "-fsyntax-only", "tests/layout.c"], check=True)
+    for flags in ([], ["-D_POSIX_C_SOURCE=200809L"], ["-D_GNU_SOURCE"]):
+        subprocess.run(["gcc", *WARNINGS, *LOCAL, *flags, "-fsyntax-only", "tests/profiles.c"], check=True)
 
 
 def limit_memory():
@@ -138,6 +146,31 @@ def services(root):
         compare(root, name, length)
 
 
+def qoi(root):
+    references = []
+    for lib in ("glibc", "musl", "npklibc"):
+        path = root / ("pixels-" + lib)
+        compile_c("examples/pixels.c", path, lib, root.name, flags=["-I.tools/qoi"])
+        if lib == "npklibc":
+            executable(path)
+            # Input fits, the codec's output allocation will exceed RLIMIT_AS.
+            require(not run(path, "encode", "2048", "1024", data=bytes(8 << 20),
+                            limited=True, status=4), "QOI failure emitted output")
+        references.append(pixels.exercise(run, path))
+    require(references[0] == references[1] == references[2], "QOI encoders disagree")
+    (root / "qoi.trace").write_bytes(references[0])
+    fail = root / "pixel_fail"
+    compile_c("tests/pixel_fail.c", fail, "npklibc", root.name, flags=["-I.tools/qoi"])
+    for step in ("1", "2"):
+        require(not run(fail, step, "encode", "1", "1", data=bytes(4), status=4),
+                f"QOI encoder allocation failure {step}")
+        require(not run(fail, step, "decode", data=references[0][:4096], status=4),
+                f"QOI decoder input allocation failure {step}")
+    require(not run(fail, "2", "decode", data=pixels.BLACK, status=4),
+            "QOI decoder output allocation failure")
+    print(f"{root} QOI matched {len(references[0])} encoded bytes and every decoded pixel")
+
+
 def differential(root):
     compare(root, "compare", 12997)
 
@@ -163,6 +196,6 @@ def compare(root, name, length):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, smoke, allocation, services, termination, differential):
+        for test in (artifacts, smoke, allocation, services, termination, differential, qoi):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)
