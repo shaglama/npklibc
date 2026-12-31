@@ -109,24 +109,50 @@ pub func:c_inet_pton = int32(int32:family, wild uint8->:s, wild uint8->:dst, Thr
     pass 1i32;
 };
 
-func:dotted = int64(wild uint8->:src, wild uint8->:out) never fails {
+func:octet = int64(uint8:v, wild uint8->:out) never fails {
+    if (v < 10u8) { out[0i64] = 48u8 + v; pass 1i64; }
     // One pair per remainder modulo 100. Preserve both digits after
     // a hundreds digit, including zeroes in addresses like 100.0.0.1.
     wild uint8->:pairs = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899".ptr =>! wild uint8->;
+    int64:k = ((v % 100u8) => int64) * 2i64;
+    if (v >= 100u8) {
+        out[0i64] = 48u8 + v / 100u8;
+        out[1i64] = pairs[k];
+        out[2i64] = pairs[k+1i64];
+        pass 3i64;
+    }
+    out[0i64] = pairs[k];
+    out[1i64] = pairs[k+1i64];
+    pass 2i64;
+};
+
+func:dotted = int64(wild uint8->:src, wild uint8->:out) never fails {
+    int64:n = raw octet(src[0i64],out);
+    for (int64:i in 1i64...4i64) {
+        out[n] = 46u8;
+        n = n + 1i64;
+        n = n + (raw octet(src[i],@out[n]));
+    }
+    pass n;
+};
+
+// Emit one to four lower-case hexadecimal digits with no leading zeros.
+func:hex_word = int64(uint32:v, wild uint8->:out) never fails {
+    wild uint8->:hex = "0123456789abcdef".ptr =>! wild uint8->;
     int64:n = 0i64;
-    for (int64:i in 0i64...4i64) {
-        if (i != 0i64) { out[n] = 46u8; n = n + 1i64; }
-        uint8:v = src[i];
-        if (v < 10u8) {
-            out[n] = 48u8 + v;
-            n = n + 1i64;
-        } else {
-            if (v >= 100u8) { out[n] = 48u8 + v / 100u8; n = n + 1i64; }
-            int64:k = ((v % 100u8) => int64) * 2i64;
-            out[n] = pairs[k];
-            out[n+1i64] = pairs[k+1i64];
-            n = n + 2i64;
-        }
+    if (v >= 4096u32) { out[n] = hex[(v >> 12u32) => int64]; n = n + 1i64; }
+    if (v >= 256u32) { out[n] = hex[((v >> 8u32) & 15u32) => int64]; n = n + 1i64; }
+    if (v >= 16u32) { out[n] = hex[((v >> 4u32) & 15u32) => int64]; n = n + 1i64; }
+    out[n] = hex[(v & 15u32) => int64];
+    pass n + 1i64;
+};
+
+func:words = int64(wild uint8->:src, wild uint8->:out, int64:start, int64:stop) never fails {
+    int64:n = 0i64;
+    for (int64:i in start...stop) {
+        if (i != start) { out[n] = 58u8; n = n + 1i64; }
+        uint32:v = ((src[i*2i64] => uint32) << 8u32) | (src[i*2i64+1i64] => uint32);
+        n = n + (raw hex_word(v,@out[n]));
     }
     pass n;
 };
@@ -141,38 +167,24 @@ func:compressed = int64(wild uint8->:src, wild uint8->:out) never fails {
             if (run > length) { length = run; best = i + 1i64 - run; }
         } else { run = 0i64; }
     }
-    int64:n = 0i64;
-    int64:i = 0i64;
-    while (i < 8i64) unbounded {
-        if (i == best) {
-            out[n] = 58u8;
-            out[n+1i64] = 58u8;
-            n = n + 2i64;
-            i = i + length;
-            continue;
+    // Render each side of the gap independently. The first longest
+    // run wins, and a lone zero never reaches this length threshold.
+    if (best < 0i64) { pass raw words(src,out,0i64,8i64); }
+    int64:n = raw words(src,out,0i64,best);
+    out[n] = 58u8;
+    out[n+1i64] = 58u8;
+    n = n + 2i64;
+    if (best == 0i64 && (length == 6i64 ||
+        (length == 5i64 && src[10i64] == 255u8 && src[11i64] == 255u8))) {
+        if (length == 5i64) {
+            // The mapped prefix is ::ffff: followed by four decimal octets.
+            for (int64:k in 2i64...6i64) { out[k] = 102u8; }
+            out[6i64] = 58u8;
+            n = 7i64;
         }
-        if (i != 0i64 && (best < 0i64 || i != best + length)) {
-            out[n] = 58u8;
-            n = n + 1i64;
-        }
-        if (i == 6i64 && best == 0i64 && (length == 6i64 ||
-            (length == 5i64 && src[10i64] == 255u8 && src[11i64] == 255u8))) {
-            pass n + (raw dotted(@src[12i64],@out[n]));
-        }
-        uint32:v = ((src[i*2i64] => uint32) << 8u32) | (src[i*2i64+1i64] => uint32);
-        bool:started = false;
-        for (int64:k in 0i64...4i64) {
-            uint8:d = ((v >> 12u32) & 15u32) =>! uint8;
-            if (started || d != 0u8 || k == 3i64) {
-                out[n] = is (d < 10u8) : d + 48u8 : d + 87u8;
-                started = true;
-                n = n + 1i64;
-            }
-            v = v << 4u32;
-        }
-        i = i + 1i64;
+        pass n + (raw dotted(@src[12i64],@out[n]));
     }
-    pass n;
+    pass n + (raw words(src,@out[n],best+length,8i64));
 };
 
 pub func:c_inet_ntop = wild uint8->(int32:family, wild uint8->:src, wild uint8->:dst,
