@@ -1,11 +1,12 @@
 mod:signals;
 use "./files.npk".*;
+use "./thread_lock.npk".*;
 
 pub func:c_sigemptyset = int32(uint64->:set) never fails { (<-set) = 0u64; pass 0i32; };
-pub func:c_sigfillset = int32(uint64->:set) never fails { (<-set) = ~0u64; pass 0i32; };
+pub func:c_sigfillset = int32(uint64->:set) never fails { (<-set) = ~2147483648u64; pass 0i32; };
 
 func:valid = bool(int32:sig, Errors->:err) never fails {
-    if (sig >= 1i32 && sig <= 64i32) { pass true; }
+    if (sig >= 1i32 && sig <= 64i32 && sig != 32i32) { pass true; }
     err.code = 22i32;
     pass false;
 };
@@ -24,7 +25,24 @@ pub func:c_sigismember = int32(uint64->:set, int32:sig, Errors->:err) never fail
     if (!(raw valid(sig, err))) { pass -1i32; }
     pass is (((<-set) & (raw bit(sig))) != 0u64) : 1i32 : 0i32;
 };
+pub func:c_pthread_sigmask = int32(int32:how, wild int64->:set, wild int64->:prev, Errors->:err) never fails {
+    if (set == NULL) {
+        if ((sys(14i64, how, 0i64, prev, 8i64) ?| -1i64) < 0i64) { pass err.kernel; }
+        pass 0i32;
+    }
+    int64:mask = (<-set) & (~2147483648i64);
+    if ((sys(14i64, how, @mask, prev, 8i64) ?| -1i64) < 0i64) { pass err.kernel; }
+    pass 0i32;
+};
+
+pub func:c_kill = int32(int32:process_id, int32:sig, Errors->:err) never fails {
+    if (sig == 32i32) { err.code = 22i32; pass -1i32; }
+    Result<int64>:r = sys(62i64, process_id, sig);
+    if (r.is_error) { pass raw failed(err); }
+    pass 0i32;
+};
 pub func:c_raise = int32(int32:sig, Errors->:err) never fails {
+    if (sig == 32i32) { err.code = 22i32; pass -1i32; }
     int64:process_id = sys(39i64) ?| 0i64;
     int64:thread_id = sys(186i64) ?| 0i64;
     Result<int64>:r = sys(234i64, process_id, thread_id, sig);
@@ -35,21 +53,29 @@ pub func:c_raise = int32(int32:sig, Errors->:err) never fails {
 // Block this signal around publishing its handler and the kernel action.
 // The machine entry switches the checked stack limit on an alternate stack.
 pub func:c_sigaction = int32(int32:sig, wild int64->:action, wild int64->:prev,
-                            wild int64->:handlers, int64:entry, int64:restore, Errors->:err) never fails {
+                            wild int64->:handlers, int64:entry, int64:restore, wild int32->:gate, Errors->:err) never fails {
     if (!(raw valid(sig, err))) { pass -1i32; }
     int64:k = sig => int64;
-    uint64:mask = raw bit(sig);
+    uint64:mask = ~0u64;
     uint64:saved = 0u64;
     Result<int64>:block = sys(14i64, 0i64, @mask, @saved, 8i64);
     if (block.is_error) { pass raw failed(err); }
     int32:rc = 0i32;
-    int64:before = handlers[k];
+    drop lock(gate);
+    int64:before = atomic_from_ptr::<int64>(@handlers[k]).load();
     if (action != NULL) {
-        int64[4]:a = [action[0i64], action[1i64] | 67108864i64, restore, action[3i64]];
-        if (a[0i64] > 1i64) { a[0i64] = entry; }
+        int64[4]:a = [action[0i64], action[1i64] | 67108864i64, restore, action[3i64] & (~2147483648i64)];
+        // Publish a callable address before installing the trampoline.
+        // Leave it callable even if a later disposition is IGN or DFL.
+        if (a[0i64] > 1i64) {
+            atomic_from_ptr::<int64>(@handlers[k]).store(a[0i64]);
+            a[0i64] = entry;
+        }
         Result<int64>:r = sys(13i64, sig, @a[0i64], prev, 8i64);
-        if (r.is_error) { rc = raw failed(err); }
-        else { handlers[k] = action[0i64]; }
+        if (r.is_error) {
+            rc = raw failed(err);
+            atomic_from_ptr::<int64>(@handlers[k]).store(before);
+        }
     } else {
         Result<int64>:query = sys(13i64, sig, 0i64, prev, 8i64);
         if (query.is_error) { rc = raw failed(err); }
@@ -59,14 +85,15 @@ pub func:c_sigaction = int32(int32:sig, wild int64->:action, wild int64->:prev,
         prev[1i64] = prev[1i64] & (~67108864i64);
         prev[2i64] = 0i64;
     }
+    drop unlock(gate);
     discard(sys(14i64, 2i64, @saved, 0i64, 8i64) ?| 0i64);
     pass rc;
 };
 
-pub func:c_signal = int64(int32:sig, int64:handler, wild int64->:handlers, int64:entry, int64:restore, Errors->:err) never fails {
+pub func:c_signal = int64(int32:sig, int64:handler, wild int64->:handlers, int64:entry, int64:restore, wild int32->:gate, Errors->:err) never fails {
     int64[4]:a = [handler, 268435456i64, 0i64, 0i64];
     int64[4]:prev = [0i64, 0i64, 0i64, 0i64];
     if ((raw c_sigaction(sig, (@a[0i64]) =>! wild int64->, (@prev[0i64]) =>! wild int64->,
-                         handlers, entry, restore, err)) != 0i32) { pass -1i64; }
+                         handlers, entry, restore, gate, err)) != 0i32) { pass -1i64; }
     pass prev[0i64];
 };

@@ -102,7 +102,8 @@ pub func:wait_word = int32(wild int32->:word, int32:value, int32:clock,
         op = op + 9i64;
         if (clock == 0i32) { op = op + 256i64; }
     }
-    if ((sys(202i64, word, op, value, d, 0i64, -1i64) ?| -1i64) < 0i64) {
+    int64:call = is (interruptible) : 4096i64 + 202i64 : 202i64;
+    if ((sys(call, word, op, value, d, 0i64, -1i64) ?| -1i64) < 0i64) {
         int32:rc = t.kernel;
         if (rc != 11i32 && (rc != 4i32 || interruptible)) { pass rc; }
     }

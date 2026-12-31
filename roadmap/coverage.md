@@ -15,7 +15,7 @@ Stages 0 through 5 cover the static, single-threaded Linux x86-64 target. The [e
 
 Define feature macros before any include. The compiler supplies fundamental type macros and `__builtin_offsetof`. The library supplies the headers. Neither a complete hosted profile nor a drop-in replacement for a system sysroot is available yet.
 
-The [file control header](../include/fcntl.h) covers opening, access and status flags, descriptor duplication, advisory record locks and pipe sizing. The [stat header](../include/sys/stat.h) follows the Linux x86-64 kernel layout. [Standard streams](../include/stdio.h) support byte and wide orientation, four bytes of pushback and per-stream conversion state. Thread synchronization remains open. The [stream contract](../docs/abi.md#files-and-streams) describes supported modes, buffering and ownership.
+The [file control header](../include/fcntl.h) covers opening, access and status flags, descriptor duplication, advisory record locks and pipe sizing. The [stat header](../include/sys/stat.h) follows the Linux x86-64 kernel layout. [Standard streams](../include/stdio.h) support byte and wide orientation, four bytes of pushback and per-stream conversion state. The ordinary stream APIs use recursive ownership. The [stream contract](../docs/abi.md#files-and-streams) describes supported modes, buffering and ownership.
 
 [Formatted I/O](../docs/abi.md#formatted-io) covers sequential arguments, byte and wide strings, integer fields and real numbers. Conversion support is partial. The Linux error table covers 0 through 133 except unassigned 41 and 58. Unknown numbers use a decimal fallback. The `strerror` scratch area remains process-wide. The raw `va_list` reader supports general-purpose slots, double slots and long double stack alignment. Aggregate and vector varargs remain open.
 
@@ -27,38 +27,40 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 
 [Package 505](../research/advanced-math.md) covers the hyperbolic and inverse hyperbolic families, error and gamma functions, `fma` and `remquo` in all three formats. [complex.h](../include/complex.h) provides the 22 complex families of C17 7.3, the imaginary unit and the three constructors. [tgmath.h](../include/tgmath.h) selects real or complex calls by argument type under 7.25. Optional imaginary types, a full special-value and exception audit, and C23 extensions remain open.
 
-[Package 506](../docs/abi.md#locales) adds the C17 [locale interfaces](../include/locale.h), six category masks, `locale_t` selection and snapshots, [language information](../include/langinfo.h), bytewise collation and transformation keys. Both built-in profiles share their numeric, monetary, byte classification and calendar data. The active codeset and `MB_CUR_MAX` follow `LC_CTYPE`. Process state is single-threaded. Locale selection controls the encoding used by the conversion functions.
+[Package 506](../docs/abi.md#locales) adds the C17 [locale interfaces](../include/locale.h), six category masks, `locale_t` selection and snapshots, [language information](../include/langinfo.h), bytewise collation and transformation keys. Both built-in profiles share their numeric, monetary, byte classification and calendar data. The active codeset and `MB_CUR_MAX` follow `LC_CTYPE`. Locale selection controls the encoding used by the conversion functions.
 
 [Package 507](../docs/abi.md#multibyte-and-wide-characters) covers the C17 multibyte and Unicode conversion functions, wide strings and arrays, and all twelve wide classes with simple case mapping and descriptors. POSIX 2008 and X/Open 700 add bounded restartable conversion, explicit locale forms, wide string helpers and case-insensitive comparison. X/Open 700 and GNU include `wcwidth` and `wcswidth`. The GNU profile also includes `wmempcpy`, `wcschrnul`, `wcswcs` and the UTF-8 unit calls from C23.
 
 [Package 508](../docs/abi.md#stream-state) adds C17 wide stream I/O, orientation, all six wide formatted operations and their `va_list` variants, byte-format wide character fields, integer and real wide conversions and `wcsftime`. POSIX adds `open_wmemstream` and `wcsftime_l`. The GNU profile includes explicit-locale numeric conversions. The C23 profile enables binary prefixes for wide integer conversions. The new [position type](../include/stdio.h) requires recompiling users of `fpos_t`.
 
-[Package 509](../docs/testing.md#static-lua) runs the static Lua 5.4.7 interpreter, including all ten built-in libraries. The POSIX 1995, X/Open 500 and GNU profiles expose `flockfile`, `ftrylockfile`, `funlockfile`, `getc_unlocked`, `getchar_unlocked`, `putc_unlocked` and `putchar_unlocked`. Recursive ownership is tested with one thread. Package 605 covers contention and 704 covers loading C modules.
+[Package 509](../docs/testing.md#static-lua) runs the static Lua 5.4.7 interpreter, including all ten built-in libraries. The POSIX 1995, X/Open 500 and GNU profiles expose `flockfile`, `ftrylockfile`, `funlockfile`, `getc_unlocked`, `getchar_unlocked`, `putc_unlocked` and `putchar_unlocked`. Package 605 adds concurrent ownership tests. Package 704 covers loading C modules.
 
 [Package 601](../docs/abi.md#static-thread-local-storage) supports C17 `_Thread_local` in the static executable, a per-thread `errno` and kernel error, compiler stack guards and local C++ thread destructor registration. The [worker tests](../docs/testing.md#static-thread-local-storage) exercise private lifecycle hooks. The private Linux fixture remains an independent check of that ABI.
 
-[Package 602](../docs/abi.md#pthread-lifecycle) adds 29 [pthread.h](../include/pthread.h) functions. The 28 POSIX names cover lifecycle, thread identity, attributes and thread-specific data. `_GNU_SOURCE` adds `pthread_getattr_np`. [sched.h](../include/sched.h) supplies the scheduling policy constants and priority structure used by attributes. Four thread limit queries are available through [unistd.h](../include/unistd.h). The [parallel counter](../examples/pcount.c) uses separate descriptors and buffers. Sharing the allocator, streams, locale or environment concurrently is still outside the supported subset.
+[Package 602](../docs/abi.md#pthread-lifecycle) adds 29 [pthread.h](../include/pthread.h) functions. The 28 POSIX names cover lifecycle, thread identity, attributes and thread-specific data. `_GNU_SOURCE` adds `pthread_getattr_np`. [sched.h](../include/sched.h) supplies the scheduling policy constants and priority structure used by attributes. Four thread limit queries are available through [unistd.h](../include/unistd.h). The [parallel counter](../examples/pcount.c) uses separate descriptors and buffers.
 
 [Package 603](../docs/abi.md#pthread-synchronization) adds 32 functions in `pthread.h`. They cover private mutexes, their attributes and owner recovery, one-time initialization, condition variables and their attributes. The [byte histogram](../examples/histogram.c) passes buffers through a bounded queue. POSIX 2024, X/Open 800 and GNU profiles expose `pthread_mutex_clocklock` and `pthread_cond_clockwait`. The two GNU static mutex initializers require `_GNU_SOURCE`. Process sharing and priority protocols other than `PTHREAD_PRIO_NONE` return `ENOTSUP`.
 
 [Package 604](../docs/testing.md#locks-barriers-and-semaphores) adds 27 pthread calls for read-write locks, spin locks, barriers and attributes. These locks, barriers and the eight [unnamed semaphore calls](../include/semaphore.h) can operate across processes using shared mappings. The package also adds `sched_yield`, all 25 C thread functions in [threads.h](../include/threads.h), the [atomic header](../include/stdatomic.h), six addressable flag and fence functions and nine out-of-line compiler helpers. The [parallel sort](../examples/psort.c) combines C threads with a reusable pthread barrier.
 
+[Package 605](../docs/testing.md#cancellation-and-shared-state) adds `pthread_cancel`, `pthread_testcancel`, `pthread_setcancelstate`, `pthread_setcanceltype`, `pthread_atfork` and paired cleanup macros in [pthread.h](../include/pthread.h). [signal.h](../include/signal.h) exposes `pthread_kill` and `pthread_sigmask` with POSIX 1995, X/Open 500 or GNU visibility. The [cancellation points](../docs/abi.md#cancellation-and-fork) and [shared state rules](../docs/abi.md#shared-library-state) cover the static target. A full audit of optional cancellation points, signal safety and remaining process-wide data belongs to 804.
+
 ## Remaining work
 
 | Area | First package | Remaining work and profiles |
 | --- | --- | --- |
-| Process startup, exit handlers, errno | 003, 006, 110, 204, 305, 405, 601, 602 | 605 for shared state, 701 for PIE, 703 for dynamic TLS |
+| Process startup, exit handlers, errno | 003, 006, 110, 204, 305, 405, 601, 602, 605 | 701 for PIE, 703 for dynamic TLS |
 | string.h, strings.h | 004, 005, 108, 305, 506 | 705, 803, 804 for additional collation data and extensions |
-| ctype.h, locale.h, langinfo.h | 007, 506, 507 | 605 for thread isolation, 705 for external locale data |
+| ctype.h, locale.h, langinfo.h | 007, 506, 507, 605 | 705 for external locale data |
 | stddef.h, stdint.h, limits.h, inttypes.h, assert.h, stdbool.h, stdlib.h | 101–110, 407, 409, 502, 507, 508 | 803 for remaining C23 changes |
 | float.h, stdarg.h, stdalign.h, stdnoreturn.h, iso646.h, stdatomic.h | 301, 501, 604, 802 | Check compiler ownership and implement remaining macros |
 | unistd.h, fcntl.h, sys/types.h, sys/stat.h, sys/mman.h | 006, 102, 201, 202, 401, 407, 408 | 705, 707, 804 for remaining POSIX I/O, VM, metadata and process options |
-| stdio.h | 203–207, 302–305, 407, 503, 508, 509 | 605, 803, 804 for concurrent stream locking, C23 and positional arguments |
+| stdio.h | 203–207, 302–305, 407, 503, 508, 509, 605 | 803, 804 for C23 and positional arguments |
 | dirent.h, libgen.h, glob.h, fnmatch.h, sys/wait.h, spawn.h, sys/resource.h, termios.h | 401–408 | 705, 707 and 804 for Unix options |
-| time.h, sys/time.h, signal.h, setjmp.h | 403–406, 506 | TZif rule tails, thread behavior and POSIX variants in 602–605, 804 |
+| time.h, sys/time.h, signal.h, setjmp.h | 403–406, 506, 605 | TZif rule tails and remaining POSIX variants in 804 |
 | math.h, fenv.h, complex.h, tgmath.h | 501, 504, 505 | 802 for the C17 audit and 803 for C23 |
 | wchar.h, wctype.h, uchar.h | 507, 508 | 705 for external data, 803 for C23 qualifiers |
-| pthread.h, sched.h, threads.h, semaphore.h | 602–604 | Cancellation in 605, named semaphores and scheduling in 706. Priority protocols, shared mutexes and conditions and profile audit in 804 |
+| pthread.h, sched.h, threads.h, semaphore.h | 602–605 | Named semaphores and scheduling in 706. Priority protocols, shared mutexes and conditions and profile audit in 804 |
 | sys/socket.h, netdb.h, arpa/inet.h, poll.h, sys/select.h | 606–608 | Socket options, protocols and Linux-specific APIs in 804 |
 | dlfcn.h, pwd.h, grp.h, iconv.h, regex.h, aio.h, mqueue.h | 704–706 | POSIX and GNU matrix in 804 |
 | stdbit.h, stdckdint.h | 803 | Compiler coordination and C23 conformance |

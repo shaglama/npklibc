@@ -2,10 +2,12 @@ mod:thread_c;
 use "./tls.npk".*;
 use "./thread_mutex.npk".*;
 use "./thread_cond.npk".*;
+use "./thread_cancel.npk".*;
 use "./thread_keys.npk".*;
 
 // C17 7.26 uses its own result space. No error writes public errno.
 pub func:status = int32(int32:rc) never fails {
+    if (rc == CANCEL) { pass CANCEL; }
     if (rc == 0i32) { pass 0i32; }
     if (rc == 16i32) { pass 1i32; }
     if (rc == 12i32) { pass 3i32; }

@@ -21,7 +21,10 @@ pub struct:Thread = {
     int64:stack_low;                       // FS+112, LLVM split stack
     int64:guard;                           // -1 for caller-supplied stacks
     int64:mask; int64:joining;
-    int64:robust; int64:once;              // heads of the owner's cleanup lists
+    int64:robust; int64:cleanup;
+    int32:requested; int32:disabled;       // FS+160 and +164, npk_sys6
+    int32:asynchronous; int32:exiting;     // FS+168 and +172, cancellation signal
+    int64[32]:local;                       // FS+176, libc scratch (scripts/abi.py)
 };
 
 // No source bytes for an all-.tbss program. The rest of PT_TLS can
@@ -111,6 +114,7 @@ pub func:make_record = int64(int64:stack_low, Image->:image, int64:spare) never 
     }
     wild Thread->:t = #wild_ptr<Thread>(tp);
     t.address = tp;
+    t.local[1i64] = -1i64; // LC_GLOBAL_LOCALE
     t.base = base;
     t.length = length;
     t.canary = image.canary;
@@ -135,6 +139,7 @@ pub func:c_tls_init = int64(wild int64->:aux, wild Thread->:boot, Image->:image)
     }
     wild Thread->:main_record = #wild_ptr<Thread>(tp);
     main_record.id = 1i64;
+    main_record.local[1i64] = -1i64;
     main_record.stack_addr = boot.stack_low - 4096i64;
     main_record.size = 8388608i64;
     main_record.guard = 4096i64;

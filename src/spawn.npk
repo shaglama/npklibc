@@ -1,4 +1,5 @@
 mod:spawn;
+use "./thread_lock.npk".*;
 use "./execute.npk".*;
 use "./files.npk".*;
 use "./heap.npk".*;
@@ -166,8 +167,12 @@ func:launch = int32(int32->:child, int64:path, wild Actions->:actions, wild Attr
         discard(sys(3i64, ends[1i64]) ?| 0i64);
         if (writer < 0i64) { discard(sys(3i64, ends[0i64]) ?| 0i64); pass why; }
     }
+    // PATH search in the child may allocate. Fork between complete
+    // allocator transactions and release the copied gate in both tasks.
+    drop lock((@h.gate) =>! wild int32->);
     int64:id = sys(57i64) ?| -1i64;
     int32:code = err.kernel;
+    drop unlock((@h.gate) =>! wild int32->);
     if (id == 0i64) {
         discard(sys(3i64, ends[0i64]) ?| 0i64);
         code = raw attributes(attr, err);

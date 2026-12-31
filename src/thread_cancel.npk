@@ -1,0 +1,44 @@
+mod:thread_cancel;
+use "./tls.npk".*;
+
+// Only the target changes its mode. The requester publishes the pending
+// bit before inspecting that mode. The same fields guard the syscall
+// instruction and signal return in floor.asm.
+pub func:pending = bool(wild Thread->:t) never fails {
+    pass atomic_from_ptr::<int32>(@t.requested).load() != 0i32 &&
+         atomic_from_ptr::<int32>(@t.disabled).load() == 0i32;
+};
+
+// A private result, consumed by the adapter only after the caller has
+// removed its waiter, released any claim and restored user ownership.
+pub fixed int32:CANCEL = -4095i32;
+
+pub func:async_check = int32(wild Thread->:t) never fails {
+    if ((raw pending(t)) && atomic_from_ptr::<int32>(@t.asynchronous).load() != 0i32) { pass CANCEL; }
+    pass 0i32;
+};
+
+pub func:c_pthread_testcancel = int32(wild Thread->:t) never fails {
+    pass is (raw pending(t)) : CANCEL : 0i32;
+};
+
+pub func:c_pthread_setcancelstate = int32(int32:state, wild int32->:prior, wild Thread->:t) never fails {
+    if (state != 0i32 && state != 1i32) { pass 22i32; }
+    int32:v = atomic_from_ptr::<int32>(@t.disabled).swap(state);
+    if (prior != NULL) { (<-prior) = v; }
+    pass raw async_check(t);
+};
+
+pub func:c_pthread_setcanceltype = int32(int32:mode, wild int32->:prior, wild Thread->:t) never fails {
+    if (mode != 0i32 && mode != 1i32) { pass 22i32; }
+    int32:v = atomic_from_ptr::<int32>(@t.asynchronous).swap(mode);
+    if (prior != NULL) { (<-prior) = v; }
+    pass raw async_check(t);
+};
+
+pub func:c_cancel_finish = int32(wild Thread->:t) never fails {
+    atomic_from_ptr::<int32>(@t.disabled).store(1i32);
+    atomic_from_ptr::<int32>(@t.exiting).store(1i32);
+    atomic_from_ptr::<int32>(@t.requested).store(0i32);
+    pass 0i32;
+};

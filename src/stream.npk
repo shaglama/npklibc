@@ -2,6 +2,8 @@
 // static objects have the same layout as heap-allocated streams.
 mod:stream;
 use "./files.npk".*;
+use "./thread_lock.npk".*;
+pub struct:StreamList = { int64:head; int32:gate; };
 use "./multibyte.npk".*;
 use "./heap.npk".*;
 use "./bytes.npk".*;
@@ -16,6 +18,7 @@ pub struct:Stream = {
     int64:report; int64:extent; int64:internal;
     // Zero is unoriented, -1 is byte, positive is the saved MB_CUR_MAX.
     int64:encoding; int64:push_size; int64:locks; State:decoder;
+    int64:owner;
 };
 
 pub func:stream = wild Stream->(int64:p) never fails { pass #wild_ptr<Stream>(p); };
@@ -115,14 +118,22 @@ pub func:initialize = NIL(int64:p, int64:file, int64:flags) never fails {
     pass NIL;
 };
 
-pub func:attach = int64(int64:p, int64:file, int64:flags, int64->:list) never fails {
+pub func:attach = int64(int64:p, int64:file, int64:flags, StreamList->:list) never fails {
     drop initialize(p, file, flags);
+    pass raw publish_stream(p, list);
+};
+
+// Publish only a fully initialized object. A concurrent flush may
+// inspect it as soon as the list lock is released.
+pub func:publish_stream = int64(int64:p, StreamList->:list) never fails {
     wild Stream->:f = raw stream(p);
-    // Initialize on attachment only. Reopening retains explicit ownership.
     f.locks = 0i64;
+    f.owner = 0i64;
     f.dynamic = 1i64;
-    f.next = <-list;
-    (<-list) = p;
+    drop lock((@list.gate) =>! wild int32->);
+    f.next = list.head;
+    list.head = p;
+    drop unlock((@list.gate) =>! wild int32->);
     pass p;
 };
 
@@ -139,7 +150,7 @@ pub func:unread = int64(wild Stream->:f) never fails {
 pub func:drain = int32(wild Stream->:f, Errors->:err) never fails {
     int64:done = 0i64;
     while (done < f.endpos) unbounded {
-        Result<int64>:r = sys(1i64, f.file, f.buf + done, f.endpos - done);
+        Result<int64>:r = sys(4096i64 + 1i64, f.file, f.buf + done, f.endpos - done);
         if (r.is_error) {
             if (err.kernel == 4i32) { continue; }
             if (done != 0i64) {
@@ -216,23 +227,38 @@ pub func:push_back = int32(wild Stream->:f, int32:c, Errors->:err) never fails {
     pass c & 255i32;
 };
 
+pub func:release_stream = NIL(wild Stream->:f) never fails {
+    if ((atomic_from_ptr::<int64>(@f.owner).swap(0i64) & 1i64) != 0i64) {
+        discard(sys(202i64, @f.owner, 129i64, 1i64) ?| 0i64);
+    }
+    pass NIL;
+};
+
 // Before an interactive input refill, send pending line-buffered
 // prompts. An output error belongs to that output stream.
-func:prompts = NIL(int64:head, Errors->:err) never fails {
-    int64:cur = head;
+func:prompts = NIL(StreamList->:list, Errors->:err) never fails {
+    // Never block on another stream while holding the input lock.
+    drop lock((@list.gate) =>! wild int32->);
+    int64:cur = list.head;
     while (cur != 0i64) unbounded {
         wild Stream->:out = raw stream(cur);
-        if (out.direction == 2i64 && out.policy == 1i64 && out.kind == 0i64 && out.endpos > 0i64) {
-            discard(raw drain(out, err));
+        if (atomic_from_ptr::<int64>(@out.owner).compare_exchange(0i64, -2i64) == 0i64) {
+            drop unlock((@list.gate) =>! wild int32->);
+            if (out.direction == 2i64 && out.policy == 1i64 && out.kind == 0i64 && out.endpos > 0i64) {
+                discard(raw drain(out, err));
+            }
+            drop lock((@list.gate) =>! wild int32->);
+            drop release_stream(out);
         }
         cur = out.next;
     }
+    drop unlock((@list.gate) =>! wild int32->);
     pass NIL;
 };
 
 // Consume pushback first. Large requests read directly into the destination.
 // A short kernel transfer alone does not prove end of file.
-pub func:receive = int64(wild Stream->:f, wild uint8->:dest, int64:n, int64->:list, Errors->:err) never fails {
+pub func:receive = int64(wild Stream->:f, wild uint8->:dest, int64:n, StreamList->:list, Errors->:err) never fails {
     if (!(raw begin_io(f, 1i64, err)) || f.eof != 0i64) { pass 0i64; }
     int64:got = 0i64;
     while (got < n && f.push_size > 0i64) decreases f.push_size {
@@ -268,8 +294,8 @@ pub func:receive = int64(wild Stream->:f, wild uint8->:dest, int64:n, int64->:li
         wild uint8->:target = #wild_ptr<uint8>(f.buf);
         if (direct) { target = (@dest[got]) =>! wild uint8->; }
         int64:amount = is (direct) : want : f.capacity;
-        if (f.policy != 0i64) { drop prompts(<-list, err); }
-        Result<int64>:r = sys(0i64, f.file, target, amount);
+        if (f.policy != 0i64) { drop prompts(list, err); }
+        Result<int64>:r = sys(4096i64 + 0i64, f.file, target, amount);
         if (r.is_error) {
             if (err.kernel == 4i32) { continue; }
             discard(raw bad(f, err, err.kernel));
@@ -337,7 +363,7 @@ pub func:send = int64(wild Stream->:f, wild uint8->:src, int64:n, Heap->:h, Erro
         if (f.endpos == f.capacity && (raw drain(f, err)) != 0i32) { break; }
         int64:want = n - done;
         if (f.policy == 2i64 || (f.policy == 0i64 && f.endpos == 0i64 && want >= f.capacity)) {
-            Result<int64>:r = sys(1i64, f.file, @src[done], want);
+            Result<int64>:r = sys(4096i64 + 1i64, f.file, @src[done], want);
             if (r.is_error) {
                 if (err.kernel == 4i32) { continue; }
                 discard(raw bad(f, err, err.kernel));

@@ -7,7 +7,7 @@ extern main, _Exit, exit, __npk_tls_init
 
 section .bss
 align 16
-tcb: resb 160                   ; tls.Thread, also used before reading PT_TLS
+tcb: resb 432                   ; tls.Thread, also used before reading PT_TLS
 environ: resq 1
 __npk_vdso: resq 1
 page_size: resd 1
@@ -88,6 +88,16 @@ _start:
     test rax, rax
     js .failed
 .enter:
+    ; Signal 32 belongs to the runtime, even across exec.
+    push 1
+    shl qword [rsp], 31
+    mov eax, 14
+    mov edi, 1
+    mov rsi, rsp
+    xor edx, edx
+    mov r10d, 8
+    syscall
+    add rsp, 8
     mov rdi, [r12]
     lea rsi, [r12 + 8]
     mov rdx, [environ]

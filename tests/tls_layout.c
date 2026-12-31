@@ -24,6 +24,7 @@ int main(int argc, char **argv, char **env)
     __asm__ volatile ("movq %%fs:0,%0" : "=r"(self));
     if (!self || self[0]!=(unsigned long)self || (void *)(self+1)!=&errno || !self[14]) return 1;
     if (self[18] || self[19]) return 15; /* no owned robust locks or pending initializers */
+    if (self[20] || self[21] || self[23]!=~0UL || self[53]) return 16;
     while (*env) ++env;
     unsigned long *aux=(unsigned long *)(env+1);
     while (aux[0] && aux[0]!=25) aux+=2;

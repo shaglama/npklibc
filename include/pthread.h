@@ -4,6 +4,29 @@
 #include <sched.h>
 #include <time.h>
 
+#define PTHREAD_CANCEL_ENABLE 0
+#define PTHREAD_CANCEL_DISABLE 1
+#define PTHREAD_CANCEL_DEFERRED 0
+#define PTHREAD_CANCEL_ASYNCHRONOUS 1
+#define PTHREAD_CANCELED ((void *)-1)
+int pthread_atfork(void (*)(void), void (*)(void), void (*)(void));
+int pthread_cancel(pthread_t);
+int pthread_setcancelstate(int, int *);
+int pthread_setcanceltype(int, int *);
+void pthread_testcancel(void);
+
+struct __npk_cleanup {
+    void *__previous;
+    void (*__routine)(void *);
+    void *__argument;
+};
+void __npk_cleanup_push(struct __npk_cleanup *, void (*)(void *), void *);
+void __npk_cleanup_pop(int);
+#define pthread_cleanup_push(fn,arg) do { \
+    struct __npk_cleanup __frame; \
+    __npk_cleanup_push(&__frame,(fn),(arg)); do {
+#define pthread_cleanup_pop(run) } while (0); __npk_cleanup_pop((run)); } while (0)
+
 #define PTHREAD_CREATE_JOINABLE 0
 #define PTHREAD_CREATE_DETACHED 1
 #define PTHREAD_INHERIT_SCHED 0

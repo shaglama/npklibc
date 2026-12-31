@@ -16,6 +16,7 @@ import system_programs
 from run import executable, file_case, require, run, variadic, check_diagnostics
 
 root = Path("build/suite")
+thread_checks.cancellation(root, executable, run, suite=True)
 thread_checks.primitives(root, executable, run, suite=True)
 thread_checks.synchronization(root, executable, run, suite=True)
 thread_checks.exercise(root, executable, run, suite=True)

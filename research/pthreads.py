@@ -16,6 +16,7 @@ parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--base", type=Path, help="directory with an earlier archive and matching crt1.o")
 mode = parser.add_mutually_exclusive_group()
 mode.add_argument("--primitives", action="store_true", help="measure rwlocks, spin locks, semaphores and barriers")
+mode.add_argument("--shared", action="store_true", help="measure CPU time with a parked peer")
 mode.add_argument("--sync", action="store_true", help="measure mutexes, once and condition variables")
 parser.add_argument("--cpus", type=int, default=1, help="use the first N allowed logical CPUs")
 parser.add_argument("--separate", action="store_true", help="pin each of the two primitive workers individually")
@@ -27,7 +28,7 @@ if not 1 <= args.cpus <= len(allowed):
     parser.error(f"--cpus must be between 1 and {len(allowed)}")
 cpus = allowed[:args.cpus]
 os.sched_setaffinity(0, cpus)
-program = "primitives" if args.primitives else "sync" if args.sync else "pthreads"
+program = "shared" if args.shared else "primitives" if args.primitives else "sync" if args.sync else "pthreads"
 suffix = "" if args.cpus == 1 else f"-{args.cpus}cpu"
 flags = ["-pthread", "-ffreestanding", "-fno-stack-protector"]
 if args.separate:
@@ -45,7 +46,9 @@ if args.base:
     libraries.append("base")
 
 samples = {}
-if args.primitives:
+if args.shared:
+    names = ["alloc64", "alloc2049", "getenv", "encoding", "stream-lock", "fputc", "unlocked", "fwrite64"]
+elif args.primitives:
     names = ["read", "write", "busy-write", "spin", "sem", "mtx", "sem-round-trip", "barrier"]
 elif args.sync:
     names = ["lock-unlock", "busy-try", "once", "empty-signal", "recursive", "nested", "round-trip", "shared-counter"]

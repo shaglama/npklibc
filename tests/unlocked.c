@@ -8,12 +8,13 @@
 #define CHECK(e) do { if (!(e)) { fprintf(stderr, "unlocked line %d: %s\n", __LINE__, #e); return 1; } } while (0)
 
 #ifdef NPKLIBC_STDIO_H
-/* White-box check of the private count before there is a second thread
-   to observe contention. The IR generator checks the header shape. */
+/* A nonzero owner accounts for the first hold. The counter records
+   additional holds. The IR generator checks the header shape. */
 static long depth(FILE *f) {
-    long n;
+    long n,owner;
     memcpy(&n, (unsigned char *)f + 24*sizeof(long), sizeof n);
-    return n;
+    memcpy(&owner, (unsigned char *)f + 26*sizeof(long), sizeof owner);
+    return n + (owner != 0);
 }
 #define DEPTH(f,n) CHECK(depth(f) == (n))
 #else

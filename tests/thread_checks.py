@@ -37,6 +37,22 @@ def callers(suite):
         ("npklibc", "gcc"), ("npklibc", "clang"), ("glibc", "gcc"), ("musl", "gcc")]
 
 
+def cancellation(root, executable, run, suite=False):
+    level = "O2" if suite else root.name
+    for lib, cc in callers(suite):
+        target = lib == "npklibc"
+        cases = ["sem_cancel", "cancel", "cancel_wait", "stream_lock", "shared_libc", "thread_fork"]
+        if target:
+            cases += ["cancel_np", "thread_state", "cancel_relay"]
+        for name in cases:
+            path = root / f"{name}-{lib}-{cc}"
+            compile_c(f"tests/{name}.c", path, lib, level, cc, flags=["-DNPK"] if target else ["-pthread"])
+            if target:
+                executable(path)
+            check(run(path) == b"", f"{path} cancellation or shared state")
+        print(f"{root} {lib} {cc} cancellation, cleanup, shared state and fork passed", flush=True)
+
+
 def primitives(root, executable, run, suite=False):
     level = "O2" if suite else root.name
     for lib, cc in callers(suite):
@@ -47,9 +63,6 @@ def primitives(root, executable, run, suite=False):
         cases = ["rwlock", "barrier", "sem", "sem_race", "shared_sync", "c_threads", "atomics"]
         if target:
             cases += ["primitives_np", "atomic_calls", "atomic_wide"]
-        else:
-            # Record the reference contract before adding cancellation in 605.
-            cases.append("sem_cancel")
         for name in cases:
             extra = []
             if lib == "musl" and name == "atomics":

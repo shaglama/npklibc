@@ -3,6 +3,7 @@
 from pathlib import Path
 import sys
 import locale_abi
+import shared_abi
 import wide_abi
 
 # Literal IR types keep the public signatures independent of compiler output.
@@ -94,7 +95,19 @@ SIGNATURES = {
         "__npk_sort_step": "i32 ptr addr i64 i64 i32",
         "__npk_find_step": "i32 ptr addr addr i64 i64 i32",
     },
+    "thread_lock": {"__npk_library_lock": "void ptr", "__npk_library_unlock": "void ptr"},
+    "thread_cancel": {
+        "pthread_testcancel": "void:current", "pthread_setcancelstate": "i32 i32 ptr:current",
+        "pthread_setcanceltype": "i32 i32 ptr:current", "__npk_cancel_finish": "void:current",
+    },
+    "core": {"__npk_fork_snapshot": "i32:streams heap current shells errno"},
     "pthreads": {
+        "pthread_atfork": "i32 addr addr addr:hooks registry",
+        "__npk_fork_count": "i64:hooks", "__npk_fork_hook": "addr i64 i64 i32:hooks",
+        "__npk_fork_enter": "i64:registry keys __npk_shared current",
+        "__npk_fork_leave": "void i32 i64:registry keys __npk_shared current",
+        "pthread_cancel": "i32 i64:&__npk_cancel_signal &npk_restore registry current",
+        "pthread_kill": "i32 i64 i32:registry current",
         "thrd_join": "i32 i64 ptr:registry current", "thrd_detach": "i32 i64:registry current",
         "pthread_self": "i64:current", "pthread_equal": "i32 i64 i64",
         "pthread_join": "i32 i64 ptr:registry current",
@@ -107,7 +120,8 @@ SIGNATURES = {
     },
     "thread_once": {
         "__npk_once_done": "i32 ptr", "__npk_once_enter": "i32 addr addr:current",
-        "__npk_once_complete": "void:current", "__npk_once_abandon": "void:current",
+        "__npk_once_complete": "void:current", "__npk_cleanup_take": "addr ptr:current",
+        "__npk_cleanup_push": "void addr addr addr:current",
     },
     "thread_mutex": {
         "pthread_mutexattr_init": "i32 ptr", "pthread_mutexattr_destroy": "i32 ptr",
@@ -247,11 +261,11 @@ SIGNATURES = {
         "open_wmemstream": "addr addr addr:streams heap errno",
     },
     "stdio": {
-        "flockfile": "void ptr", "ftrylockfile": "i32 ptr", "funlockfile": "void ptr",
-        "popen": "addr addr ptr:streams environ &shell heap errno", "pclose": "i32 addr:streams heap errno",
+        "flockfile": "void ptr:current", "ftrylockfile": "i32 ptr:current", "funlockfile": "void ptr:current",
+        "popen": "addr addr ptr:streams environ &shell heap errno", "pclose": "i32 addr:streams heap errno current",
         "fopen": "addr addr ptr:streams heap errno", "fdopen": "addr i32 ptr:streams heap errno",
-        "freopen": "addr addr ptr addr:streams heap errno", "fileno": "i32 ptr:errno",
-        "fclose": "i32 addr:streams heap errno", "fflush": "i32 addr:streams errno",
+        "freopen": "addr addr ptr addr:streams heap errno current", "fileno": "i32 ptr:errno",
+        "fclose": "i32 addr:streams heap errno current", "fflush": "i32 addr:streams errno current",
         "setvbuf": "i32 addr addr i32 i64:heap errno", "setbuf": "void addr addr:heap errno",
         "fread": "i64 ptr i64 i64 ptr:streams errno", "fwrite": "i64 ptr i64 i64 ptr:heap errno",
         "fgetc": "i32 ptr:streams errno", "getchar": "i32:stdin streams errno", "ungetc": "i32 i32 ptr:errno",
@@ -314,14 +328,15 @@ SIGNATURES = {
         "strptime": "ptr ptr ptr ptr:&dates",
     },
     "signals": {
+        "kill": "i32 i32 i32:errno",
         "sigemptyset": "i32 ptr",
-        "sigfillset": "i32 ptr",
+        "sigfillset": "i32 ptr", "pthread_sigmask": "i32 i32 ptr ptr:errno",
         "sigaddset": "i32 ptr i32:errno",
         "sigdelset": "i32 ptr i32:errno",
         "sigismember": "i32 ptr i32:errno",
         "raise": "i32 i32:errno",
-        "sigaction": "i32 i32 ptr ptr:npk_handlers &npk_deliver &npk_restore errno",
-        "signal": "addr i32 addr:npk_handlers &npk_deliver &npk_restore errno",
+        "sigaction": "i32 i32 ptr ptr:npk_handlers &npk_deliver &npk_restore __npk_shared errno",
+        "signal": "addr i32 addr:npk_handlers &npk_deliver &npk_restore __npk_shared errno",
     },
     "execute": {
         "execv": "i32 addr addr:environ errno",
@@ -330,7 +345,7 @@ SIGNATURES = {
         "vexecl": "i32 addr addr ptr:environ &shell heap errno",
         "vexeclp": "i32 addr addr ptr:environ &shell heap errno",
         "vexecle": "i32 addr addr ptr:environ &shell heap errno",
-        "system": "i32 addr:&shell environ errno",
+        "system": "i32 addr:&shell environ shells __npk_shared errno",
     },
     "spawn": {
         "posix_spawn": "i32 ptr addr ptr ptr addr addr:environ &shell heap errno",
@@ -389,11 +404,9 @@ SIGNATURES = {
         "sigpending": "i32 ptr",
         "sigsuspend": "i32 ptr",
         "sigaltstack": "i32 ptr ptr",
-        "kill": "i32 i32 i32",
         "pause": "i32",
         "getpid": "i32",
         "getppid": "i32",
-        "fork": "i32",
         "execve": "i32 ptr ptr ptr",
         "waitpid": "i32 i32 ptr i32",
         "wait": "i32 ptr",
@@ -462,7 +475,7 @@ def params(types):
     return ", ".join(f"{t} %a{i}" for i, t in enumerate(types))
 
 
-def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
+def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None, unlocked=False):
     # 'addr' crosses as a C pointer and an LP64 integer in Nitpick.
     # Arguments after a colon are private context, absent from the C prototype.
     api, _, context = sig.partition(":")
@@ -480,7 +493,9 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
     expected = f'define {result} @"{symbol}"({params(n_args)}) "split-stack" null_pointer_is_valid {{'
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
-    if predicate:
+    if unlocked:
+        name = shared_abi.UNLOCKED[name]
+    elif predicate:
         # Specialize the descriptor argument of iswctype or iswctype_l.
         c_args.pop(1)
         name = predicate + ("_l" if name.endswith("_l") else "")
@@ -489,8 +504,9 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
         name += "_l"
     else:
         print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_flag_take", "__npk_create_result", "__npk_atomic_compare", "__npk_atomic_native",
-                "__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_once_abandon",
+    internal = {"__npk_fork_count", "__npk_fork_hook", "__npk_fork_enter", "__npk_fork_leave",
+                "__npk_flag_take", "__npk_create_result", "__npk_atomic_compare", "__npk_atomic_native",
+                "__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_cleanup_take", "__npk_cancel_finish",
                 "__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
                 "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
@@ -499,6 +515,8 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
     # at the C callback boundary, retaining the Nitpick checks.
     inline = " alwaysinline" if name in ("__npk_once_done", "__npk_whole", "__npk_quick", "__npk_ordinary", "__npk_fast_plane") else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid{inline} {{')
+    if name in ("close", "system"):
+        print("  call void @pthread_testcancel()")
     values = []
     for j, t in enumerate(args):
         if predicate and j == 1:
@@ -514,8 +532,12 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
         print("  %above = icmp ugt ptr %a0, %a1")
         print("  %back = zext i1 %above to i8")
         values.append("i8 %back")
+    shared_abi.enter(name, context.split())
     for arg in context.split():
-        if arg == "encoding":
+        if arg in shared_abi.LOCAL:
+            shared_abi.slot(arg)
+            values.append(f"ptr %{arg}")
+        elif arg == "encoding":
             print("  %encoding = call i64 @__npk_mb_cur_max()")
             values.append("i64 %encoding")
         elif arg == "work":
@@ -544,11 +566,15 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
             values.append(f"i64 ptrtoint (ptr @{arg[1:]} to i64)")
         else:
             values.append(f"ptr @{arg}")
-    print(f"""  %r = call {result} @{symbol}({", ".join(values)}){inline}
-  %err = extractvalue {result} %r, 1
+    pointer = shared_abi.stream(name, context.split())
+    print(f'  %r = call {result} @{symbol}({", ".join(values)}){inline}')
+    shared_abi.leave(name, context.split(), pointer)
+    print(f"""  %err = extractvalue {result} %r, 1
   %ok = icmp eq i32 %err, 0
   br i1 %ok, label %success, label %failed
 success:""")
+    if name in ("clock_nanosleep", "sleep"):
+        print("  call void @pthread_testcancel()")
     if "fp" in context.split():
         print("""  %exceptions = load i32, ptr %flags
   %any = icmp ne i32 %exceptions, 0
@@ -557,6 +583,17 @@ raise:
   call i32 @feraiseexcept(i32 %exceptions)
   br label %finish
 finish:""")
+    if name in {"pthread_cancel", "pthread_setcancelstate", "pthread_setcanceltype", "pthread_testcancel",
+                "pthread_join", "thrd_join", "sem_wait", "sem_timedwait", "sem_clockwait",
+                "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_clockwait",
+                "cnd_wait", "cnd_timedwait"}:
+        print("""  %status = extractvalue { i32, i32 } %r, 0
+  %cancel = icmp eq i32 %status, -4095
+  br i1 %cancel, label %unwind, label %normal
+unwind:
+  call void @pthread_exit(ptr inttoptr (i64 -1 to ptr))
+  unreachable
+normal:""")
     if ret == "void":
         print("  ret void")
     else:
@@ -567,6 +604,14 @@ finish:""")
             print(f"  ret {ret} %value")
     print("failed:")
     if module == "io":
+        if name in {"read", "write", "__npk_openat", "creat", "__npk_fcntl", "fsync", "fdatasync",
+                    "nanosleep", "pause", "sigsuspend", "tcdrain", "wait", "waitpid"}:
+            print("""  %interrupted = icmp eq i32 %err, -125
+  br i1 %interrupted, label %check_cancel, label %publish
+check_cancel:
+  call void @pthread_testcancel()
+  br label %publish
+publish:""")
         invalid = "ptr inttoptr (i64 -1 to ptr)" if ret == "addr" else f"{ret} -1"
         print(f"""  %errno = sub i32 0, %err
   %slot = call ptr @__errno_location()
@@ -612,21 +657,23 @@ def error_table():
     if [i for i, p in enumerate(messages) if p == "ptr null"] != [41, 58]:
         sys.exit("unexpected gaps in Linux errno table")
     print(f"@messages = internal constant [134 x ptr] [{', '.join(messages)}]")
-    print("@scratch = internal global [32 x i8] zeroinitializer")
+
 
 
 def standard_streams(ir):
     # Keep the C globals ready even before the first call into the library.
     # stream.initialize() uses this same header and inline buffer for fopen.
-    shape = '{ ' + 'i64, ' * 25 + '%"npk.multibyte.State" }'
+    shape = '{ ' + 'i64, ' * 25 + '%"npk.multibyte.State", i64 }'
     if '%"npk.stdio.Position" = type { i64, %"npk.multibyte.State" }' not in ir or \
             '%"npk.multibyte.State" = type { i32, i32 }' not in ir:
         sys.exit("unexpected fpos_t layout")
     print("declare i64 @__npk_mb_cur_max()")
     if f'%"npk.stream.Stream" = type {shape}' not in ir:
         sys.exit("unexpected FILE layout")
-    print("@streams = internal global ptr @file0")
-    words = 26  # 25 i64 fields followed by two i32 decoder fields
+    if '%"npk.stream.StreamList" = type { i64, i32 }' not in ir:
+        sys.exit("unexpected stream list layout")
+    print("@streams = internal global { ptr, i32 } { ptr @file0, i32 0 }")
+    words = 27  # Includes decoder and owner.
     for fd, name in enumerate(("stdin", "stdout", "stderr")):
         header = ["i64 0"] * words
         header[0] = f"i64 {fd}"
@@ -643,12 +690,6 @@ def standard_streams(ir):
     print("@putwc = alias i32 (i32, ptr), ptr @fputwc")
     print("@getc = alias i32 (ptr), ptr @fgetc")
     print("@putc = alias i32 (i32, ptr), ptr @fputc")
-    # With one thread the ordinary entries already perform no implicit
-    # locking. Both families must share orientation, buffering and EOF.
-    print("@getc_unlocked = alias i32 (ptr), ptr @fgetc")
-    print("@getchar_unlocked = alias i32 (), ptr @getchar")
-    print("@putc_unlocked = alias i32 (i32, ptr), ptr @fputc")
-    print("@putchar_unlocked = alias i32 (i32), ptr @putchar")
     print("@ftello = alias i64 (ptr), ptr @ftell")
     print("@fseeko = alias i32 (ptr, i64, i32), ptr @fseek")
 
@@ -657,8 +698,11 @@ def emit(unit, ir):
     print('target triple = "x86_64-unknown-linux-gnu"')
     print('declare void @npk_trap(i32) noreturn')
     print('declare ptr @__errno_location()')
+    if unit in ("io", "core"):
+        print("declare void @pthread_testcancel()")
     if unit in ("core", "va_probe") and '%"npk.args.Args" = type { i32, i32, i64, i64 }' not in ir:
         sys.exit("unexpected SysV va_list layout")
+    shared_abi.declarations(unit, SIGNATURES["multibyte"])
     modules = ["io", "vdso"] if unit == "io" else [unit]
     if unit == "trans":
         modules.append("quick")
@@ -683,7 +727,6 @@ def emit(unit, ir):
 }""")
         if '%"npk.calendar.TM" = type { ' + "i32, " * 10 + 'i64, i64 }' not in ir:
             sys.exit("unexpected struct tm layout")
-        print("@tm = internal global [7 x i64] zeroinitializer")
         print("@zone = internal global [9216 x i64] zeroinitializer")
         print(r'@tzkey = internal constant [18 x i8] c"TZ\00/etc/localtime\00"')
         print(r'@utc = internal constant [4 x i8] c"GMT\00"')
@@ -697,12 +740,8 @@ def emit(unit, ir):
         print(f'@dates = internal constant [{len(data)} x i8] c"{encoded}"')
         locale_abi.tables(words.split())
         wide_abi.tables()
-        for name, sig in SIGNATURES["multibyte"].items():
-            if ":mb_" in sig:
-                print(f"@mb_{name} = internal global {{ i32, i32 }} zeroinitializer")
-        print("@datebuf = internal global [26 x i8] zeroinitializer")
     if unit == "core":
-        modules = ["heap", "env", "wstrings", "text", "files", "stdio", "wio", "extended", "render", "scan",
+        modules = ["core", "heap", "env", "wstrings", "text", "files", "stdio", "wio", "extended", "render", "scan",
                    "diagnostics", "directory", "match", "expand", "clocks",
                    "signals", "execute", "spawn", "resources"]
         for struct, shape in {
@@ -725,41 +764,47 @@ def emit(unit, ir):
         print("@npk_handlers = external global [65 x ptr]")
         print("declare void @npk_deliver()")
         print("declare void @npk_restore()")
+        if '%"npk.execute.ShellState" = type { i64, [4 x i64], [4 x i64] }' not in ir:
+            sys.exit("unexpected system signal layout")
+        print("@shells = internal global [9 x i64] zeroinitializer")
         print(r'@shell = internal constant [30 x i8] c"/bin/sh\00-c\00PATH\00/bin:/usr/bin\00"')
         standard_streams(ir)
         error_table()
         if '%"npk.files.Errors" = type { i32, i32 }' not in ir:
             sys.exit("unexpected errno layout")
         print("@environ = external global ptr")
-        print("@token = internal global i64 0")
         for struct in ("Owned", "Environment"):
             if f'%"npk.env.{struct}" = type {{ i64, i64 }}' not in ir:
                 sys.exit(f"unexpected environment layout for {struct}")
         print("@envstate = internal global { i64, i64 } zeroinitializer")
-        for struct, shape in {"Heap": "{ [16 x i64], i64, i64 }",
+        for struct, shape in {"Heap": "{ [16 x i64], i64, i64, i32 }",
                               "Block": "{ i64, i64, i64, i64 }",
                               "Links": "{ i64, i64 }"}.items():
             if f'%"npk.heap.{struct}" = type {shape}' not in ir:
                 sys.exit(f"unexpected heap layout for {struct}")
-        print("@heap = internal global { [16 x i64], i64, i64 } zeroinitializer")
+        print("@heap = internal global { [16 x i64], i64, i64, i32 } zeroinitializer")
     if unit == "util":
         modules = ["util", "order"]
         if '%"npk.order.Order" = type { i64, i64, i64, i64, i64, i64, i64 }' not in ir:
             sys.exit("unexpected comparison state layout")
         print("@seed = internal global i32 1")
     if unit == "pthreads":
-        modules = ["tls", "thread_attr", "thread_keys", "thread_once", "thread_mutex", "thread_cond",
+        print("declare void @__npk_cancel_signal()")
+        print("declare void @npk_restore()")
+        modules = ["tls", "thread_lock", "thread_cancel", "thread_attr", "thread_keys", "thread_once", "thread_mutex", "thread_cond",
                    "thread_rw", "thread_barrier", "thread_sem", "thread_c", "thread_atomic", "pthreads"]
         for suffix, sig in (("init", "ptr"), ("destroy", "ptr"),
                             ("setpshared", "ptr, i32"), ("getpshared", "ptr, ptr")):
             print(f"@pthread_barrierattr_{suffix} = alias i32 ({sig}), ptr @pthread_rwlockattr_{suffix}")
         for struct, shape in {
+            "pthreads.Hooks": "i64, [384 x i64]",
+            "thread_lock.Shared": "i32, i32, i32",
             "pthreads.Registry": "i32, i32, i64, i64, i64, i64",
             "thread_attr.Attr": "i64, i64, i64, i32, i32, i32, i32",
             "thread_keys.KeyTable": "i32, i32, [1024 x i64], [1024 x i64]",
             "thread_keys.Bindings": "[1024 x i64], [1024 x i64]",
             "thread_keys.Cursor": "i64, i64, i64",
-            "thread_once.Frame": "i64, i64",
+            "thread_once.Frame": "i64, i64, i64",
             "thread_mutex.MutexState": "i64, i32, i32, i64, i64, i32",
             "thread_mutex.Deadline": "i64, i64",
             "thread_cond.Condition": "i32, i32, i64, i64, i32, i32",
@@ -770,11 +815,12 @@ def emit(unit, ir):
         }.items():
             if f'%"npk.{struct}" = type {{ {shape} }}' not in ir:
                 sys.exit(f"unexpected pthread layout for {struct}")
+        print('@hooks = internal global { i64, [384 x i64] } zeroinitializer, section ".bss.npk.hooks"')
         print("@registry = internal global { i32, i32, i64, i64, i64, i64 } zeroinitializer")
         print("@keys = internal global { i32, i32, [1024 x i64], [1024 x i64] } zeroinitializer")
         for struct, shape in {
             "Image": "i64, i64, i64, i64, i64",
-            "Thread": "i64, i32, i32, i32, i32, " + "i64, " * 9 + "i32, i32, i64, i64, i64, i64, i64, i64, i64",
+            "Thread": "i64, i32, i32, i32, i32, " + "i64, " * 9 + "i32, i32, " + "i64, " * 7 + "i32, i32, i32, i32, [32 x i64]",
             "Page": "i64, i64, [510 x i64]",
         }.items():
             if f'%"npk.tls.{struct}" = type {{ {shape} }}' not in ir:
@@ -809,6 +855,8 @@ def emit(unit, ir):
     for module in modules:
         for name, sig in SIGNATURES[module].items():
             wrapper(module, name, sig, ir)
+            if name in shared_abi.UNLOCKED:
+                wrapper(module, name, sig, ir, unlocked=True)
             if name in ("iswctype", "iswctype_l"):
                 for predicate in wide_abi.MASKS:
                     wrapper(module, name, sig, ir, predicate=predicate)

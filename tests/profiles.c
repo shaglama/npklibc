@@ -22,6 +22,15 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+_Static_assert(sizeof(struct __npk_cleanup)==24 && offsetof(struct __npk_cleanup,__routine)==8 &&
+               offsetof(struct __npk_cleanup,__argument)==16, "cleanup layout");
+_Static_assert(sizeof(&pthread_cancel) && sizeof(&pthread_setcanceltype) && sizeof(&pthread_setcancelstate) &&
+               sizeof(&pthread_testcancel) && sizeof(&pthread_atfork), "cancellation and fork");
+#if defined(_GNU_SOURCE) || _POSIX_C_SOURCE >= 199506L || _XOPEN_SOURCE >= 500
+_Static_assert(sizeof(&pthread_kill) && sizeof(&pthread_sigmask), "thread signals");
+#else
+int pthread_kill, pthread_sigmask;
+#endif
 _Static_assert(sizeof(pthread_once_t)==4 && sizeof(pthread_mutexattr_t)==4 &&
                sizeof(pthread_condattr_t)==4, "synchronization attributes");
 _Static_assert(sizeof(pthread_mutex_t)==40 && _Alignof(pthread_mutex_t)==8 &&

@@ -1,4 +1,4 @@
-/* Reference contract for the deferred cancellation work in 605. */
+/* A pending cancellation must leave an immediately available token alone. */
 #define _POSIX_C_SOURCE 200809L
 #include <pthread.h>
 #include <semaphore.h>

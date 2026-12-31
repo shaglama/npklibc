@@ -10,6 +10,10 @@ global __stack_chk_fail:function, __stack_chk_fail_local:function
 %define ERROR_NUMBER 8
 %define KERNEL_ERROR 12
 %define LAST_SITE 16
+%define REQUESTED 160
+%define DISABLED 164
+%define ASYNC 168
+%define SAVED_RIP 168           ; Linux x86-64 ucontext, gregs[REG_RIP]
 
 section .bss
 global npk_handlers:data
@@ -29,7 +33,12 @@ npk_sys6:
     mov r10, r8
     mov r8, r9
     mov r9, [rsp + 8]
+    ; Only calls explicitly tagged in the source are cancellation points.
+    ; Private tag 4096 is removed before entering Linux.
+    test eax, 4096
+    jnz .guarded
     syscall
+.result:
     cmp rax, -4095
     jb .done
     mov ecx, eax
@@ -37,6 +46,62 @@ npk_sys6:
     mov [fs:KERNEL_ERROR], ecx
 .done:
     ret
+
+.guarded:
+    sub eax, 4096
+.check:
+    cmp dword [fs:REQUESTED], 0
+    je .call
+    cmp dword [fs:DISABLED], 0
+    je .cancel
+.call:
+    syscall
+.return:
+    ; A nonrestartable syscall may come back with EINTR. A completed
+    ; transfer (including a short one) always returns its real result.
+    cmp rax, -4
+    jne .result
+    cmp dword [fs:REQUESTED], 0
+    je .result
+    cmp dword [fs:DISABLED], 0
+    jne .result
+.cancel:
+    mov rax, -125               ; ECANCELED, unwind in the owning wrapper
+    jmp .result
+
+global __npk_cancel_signal:function
+extern pthread_exit
+__npk_cancel_signal:
+    cmp dword [fs:REQUESTED], 0
+    je .done
+    cmp dword [fs:DISABLED], 0
+    jne .done
+    cmp dword [fs:ASYNC], 0
+    jne .async
+    ; This covers the gap after the flag load and SA_RESTART's rewind
+    ; to the syscall instruction. Return through the kernel's restorer.
+    mov rax, [rdx + SAVED_RIP]
+    lea rcx, [npk_sys6.check]
+    cmp rax, rcx
+    jb .done
+    lea rcx, [npk_sys6.return]
+    cmp rax, rcx
+    jae .done
+    lea rcx, [npk_sys6.cancel]
+    mov [rdx + SAVED_RIP], rcx
+.done:
+    ret
+.async:
+    lea rcx, [async_exit]
+    mov [rdx + SAVED_RIP], rcx
+    ret
+async_exit:
+    ; The interrupted stack need not be call-aligned. Keep its red zone.
+    sub rsp, 128
+    and rsp, -16
+    mov rdi, -1
+    call pthread_exit
+    ud2
 
 npk_chain_reset:
     mov [fs:LAST_SITE], edi

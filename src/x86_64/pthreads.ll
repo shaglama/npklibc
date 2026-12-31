@@ -1,5 +1,5 @@
-; Only the clone return boundary, indirect C calls and nonreturning exits
-; need adapters. Ownership and decisions live in the Nitpick modules.
+; Clone return, indirect calls and nonreturning exits use C ABI adapters.
+; Ownership and state transitions live in the Nitpick modules.
 declare i64 @__npk_launch(ptr, ptr, ptr, i32)
 declare void @__npk_end(i32) noreturn
 declare void @exit(i32) noreturn
@@ -80,10 +80,10 @@ done:
 }
 
 ; Keep the fixed allocation in an entry block. A conditional alloca
-; requests LLVM's dynamic split-stack allocator even for 16 bytes at O0.
+; requests LLVM's dynamic split-stack allocator even for a small frame at O0.
 define internal i32 @__npk_once_slow(ptr %control, ptr %fn) noinline "split-stack" {
 entry:
-  %frame = alloca { ptr, ptr }, align 8
+  %frame = alloca { ptr, ptr, ptr }, align 8
   %start = call i32 @__npk_once_enter(ptr %control, ptr %frame)
   %winner = icmp ne i32 %start, 0
   br i1 %winner, label %init, label %done
@@ -95,12 +95,36 @@ done:
   ret i32 0
 }
 
+define void @__npk_cleanup_pop(i32 %run) "split-stack" {
+entry:
+  %slot = alloca ptr
+  %fn = call ptr @__npk_cleanup_take(ptr %slot)
+  %skip = icmp eq i32 %run, 0
+  br i1 %skip, label %done, label %invoke
+invoke:
+  %arg = load ptr, ptr %slot
+  call void %fn(ptr %arg)
+  br label %done
+done:
+  ret void
+}
+
 define void @pthread_exit(ptr %value) noreturn "split-stack" {
 entry:
   %cursor = alloca { i64, i64, ptr }, align 8
   store { i64, i64, ptr } zeroinitializer, ptr %cursor
   %argp = getelementptr { i64, i64, ptr }, ptr %cursor, i32 0, i32 2
-  call void @__npk_once_abandon()
+  call void @__npk_cancel_finish()
+  br label %cleanup
+cleanup:
+  %action_fn = call ptr @__npk_cleanup_take(ptr %argp)
+  %empty = icmp eq ptr %action_fn, null
+  br i1 %empty, label %destruct, label %run
+run:
+  %data = load ptr, ptr %argp
+  call void %action_fn(ptr %data)
+  br label %cleanup
+destruct:
   call void @__npk_tls_dtors()
   br label %next
 next:
@@ -121,4 +145,42 @@ process:
 task:
   call void @__npk_end(i32 %action)
   unreachable
+}
+
+declare i32 @__npk_fork_snapshot()
+
+define internal void @run_hooks(i64 %count, i32 %phase) "split-stack" {
+entry:
+  br label %step
+step:
+  %index = phi i64 [0, %entry], [%next, %advance]
+  %done = icmp eq i64 %index, %count
+  br i1 %done, label %stop, label %lookup
+lookup:
+  %hook = call ptr @__npk_fork_hook(i64 %count, i64 %index, i32 %phase)
+  %skip = icmp eq ptr %hook, null
+  br i1 %skip, label %advance, label %invoke
+invoke:
+  call void %hook()
+  br label %advance
+advance:
+  %next = add i64 %index, 1
+  br label %step
+stop:
+  ret void
+}
+
+define i32 @fork() "split-stack" {
+  %n = call i64 @__npk_fork_count()
+  call void @run_hooks(i64 %n, i32 0)
+  %mask = call i64 @__npk_fork_enter()
+  %rc = call i32 @__npk_fork_snapshot()
+  %slot = call ptr @__errno_location()
+  %error = load i32, ptr %slot
+  call void @__npk_fork_leave(i32 %rc, i64 %mask)
+  %child = icmp eq i32 %rc, 0
+  %phase = select i1 %child, i32 2, i32 1
+  call void @run_hooks(i64 %n, i32 %phase)
+  store i32 %error, ptr %slot
+  ret i32 %rc
 }

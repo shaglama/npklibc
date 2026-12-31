@@ -13,7 +13,7 @@ def strings(name, rows):
 def tables(words):
     # Each immutable locale_t addresses one slot in the name table.
     # The short names at the two ends also serve single-category queries.
-    print("@lc_state = internal global { i64, i64 } { i64 0, i64 -1 }")
+    print("@process_locale = internal global i64 0, align 8")
     names = ["C"]
     for mask in range(1,63):
         names.append(";".join(key+"="+("C.UTF-8" if mask & (1<<i) else "C")

@@ -22,6 +22,8 @@ import thread_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+pthread_atfork pthread_cancel pthread_setcancelstate pthread_setcanceltype pthread_testcancel pthread_kill pthread_sigmask
+__npk_cleanup_push __npk_cleanup_pop __npk_library_lock __npk_library_unlock __npk_shared __npk_fork_snapshot
 pthread_barrierattr_init pthread_barrierattr_destroy pthread_barrierattr_setpshared pthread_barrierattr_getpshared
 pthread_barrier_init pthread_barrier_wait pthread_barrier_destroy
 pthread_spin_init pthread_spin_destroy pthread_spin_lock pthread_spin_trylock pthread_spin_unlock
@@ -141,7 +143,7 @@ exp exp2 expm1 log log2 log10 log1p pow cbrt hypot sin cos tan asin acos atan at
 sinh cosh tanh asinh acosh atanh erf erfc tgamma lgamma fma remquo
 cabs carg creal cimag conj cproj csqrt cexp clog cpow csin ccos ctan csinh ccosh ctanh casin cacos catan casinh cacosh catanh""".split():
     PUBLIC.extend([name, name+"f", name+"l"])
-FLOOR = "npk_handlers npk_deliver npk_restore npk_raise __morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
+FLOOR = "__npk_cancel_signal npk_handlers npk_deliver npk_restore npk_raise __morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
 
 
 def require(condition, message):
@@ -168,6 +170,10 @@ def artifacts(root):
         allowed = set(FLOOR + ["__errno_location"])
         if unit in ("math", "real_input", "core", "language", "trans", "advanced"):
             allowed.update(["fegetround", "feraiseexcept"])
+        if unit in ("core", "language", "finish"):
+            allowed.update(["__npk_shared", "__npk_library_lock", "__npk_library_unlock"])
+        if unit in ("core", "io"):
+            allowed.add("pthread_testcancel")
         if unit == "core":
             allowed.add("__npk_mb_cur_max")
         if unit == "advanced":
@@ -177,7 +183,7 @@ def artifacts(root):
         if unit in ("core", "language"):
             allowed.add("environ")
         if unit == "pthreads":
-            allowed.update(["__npk_launch", "__npk_end", "exit"])
+            allowed.update(["__npk_launch", "__npk_end", "exit", "__npk_fork_snapshot"])
         if unit == "thread_entry":
             allowed.add("__npk_start")
         if unit == "finish":
@@ -436,6 +442,7 @@ def compare(root, name, length):
 
 
 def primitives(root):
+    thread_checks.cancellation(root, executable, run)
     thread_checks.primitives(root, executable, run)
 
 
