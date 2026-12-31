@@ -2,6 +2,7 @@
 from contextlib import contextmanager
 from ipaddress import ip_address
 from pathlib import Path
+from random import Random
 from select import select
 from socket import socket, AF_INET, AF_INET6, SOCK_DGRAM, SOCK_STREAM
 from struct import pack, unpack_from
@@ -216,25 +217,45 @@ def dns(path,tmp):
             raise SystemExit("unexpected IPv6 nameserver exchange")
 
 
+def numeric_rows():
+    rng=Random(608)
+    for i in range(2048):
+        address=ip_address(rng.randbytes(16 if i%2 else 4))
+        port=rng.randrange(65536)
+        yield pack("!48s6sBB16sH",str(address).encode(),str(port).encode(),
+                   AF_INET6 if i%2 else AF_INET,SOCK_STREAM if i%4<2 else SOCK_DGRAM,
+                   address.packed,port)
+
+
 def exercise(root,executable,run,suite=False):
     level="O2" if suite else root.name
     callers=[("npklibc","npkcee")] if suite else [
         ("npklibc","gcc"),("npklibc","clang"),("glibc","gcc"),("musl","gcc")]
+    corpus=b"".join(numeric_rows())
     for lib,cc in callers:
         with TemporaryDirectory(dir=root) as temp:
             tmp=Path(temp)
             files(tmp)
-            for case in (("netdb","lookup","resolve","dns_cancel") if lib=="npklibc" else ("netdb",)):
+            cases=["netdb","resolve_numeric"]
+            if lib=="npklibc":
+                cases+=["lookup","resolve","dns_cancel"]
+            for case in cases:
                 path=root/f"{case}-{lib}-{cc}"
                 directory="examples" if case=="resolve" else "tests"
                 sources=[f"{directory}/{case}.c"]
-                if case!="netdb":
+                if case=="resolve":
+                    compile_c(sources,path,lib,level,cc)
+                    executable(path)
+                    if run(path,"4","127.0.0.1","80",cwd=tmp)!=b"127.0.0.1 80 127.0.0.1\n":
+                        raise SystemExit(f"{path} unexpected numeric demo output")
+                    path=root/f"resolve-fixture-{lib}-{cc}"
+                if case in ("lookup","resolve","dns_cancel"):
                     sources.append("tests/dbpaths.c")
                 compile_c(sources,path,lib,level,cc,flags=["-DNPK"] if lib=="npklibc" else [])
                 if lib=="npklibc":
                     executable(path)
                 if case=="resolve":
                     dns(path,tmp)
-                elif run(path,cwd=tmp):
+                elif run(path,cwd=tmp,data=corpus if case=="resolve_numeric" else b""):
                     raise SystemExit(f"{path} unexpected output")
                 print(f"{root} {lib} {cc} {case} passed",flush=True)

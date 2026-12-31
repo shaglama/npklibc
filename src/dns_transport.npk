@@ -1,0 +1,98 @@
+// Each attempt owns one connected, nonblocking socket. A single monotonic
+// deadline covers noise, signal interruptions and fragmented stream I/O.
+mod:dns_transport;
+use "./dns_wire.npk".*;
+use "./netdb.npk".*;
+use "./tls.npk".*;
+
+func:millis = int64() never fails {
+    int64[2]:ts = [0i64,0i64];
+    int64:rc = sys(228i64,1i64,@ts[0i64]) ?| -1i64;
+    if (rc < 0i64) { pass -1i64; }
+    pass ts[0i64]*1000i64 + ts[1i64]/1000000i64;
+};
+
+func:wait_for = int32(int64:file, int64:events, int64:deadline, Thread->:self) never fails {
+    while (true) unbounded {
+        int64:now = raw millis();
+        if (now < 0i64) { pass raw system_error(self); }
+        if (now >= deadline) { pass AGAIN; }
+        int64:pfd = file | (events << 32i64);
+        int64:n = sys(4096i64+7i64,@pfd,1i64,deadline-now) ?| -1i64;
+        if (n > 0i64) { pass 0i32; }
+        if (n == 0i64) { pass AGAIN; }
+        if (self.kernel == 125i32) { pass INTERRUPTED_DB; }
+        if (self.kernel != 4i32) { pass raw system_error(self); }
+    }
+    pass AGAIN;
+};
+
+// On TCP the two-byte length and the payload may each need several
+// transfers. Suppress SIGPIPE if the peer closes before reading.
+func:transfer = int32(int64:file, int64:p, int64:n, bool:send, int64:deadline, Thread->:self) never fails {
+    int64:i = 0i64;
+    while (i < n) unbounded {
+        int32:rc = raw wait_for(file,is (send) : 4i64 : 1i64,deadline,self);
+        if (rc != 0i32) { pass rc; }
+        int64:k = 0i64;
+        if (send) { k = sys(44i64,file,p+i,n-i,16384i64,0i64,0i64) ?| -1i64; }
+        else { k = sys(0i64,file,p+i,n-i) ?| -1i64; }
+        if (k < 0i64 && (self.kernel == 4i32 || self.kernel == 11i32)) { continue; }
+        if (k <= 0i64) { pass AGAIN; }
+        i = i+k;
+    }
+    pass 0i32;
+};
+
+func:exchange = int32(int64:file, int64:server, bool:tcp, int64:deadline,
+                      Question->:q, Addresses->:set, Thread->:self) never fails {
+    int64:len = is ((raw octets(server))[0i64] == 2u8) : 16i64 : 28i64;
+    int64:status = sys(42i64,file,server,len) ?| -1i64;
+    if (status < 0i64 && self.kernel != 115i32) { pass AGAIN; }
+    if (tcp) {
+        drop put16(q.query-2i64,q.size);
+        int32:rc = raw transfer(file,q.query-2i64,q.size+2i64,true,deadline,self);
+        if (rc != 0i32) { pass rc; }
+        rc = raw transfer(file,q.reply,2i64,false,deadline,self);
+        if (rc != 0i32) { pass rc; }
+        int64:n = raw word16(q.reply);
+        rc = raw transfer(file,q.reply,n,false,deadline,self);
+        if (rc != 0i32) { pass rc; }
+        rc = raw parse_reply(q,n,set);
+        if (rc == IGNORE || rc == TRUNCATED) { pass BAD_REPLY; }
+        pass rc;
+    }
+    int64:sent = sys(44i64,file,q.query,q.size,16384i64,0i64,0i64) ?| -1i64;
+    if (sent != q.size) { pass AGAIN; }
+    while (true) unbounded {
+        int32:rc = raw wait_for(file,1i64,deadline,self);
+        if (rc != 0i32) { pass rc; }
+        int64:n = sys(0i64,file,q.reply,65535i64) ?| -1i64;
+        if (n < 0i64 && (self.kernel == 4i32 || self.kernel == 11i32)) { continue; }
+        if (n < 0i64) { pass AGAIN; }
+        rc = raw parse_reply(q,n,set);
+        if (rc != IGNORE) { pass rc; }
+    }
+    pass AGAIN;
+};
+
+pub func:request = int32(int64:server, int64:timeout, bool:force_tcp,
+                         Question->:q, Addresses->:set, Thread->:self) never fails {
+    int64:now = raw millis();
+    if (now < 0i64) { pass raw system_error(self); }
+    int64:family = (raw octets(server))[0i64] => int64;
+    bool:tcp = force_tcp;
+    for (int64:i in 0i64...2i64) {
+        int64:bytes = sys(318i64,q.query,2i64,0i64) ?| -1i64;
+        if (bytes < 0i64) { pass raw system_error(self); }
+        if (bytes != 2i64) { pass AGAIN; }
+        int64:kind = is (tcp) : 1i64 : 2i64;
+        int64:file = sys(41i64,family,526336i64 | kind,0i64) ?| -1i64;
+        if (file < 0i64) { pass raw system_error(self); }
+        int32:rc = raw exchange(file,server,tcp,now+timeout,q,set,self);
+        discard(sys(3i64,file) ?| -1i64);
+        if (rc != TRUNCATED) { pass rc; }
+        tcp = true;
+    }
+    pass BAD_REPLY;
+};

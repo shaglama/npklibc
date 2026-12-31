@@ -21,6 +21,7 @@ import tls_checks
 import thread_checks
 import network_checks
 import message_checks
+import resolver_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
@@ -216,6 +217,10 @@ def artifacts(root):
                                                 "_DEFAULT_SOURCE", "_LARGEFILE64_SOURCE", "_GNU_SOURCE")):
         flags = ["-D"+feature] if feature else []
         subprocess.run([cc, *WARNINGS, *LOCAL, *flags, "-fsyntax-only", "tests/message_profiles.c"], check=True)
+    for cc, feature in product(("gcc","clang"), ("", "_POSIX_C_SOURCE=199506L", "_POSIX_C_SOURCE=200112L",
+                                                "_XOPEN_SOURCE=600", "_DEFAULT_SOURCE", "_GNU_SOURCE")):
+        flags = ["-D"+feature] if feature else []
+        subprocess.run([cc, *WARNINGS, *LOCAL, *flags, "-fsyntax-only", "tests/db_profiles.c"], check=True)
 
 
 def limit_memory():
@@ -455,6 +460,10 @@ def compare(root, name, length):
     print(f"{root} {name} {result} across glibc, musl and npklibc")
 
 
+def resolver(root):
+    resolver_checks.exercise(root, executable, run)
+
+
 def messages(root):
     message_checks.exercise(root, executable, run)
 
@@ -492,6 +501,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, messages, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

@@ -2,6 +2,7 @@
 // per call. Numeric addresses need no configuration files or DNS storage.
 mod:resolver;
 use "./netdb.npk".*;
+use "./dns.npk".*;
 use "./heap.npk".*;
 use "./inet.npk".*;
 use "./strings.npk".*;
@@ -110,7 +111,7 @@ pub func:forward = int32(int64:node, int32:flags, int64:paths, Addresses->:set,
     if (n == 0i64 || n > 253i64) { pass NONAME; }
     int32:rc = raw host_file(paths,key,0i32,set,h,self);
     if (rc != 0i32 || set.count != 0i64) { pass rc; }
-    pass NONAME;
+    pass raw resolve_dns(key,absolute,false,(flags & 24i32) == 8i32,paths,set,h,self);
 };
 
 func:service = int32(int64:key, int32:kind, int32:flags, int64:paths,
@@ -274,7 +275,8 @@ pub func:c_getaddrinfo = int32(int64:node, int64:service_name, wild Info->:hints
     int32:rc = raw service(service_name,hint.kind,hint.flags,paths,@ports,h,self);
     if (rc != 0i32) { pass rc; }
     Addresses:set = Addresses{base:work,count:0i64,mask:mask};
-    rc = raw forward(node,hint.flags,paths,@set,h,self);
+    int32:lookup_flags = is (hint.family == 10i32) : hint.flags : hint.flags & ~8i32;
+    rc = raw forward(node,lookup_flags,paths,@set,h,self);
     if (rc != 0i32) { pass rc; }
     pass raw publish(@set,@hint,@ports,out,h,self);
 };
@@ -284,7 +286,8 @@ pub func:reverse_host = int32(int64:data, int32:family, int64:paths, int64:work,
     Addresses:set = Addresses{base:work,count:0i64,mask:3i32};
     int32:rc = raw host_file(paths,data,family,@set,h,self);
     if (rc != 0i32 || set.count != 0i64) { pass rc; }
-    pass NONAME;
+    drop ptr_key(work+1792i64,data,family);
+    pass raw resolve_dns(work+1792i64,true,true,false,paths,@set,h,self);
 };
 
 func:reverse_text = int32(int64:data, int32:family, uint32:scope, int32:flags,

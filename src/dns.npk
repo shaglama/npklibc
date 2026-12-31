@@ -1,0 +1,227 @@
+// Files are read for this lookup only. Search suffixes and servers are
+// copied out before releasing the snapshot. No implicit global cache.
+mod:dns;
+use "./dns_wire.npk".*;
+use "./dns_transport.npk".*;
+use "./netdb.npk".*;
+use "./heap.npk".*;
+use "./inet.npk".*;
+use "./tls.npk".*;
+use "./strings.npk".*;
+
+struct:Config = {
+    int64:base; int64:servers; int64:suffixes; int64:ndots;
+    int64:timeout; int64:attempts; bool:tcp;
+};
+
+func:matches = bool(int64:p, string:literal) never fails {
+    wild uint8->:s = raw octets(p);
+    for (int64:i in 0i64...literal.len) {
+        if (s[i] != literal.ptr[i]) { pass false; }
+    }
+    pass s[literal.len] == 0u8;
+};
+
+// Accept ordinary IPv4 or IPv6 nameservers and an optional explicit
+// port in IPv4:port or [IPv6]:port form.
+func:server = NIL(Config->:c, int64:p, Thread->:self) never fails {
+    if (p == 0i64 || c.servers >= 3i64) { pass NIL; }
+    wild uint8->:s = raw octets(p);
+    int64:n = raw len8(p);
+    int64:port = 53i64;
+    int64:start = p;
+    if (s[0i64] == 91u8) {
+        int64:i = 1i64;
+        while (i < n && s[i] != 93u8) unbounded { i = i+1i64; }
+        if (i == n || s[i+1i64] != 58u8) { pass NIL; }
+        port = raw decimal(p+i+2i64,65535i64);
+        s[i] = 0u8;
+        start = p+1i64;
+    } else {
+        int64:at = 0i64;
+        int64:count = 0i64;
+        for (int64:i in 0i64...n) {
+            if (s[i] == 58u8) { at = i; count = count+1i64; }
+        }
+        if (count == 1i64) {
+            s[at] = 0u8;
+            port = raw decimal(p+at+1i64,65535i64);
+        }
+    }
+    if (port < 1i64) { pass NIL; }
+    int64:slot = c.base+32i64*c.servers;
+    drop clear8(slot,32i64);
+    wild uint16->:a = #wild_ptr<uint16>(slot);
+    if ((raw c_inet_pton(2i32,raw octets(start),raw octets(slot+4i64),self)) == 1i32) {
+        a[0i64] = 2u16;
+    } else {
+        if ((raw c_inet_pton(10i32,raw octets(start),raw octets(slot+8i64),self)) != 1i32) { pass NIL; }
+        a[0i64] = 10u16;
+    }
+    a[1i64] = raw c_htons(port =>! uint16);
+    c.servers = c.servers+1i64;
+    pass NIL;
+};
+
+func:option = NIL(Config->:c, int64:p) never fails {
+    if (raw matches(p,"use-vc")) { c.tcp = true; pass NIL; }
+    wild uint8->:s = raw octets(p);
+    int64:i = 0i64;
+    while (s[i] != 0u8 && s[i] != 58u8) unbounded { i = i+1i64; }
+    if (s[i] != 58u8) { pass NIL; }
+    s[i] = 0u8;
+    int64:v = raw decimal(p+i+1i64,65535i64);
+    if (v < 0i64) { pass NIL; }
+    if (raw matches(p,"ndots")) { c.ndots = is (v > 15i64) : 15i64 : v; }
+    if (v == 0i64) { pass NIL; }
+    if (raw matches(p,"timeout")) { c.timeout = is (v > 30i64) : 30000i64 : v*1000i64; }
+    if (raw matches(p,"attempts")) { c.attempts = is (v > 5i64) : 5i64 : v; }
+    pass NIL;
+};
+
+func:configure = int32(Config->:c, int64:path, Heap->:h, Thread->:self) never fails {
+    int64:buf = raw snapshot(path,h,self);
+    if (buf < 0i64) { pass buf =>! int32; }
+    int64:cursor = buf;
+    while (buf != 0i64) unbounded {
+        int64:row = raw line(@cursor);
+        if (row == 0i64) { break; }
+        int64:key = raw field(@row);
+        if (key == 0i64) { continue; }
+        if (raw matches(key,"nameserver")) {
+            drop server(c,raw field(@row),self);
+        } else {
+            if (raw matches(key,"options")) {
+                while (true) unbounded {
+                    int64:p = raw field(@row);
+                    if (p == 0i64) { break; }
+                    drop option(c,p);
+                }
+            }
+            bool:domain = raw matches(key,"domain");
+            if (domain || (raw matches(key,"search"))) {
+                c.suffixes = 0i64;
+                for (int64:i in 0i64...6i64) {
+                    int64:p = raw field(@row);
+                    if (p == 0i64) { break; }
+                    int64:n = raw len8(p);
+                    if (n <= 253i64) {
+                        if ((raw octets(p))[n-1i64] == 46u8) { n = n-1i64; }
+                        int64:dst = c.base+128i64+c.suffixes*256i64;
+                        drop copy8(dst,p,n);
+                        drop clear8(dst+n,1i64);
+                        c.suffixes = c.suffixes+1i64;
+                    }
+                    if (domain) { break; }
+                }
+            }
+        }
+    }
+    drop dispose(h,buf);
+    if (c.servers == 0i64) {
+        drop clear8(c.base,32i64);
+        wild uint8->:s = raw octets(c.base);
+        s[0i64] = 2u8; s[3i64] = 53u8; s[4i64] = 127u8; s[7i64] = 1u8;
+        c.servers = 1i64;
+    }
+    pass 0i32;
+};
+
+func:ask = int32(Config->:c, int32:kind, Addresses->:set, Thread->:self) never fails {
+    Question:q = Question{name:c.base+2048i64,kind:kind,query:c.base+2560i64,
+                          size:0i64,reply:c.base+4096i64,scratch:c.base+3072i64};
+    discard(raw c_strcpy(raw octets(q.name),raw octets(c.base+1664i64)));
+    for (int64:depth in 0i64...9i64) {
+        int32:rc = raw encode(@q);
+        if (rc != 0i32) { pass rc; }
+        for (int64:i in 0i64...(c.servers*c.attempts)) {
+            int64:addr = c.base+32i64*(i%c.servers);
+            rc = raw request(addr,c.timeout,c.tcp,@q,set,self);
+            if (rc != AGAIN) { break; }
+        }
+        if (rc != FOLLOW) { pass rc; }
+    }
+    pass BAD_REPLY;
+};
+
+func:candidate = int32(Config->:c, bool:reverse, bool:mapped, Addresses->:set, Thread->:self) never fails {
+    if (reverse) { pass raw ask(c,12i32,set,self); }
+    int32:rc = NONAME;
+    if ((set.mask & 2i32) != 0i32) {
+        rc = raw ask(c,28i32,set,self);
+        if (rc == SYSTEM_DB || rc == INTERRUPTED_DB || rc == BAD_REPLY) { pass rc; }
+        if (mapped && rc == 0i32) { pass 0i32; }
+    }
+    if ((set.mask & 1i32) != 0i32) {
+        int32:v4 = raw ask(c,1i32,set,self);
+        if (v4 == INTERRUPTED_DB || v4 == SYSTEM_DB || v4 == BAD_REPLY) { pass v4; }
+        if (v4 == 0i32 || rc == 0i32) { pass 0i32; }
+        if (v4 != NONAME) { pass v4; }
+    }
+    pass rc;
+};
+
+func:search = int32(Config->:c, int64:key, bool:absolute, bool:reverse, bool:mapped,
+                    Addresses->:set, Thread->:self) never fails {
+    int64:n = raw len8(key);
+    int64:name = c.base+1664i64;
+    int64:dots = 0i64;
+    for (int64:i in 0i64...n) {
+        if ((raw octets(key))[i] == 46u8) { dots = dots+1i64; }
+    }
+    int64:count = is (absolute) : 0i64 : c.suffixes;
+    bool:first = dots >= c.ndots;
+    for (int64:i in 0i64...(count+1i64)) {
+        int64:idx = is (first) : i-1i64 : i;
+        drop copy8(name,key,n+1i64);
+        if (idx >= 0i64 && idx < count) {
+            int64:suffix = c.base+128i64+idx*256i64;
+            int64:m = raw len8(suffix);
+            if (m == 0i64 || n+1i64+m > 253i64) { continue; }
+            wild uint8->:s = raw octets(name);
+            s[n] = 46u8;
+            drop copy8(name+n+1i64,suffix,m+1i64);
+        }
+        int32:rc = raw candidate(c,reverse,mapped,set,self);
+        if (rc != NONAME) { pass rc; }
+    }
+    pass NONAME;
+};
+
+pub func:resolve_dns = int32(int64:key, bool:absolute, bool:reverse, bool:mapped, int64:paths,
+                             Addresses->:set, Heap->:h, Thread->:self) never fails {
+    // Keep the largest legal TCP reply off the caller's stack. The first
+    // page holds the configuration, question and name expansion buffers.
+    int64:buf = raw c_malloc(69632i64,h,@self.code);
+    if (buf == 0i64) { pass NO_MEMORY_DB; }
+    Config:c = Config{base:buf,servers:0i64,suffixes:0i64,ndots:1i64,timeout:5000i64,attempts:2i64,tcp:false};
+    int32:rc = raw configure(@c,paths+64i64,h,self);
+    if (rc == 0i32) { rc = raw search(@c,key,absolute,reverse,mapped,set,self); }
+    drop dispose(h,buf);
+    pass rc;
+};
+
+pub func:ptr_key = NIL(int64:key, int64:address, int32:family) never fails {
+    wild uint8->:ip = raw octets(address);
+    wild uint8->:s = raw octets(key);
+    int64:n = 0i64;
+    if (family == 2i32) {
+        for (int64:i in 0i64...4i64) {
+            n = n+(raw digits10(key+n,ip[3i64-i] => int64));
+            s[n] = 46u8;
+            n = n+1i64;
+        }
+        for (int64:i in 0i64...12i64) { s[n+i] = "in-addr.arpa".ptr[i]; }
+        s[n+12i64] = 0u8;
+    } else {
+        for (int64:i in 0i64...32i64) {
+            uint8:b = ip[15i64-i/2i64];
+            if ((i & 1i64) != 0i64) { b = b >> 4u8; }
+            s[i*2i64] = "0123456789abcdef".ptr[(b & 15u8) => int64];
+            s[i*2i64+1i64] = 46u8;
+        }
+        for (int64:i in 0i64...8i64) { s[64i64+i] = "ip6.arpa".ptr[i]; }
+        s[72i64] = 0u8;
+    }
+    pass NIL;
+};
