@@ -78,6 +78,7 @@ pub func:exact = NIL(int64:dest, int64:w, Real->:x) never fails {
 };
 
 // cmp is -2 for exact, -1 below half, 0 halfway, +1 above half.
+// At the normal boundary +2 distinguishes at least three quarters.
 pub func:increment = bool(int32:mode, bool:minus, bool:odd, int32:cmp) never fails {
     if (cmp == -2i32) { pass false; }
     if (mode == 0i32) { pass cmp > 0i32 || (cmp == 0i32 && odd); }
@@ -107,7 +108,15 @@ pub func:rounded = NIL(int64:dest, int64:w, bool:minus, int64:exp, uint64:floor_
     } else if (m < top) {
         if (cmp != -2i32) { (<-err) = 34i32; fp.raised = fp.raised | 16i32; }
         drop encode(dest, w, minus, 0i64, m);
-    } else { drop encode(dest, w, minus, e + b, m); }
+    } else {
+        // Test tininess after rounding to full precision with an unbounded
+        // exponent. A small result can round up again to the first normal.
+        if (floor_value < top && (cmp <= 0i32 || (fp.mode == 0i32 && cmp == 1i32))) {
+            (<-err) = 34i32;
+            fp.raised = fp.raised | 16i32;
+        }
+        drop encode(dest, w, minus, e + b, m);
+    }
     pass NIL;
 };
 
@@ -118,5 +127,6 @@ pub func:discarded = int32(uint64:m, int64:n) never fails {
     uint64:r = m & (half | (half - 1u64));
     if (r == 0u64) { pass -2i32; }
     if (r < half) { pass -1i32; }
-    pass is (r == half) : 0i32 : 1i32;
+    if (r == half) { pass 0i32; }
+    pass is ((r & (half >> 1u64)) == 0u64) : 1i32 : 2i32;
 };

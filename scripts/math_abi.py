@@ -5,9 +5,36 @@ OPS = ("ceil", "floor", "trunc", "round", "rint", "nearbyint", "lround", "lrint"
        "scalbln", "frexp", "modf", "ilogb", "logb", "nextafter")
 
 
+def whole(t, name, width, op):
+    sign, inf = (0x7fffffff, 0x7f800000) if width == 4 else (0x7fffffffffffffff, 0x7ff0000000000000)
+    bits = "i32" if width == 4 else "i64"
+    print(f"""define {t} @{name}({t} %x) "split-stack" {{
+  %b = bitcast {t} %x to {bits}
+  %mag = and {bits} %b, {sign}
+  %finite = icmp ult {bits} %mag, {inf}
+  br i1 %finite, label %normal, label %special
+special:
+  %quiet = fadd {t} %x, %x
+  ret {t} %quiet
+normal:""")
+    arg = "%b"
+    if width == 4:
+        print("  %wide = zext i32 %b to i64")
+        arg = "%wide"
+    print(f"  %val = call i64 @__npk_whole(i64 {arg}, i64 {width}, i32 {op})")
+    value = "%val"
+    if width == 4:
+        print("  %low = trunc i64 %val to i32")
+        value = "%low"
+    print(f"  %result = bitcast {bits} {value} to {t}\n  ret {t} %result\n}}")
+
+
 def emit():
     for t, kind, suffix, width in FORMATS:
         for op, name in enumerate(OPS, 1):
+            if op <= 4 and width < 16:
+                whole(t, name+suffix, width, op)
+                continue
             ret = {"lround": "i64", "lrint": "i64", "ilogb": "i32"}.get(name, t)
             extra = {"scalbln": ", i64 %amount", "modf": ", ptr %ptr", "frexp": ", ptr %ptr",
                      "nextafter": ", x86_fp80 %toward"}.get(name, "")
@@ -28,8 +55,12 @@ def emit():
   br i1 %unequal, label %step, label %same
 same:
   %na = fcmp uno x86_fp80 {wide}, %toward
+  br i1 %na, label %nan, label %result_pair
+nan:
   %sum = fadd x86_fp80 {wide}, %toward
-  %answer = select i1 %na, x86_fp80 %sum, x86_fp80 %toward""")
+  br label %result_pair
+result_pair:
+  %answer = phi x86_fp80 [ %sum, %nan ], [ %toward, %same ]""")
                 if width != 16:
                     print(f"  %narrow = fptrunc x86_fp80 %answer to {t}\n  ret {t} %narrow")
                 else:

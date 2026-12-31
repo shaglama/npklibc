@@ -5,7 +5,8 @@ import sys
 
 # Literal IR types keep the public signatures independent of compiler output.
 SIGNATURES = {
-    "math": {"__npk_element": "i64 addr i64 i32 i64 addr:fp errno"},
+    "math": {"__npk_whole": "i64 i64 i64 i32",
+             "__npk_element": "i64 addr i64 i32 i64 addr:fp errno"},
     "va_probe": {"probe": "i64 ptr i32 ptr"},
     "bytes": {
         "memcpy": "ptr ptr ptr i64", "memmove": "ptr ptr ptr i64",
@@ -311,10 +312,13 @@ def wrapper(module, name, sig, ir):
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
     print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
+    internal = {"__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
     scope = "internal " if name.startswith("vexec") or name in internal else ""
-    print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid {{')
+    # Specialize the shared rounding body for the constant format and
+    # operation of each C entry point, retaining the Nitpick checks.
+    inline = " alwaysinline" if name == "__npk_whole" else ""
+    print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid{inline} {{')
     values = []
     for i, t in enumerate(args):
         if t == "addr":
@@ -346,7 +350,7 @@ def wrapper(module, name, sig, ir):
             values.append(f"i64 ptrtoint (ptr @{arg[1:]} to i64)")
         else:
             values.append(f"ptr @{arg}")
-    print(f"""  %r = call {result} @{symbol}({", ".join(values)})
+    print(f"""  %r = call {result} @{symbol}({", ".join(values)}){inline}
   %err = extractvalue {result} %r, 1
   %ok = icmp eq i32 %err, 0
   br i1 %ok, label %success, label %failed

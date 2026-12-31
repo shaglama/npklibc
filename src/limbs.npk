@@ -79,3 +79,31 @@ pub func:subtract = NIL(Big->:a, Big->:b) never fails {
     while (a.used > 0i64 && p[a.used - 1i64] == 0u32) decreases a.used { a.used = a.used - 1i64; }
     pass NIL;
 };
+
+// Given 0 <= a < b and the top bit of b set, consume up to 31 quotient
+// bits. Dividing by the leading word plus one underestimates the quotient
+// by at most one unit since 2^count <= 2^31 <= leading word. This keeps
+// the product below the shifted numerator so one subtraction fixes it.
+pub func:fraction = uint64(Big->:a, Big->:b, uint64:count) never fails {
+    if (a.used == 0i64) { pass 0u64; }
+    drop mul_add(a, 1u64 << count, 0u64);
+    int64:n = b.used;
+    if (a.used < n) { pass 0u64; }
+    wild uint32->:p = #wild_ptr<uint32>(a.base);
+    wild uint32->:q = #wild_ptr<uint32>(b.base);
+    uint64:top = p[n - 1i64] => uint64;
+    if (a.used > n) { top = top | ((p[n] => uint64) << 32u64); }
+    uint64:v = top / ((q[n - 1i64] => uint64) + 1u64);
+    uint64:carry = 0u64;
+    for (int64:i in 0i64...n) {
+        uint64:product = (q[i] => uint64) * v + carry;
+        uint64:lo = product & 4294967295u64;
+        uint64:current = p[i] => uint64;
+        p[i] = (current -% lo) =>! uint32;
+        carry = (product >> 32u64) + (is (lo > current) : 1u64 : 0u64);
+    }
+    if (a.used > n) { p[n] = p[n] - (carry =>! uint32); }
+    while (a.used > 0i64 && p[a.used - 1i64] == 0u32) decreases a.used { a.used = a.used - 1i64; }
+    if ((raw compare(a, b)) >= 0i32) { drop subtract(a, b); v = v + 1u64; }
+    pass v;
+};

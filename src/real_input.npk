@@ -108,6 +108,36 @@ pub func:feed = bool(Token->:t, uint8:c) never fails {
     pass true;
 };
 
+// When both operands of the last operation are exactly representable
+// in the destination format, one hardware multiply or divide suffices.
+// These bounds stay well inside the normal range for both precisions.
+func:small = bool(Token->:t, int64:dest, int64:w, int64:power) never fails {
+    if (t.hex || w == 16i64 || t.digits > 15i64 || power < -22i64 || power > 22i64) { pass false; }
+    wild uint32->:p = #wild_ptr<uint32>(t.num.base);
+    uint64:m = p[0i64] => uint64;
+    if (t.num.used == 2i64) { m = m | ((p[1i64] => uint64) << 32u64); }
+    int64:n = is (power < 0i64) : 0i64 - power : power;
+    if (w == 4i64) {
+        if (t.digits > 7i64 || n > 10i64) { pass false; }
+        wild flt32->:slot = #wild_ptr<flt32>(dest);
+        flt32:v = m =>! flt32;
+        if (t.minus) { v = 0.0f32 - v; }
+        flt32:scale = 1.0f32;
+        for (int64:i in 0i64...n) { scale = scale * 10.0f32; }
+        if (power < 0i64) { slot[0i64] = v / scale; }
+        else { slot[0i64] = v * scale; }
+    } else {
+        wild flt64->:slot = #wild_ptr<flt64>(dest);
+        flt64:v = m =>! flt64;
+        if (t.minus) { v = 0.0f64 - v; }
+        flt64:scale = 1.0f64;
+        for (int64:i in 0i64...n) { scale = scale * 10.0f64; }
+        if (power < 0i64) { slot[0i64] = v / scale; }
+        else { slot[0i64] = v * scale; }
+    }
+    pass true;
+};
+
 // Normalize numerator/denominator to [1,2). Extract at most p bits and
 // compare the exact doubled remainder to the denominator, including ties.
 func:ratio = NIL(Token->:t, int64:dest, int64:w, int64:power, FP->:fp, int32->:err) never fails {
@@ -131,15 +161,29 @@ func:ratio = NIL(Token->:t, int64:dest, int64:w, int64:power, FP->:fp, int32->:e
     uint64:m = 0u64;
     int32:cmp = -1i32;
     if (take >= 0i64) {
-        for (int64:i in 0i64...take) {
-            m = m << 1u64;
-            if ((raw compare(@t.num, @den)) >= 0i32) {
-                drop subtract(@t.num, @den);
-                m = m | 1u64;
+        if (take > 0i64) {
+            drop subtract(@t.num, @den);
+            m = 1u64;
+            if (t.num.used != 0i64) {
+                int64:align = (32i64 - (raw bits(@den)) % 32i64) % 32i64;
+                drop shift_up(@den, align);
+                drop shift_up(@t.num, align);
+            }
+            int64:left = take - 1i64;
+            while (left > 0i64) decreases left {
+                int64:step = is (left > 31i64) : 31i64 : left;
+                uint64:k = step =>! uint64;
+                m = (m << k) | (raw fraction(@t.num, @den, k));
+                left = left - step;
             }
             drop mul_add(@t.num, 2u64, 0u64);
         }
         cmp = raw compare(@t.num, @den);
+        if (cmp > 0i32 && take == (raw precision(w)) - 1i64 && m == (1u64 << (take =>! uint64)) - 1u64) {
+            drop subtract(@t.num, @den);
+            drop mul_add(@t.num, 2u64, 0u64);
+            if ((raw compare(@t.num, @den)) >= 0i32) { cmp = 2i32; }
+        }
         if (t.sticky && cmp == 0i32) { cmp = 1i32; }
         if (t.num.used == 0i64 && !t.sticky) { cmp = -2i32; }
     }
@@ -159,6 +203,7 @@ pub func:convert_token = NIL(Token->:t, int64:dest, int64:w, FP->:fp, int32->:er
     if (t.digits == 0i64) { drop encode(dest, w, t.minus, 0i64, 0u64); pass NIL; }
     drop flush_group(t);
     int64:power = t.scale + (is (t.negative_power) : 0i64 - t.power : t.power);
+    if (raw small(t, dest, w, power)) { pass NIL; }
     int64:size = power + (is (t.hex) : 4i64 * t.digits : t.digits);
     int64:cut = is (t.hex) : b + 80i64 : (b * 31i64 / 100i64) + 32i64;
     if (size > cut) { drop rounded(dest, w, t.minus, b + 1i64, 0u64, 1i32, fp, err); }

@@ -23,6 +23,8 @@ int main(void) {
     CHECK(sscanf("inF NaN -INFINITY", "%g %lE %LA",&f,&d,&l)==3);
     CHECK(isinf(f) && isnan(d) && isinf(l) && signbit(l));
     CHECK(sscanf("x", "%lf",&d)==0 && sscanf("  ", "%f",&f)==EOF);
+    CHECK(snprintf(text,sizeof text,"%+#012.2A",1.625)==12 && !strcmp(text,"+0X001.A0P+0"));
+    CHECK(snprintf(text,sizeof text,"%.0a",1.5)>0 && strtod(text,NULL)==2);
     int pipefd[2];
     CHECK(!pipe(pipefd));
     FILE *file=fdopen(pipefd[0],"r");

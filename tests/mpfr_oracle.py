@@ -32,6 +32,11 @@ def inputs(bits, bias):
         for e in (-bias-bits, 1-bias-bits, 2-bias-bits, -bias, 1-bias, -1, 0, bias-1, bias):
             for frac in ("0", "8", "fffffff", "ffffffffffffffffffff"):
                 yield f"{sign}0x1.{frac}p{e}"
+        # Probe both decisions between the largest subnormal and the
+        # smallest normal. Rounding can restore a normal exponent.
+        for k in (0, 1, 15, 16, 17, 31):
+            value = ((1 << bits) - 1) * 32 + k
+            yield f"{sign}0x{value:x}p{1-bias-bits-5}"
         # Exact decimal halfway point above 1 and a digit on each side of it.
         tie = (10**bits + 5**bits)*100
         for delta in (-1, 0, 1):

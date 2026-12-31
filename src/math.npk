@@ -131,3 +131,28 @@ pub func:c_element = int64(int64:p, int64:w, int32:op, int64:n, int64:out, FP->:
     } else if (op == 14i32 && !nan) { drop adjacent(p, w, @x, n, fp, err); }
     pass 0i64;
 };
+
+// For binary32 and binary64, the integer bit can be implicit. Remove
+// fractional bits directly and let a carry reach the encoded exponent.
+// The wrapper sends non-finite operands through a hardware quieting add.
+pub func:c_whole = uint64(uint64:bits, int64:width, int32:op) never fails {
+    uint64:sign = is (width == 4i64) : 2147483648u64 : ONE;
+    uint64:value = bits & (sign - 1u64);
+    uint64:minus = bits & sign;
+    int64:places = (raw precision(width)) - 1i64;
+    int64:b = raw bias(width);
+    int64:e = ((value >> (places =>! uint64)) =>! int64) - b;
+    if (value == 0u64 || e >= places) { pass bits; }
+    bool:away = (op == 1i32 && minus == 0u64) || (op == 2i32 && minus != 0u64);
+    if (e < 0i64) {
+        if (away || (op == 4i32 && e == -1i64)) {
+            pass minus | ((b =>! uint64) << (places =>! uint64));
+        }
+        pass minus;
+    }
+    uint64:step = 1u64 << ((places - e) =>! uint64);
+    uint64:part = value & (step - 1u64);
+    uint64:v = bits - part;
+    if ((away && part != 0u64) || (op == 4i32 && part >= (step >> 1u64))) { v = v + step; }
+    pass v;
+};

@@ -35,6 +35,9 @@ int main(void) {
     EXERCISE(float,SINGLE,FLT_MIN,FLT_MAX,FLT_TRUE_MIN,FLT_MANT_DIG);
     EXERCISE(double,DOUBLE,DBL_MIN,DBL_MAX,DBL_TRUE_MIN,DBL_MANT_DIG);
     EXERCISE(long double,EXTENDED,LDBL_MIN,LDBL_MAX,LDBL_TRUE_MIN,LDBL_MANT_DIG);
+    CHECK(!feclearexcept(FE_ALL_EXCEPT));
+    CHECK(nextafterl(LDBL_MAX,LDBL_MAX)==LDBL_MAX && !fetestexcept(FE_OVERFLOW));
+    CHECK(ilogb(0)==FP_ILOGB0 && fetestexcept(FE_INVALID));
     CHECK(nexttoward(1.0,1.0L+LDBL_EPSILON)>1.0);
     CHECK(nexttowardf(1.0f,1.0L-LDBL_EPSILON)<1.0f);
     CHECK(!fesetround(FE_DOWNWARD) && scalbn(DBL_MAX,1)==DBL_MAX);
