@@ -140,6 +140,9 @@ def emit(unit, ir):
         modules = ["heap", "env", "text"]
         print("@environ = external global ptr")
         print("@token = internal global i64 0")
+        for struct in ("Owned", "Environment"):
+            if f'%"npk.env.{struct}" = type {{ i64, i64 }}' not in ir:
+                sys.exit(f"unexpected environment layout for {struct}")
         print("@envstate = internal global { i64, i64 } zeroinitializer")
         for struct, shape in {"Heap": "{ [14 x i64], i64 }",
                               "Block": "{ i64, i64, i64, i64 }",
