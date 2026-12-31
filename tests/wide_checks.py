@@ -9,14 +9,15 @@ from cc import compile_c
 def exercise(root, suite=False):
     level = "O2" if suite else root.name
     compilers = ["npkcee"] if suite else ["gcc", "clang"]
-    for name, size in [("multibyte", 1074), ("wide", 360), ("wide_io", 27), ("wide_numbers", 650)]:
+    for name, size in [("multibyte", 1074), ("wide", 360), ("wide_io", 27),
+                       ("wide_numbers", 650), ("wide_format", 19817)]:
         expected = None
         for lib, cc in [("glibc", "gcc"), ("musl", "gcc")] + [("npklibc", c) for c in compilers]:
             path = root / f"{name}-{lib}-{cc}"
             flags = ["-DNPKLIBC"] if lib == "npklibc" else []
             # Static glibc 2.43 leaves the weak wide allocator unresolved
             # for a standalone caller using tmpfile and fputwc.
-            if lib == "glibc" and name == "wide_io":
+            if lib == "glibc" and name in ("wide_io", "wide_format"):
                 flags.append("-Wl,-u,_IO_wfile_doallocate")
             compile_c(f"tests/{name}.c", path, lib, level, cc=cc, flags=flags)
             proc = subprocess.run([path], capture_output=True, timeout=60)

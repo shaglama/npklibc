@@ -10,6 +10,19 @@
 #include <stdarg.h>
 struct tm;
 
+int fwprintf(FILE *restrict, const wchar_t *restrict, ...);
+int wprintf(const wchar_t *restrict, ...);
+int swprintf(wchar_t *restrict, size_t, const wchar_t *restrict, ...);
+int vfwprintf(FILE *restrict, const wchar_t *restrict, va_list);
+int vwprintf(const wchar_t *restrict, va_list);
+int vswprintf(wchar_t *restrict, size_t, const wchar_t *restrict, va_list);
+int fwscanf(FILE *restrict, const wchar_t *restrict, ...);
+int wscanf(const wchar_t *restrict, ...);
+int swscanf(const wchar_t *restrict, const wchar_t *restrict, ...);
+int vfwscanf(FILE *restrict, const wchar_t *restrict, va_list);
+int vwscanf(const wchar_t *restrict, va_list);
+int vswscanf(const wchar_t *restrict, const wchar_t *restrict, va_list);
+
 int fwide(FILE *, int);
 wint_t fgetwc(FILE *);
 wint_t getwc(FILE *);

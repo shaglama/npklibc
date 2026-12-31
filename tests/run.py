@@ -19,6 +19,8 @@ import wide_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+wprintf fwprintf swprintf vwprintf vfwprintf vswprintf
+wscanf fwscanf swscanf vwscanf vfwscanf vswscanf
 wcstol wcstoll wcstoul wcstoull wcstoimax wcstoumax wcstof wcstod wcstold
 wcstol_l wcstoll_l wcstoul_l wcstoull_l wcstof_l wcstod_l wcstold_l wcsftime wcsftime_l
 __npk_binary_wcstol __npk_binary_wcstoul __npk_binary_wcstoll __npk_binary_wcstoull

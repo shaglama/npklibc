@@ -52,16 +52,27 @@ pub func:store_int = NIL(int64:addr, int64:size, int64:value) never fails {
     pass NIL;
 };
 
-pub func:field_size = int64(wild uint8->:fmt, int64->:at) never fails {
+// Format literals may be full wide characters. Only ASCII units
+// participate in field widths, flags, lengths and conversion names.
+pub func:format_unit = int32(int64:fmt, bool:wide, int64:i) never fails {
+    if (wide) { pass (#wild_ptr<int32>(fmt))[i]; }
+    pass (#wild_ptr<uint8>(fmt))[i] => int32;
+};
+pub func:spec_byte = uint8(int64:fmt, bool:wide, int64:i) never fails {
+    int32:c = raw format_unit(fmt,wide,i);
+    pass is (c >= 0i32 && c < 128i32) : c =>! uint8 : 255u8;
+};
+
+pub func:field_size = int64(int64:fmt, bool:wide, int64->:at) never fails {
     int64:i = <-at;
-    uint8:c = fmt[i];
+    uint8:c = (raw spec_byte(fmt,wide,i));
     if (c == 104u8) {
-        if (fmt[i + 1i64] == 104u8) { (<-at) = i + 2i64; pass 1i64; }
+        if ((raw spec_byte(fmt,wide,i + 1i64)) == 104u8) { (<-at) = i + 2i64; pass 1i64; }
         (<-at) = i + 1i64;
         pass 2i64;
     }
     if (c == 108u8 || c == 106u8 || c == 122u8 || c == 116u8) {
-        if (c == 108u8 && fmt[i + 1i64] == 108u8) { i = i + 1i64; }
+        if (c == 108u8 && (raw spec_byte(fmt,wide,i + 1i64)) == 108u8) { i = i + 1i64; }
         (<-at) = i + 1i64;
         pass 8i64;
     }
@@ -73,11 +84,11 @@ pub func:real_field = bool(uint8:c) never fails {
     pass k == 97u8 || k == 101u8 || k == 102u8 || k == 103u8;
 };
 
-pub func:decimal_field = int64(wild uint8->:fmt, int64->:at) never fails {
+pub func:decimal_field = int64(int64:fmt, bool:wide, int64->:at) never fails {
     int64:n = 0i64;
     int64:i = <-at;
-    while (fmt[i] >= 48u8 && fmt[i] <= 57u8) unbounded {
-        if (n <= 2147483647i64) { n = n * 10i64 + (fmt[i] => int64) - 48i64; }
+    while ((raw spec_byte(fmt,wide,i)) >= 48u8 && (raw spec_byte(fmt,wide,i)) <= 57u8) unbounded {
+        if (n <= 2147483647i64) { n = n * 10i64 + ((raw spec_byte(fmt,wide,i)) => int64) - 48i64; }
         i = i + 1i64;
     }
     (<-at) = i;

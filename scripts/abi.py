@@ -123,13 +123,16 @@ SIGNATURES = {
         "__xpg_strerror_r": "i32 i32 ptr i64:messages", "perror": "void ptr:stderr messages heap errno",
     },
     "scan": {
-        "vsscanf": "i32 addr ptr ptr:streams work fp errno", "vfscanf": "i32 addr ptr ptr:streams work fp errno",
-        "vscanf": "i32 ptr ptr:stdin streams work fp errno",
+        **{prefix + "scanf": "i32 addr addr ptr:encoding streams work fp errno"
+           for prefix in ("vs", "vf", "vsw", "vfw")},
+        **{name: "i32 addr ptr:stdin encoding streams work fp errno" for name in ("vscanf", "vwscanf")},
     },
     "render": {
-        "vsnprintf": "i32 addr i64 ptr ptr:heap work fp errno", "vsprintf": "i32 addr ptr ptr:heap work fp errno",
-        "vfprintf": "i32 addr ptr ptr:heap work fp errno", "vprintf": "i32 ptr ptr:stdout heap work fp errno",
-        "vdprintf": "i32 i32 ptr ptr:heap work fp errno", "vasprintf": "i32 addr ptr ptr:heap work fp errno",
+        **{name: "i32 addr i64 addr ptr:encoding heap work fp errno" for name in ("vsnprintf", "vswprintf")},
+        **{name: "i32 addr addr ptr:encoding heap work fp errno"
+           for name in ("vsprintf", "vasprintf", "vfprintf", "vfwprintf")},
+        **{name: "i32 addr ptr:stdout encoding heap work fp errno" for name in ("vprintf", "vwprintf")},
+        "vdprintf": "i32 i32 addr ptr:encoding heap work fp errno",
     },
     "extended": {
         "tmpfile": "addr:streams heap errno",
