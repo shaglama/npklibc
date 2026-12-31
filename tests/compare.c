@@ -71,6 +71,25 @@ static int memory(void)
             record(p ? (int)(p - b) : -1);
         }
     }
+    /* Check both sides of each unaligned fill and copy independently. */
+    static const size_t spans[]={0,1,3,4,5,7,8,9,15,16,17,31,32,33,63,64,65,
+                                 2047,2048,2049,4095,4096,4097,8193};
+    unsigned char src[8256],dst[8256];
+    for (size_t j=0;j<sizeof src;j++) src[j]=(unsigned char)(j*73+11);
+    for (size_t k=0;k<sizeof spans/sizeof *spans;k++) {
+        size_t n=spans[k];
+        for (size_t off=1;off<=32;off++) {
+            size_t from=33-off;
+            int value=(int)(off*39)-511;
+            for (size_t j=0;j<sizeof dst;j++) dst[j]=0x59;
+            CHECK(memset(dst+off,value,n)==dst+off);
+            for (size_t j=0;j<sizeof dst;j++)
+                CHECK(dst[j]==(j>=off && j<off+n ? (unsigned char)value : 0x59));
+            CHECK(memcpy(dst+off,src+from,n)==dst+off);
+            for (size_t j=0;j<sizeof dst;j++)
+                CHECK(dst[j]==(j>=off && j<off+n ? src[from+j-off] : 0x59));
+        }
+    }
     CHECK(memcmp("\377", "\001", 1) > 0);
     CHECK(memchr(b, 385, sizeof b) == b);
     return 0;
