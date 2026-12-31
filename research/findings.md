@@ -185,3 +185,22 @@ The pipe in [scan.c](../tests/scan.c) contains just `87` with its writer still o
 | sscanf 16,384 | 5,517 | 28,886 | 40,391 | 35,646 |
 
 For `sscanf` an in-memory string field now scans directly to the first delimiter or width limit, copies one span and advances the cursor once. Keep the stream path for actual streams. For `snprintf`, use `strlen` when precision is absent and retain the bounded scan for explicit precisions. The [protected page test](../tests/render_limits.c) checks the distinction. Long output still misses the performance goal. Investigate the scalar string scan in N02 and small-field formatting overhead separately. Both paths avoid repeated Nitpick concatenation. The standalone runtime in the same run went from 1,795 ns at 2,048 bytes to 11,176 ns at 2,049. Neither C routine showed that step. Recheck after a compiler, runtime or string builder change.
+
+## N13 — clock reads and Gregorian conversion
+
+The [system benchmark](system.c) times 100,000 calls per batch on CPU 0. Each round rotates the three binaries. Discard the warm-up and keep seven batches. Each clock read must return a valid nanosecond field, and the UTC test advances one day per iteration starting on 1900-01-01 and checks the weekday. The matching test alternates a matching and non-matching suffix with `FNM_PATHNAME`. `getpid` gives a comparison with a simple syscall. Bytes and offset are zero for all four operations.
+
+Local run on 2026-12-31 with a Xeon Gold 6146, Linux 7.0.0-56-generic, GCC 15.2, glibc 2.43, musl 1.2.5, the pinned npkc and LLVM 20.1.8. The table gives median nanoseconds per call. Compare the [first run](2026-12-31-system-before.csv) with the [second run](2026-12-31-system.csv). Both use the same benchmark. Reference columns are from the second run.
+
+| Operation | npklibc before | npklibc after | musl | glibc |
+| --- | ---: | ---: | ---: | ---: |
+| `clock_gettime(CLOCK_MONOTONIC)` | 839.51 | 23.14 | 23.17 | 22.82 |
+| `gmtime_r` | 89.38 | 24.98 | 21.15 | 36.11 |
+| `fnmatch` | 94.00 | 80.05 | 108.52 | 39.50 |
+| `getpid` | 739.57 | 654.59 | 662.90 | 644.67 |
+
+The initial clock read always entered the kernel. The [vDSO path](../src/vdso.npk) resolves the kernel's mapped clock function on demand. Recheck the [forced fallback](../tests/clock_fallback.c) and rerun `scripts/bench.sh` on kernels with different clocksources. The first resolution is amortized in this test. Other clock APIs still use syscalls.
+
+The original UTC conversion recomputed January boundaries and walked the months. [calendar.npk](../src/calendar.npk) now breaks days into 400-year cycles and uses the repeated five-month pattern starting in March. It retains the checked arithmetic and rejects years that cannot fit in `struct tm`. See the independent [146,097-day test](../tests/calendar.c).
+
+Load varied between runs. Neither `fnmatch` nor `getpid` changed, and even the glibc matching time changed substantially. Treat the two targeted gains as local evidence. Next measure patterns with long literal runs, bracket sets and several retry points before specializing matching. Keep timing outside the CI pass criteria.

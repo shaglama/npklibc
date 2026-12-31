@@ -3,9 +3,9 @@
 [![CI](https://github.com/shaglama/npklibc/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shaglama/npklibc/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-**npklibc is an experimental C standard library written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick) for x86-64 Linux.** It runs [an XXH64 checksum tool](examples/xxh64.c), zlib’s minigzip and [QOI image I/O](tests/qoi_file.c) without linking the host C library.
+**npklibc is an experimental C standard library written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick) for x86-64 Linux.** It runs the chibicc C compiler, [an XXH64 checksum tool](examples/xxh64.c), zlib’s minigzip and [QOI image I/O](tests/qoi_file.c) without linking the host C library.
 
-The first four [milestones](roadmap/work.md) provide a static `libc.a`, `crt1.o` and a set of small headers. We test the same C source against glibc and musl, and keep [reproducers](research/findings.md) for things we learn about Nitpick along the way.
+The first five [milestones](roadmap/work.md) provide a static `libc.a`, `crt1.o` and a set of small headers. We test the same C source against glibc and musl, and keep [reproducers](research/findings.md) for things we learn about Nitpick along the way.
 
 ## Try it
 
@@ -57,6 +57,22 @@ printf abc | build/O2/xxh64-npklibc -c 44bc2cf5ad770999
 build/O2/minigzip-npklibc <README.md | build/O2/minigzip-npklibc -d | cmp - README.md
 ```
 
+### Walk a directory and compile a C program
+
+After `scripts/test.sh`, the [directory walker](examples/walk.c) lists files in byte order without following symlinks. The pinned [chibicc](https://github.com/rui314/chibicc/tree/90d1f7f199cc55b13c7fdb5839d1409806633fdb) binary uses npklibc to run its compiler subprocess and the host GNU assembler. Link its output explicitly with our startup object and archive. With LLVM 20 on PATH, try this from the repository root.
+
+```sh
+build/O2/walk-npklibc examples
+mkdir -p build/demo
+printf '%s\n' 'int puts(const char *);' \
+  'int main(void) { return puts("Hello from chibicc") < 0; }' >build/demo/hello.c
+build/O2/chibicc-npklibc -c build/demo/hello.c -o build/demo/hello.o
+ld.lld -static --gc-sections -o build/demo/hello \
+  build/O2/crt1.o build/demo/hello.o build/O2/libc.a
+build/demo/hello
+# Hello from chibicc
+```
+
 ## What works
 
 | Area | Available today |
@@ -71,15 +87,19 @@ build/O2/minigzip-npklibc <README.md | build/O2/minigzip-npklibc -d | cmp - READ
 | Files | `open`, `openat`, `fcntl`, descriptor duplication, pipes, 64-bit offsets, metadata, temporary files and [Linux error numbers](include/errno.h) |
 | Streams | Standard streams, buffered byte and block I/O, positioning, pushback, dynamic lines and memory streams in [stdio.h](include/stdio.h) |
 | Formatted I/O | Integer, string, character, pointer and count conversions, scansets, bounded and allocated output, descriptors, streams and `va_list` forms |
+| Directories | Directory streams, relative operations, links, permissions, `realpath`, `getopt`, `fnmatch` and `glob` |
+| Time | Clocks, sleep, interval timers, Gregorian calendar, selected local zone rules, C locale date formatting and parsing |
+| Processes | Signals, alternate stacks, non-local jumps, `fork`, the exec family, waits, spawn actions, `system` and `popen` |
+| System | User and group IDs, resource limits, selected `sysconf` queries and terminal modes |
 | Diagnostics | C locale `strerror`, POSIX and GNU `strerror_r`, and `perror` |
 
-Use this with small test programs. Headers are partial. See the [feature profiles and supported interfaces](roadmap/coverage.md). Floating-point and wide conversions and positional arguments are still missing. [Stage 4](roadmap/work.md#4-processes-time-and-filesystem-utilities) covers process, time and filesystem utilities. General TLS, threading, constructors, shared libraries and binary compatibility with existing system libraries are still ahead. The [startup and ABI notes](docs/abi.md) describe the safety limits. Keep these headers and objects in a private build directory.
+Use this with small test programs. Headers are partial. See the [feature profiles and supported interfaces](roadmap/coverage.md). The compiler demo has a limited finite-literal `strtold`. [Stage 5](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) covers floating point, locales and wide characters. Positional arguments remain open. General TLS, threading, constructors, shared libraries and binary compatibility with existing system libraries are still ahead. The [startup and ABI notes](docs/abi.md) describe the safety limits. Keep these headers and objects in a private build directory.
 
 ## Test it
 
-- `scripts/test.sh` runs the same checks as hosted CI. It also needs Clang, curl, tar, dpkg-deb and glibc development files with the static archive. It verifies downloads of musl, QOI, xxHash and zlib, then unpacks musl and zlib under `build/`.
-- `scripts/suite.sh` builds and debugs the example with the six sister tools when their binaries are available in adjacent checkouts or on PATH. It also needs the test dependencies above and permission to trace child processes. It compares npkcee and GCC builds of the same tests, image filter, checksum utility and minigzip.
-- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
+- `scripts/test.sh` runs the same checks as hosted CI. It also needs Clang, curl, tar, dpkg-deb and glibc development files with the static archive. It verifies downloads of musl, QOI, xxHash, zlib and chibicc. Process tests use `/bin/sh`, GNU `as`, `/proc/self/fd` and a pseudo-terminal.
+- `scripts/suite.sh` builds and debugs the example with the six sister tools when their binaries are available in adjacent checkouts or on PATH. It also needs the test dependencies above and permission to trace child processes. It compares npkcee and GCC builds of the same tests, image filter, checksum utility, minigzip, directory walker and chibicc.
+- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, system calls, calendar conversion, filename matching and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
 
 ## Where it fits
 
