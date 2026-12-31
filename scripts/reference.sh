@@ -9,6 +9,18 @@ fetch "$XXHASH_URL" .tools/programs/xxhash.h "$XXHASH_SHA256"
 fetch "$ZLIB_URL" .tools/programs/zlib.tar.gz "$ZLIB_SHA256"
 fetch "$CHIBICC_URL" .tools/programs/chibicc.tar.gz "$CHIBICC_SHA256"
 fetch "$LUA_URL" .tools/programs/lua.tar.gz "$LUA_SHA256"
+fetch "$SQLITE_URL" .tools/programs/sqlite.zip "$SQLITE_SHA256"
+rm -rf build/sqlite
+python3 - <<'PY'
+from pathlib import Path
+from zipfile import ZipFile
+
+out = Path("build/sqlite")
+out.mkdir()
+with ZipFile(".tools/programs/sqlite.zip") as archive:
+    for name in ("sqlite3.c", "sqlite3.h", "sqlite3ext.h", "shell.c"):
+        (out / name).write_bytes(archive.read("sqlite-amalgamation-3500400/" + name))
+PY
 rm -rf build/lua
 mkdir -p build/lua
 tar -xzf .tools/programs/lua.tar.gz --strip-components=1 -C build/lua

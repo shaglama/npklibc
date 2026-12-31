@@ -11,12 +11,12 @@ def compile_c(source, out, library, level="O2", cc="gcc", standard="c17", flags=
     args = [cc, "-std=" + standard, *WARNINGS[1:], "-fno-builtin", "-U_FORTIFY_SOURCE", "-" + level, *flags]
     sources = source if isinstance(source, list) else [source]
     if library == "glibc":
-        subprocess.run([*args, "-static", *sources, "-lm", "-o", out], check=True)
+        subprocess.run([*args, "-static", *sources, *extra_objects, "-lm", "-o", out], check=True)
     elif library == "musl":
         lib = MUSL / "lib/x86_64-linux-musl"
         subprocess.run([*args, "-nostdinc", "-isystem", MUSL / "include/x86_64-linux-musl",
                         "-static", "-nostdlib", "-no-pie", lib / "crt1.o", lib / "crti.o",
-                        *sources, lib / "libc.a", "-lgcc", lib / "crtn.o", "-o", out], check=True)
+                        *sources, *extra_objects, lib / "libc.a", "-lgcc", lib / "crtn.o", "-o", out], check=True)
     elif library == "npklibc":
         suite = cc == "npkcee"
         root = Path("build") / ("suite" if suite else level)
