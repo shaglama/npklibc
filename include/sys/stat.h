@@ -2,7 +2,7 @@
 #define NPKLIBC_SYS_STAT_H
 #include <sys/types.h>
 
-struct timespec { time_t tv_sec; long tv_nsec; };
+#include <bits/timespec.h>
 struct stat {
     dev_t st_dev;
     ino_t st_ino;
@@ -59,4 +59,14 @@ int lstat(const char *restrict, struct stat *restrict);
 int fstatat(int, const char *restrict, struct stat *restrict, int);
 mode_t umask(mode_t);
 int mkdir(const char *, mode_t);
+int mkdirat(int, const char *, mode_t);
+int mkfifo(const char *, mode_t);
+int mkfifoat(int, const char *, mode_t);
+int chmod(const char *, mode_t);
+int fchmod(int, mode_t);
+int fchmodat(int, const char *, mode_t, int);
+#define UTIME_NOW 1073741823L
+#define UTIME_OMIT 1073741822L
+int utimensat(int, const char *, const struct timespec [2], int);
+int futimens(int, const struct timespec [2]);
 #endif

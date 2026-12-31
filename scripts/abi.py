@@ -47,6 +47,7 @@ SIGNATURES = {
         "__npk_pop": "addr ptr", "abort": "void", "__npk_assert_fail": "void ptr ptr i32 ptr",
     },
     "numbers": {
+        "__npk_fp_prefix": "i64 addr addr ptr",
         "strtol": "i64 addr addr i32:errno", "strtoul": "i64 addr addr i32:errno",
         "__npk_binary_long": "i64 addr addr i32:errno", "__npk_binary_ulong": "i64 addr addr i32:errno",
         "atol": "i64 addr:errno", "atoi": "i32 addr:errno",
@@ -77,6 +78,7 @@ SIGNATURES = {
         "getline": "i64 addr addr ptr:streams heap errno", "getdelim": "i64 addr addr i32 ptr:streams heap errno",
     },
     "stdio": {
+        "popen": "addr addr ptr:streams environ &shell heap errno", "pclose": "i32 addr:streams heap errno",
         "fopen": "addr addr ptr:streams heap errno", "fdopen": "addr i32 ptr:streams heap errno",
         "freopen": "addr addr ptr addr:streams heap errno", "fileno": "i32 ptr:errno",
         "fclose": "i32 addr:streams heap errno", "fflush": "i32 addr:streams errno",
@@ -93,7 +95,167 @@ SIGNATURES = {
         "remove": "i32 ptr:errno", "mkstemp": "i32 ptr:errno",
         "mkostemp": "i32 ptr i32:errno", "mkdtemp": "ptr ptr:errno",
     },
+    "directory": {
+        "opendir": "addr ptr:heap errno",
+        "fdopendir": "addr i32:heap errno",
+        "closedir": "i32 addr:heap errno",
+        "readdir": "addr addr:errno",
+        "rewinddir": "void ptr:errno",
+        "telldir": "i64 ptr",
+        "seekdir": "void ptr i64:errno",
+        "dirfd": "i32 ptr",
+        "getcwd": "addr addr i64:heap errno",
+        "realpath": "addr ptr addr:heap errno",
+        "basename": "ptr ptr:dot",
+        "dirname": "ptr ptr:dot",
+    },
+    "match": {
+        "getopt": "i32 i32 ptr ptr:optarg optind opterr optopt optpos",
+        "fnmatch": "i32 ptr ptr i32",
+        "strcasecmp": "i32 ptr ptr",
+        "strncasecmp": "i32 ptr ptr i64",
+    },
+    "expand": {
+        "__npk_glob_step": "i32 ptr ptr i32 ptr i32:&dot heap errno",
+        "globfree": "void ptr:heap",
+    },
+    "clocks": {
+        "clock_nanosleep": "i32 i32 i32 ptr ptr:errno",
+        "sleep": "i32 i32",
+        "timespec_get": "i32 ptr i32",
+        "clock": "i64",
+    },
+    "calendar": {
+        "gmtime": "ptr ptr:tm &utc errno",
+        "gmtime_r": "ptr ptr ptr:&utc errno",
+        "timegm": "i64 ptr:&utc errno",
+        "tzset": "void:&zone &tzkey environ",
+        "localtime": "ptr ptr:tm &zone &tzkey environ &utc errno",
+        "localtime_r": "ptr ptr ptr:&zone &tzkey environ &utc errno",
+        "mktime": "i64 ptr:&zone &tzkey environ &utc errno",
+    },
+    "dates": {
+        "asctime_r": "ptr ptr ptr:&dates errno",
+        "asctime": "ptr ptr:datebuf &dates errno",
+        "ctime_r": "ptr ptr ptr:&dates &zone &tzkey environ &utc errno",
+        "ctime": "ptr ptr:datebuf &dates &zone &tzkey environ &utc errno",
+        "strftime": "i64 ptr i64 ptr ptr:&dates",
+        "strptime": "ptr ptr ptr ptr:&dates",
+    },
+    "signals": {
+        "sigemptyset": "i32 ptr",
+        "sigfillset": "i32 ptr",
+        "sigaddset": "i32 ptr i32:errno",
+        "sigdelset": "i32 ptr i32:errno",
+        "sigismember": "i32 ptr i32:errno",
+        "raise": "i32 i32:errno",
+        "sigaction": "i32 i32 ptr ptr:npk_handlers &npk_deliver &npk_restore errno",
+        "signal": "addr i32 addr:npk_handlers &npk_deliver &npk_restore errno",
+    },
+    "execute": {
+        "execv": "i32 addr addr:environ errno",
+        "execvp": "i32 addr addr:environ &shell heap errno",
+        "execvpe": "i32 addr addr addr:environ &shell heap errno",
+        "vexecl": "i32 addr addr ptr:environ &shell heap errno",
+        "vexeclp": "i32 addr addr ptr:environ &shell heap errno",
+        "vexecle": "i32 addr addr ptr:environ &shell heap errno",
+        "system": "i32 addr:&shell environ errno",
+    },
+    "spawn": {
+        "posix_spawn": "i32 ptr addr ptr ptr addr addr:environ &shell heap errno",
+        "posix_spawnp": "i32 ptr addr ptr ptr addr addr:environ &shell heap errno",
+        "posix_spawn_file_actions_init": "i32 ptr",
+        "posix_spawn_file_actions_destroy": "i32 ptr:heap",
+        "posix_spawn_file_actions_addclose": "i32 ptr i32:heap",
+        "posix_spawn_file_actions_adddup2": "i32 ptr i32 i32:heap",
+        "posix_spawn_file_actions_addopen": "i32 ptr i32 ptr i32 i32:heap",
+        "posix_spawnattr_init": "i32 ptr",
+        "posix_spawnattr_destroy": "i32 ptr",
+        "posix_spawnattr_getflags": "i32 ptr ptr",
+        "posix_spawnattr_setflags": "i32 ptr i16",
+        "posix_spawnattr_getpgroup": "i32 ptr ptr",
+        "posix_spawnattr_setpgroup": "i32 ptr i32",
+        "posix_spawnattr_getsigmask": "i32 ptr ptr",
+        "posix_spawnattr_setsigmask": "i32 ptr ptr",
+        "posix_spawnattr_getsigdefault": "i32 ptr ptr",
+        "posix_spawnattr_setsigdefault": "i32 ptr ptr",
+    },
+    "resources": {
+        "isatty": "i32 i32:errno",
+        "tcsetattr": "i32 i32 i32 ptr:errno",
+        "cfmakeraw": "void addr",
+        "cfgetospeed": "i32 ptr",
+        "cfgetispeed": "i32 ptr",
+        "cfsetispeed": "i32 ptr i32:errno",
+        "cfsetospeed": "i32 ptr i32:errno",
+        "sysconf": "i64 i32:errno",
+    },
+    "vdso": {"__npk_resolve_clock": "addr addr ptr"},
     "io": {
+        "getuid": "i32",
+        "geteuid": "i32",
+        "getgid": "i32",
+        "getegid": "i32",
+        "getgroups": "i32 i32 ptr",
+        "setuid": "i32 i32",
+        "setgid": "i32 i32",
+        "seteuid": "i32 i32",
+        "setegid": "i32 i32",
+        "getpgrp": "i32",
+        "getpgid": "i32 i32",
+        "setpgid": "i32 i32 i32",
+        "getsid": "i32 i32",
+        "setsid": "i32",
+        "getrlimit": "i32 i32 ptr",
+        "setrlimit": "i32 i32 ptr",
+        "getrusage": "i32 i32 ptr",
+        "tcgetattr": "i32 i32 ptr",
+        "tcdrain": "i32 i32",
+        "tcflow": "i32 i32 i32",
+        "tcflush": "i32 i32 i32",
+        "tcsendbreak": "i32 i32 i32",
+        "sigprocmask": "i32 i32 ptr ptr",
+        "sigpending": "i32 ptr",
+        "sigsuspend": "i32 ptr",
+        "sigaltstack": "i32 ptr ptr",
+        "kill": "i32 i32 i32",
+        "pause": "i32",
+        "getpid": "i32",
+        "getppid": "i32",
+        "fork": "i32",
+        "execve": "i32 ptr ptr ptr",
+        "waitpid": "i32 i32 ptr i32",
+        "wait": "i32 ptr",
+        "time": "i64 ptr",
+        "__npk_clock_syscall": "i32 i32 ptr",
+        "clock_getres": "i32 i32 ptr",
+        "nanosleep": "i32 ptr ptr",
+        "gettimeofday": "i32 ptr ptr",
+        "getitimer": "i32 i32 ptr",
+        "setitimer": "i32 i32 ptr ptr",
+        "alarm": "i32 i32",
+        "fchmodat": "i32 i32 ptr i32 i32",
+        "chdir": "i32 ptr",
+        "fchdir": "i32 i32",
+        "mkdirat": "i32 i32 ptr i32",
+        "link": "i32 ptr ptr",
+        "linkat": "i32 i32 ptr i32 ptr i32",
+        "symlinkat": "i32 ptr i32 ptr",
+        "readlink": "i64 ptr ptr i64",
+        "readlinkat": "i64 i32 ptr ptr i64",
+        "chmod": "i32 ptr i32",
+        "fchmod": "i32 i32 i32",
+        "chown": "i32 ptr i32 i32",
+        "fchown": "i32 i32 i32 i32",
+        "lchown": "i32 ptr i32 i32",
+        "fchownat": "i32 i32 ptr i32 i32 i32",
+        "utimensat": "i32 i32 ptr ptr i32",
+        "futimens": "i32 i32 ptr",
+        "faccessat": "i32 i32 ptr i32 i32",
+        "mkfifo": "i32 ptr i32",
+        "mkfifoat": "i32 i32 ptr i32",
+        "fsync": "i32 i32",
+        "fdatasync": "i32 i32",
         "__npk_openat": "i32 i32 ptr i32 i32",
         "creat": "i32 ptr i32",
         "__npk_fcntl": "i32 i32 i32 i64",
@@ -143,12 +305,14 @@ def wrapper(module, name, sig, ir):
     symbol = f"npk.{module}.c_{name.removeprefix('__npk_').removeprefix('__')}"
     if name == "memmove":
         n_args.append("i8")
-    n_args.extend(["ptr"] * len(context.split()))
+    n_args.extend("i64" if arg.startswith("&") else "ptr" for arg in context.split())
     expected = f'define {result} @"{symbol}"({params(n_args)}) "split-stack" null_pointer_is_valid {{'
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
     print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    scope = "internal " if name in {"__npk_pop", "__npk_quotient", "__npk_sort_step", "__npk_find_step"} else ""
+    internal = {"__npk_fp_prefix", "__npk_pop", "__npk_quotient", "__npk_sort_step",
+                "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
+    scope = "internal " if name.startswith("vexec") or name in internal else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid {{')
     values = []
     for i, t in enumerate(args):
@@ -165,6 +329,8 @@ def wrapper(module, name, sig, ir):
         if arg == "errno":
             print("  %slot = call ptr @__errno_location()")
             values.append("ptr %slot")
+        elif arg.startswith("&"):
+            values.append(f"i64 ptrtoint (ptr @{arg[1:]} to i64)")
         else:
             values.append(f"ptr @{arg}")
     print(f"""  %r = call {result} @{symbol}({", ".join(values)})
@@ -196,11 +362,13 @@ def variadic_entries(modules):
     # LLVM 20 rejects split-stack variadic functions. Keep the small C
     # bridge on the caller stack and preserve the checked v function call.
     # LLVM saves the incoming registers and computes the first unnamed
-    # slot. All format processing goes through the public v entry points.
+    # slot. exec list forms use internal helpers with the same convention.
     print("declare void @llvm.va_start.p0(ptr)")
     print("declare void @llvm.va_end.p0(ptr)")
     for module in modules:
         for name, sig in SIGNATURES[module].items():
+            if module == "execute" and not name.startswith("vexec"):
+                continue
             types = sig.split(":")[0].split()
             assert name.startswith("v") and types[0] == "i32" and types[-1] == "ptr"
             fixed = params(["ptr" if t == "addr" else t for t in types[1:-1]])
@@ -259,9 +427,57 @@ def emit(unit, ir):
     print('declare ptr @__errno_location()')
     if unit in ("core", "va_probe") and '%"npk.args.Args" = type { i32, i32, i64, i64 }' not in ir:
         sys.exit("unexpected SysV va_list layout")
-    modules = [unit]
+    modules = ["io", "vdso"] if unit == "io" else [unit]
     if unit == "core":
-        modules = ["heap", "env", "text", "files", "stdio", "extended", "render", "scan", "diagnostics"]
+        modules = ["heap", "env", "text", "files", "stdio", "extended", "render", "scan",
+                   "diagnostics", "directory", "match", "expand", "clocks", "calendar",
+                   "dates", "signals", "execute", "spawn", "resources"]
+        for struct, shape in {
+            "spawn.Attributes": "i32, i32, i64, i64",
+            "spawn.Actions": "i64, i64, i64",
+            "spawn.Action": "i64, i64, i64, i64, i32, i32",
+            "expand.Paths": "i64, i64, i64, i64",
+            "expand.Cursor": 'i64, ' * 8 + '%"npk.expand.Paths", %"npk.expand.Paths"',
+        }.items():
+            if f'%"npk.{struct}" = type {{ {shape} }}' not in ir:
+                sys.exit(f"unexpected layout for {struct}")
+        print("@dot = internal global [2 x i8] [i8 46, i8 0]")
+        if '%"npk.directory.Directory" = type { i64, i64, i64, i64 }' not in ir:
+            sys.exit("unexpected DIR layout")
+        print("@optarg = global ptr null")
+        print("@optind = global i32 1")
+        print("@opterr = global i32 1")
+        print("@optopt = global i32 63")
+        print("@optpos = internal global i64 0")
+        print("""define double @difftime(i64 %end, i64 %start) {
+  %later = icmp sge i64 %end, %start
+  %a = sub i64 %end, %start
+  %b = sub i64 %start, %end
+  %n = select i1 %later, i64 %a, i64 %b
+  %abs = uitofp i64 %n to double
+  %negative = fneg double %abs
+  %diff = select i1 %later, double %abs, double %negative
+  ret double %diff
+}""")
+        if '%"npk.calendar.TM" = type { ' + "i32, " * 10 + 'i64, i64 }' not in ir:
+            sys.exit("unexpected struct tm layout")
+        print("@tm = internal global [7 x i64] zeroinitializer")
+        print("@zone = internal global [9216 x i64] zeroinitializer")
+        print(r'@tzkey = internal constant [18 x i8] c"TZ\00/etc/localtime\00"')
+        print(r'@utc = internal constant [4 x i8] c"GMT\00"')
+        words = ("Sunday Monday Tuesday Wednesday Thursday Friday Saturday "
+                 "January February March April May June July August September October November December AM PM")
+        templates = ["%Y-%m-%d", "%H:%M:%S", "%H:%M", "%m/%d/%y",
+                     "%a %b %e %H:%M:%S %Y", "%I:%M:%S %p", "%a %b %e %H:%M:%S %Y\n"]
+        data = b"".join(w.encode().ljust(16, b"\0") for w in words.split())
+        data += b"".join(t.encode().ljust(32, b"\0") for t in templates)
+        encoded = "".join(f"\\{b:02X}" for b in data)
+        print(f'@dates = internal constant [{len(data)} x i8] c"{encoded}"')
+        print("@datebuf = internal global [26 x i8] zeroinitializer")
+        print("@npk_handlers = external global [65 x ptr]")
+        print("declare void @npk_deliver()")
+        print("declare void @npk_restore()")
+        print(r'@shell = internal constant [30 x i8] c"/bin/sh\00-c\00PATH\00/bin:/usr/bin\00"')
         standard_streams(ir)
         error_table()
         if '%"npk.files.Errors" = type { i32, i32 }' not in ir:
@@ -298,8 +514,8 @@ def emit(unit, ir):
         for name, sig in SIGNATURES[module].items():
             wrapper(module, name, sig, ir)
     if unit == "core":
-        variadic_entries(["render", "scan"])
-    if unit in {"util", "finish"}:
+        variadic_entries(["render", "scan", "execute"])
+    if unit in {"util", "finish", "numbers", "io", "core"}:
         print(Path(f"src/x86_64/{unit}.ll").read_text())
 
 

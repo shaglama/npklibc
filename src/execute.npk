@@ -1,0 +1,149 @@
+mod:execute;
+use "./args.npk".*;
+use "./files.npk".*;
+use "./heap.npk".*;
+use "./strings.npk".*;
+use "./bytes.npk".*;
+use "./env.npk".*;
+
+// Constants at shell + {0,8,11,16} are /bin/sh, -c, PATH, /bin:/usr/bin.
+func:attempt = int32(int64:program, int64:argv, int64:env, int64:shell, Heap->:h, Errors->:err) never fails {
+    discard(sys(59i64, program, argv, env) ?| -1i64);
+    if (err.kernel != 8i32 || shell == 0i64) { pass raw failed(err); }
+    // execvp's ENOEXEC fallback preserves the original arguments after argv[0].
+    wild int64->:v = #wild_ptr<int64>(argv);
+    int64:n = 0i64;
+    while (v[n] != 0i64) unbounded { n = n + 1i64; }
+    int64:p = raw c_malloc((n + 3i64) * 8i64, h, @err.code);
+    if (p == 0i64) { pass -1i32; }
+    wild int64->:a = #wild_ptr<int64>(p);
+    a[0i64] = shell;
+    a[1i64] = program;
+    for (int64:i in 1i64...n) { a[i + 1i64] = v[i]; }
+    a[is (n > 0i64) : n + 1i64 : 2i64] = 0i64;
+    discard(sys(59i64, shell, p, env) ?| -1i64);
+    discard(raw failed(err));
+    drop dispose(h, p);
+    pass -1i32;
+};
+
+pub func:execute = int32(int64:program, int64:argv, int64:env, bool:search, bool:fallback,
+                         int64->:envp, int64:shell, Heap->:h, Errors->:err) never fails {
+    wild uint8->:name = #wild_ptr<uint8>(program);
+    int64:sh = is (search && fallback) : shell : 0i64;
+    if (!search || (raw c_strchr(name, 47i32)) != NULL) { pass raw attempt(program, argv, env, sh, h, err); }
+    int64:n = raw c_strlen(name);
+    if (n == 0i64) { err.code = 2i32; pass -1i32; }
+    if (n > 255i64) { err.code = 36i32; pass -1i32; }
+    int64:path = raw c_getenv(shell + 11i64, envp);
+    if (path == 0i64) { path = shell + 16i64; }
+    wild uint8->:s = #wild_ptr<uint8>(path);
+    int64:p = raw c_malloc(4096i64, h, @err.code);
+    if (p == 0i64) { pass -1i32; }
+    wild uint8->:buf = #wild_ptr<uint8>(p);
+    int64:i = 0i64;
+    int32:why = 2i32;
+    while (true) unbounded {
+        int64:first = i;
+        while (s[i] != 0u8 && s[i] != 58u8) unbounded { i = i + 1i64; }
+        int64:m = i - first;
+        if (m + n + 2i64 <= 4096i64) {
+            if (m > 0i64) {
+                discard(raw c_memcpy(buf, (@s[first]) =>! wild uint8->, m));
+                buf[m] = 47u8;
+                m = m + 1i64;
+            }
+            discard(raw c_memcpy((@buf[m]) =>! wild uint8->, name, n + 1i64));
+            discard(raw attempt(p, argv, env, sh, h, err));
+            if (err.code == 13i32) { why = 13i32; }
+            else if (err.code != 2i32 && err.code != 20i32) { why = err.code; break; }
+        }
+        if (s[i] == 0u8) { break; }
+        i = i + 1i64;
+    }
+    drop dispose(h, p);
+    err.code = why;
+    pass -1i32;
+};
+
+pub func:c_execv = int32(int64:program, int64:argv, int64->:envp, Errors->:err) never fails {
+    discard(sys(59i64, program, argv, <-envp) ?| -1i64);
+    pass raw failed(err);
+};
+pub func:c_execvp = int32(int64:program, int64:argv, int64->:envp, int64:shell, Heap->:h, Errors->:err) never fails {
+    pass raw execute(program, argv, <-envp, true, true, envp, shell, h, err);
+};
+pub func:c_execvpe = int32(int64:program, int64:argv, int64:env, int64->:envp, int64:shell, Heap->:h, Errors->:err) never fails {
+    pass raw execute(program, argv, env, true, true, envp, shell, h, err);
+};
+
+func:list_exec = int32(int64:program, int64:first, Args->:ap, bool:search, bool:custom,
+                        int64->:envp, int64:shell, Heap->:h, Errors->:err) never fails {
+    Args:copy = <-ap;
+    int64:n = 1i64;
+    int64:item = first;
+    while (item != 0i64) unbounded { item = raw next_arg(@copy); n = n + 1i64; }
+    int64:p = raw c_malloc(n * 8i64, h, @err.code);
+    if (p == 0i64) { pass -1i32; }
+    wild int64->:v = #wild_ptr<int64>(p);
+    v[0i64] = first;
+    for (int64:i in 1i64...n) { v[i] = raw next_arg(ap); }
+    int64:env = <-envp;
+    if (custom) { env = raw next_arg(ap); }
+    discard(raw execute(program, p, env, search, true, envp, shell, h, err));
+    drop dispose(h, p);
+    pass -1i32;
+};
+pub func:c_vexecl = int32(int64:p, int64:a, Args->:ap, int64->:envp, int64:shell, Heap->:h, Errors->:err) never fails {
+    pass raw list_exec(p, a, ap, false, false, envp, shell, h, err);
+};
+pub func:c_vexeclp = int32(int64:p, int64:a, Args->:ap, int64->:envp, int64:shell, Heap->:h, Errors->:err) never fails {
+    pass raw list_exec(p, a, ap, true, false, envp, shell, h, err);
+};
+pub func:c_vexecle = int32(int64:p, int64:a, Args->:ap, int64->:envp, int64:shell, Heap->:h, Errors->:err) never fails {
+    pass raw list_exec(p, a, ap, false, true, envp, shell, h, err);
+};
+
+pub func:reap = int32(int64:child, Errors->:err) never fails {
+    int32:status = 0i32;
+    while (true) unbounded {
+        Result<int64>:r = sys(61i64, child, @status, 0i64, 0i64);
+        if (!r.is_error) { pass status; }
+        if (err.kernel != 4i32) { pass raw failed(err); }
+    }
+    pass -1i32;
+};
+pub func:run_shell = NIL(int64:cmd, int64:shell, int64->:envp) never fails {
+    int64[4]:args = [shell, shell + 8i64, cmd, 0i64];
+    discard(sys(59i64, shell, @args[0i64], <-envp) ?| -1i64);
+    discard(sys(231i64, 127i64) ?| 0i64);
+    !!! Unreachable;
+};
+
+pub func:c_system = int32(int64:cmd, int64:shell, int64->:envp, Errors->:err) never fails {
+    if (cmd == 0i64) {
+        Result<int64>:probe = sys(21i64, shell, 1i64);
+        pass is (probe.is_error) : 0i32 : 1i32;
+    }
+    int64[4]:ignore = [1i64, 0i64, 0i64, 0i64];
+    int64[4]:intr = [0i64, 0i64, 0i64, 0i64];
+    int64[4]:quit = [0i64, 0i64, 0i64, 0i64];
+    int64:mask = 65536i64;
+    int64:saved = 0i64;
+    discard(sys(14i64, 0i64, @mask, @saved, 8i64) ?| 0i64);
+    discard(sys(13i64, 2i64, @ignore[0i64], @intr[0i64], 8i64) ?| 0i64);
+    discard(sys(13i64, 3i64, @ignore[0i64], @quit[0i64], 8i64) ?| 0i64);
+    Result<int64>:r = sys(57i64);
+    int32:rc = -1i32;
+    if (r.is_error) { rc = raw failed(err); }
+    else if (r.value == 0i64) {
+        discard(sys(13i64, 2i64, @intr[0i64], 0i64, 8i64) ?| 0i64);
+        discard(sys(13i64, 3i64, @quit[0i64], 0i64, 8i64) ?| 0i64);
+        discard(sys(14i64, 2i64, @saved, 0i64, 8i64) ?| 0i64);
+        drop run_shell(cmd, shell, envp);
+    } else { rc = raw reap(r.value, err); }
+    discard(sys(13i64, 2i64, @intr[0i64], 0i64, 8i64) ?| 0i64);
+    discard(sys(13i64, 3i64, @quit[0i64], 0i64, 8i64) ?| 0i64);
+    discard(sys(14i64, 2i64, @saved, 0i64, 8i64) ?| 0i64);
+    pass rc;
+};

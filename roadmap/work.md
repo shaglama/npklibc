@@ -60,15 +60,15 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 
 | ID | Needs | State | Deliver | Exit test |
 | --- | --- | --- | --- | --- |
-| 401 | 202 | open | Directories, links, permissions, ownership, cwd and *at calls | Walk a sandbox with long names, symlinks, renamed parents and vanished entries |
-| 402 | 401 108 | open | getopt, basename, dirname, realpath, fnmatch and glob | Escapes, leading dots, option termination, symlink loops and sorted results |
-| 403 | 101 | open | clock_gettime, timespec_get, time, difftime, sleep and timers | Compare resolution, monotonic ordering, EINTR remainder and overflow |
-| 404 | 403 | open | UTC calendar, local zones, mktime, strftime and parsing | Leap centuries, negative epochs, 2038, DST folds and pinned zone transitions |
-| 405 | 003 | open | Signal masks, actions, raise, alternate stack and restorer | Deliver to isolated children, test masks, reentry and interrupted I/O |
-| 406 | 405 | open | setjmp, longjmp and signal-preserving forms | Callee-saved registers, zero maps to one, nested jumps and restored mask |
-| 407 | 201 405 106 | open | fork, exec family, wait, spawn, system and popen | Child environment, PATH lookup, descriptor actions, statuses and no zombies |
-| 408 | 401 403 | open | IDs, groups, resources, sysconf, terminal modes and isatty | Unprivileged failures, limits and pseudo-terminal round trip |
-| 409 | 306 402 404 406 407 408 | open | Directory walker and chibicc driver | Rebuild, preprocess, compile and run a fixture, compare diagnostics and exit status |
+| 401 | 202 | done | Directories, links, permissions, ownership, cwd and *at calls | Walk a sandbox with long names, symlinks, renamed parents and vanished entries |
+| 402 | 401 108 | done | getopt, basename, dirname, realpath, fnmatch and glob | Escapes, leading dots, option termination, symlink loops and sorted results |
+| 403 | 101 | done | clock_gettime, timespec_get, time, difftime, sleep and timers | Compare resolution, monotonic ordering, EINTR remainder and overflow |
+| 404 | 403 | done | UTC calendar, local zones, mktime, strftime and parsing | Leap centuries, negative epochs, 2038, DST folds and pinned zone transitions |
+| 405 | 003 | done | Signal masks, actions, raise, alternate stack and restorer | Deliver to isolated children, test masks, reentry and interrupted I/O |
+| 406 | 405 | done | setjmp, longjmp and signal-preserving forms | Callee-saved registers, zero maps to one, nested jumps and restored mask |
+| 407 | 201 405 106 | done | fork, exec family, wait, spawn, system and popen | Child environment, PATH lookup, descriptor actions, statuses and no zombies |
+| 408 | 401 403 | done | IDs, groups, resources, sysconf, terminal modes and isatty | Unprivileged failures, limits and pseudo-terminal round trip |
+| 409 | 306 402 404 406 407 408 | done | Directory walker and chibicc driver | Rebuild, preprocess, compile and run a fixture, compare diagnostics and exit status |
 
 ## 5. Floating point, locale and wide interfaces
 

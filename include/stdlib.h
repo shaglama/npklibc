@@ -68,4 +68,9 @@ char *mkdtemp(char *);
 #ifdef _GNU_SOURCE
 int mkostemp(char *, int);
 #endif
+#if defined(_GNU_SOURCE) || defined(_XOPEN_SOURCE) || defined(_DEFAULT_SOURCE)
+char *realpath(const char *restrict, char *restrict);
+#endif
+int system(const char *);
+long double strtold(const char *restrict, char **restrict);
 #endif

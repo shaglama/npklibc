@@ -1,6 +1,7 @@
 // The public byte-stream API. Each active stream appears once in list,
 // including the three statically allocated standard streams.
 mod:stdio;
+use "./execute.npk".*;
 use "./stream.npk".*;
 use "./heap.npk".*;
 use "./files.npk".*;
@@ -53,6 +54,7 @@ pub func:c_fclose = int32(int64:p, int64->:list, Heap->:h, Errors->:err) never f
         if (back > 0i64) { discard(sys(8i64, f.file, 0i64 - back, 1i64) ?| 0i64); }
         Result<int64>:r = sys(3i64, f.file);
         if (r.is_error && rc == 0i32) { rc = raw failed(err); }
+        if (f.report != 0i64 && (raw reap(f.report, err)) < 0i32) { rc = -1i32; }
     }
     if ((<-list) == p) { (<-list) = f.next; }
     else {
@@ -246,4 +248,62 @@ pub func:c_fsetpos = int32(wild Stream->:f, int64->:pos, Errors->:err) never fai
 pub func:c_rewind = int32(wild Stream->:f, Errors->:err) never fails {
     discard(raw seek(f, 0i64, 0i32, err));
     pass raw c_clearerr(f);
+};
+
+pub func:c_popen = int64(int64:cmd, wild uint8->:mode, int64->:list, int64->:envp, int64:shell,
+                         Heap->:h, Errors->:err) never fails {
+    bool:reading = mode[0i64] == 114u8;
+    if (mode[0i64] == 0u8) { err.code = 22i32; pass 0i64; }
+    bool:clo = mode[1i64] == 101u8;
+    if ((!reading && mode[0i64] != 119u8) || mode[is (clo) : 2i64 : 1i64] != 0u8) {
+        err.code = 22i32;
+        pass 0i64;
+    }
+    int64:p = raw reserve(h, err);
+    if (p == 0i64) { pass 0i64; }
+    int32[2]:ends = [0i32, 0i32];
+    Result<int64>:pair = sys(293i64, @ends[0i64], 524288i64);
+    if (pair.is_error) { discard(raw failed(err)); drop dispose(h, p); pass 0i64; }
+    int64:target = is (reading) : 1i64 : 0i64;
+    int64:child_end = ends[target] => int64;
+    int64:parent_end = ends[1i64 - target] => int64;
+    Result<int64>:r = sys(57i64);
+    if (r.is_error) {
+        discard(raw failed(err));
+        discard(sys(3i64, child_end) ?| 0i64);
+        discard(sys(3i64, parent_end) ?| 0i64);
+        drop dispose(h, p);
+        pass 0i64;
+    }
+    if (r.value == 0i64) {
+        int64:q = <-list;
+        while (q != 0i64) unbounded {
+            wild Stream->:prev = raw stream(q);
+            if (prev.kind == 0i64 && prev.report != 0i64) { discard(sys(3i64, prev.file) ?| 0i64); }
+            q = prev.next;
+        }
+        discard(sys(3i64, parent_end) ?| 0i64);
+        int64:ok = 0i64;
+        if (child_end == target) { ok = sys(72i64, target, 2i64, 0i64) ?| -1i64; }
+        else { ok = sys(33i64, child_end, target) ?| -1i64; }
+        if (ok >= 0i64) { drop run_shell(cmd, shell, envp); }
+        discard(sys(231i64, 127i64) ?| 0i64);
+        !!! Unreachable;
+    }
+    discard(sys(3i64, child_end) ?| 0i64);
+    if (!clo) { discard(sys(72i64, parent_end, 2i64, 0i64) ?| 0i64); }
+    discard(raw attach(p, parent_end, is (reading) : 1i64 : 2i64, list));
+    wild Stream->:f = raw stream(p);
+    f.report = r.value;
+    pass p;
+};
+
+pub func:c_pclose = int32(int64:p, int64->:list, Heap->:h, Errors->:err) never fails {
+    wild Stream->:f = raw stream(p);
+    if (f.kind != 0i64 || f.report == 0i64) { err.code = 22i32; pass -1i32; }
+    int64:child = f.report;
+    f.report = 0i64;
+    int32:rc = raw c_fclose(p, list, h, err);
+    int32:status = raw reap(child, err);
+    pass is (rc == 0i32) : status : -1i32;
 };

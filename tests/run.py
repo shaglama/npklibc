@@ -9,15 +9,45 @@ import sys
 import tempfile
 import pixels
 import programs
+import system_programs
 import file_programs
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+isatty tcsetattr cfmakeraw cfgetospeed cfgetispeed cfsetispeed cfsetospeed sysconf
+getuid geteuid getgid getegid getgroups setuid setgid seteuid setegid
+getpgrp getpgid setpgid getsid setsid getrlimit setrlimit getrusage tcgetattr
+tcdrain tcflow tcflush tcsendbreak
+posix_spawn posix_spawnp posix_spawn_file_actions_init posix_spawn_file_actions_destroy
+posix_spawn_file_actions_addclose posix_spawn_file_actions_adddup2
+posix_spawn_file_actions_addopen posix_spawnattr_init posix_spawnattr_destroy
+posix_spawnattr_getflags posix_spawnattr_setflags
+posix_spawnattr_getpgroup posix_spawnattr_setpgroup
+posix_spawnattr_getsigmask posix_spawnattr_setsigmask
+posix_spawnattr_getsigdefault posix_spawnattr_setsigdefault
+popen pclose
+execv execvp execvpe execl execlp execle system
+sigemptyset sigfillset sigaddset sigdelset sigismember raise sigaction signal setjmp
+_setjmp sigsetjmp longjmp _longjmp siglongjmp
+sigprocmask sigpending sigsuspend sigaltstack kill pause getpid getppid fork
+execve waitpid wait
+asctime_r asctime ctime_r ctime strftime strptime
+gmtime gmtime_r timegm tzset localtime localtime_r mktime
+clock_nanosleep sleep timespec_get clock difftime
+time clock_gettime clock_getres nanosleep gettimeofday getitimer setitimer alarm
+glob globfree
+getopt fnmatch strcasecmp strncasecmp optarg optind opterr optopt
+opendir fdopendir closedir readdir rewinddir telldir seekdir dirfd getcwd
+realpath basename dirname
+fchmodat
+chdir fchdir mkdirat link linkat symlinkat readlink readlinkat chmod
+fchmod chown fchown lchown fchownat utimensat futimens faccessat mkfifo
+mkfifoat fsync fdatasync
 memcpy memmove memset memchr memcmp strlen strnlen strcmp strncmp strchr strrchr strcpy strncpy
 isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit
 abs labs llabs imaxabs div ldiv lldiv imaxdiv qsort bsearch rand srand
 __npk_assert_fail abort at_quick_exit atexit exit quick_exit
-atoi atol atoll strtol strtoul strtoll strtoull strtoimax strtoumax
+atoi atol atoll strtold strtol strtoul strtoll strtoull strtoimax strtoumax
 __npk_binary_long __npk_binary_ulong __npk_binary_strtoll __npk_binary_strtoull
 __npk_binary_strtoimax __npk_binary_strtoumax
 getenv setenv putenv unsetenv clearenv
@@ -34,7 +64,7 @@ mkstemp mkostemp mkdtemp remove
 open openat fcntl __npk_openat creat __npk_fcntl lseek dup dup2 dup3 pipe pipe2 access stat lstat fstat fstatat umask mkdir rmdir symlink truncate ftruncate unlink unlinkat rename renameat
 tolower toupper read write close mmap mprotect munmap _exit _Exit __errno_location
 """.split()
-FLOOR = "npk_raise __morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
+FLOOR = "npk_handlers npk_deliver npk_restore npk_raise __morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
 
 
 def require(condition, message):
@@ -54,11 +84,13 @@ def symbols(path, flag):
 def artifacts(root):
     exported = symbols(root / "libc.a", "--defined-only")
     require(sorted(exported) == sorted(PUBLIC + FLOOR), f"{root} unexpected exports {exported}")
-    require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["_start", "environ", "getpagesize"],
+    require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["__npk_vdso", "_start", "environ", "getpagesize"],
             "unexpected startup symbols")
     for unit in ("bytes", "ctype", "io", "strings", "core", "numbers", "util", "finish"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
         allowed = set(FLOOR + ["__errno_location"])
+        if unit == "io":
+            allowed.add("__npk_vdso")
         if unit == "core":
             allowed.add("environ")
         if unit == "finish":
@@ -316,9 +348,14 @@ def compare(root, name, length):
     print(f"{root} {name} {result} across glibc, musl and npklibc")
 
 
+def system(root):
+    system_programs.services(root)
+    system_programs.applications(root, executable)
+
+
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities):
+        for test in (artifacts, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

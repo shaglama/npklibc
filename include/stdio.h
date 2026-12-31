@@ -86,4 +86,8 @@ ssize_t getdelim(char **restrict, size_t *restrict, int, FILE *restrict);
 FILE *fmemopen(void *restrict, size_t, const char *restrict);
 FILE *open_memstream(char **, size_t *);
 #endif
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+FILE *popen(const char *, const char *);
+int pclose(FILE *);
+#endif
 #endif

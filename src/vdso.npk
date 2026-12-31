@@ -1,0 +1,60 @@
+// Linux x86-64 only. AT_SYSINFO_EHDR is the kernel's trusted ELF image.
+// Use its dynamic table so section headers can be stripped. Accept the
+// zero-based single load segment and SysV symbol count used by this ABI.
+// An absent image, unfamiliar layout or missing symbol selects the syscall.
+mod:vdso;
+
+pub func:c_resolve_clock = int64(int64:base, wild uint8->:name) never fails {
+    if (base == 0i64) { pass 0i64; }
+    wild uint16->:e = #wild_ptr<uint16>(base);
+    wild int64->:header = #wild_ptr<int64>(base);
+    if (e[0i64] != 17791u16 || e[1i64] != 17996u16 || e[2i64] != 258u16 ||
+        e[9i64] != 62u16 || e[27i64] != 56u16 || header[4i64] != 64i64) { pass 0i64; }
+    int64:n = e[28i64] => int64;
+    if (n > 64i64) { pass 0i64; }
+    int64:size = 0i64;
+    int64:dynamic = 0i64;
+    int64:length = 0i64;
+    for (int64:i in 0i64...n) {
+        wild int64->:ph = #wild_ptr<int64>(base + 64i64 + i * 56i64);
+        int64:kind = ph[0i64] & 4294967295i64;
+        if (kind == 1i64 && ph[1i64] == 0i64 && ph[2i64] == 0i64) { size = ph[5i64]; }
+        if (kind == 2i64) { dynamic = ph[2i64]; length = ph[5i64]; }
+    }
+    if (size <= 0i64 || size > 1048576i64 || dynamic <= 0i64 || dynamic >= size ||
+        length <= 0i64 || length > size - dynamic) { pass 0i64; }
+    wild int64->:tags = #wild_ptr<int64>(base + dynamic);
+    int64:hash = 0i64;
+    int64:strings = 0i64;
+    int64:syms = 0i64;
+    int64:bytes = 0i64;
+    for (int64:i in 0i64...(length / 16i64)) {
+        int64:k = tags[2i64 * i];
+        int64:v = tags[2i64 * i + 1i64];
+        if (k == 0i64) { break; }
+        if (k == 4i64) { hash = v; }
+        if (k == 5i64) { strings = v; }
+        if (k == 6i64) { syms = v; }
+        if (k == 10i64) { bytes = v; }
+        if (k == 11i64 && v != 24i64) { pass 0i64; }
+    }
+    if (hash <= 0i64 || hash > size - 8i64 || strings <= 0i64 || strings >= size ||
+        bytes < 21i64 || bytes > size - strings || syms <= 0i64 || syms >= size) { pass 0i64; }
+    wild uint32->:table = #wild_ptr<uint32>(base + hash);
+    int64:count = table[1i64] => int64;
+    if (count > (size - syms) / 24i64) { pass 0i64; }
+    for (int64:i in 0i64...count) {
+        int64:s = base + syms + i * 24i64;
+        wild uint32->:entry = #wild_ptr<uint32>(s);
+        int64:offset = entry[0i64] => int64;
+        if ((entry[1i64] & 15u32) != 2u32 || offset > bytes - 21i64) { continue; }
+        wild uint8->:p = #wild_ptr<uint8>(base + strings + offset);
+        int64:j = 0i64;
+        while (j < 21i64 && p[j] == name[j]) decreases (21i64 - j) { j = j + 1i64; }
+        if (j != 21i64) { continue; }
+        wild int64->:sym = #wild_ptr<int64>(s);
+        int64:addr = sym[1i64];
+        if (addr > 0i64 && addr < size) { pass base + addr; }
+    }
+    pass 0i64;
+};
