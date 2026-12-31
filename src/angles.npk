@@ -1,0 +1,155 @@
+// Full-range trigonometric reduction and inverse functions.
+mod:angles;
+use "./binary.npk".*;
+use "./fixed_point.npk".*;
+
+// x = m * 2^(e-63). We only need the low two quotient bits and
+// 244 fractional bits of x * 2/pi. Slide a five-word window over
+// floor(2/pi * 2^16768) before multiplying by the significand.
+// Discarding low table bits contributes less than 2^-180 to x * 2/pi.
+func:reduce = int128(Real->:x, int64:digits, wild int128->:c, int32->:quadrant,
+                      int64->:scale, bool->:minus) never fails {
+    if (x.e < -1i64) { pass (raw mant(x)) >> ((0i64-x.e) =>! int128); }
+    int64:index = 16768i64 - x.e - 181i64;
+    int64:start = index / 64i64;
+    wild uint64->:words = #wild_ptr<uint64>(digits);
+    uint512:window = 0u512;
+    for (int64:i in 0i64...5i64) {
+        window = (window << 64u512) | (words[start + 4i64 - i] => uint512);
+    }
+    uint256:part = (window >> ((index % 64i64) =>! uint512)) =>! uint256;
+    uint256:prod = part *% (x.m => uint256);
+    uint256:whole = 1u256 << 244u256;
+    uint256:r = prod & (whole - 1u256);
+    int32:q = ((prod >> 244u256) & 3u256) =>! int32;
+    if (r >= (whole >> 1u256)) {
+        r = whole - r;
+        q = (q + 1i32) & 3i32;
+        (<-minus) = true;
+    }
+    (<-quadrant) = q;
+    // Keep a separate exponent near a multiple of pi/2.
+    while (r != 0u256 && r < (whole >> 20u256)) unbounded {
+        r = r << 16u256;
+        (<-scale) = (<-scale) - 16i64;
+    }
+    pass raw mul((r >> 136u256) =>! int128,c[3i64]);
+};
+
+// sin(r)/r and cos(r) as even polynomials on [-pi/4,pi/4].
+func:series = int128(int128:square, int64:odd, wild int128->:c) never fails {
+    int64:i = 26i64+odd;
+    int128:v = c[8i64+i];
+    while (i > 1i64) decreases i {
+        i = i-2i64;
+        v = c[8i64+i] - (raw mul(v,square));
+    }
+    pass v;
+};
+
+pub func:trig = NIL(int64:p, int64:w, Real->:x, int32:op, int64:digits, wild int128->:c, FP->:fp, int32->:err) never fails {
+    int128:u = raw qone();
+    if (x.m == 0u64 || x.e < -34i64) {
+        int128:d = is (x.m == 0u64) : 0i128 : 1i128;
+        if (op == 11i32) { drop finish_real(p,w,false,u-d,0i64,fp,err); }
+        else {
+            int128:v = (raw mant(x)) + (is (op == 10i32) : 0i128-d : d);
+            drop finish_real(p,w,x.minus,v,x.e,fp,err);
+        }
+        pass NIL;
+    }
+    int32:q = 0i32;
+    int64:scale = 0i64;
+    bool:neg = false;
+    int128:r = raw reduce(x,digits,c,@q,@scale,@neg);
+    int128:t = raw mul(r,r);
+    if (scale < -48i64) { t = 0i128; }
+    else { t = t >> ((0i64-2i64*scale) =>! int128); }
+    bool:odd = (q & 1i32) != 0i32;
+    bool:swap = (op == 11i32) != odd;
+    int128:s = 0i128;
+    int128:h = 0i128;
+    if (!swap || op == 12i32) { s = raw mul(r,raw series(t,1i64,c)); }
+    if (swap || op == 12i32) {
+        h = raw series(t,0i64,c);
+        if (h == u) { h = u-1i128; }
+    }
+    bool:ns = (x.minus != (q >= 2i32)) != (!odd && neg);
+    bool:nc = (q == 1i32 || q == 2i32) != (odd && neg);
+    bool:minus = is (op == 10i32) : ns : nc;
+    if (op == 12i32) {
+        int64:k = scale + (raw split(@s));
+        if (odd) { drop finish_real(p,w,ns != nc,raw ratio(h,s),0i64-k,fp,err); }
+        else { drop finish_real(p,w,ns != nc,raw ratio(s,h),k,fp,err); }
+    } else if (swap) { drop finish_real(p,w,minus,h,0i64,fp,err); }
+    else { drop finish_real(p,w,minus,s,scale,fp,err); }
+    pass NIL;
+};
+
+// First octant. Subtract the nearest tabulated angle via the tangent
+// difference identity, leaving |r| <= 1/32 for the alternating series.
+func:octant = int128(int128:z, wild int128->:c) never fails {
+    int128:k = (z + (1i128 << 103i128)) >> 104i128;
+    int128:a = k << 104i128;
+    int128:r = raw ratio(z-a,(raw qone()) + (raw mul(a,z)));
+    int128:t = raw mul(r,r);
+    int128:v = c[50i64];
+    int64:i = 10i64;
+    while (i > 0i64) decreases i {
+        i = i-1i64;
+        v = c[40i64+i] - (raw mul(t,v));
+    }
+    pass c[80i64+(k =>! int64)] + (raw mul(v,r));
+};
+
+pub func:inverse = NIL(int64:p, int64:w, Real->:x, int32:op, wild int128->:c, FP->:fp, int32->:err) never fails {
+    bool:cosine = op == 14i32;
+    if (x.e < -34i64 || x.m == 0u64) {
+        if (cosine) { drop finish_real(p,w,false,c[3i64],0i64,fp,err); }
+        else if (x.m != 0u64) { drop finish_real(p,w,x.minus,(raw mant(x))+1i128,x.e,fp,err); }
+        pass NIL;
+    }
+    int128:u = raw qone();
+    int128:a = (raw mant(x)) >> ((0i64-x.e) =>! int128);
+    int128:b = raw root(raw mul(u-a,u+a));
+    int128:angle = 0i128;
+    if (a > b) { angle = raw octant(raw ratio(b,a),c); }
+    else { angle = raw octant(raw ratio(a,b),c); }
+    if ((a > b) != cosine) { angle = c[3i64]-angle; }
+    if (cosine && x.minus) { angle = c[7i64]-angle; }
+    drop finish_real(p,w,x.minus && !cosine,angle,0i64,fp,err);
+    pass NIL;
+};
+
+pub func:polar = NIL(int64:p, int64:w, Real->:y, Real->:x, wild int128->:c, FP->:fp, int32->:err) never fails {
+    int128:a = 0i128;
+    if (y.m == 0u64) { a = 0i128; }
+    else if (x.m == 0u64) { a = c[3i64]; }
+    else if (x.e == SPECIAL && y.e == SPECIAL) { a = c[4i64]; }
+    else if (y.e == SPECIAL || y.e-x.e > 100i64) { a = c[3i64]; }
+    else if (x.e != SPECIAL) {
+        int64:d = y.e-x.e;
+        if (d < -35i64) {
+            int128:z = raw ratio(raw mant(y),raw mant(x));
+            if (!x.minus) {
+                drop finish_real(p,w,y.minus,z-1i128,d,fp,err);
+                pass NIL;
+            }
+            // The cubic correction is negligible, but the linear term
+            // can be many ulps at pi. Subtract it before rounding.
+            if (d >= -108i64) { a = z >> ((0i64-d) =>! int128); }
+        } else {
+            bool:swap = d > 0i64 || (d == 0i64 && y.m > x.m);
+            if (swap) {
+                int128:z = (raw ratio(raw mant(x),raw mant(y))) >> (d =>! int128);
+                a = c[3i64] - (raw octant(z,c));
+            } else {
+                int128:z = (raw ratio(raw mant(y),raw mant(x))) >> ((0i64-d) =>! int128);
+                a = raw octant(z,c);
+            }
+        }
+    }
+    if (x.minus) { a = c[7i64]-a; }
+    drop finish_real(p,w,y.minus,a,0i64,fp,err);
+    pass NIL;
+};

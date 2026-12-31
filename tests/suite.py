@@ -4,12 +4,14 @@ from cc import compile_c
 from pixels import exercise
 import file_programs
 import floating
+import trans_oracle
 import programs
 import system_programs
 from run import executable, file_case, require, run, variadic, check_diagnostics
 
 root = Path("build/suite")
 floating.exercise(root, suite=True)
+trans_oracle.exercise(root, suite=True)
 variadic(Path("build/O2"), ["npkcee"], root, newer="c23")
 check_diagnostics(root / "diagnostics")
 for name in ("compare", "numbers", "render", "pixels"):

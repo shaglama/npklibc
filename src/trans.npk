@@ -1,0 +1,105 @@
+// C real math. Argument order follows the declarations, so for atan2
+// the vertical coordinate comes first. Only binary functions supply b.
+mod:trans;
+use "./binary.npk".*;
+use "./fixed_point.npk".*;
+use "./exponential.npk".*;
+use "./angles.npk".*;
+use "./quick.npk".*;
+
+func:infinity = NIL(int64:p, int64:w, bool:minus) never fails {
+    drop encode(p,w,minus,2i64*(raw bias(w))+1i64,1u64 << (((raw precision(w))-1i64) =>! uint64));
+    pass NIL;
+};
+func:domain = NIL(int64:p, int64:w, FP->:fp, int32->:err) never fails {
+    fp.raised = fp.raised | 1i32;
+    (<-err) = 33i32;
+    Real:nan = Real{m: ONE | (ONE >> 1u64), e: SPECIAL, minus: false};
+    drop exact(p,w,@nan);
+    pass NIL;
+};
+
+// 0 nonintegral, 1 odd, 2 even. The sign does not affect parity.
+func:parity = int32(Real->:y) never fails {
+    if (y.e < 0i64) { pass 0i32; }
+    if (y.e > 63i64) { pass 2i32; }
+    uint64:bit = 1u64 << ((63i64-y.e) =>! uint64);
+    if ((y.m & (bit-1u64)) != 0u64) { pass 0i32; }
+    pass is ((y.m & bit) != 0u64) : 1i32 : 2i32;
+};
+
+func:pow_case = NIL(int64:p, int64:w, Real->:x, Real->:y, wild int128->:c, FP->:fp, int32->:err) never fails {
+    bool:one = x.e == 0i64 && x.m == ONE;
+    int32:kind = raw parity(y);
+    bool:minus = x.minus && kind == 1i32;
+    if (one && y.e == SPECIAL) { drop finish_real(p,w,false,raw qone(),0i64,fp,err); }
+    else if (x.m == 0u64 || x.e == SPECIAL || y.e == SPECIAL) {
+        bool:small = x.m == 0u64 || x.e < 0i64;
+        if (x.m == 0u64 && y.minus && y.e != SPECIAL) {
+            fp.raised = fp.raised | 4i32;
+            (<-err) = 34i32;
+        }
+        if (small != y.minus) { drop encode(p,w,minus,0i64,0u64); }
+        else { drop infinity(p,w,minus); }
+    } else if (x.minus && kind == 0i32) { drop domain(p,w,fp,err); }
+    else if (y.e == 0i64 && y.m == ONE && !y.minus) { drop exact(p,w,x); }
+    else if (kind != 0i32 && y.e <= 15i64) {
+        int64:n = (y.m >> ((63i64-y.e) =>! uint64)) =>! int64;
+        drop integer_power(p,w,x,n,y.minus,minus,fp,err);
+    } else { drop power(p,w,x,y,minus,c,fp,err); }
+    pass NIL;
+};
+
+pub func:c_trans = int32(int64:p, int64:b, int64:w, int32:op, int64:table, int64:digits, FP->:fp, int32->:err) never fails {
+    Real:x = Real{m: 0u64, e: 0i64, minus: false};
+    Real:y = x;
+    drop unpack(p,w,@x);
+    if (b != 0i64) { drop unpack(b,w,@y); }
+    wild int128->:c = #wild_ptr<int128>(table);
+    bool:inf = x.e == SPECIAL && x.m == ONE;
+    bool:other_inf = y.e == SPECIAL && y.m == ONE;
+    bool:nan = x.e == SPECIAL && !inf;
+    bool:other_nan = y.e == SPECIAL && !other_inf;
+    uint64:quiet = ONE >> 1u64;
+    if ((nan && (x.m & quiet) == 0u64) || (other_nan && (y.m & quiet) == 0u64)) {
+        fp.raised = fp.raised | 1i32;
+    }
+    if (op == 7i32 && (y.m == 0u64 || (x.e == 0i64 && x.m == ONE && !x.minus))) {
+        drop finish_real(p,w,false,raw qone(),0i64,fp,err);
+    } else if (op == 9i32 && (inf || other_inf)) { drop infinity(p,w,false); }
+    else if (nan || other_nan) {
+        if (!nan) { x = y; }
+        x.m = x.m | quiet;
+        drop exact(p,w,@x);
+    } else if (op <= 2i32) {
+        if (!inf) { drop exp_family(p,w,@x,op,c,fp,err); }
+        else if (x.minus) {
+            if (op == 2i32) { drop finish_real(p,w,true,raw qone(),0i64,fp,err); }
+            else { drop encode(p,w,false,0i64,0u64); }
+        }
+    } else if (op <= 6i32) {
+        bool:plus = op == 6i32;
+        if ((!plus && x.m == 0u64) || (plus && x.minus && x.e == 0i64 && x.m == ONE)) {
+            fp.raised = fp.raised | 4i32;
+            (<-err) = 34i32;
+            drop infinity(p,w,true);
+        } else if (x.minus && x.m != 0u64 && (!plus || x.e >= 0i64)) { drop domain(p,w,fp,err); }
+        else if (!inf) { drop log_family(p,w,@x,op,c,fp,err); }
+    } else if (op == 7i32) { drop pow_case(p,w,@x,@y,c,fp,err); }
+    else if (op == 8i32) {
+        if (!inf && x.m != 0u64) { drop cube(p,w,@x,c,fp,err); }
+    } else if (op == 9i32) {
+        if (x.m == 0u64 || (y.m != 0u64 && x.e < y.e)) { drop length(p,w,@y,@x,fp,err); }
+        else { drop length(p,w,@x,@y,fp,err); }
+    } else if (op <= 12i32) {
+        if (inf) { drop domain(p,w,fp,err); }
+        else { drop trig(p,w,@x,op,digits,c,fp,err); }
+    } else if (op <= 14i32) {
+        if (x.e > 0i64 || (x.e == 0i64 && x.m > ONE)) { drop domain(p,w,fp,err); }
+        else { drop inverse(p,w,@x,op,c,fp,err); }
+    } else {
+        if (op == 15i32) { y.m = ONE; }
+        drop polar(p,w,@x,@y,c,fp,err);
+    }
+    pass 0i32;
+};

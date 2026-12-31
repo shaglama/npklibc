@@ -1,0 +1,219 @@
+// Reduction and power series on signed Q108 fractions. The constant
+// table is generated in scripts/trans_abi.py using integer series.
+mod:exponential;
+use "./binary.npk".*;
+use "./fixed_point.npk".*;
+
+// exp(r)-1 on [-ln(2)/2,ln(2)/2]. Keeping r outside the polynomial
+// also preserves the low bits for expm1 near zero.
+func:minus_one = int128(int128:r, wild int128->:c) never fails {
+    int128:v = c[30i64];
+    int64:i = 22i64;
+    while (i > 1i64) decreases i {
+        i = i - 1i64;
+        v = c[8i64+i] + (raw mul(r,v));
+    }
+    pass raw mul(r,v);
+};
+
+func:exponentiate = NIL(int64:p, int64:w, int128:t, bool:binary_power, bool:minus1, bool:minus,
+                        wild int128->:c, FP->:fp, int32->:err) never fails {
+    int128:u = raw qone();
+    int128:z = is (binary_power) : t : raw mul(t,c[1i64]);
+    int128:k = (z + (u >> 1i128)) >> 108i128;
+    int128:r = is (binary_power) : raw mul(t - k*u,c[0i64]) : t - k*c[0i64];
+    int128:v = raw minus_one(r,c);
+    int64:e = k =>! int64;
+    if (minus1 && e == 0i64) {
+        drop finish_real(p,w,v < 0i128,raw mag(v),0i64,fp,err);
+        pass NIL;
+    }
+    v = u + v;
+    if (minus1 && e < 0i64) {
+        int128:part = is (e < -106i64) : 1i128 : v >> ((0i64-e) =>! int128);
+        drop finish_real(p,w,true,u - part,0i64,fp,err);
+    } else {
+        if (minus1 && e <= 108i64) { v = v - (u >> (e =>! int128)); }
+        drop finish_real(p,w,minus,v,e,fp,err);
+    }
+    pass NIL;
+};
+
+pub func:exp_family = NIL(int64:p, int64:w, Real->:x, int32:op, wild int128->:c, FP->:fp, int32->:err) never fails {
+    int128:u = raw qone();
+    if (x.e < -70i64 || x.m == 0u64) {
+        int128:d = is (x.m == 0u64) : 0i128 : (is (x.minus) : -1i128 : 1i128);
+        if (op == 2i32) {
+            drop finish_real(p,w,x.minus,(raw mant(x)) + d,x.e,fp,err);
+        } else { drop finish_real(p,w,false,u + d,0i64,fp,err); }
+        pass NIL;
+    }
+    int128:t = 32768i128 * u;
+    if (x.e < 15i64) { t = (x.m => int128) << 45i128;
+        if (x.e < 0i64) { t = t >> ((0i64-x.e) =>! int128); }
+        else { t = t << (x.e =>! int128); }
+    }
+    if (x.minus) { t = 0i128 - t; }
+    if (op == 2i32 && x.e < -32i64) {
+        int128:v = u + (t >> 1i128) + (raw mul(c[11i64],raw mul(t,t)));
+        drop finish_real(p,w,x.minus,raw mul(raw mant(x),v),x.e,fp,err);
+    } else { drop exponentiate(p,w,t,op == 1i32,op == 2i32,false,c,fp,err); }
+    pass NIL;
+};
+
+// log(1+d)/d = 2/(2+d) * sum((d/(2+d))^(2j)/(2j+1)).
+// Keep d separate when raising a number close to one to a large power.
+func:slope = int128(int128:d, wild int128->:c) never fails {
+    int128:u = raw qone();
+    int128:f = raw ratio(u,2i128*u+d);
+    int128:t = raw mul(d,f);
+    int128:s = raw mul(t,t);
+    int128:v = c[62i64];
+    int64:i = 22i64;
+    while (i > 0i64) decreases i {
+        i = i - 1i64;
+        v = c[40i64+i] + (raw mul(s,v));
+    }
+    pass raw mul(f + f,v);
+};
+
+// Return log(m * 2^e) as a signed significand with an external shift.
+// The reduced significand lies between 1/sqrt(2) and sqrt(2).
+func:natural = int128(int128:m, int64:e, int64->:shift, wild int128->:c) never fails {
+    int128:u = raw qone();
+    int128:d = m;
+    int64:k = e;
+    if (m > c[5i64]) { d = d >> 1i128; k = k + 1i64; }
+    d = d - u;
+    (<-shift) = 0i64;
+    if (d == 0i128) { pass (k => int128)*c[0i64]; }
+    int128:f = raw slope(d,c);
+    if (k == 0i64) {
+        int128:v = raw mag(d);
+        (<-shift) = raw split(@v);
+        pass raw mul(is (d < 0i128) : 0i128-v : v,f);
+    }
+    pass (k => int128)*c[0i64] + (raw mul(d,f));
+};
+
+pub func:log_family = NIL(int64:p, int64:w, Real->:x, int32:op, wild int128->:c, FP->:fp, int32->:err) never fails {
+    int128:u = raw qone();
+    int128:m = raw mant(x);
+    int64:e = x.e;
+    // All exactly representable positive powers of ten fit below
+    // 10^28 on this target. Avoid perturbing an integer log10 in
+    // directed modes by multiplying two approximate logarithms.
+    if (op == 5i32 && e >= 0i64 && e <= 89i64) {
+        int128:target = x.m => int128;
+        if (e >= 63i64) { target = target << ((e-63i64) =>! int128); }
+        else {
+            int128:shift = (63i64-e) =>! int128;
+            if ((target & ((1i128 << shift)-1i128)) != 0i128) { target = 0i128; }
+            target = target >> shift;
+        }
+        int128:n = 1i128;
+        int128:i = 0i128;
+        while (n < target) unbounded { n = n*10i128; i = i+1i128; }
+        if (n == target) {
+            drop finish_real(p,w,false,i*u,0i64,fp,err);
+            pass NIL;
+        }
+    }
+    if (op == 6i32) {
+        if (x.e < -70i64 || x.m == 0u64) {
+            int128:d = is (x.m == 0u64) : 0i128 : (is (x.minus) : 1i128 : -1i128);
+            drop finish_real(p,w,x.minus,m+d,e,fp,err);
+            pass NIL;
+        }
+        if (x.e < -2i64) {
+            int128:d = m >> ((0i64-e) =>! int128);
+            if (x.minus) { d = 0i128-d; }
+            drop finish_real(p,w,x.minus,raw mul(m,raw slope(d,c)),e,fp,err);
+            pass NIL;
+        }
+        if (e < 0i64) {
+            int128:d = m >> ((0i64-e) =>! int128);
+            m = is (x.minus) : u-d : u+d;
+            e = raw split(@m);
+        } else if (e <= 108i64) {
+            m = m + (u >> (e =>! int128));
+            e = e + (raw split(@m));
+        }
+    }
+    int64:scale = 0i64;
+    int128:v = raw natural(m,e,@scale,c);
+    if (op == 4i32) {
+        if (m == u) { v = (e => int128)*u; }
+        else { v = raw mul(v,c[1i64]); }
+    } else if (op == 5i32) { v = raw mul(v,c[2i64]); }
+    drop finish_real(p,w,v < 0i128,raw mag(v),scale,fp,err);
+    pass NIL;
+};
+
+// Exponentiation by squaring. Retain exact small integer powers and
+// carry the exponent separately so an intermediate cannot overflow.
+pub func:integer_power = NIL(int64:p, int64:w, Real->:x, int64:n, bool:invert, bool:minus, FP->:fp, int32->:err) never fails {
+    int128:v = raw qone();
+    int128:a = raw mant(x);
+    int64:k = n;
+    int64:e = 0i64;
+    int64:shift = x.e;
+    while (k > 0i64) decreases k {
+        if ((k & 1i64) != 0i64) {
+            v = raw mul(v,a);
+            e = e + shift + (raw split(@v));
+        }
+        k = k >> 1i64;
+        if (k != 0i64) {
+            a = raw mul(a,a);
+            shift = shift + shift + (raw split(@a));
+        }
+    }
+    if (invert) { v = raw reciprocal(v); e = 0i64-e; }
+    drop finish_real(p,w,minus,v,e,fp,err);
+    pass NIL;
+};
+
+pub func:power = NIL(int64:p, int64:w, Real->:x, Real->:y, bool:minus, wild int128->:c, FP->:fp, int32->:err) never fails {
+    int128:u = raw qone();
+    int64:scale = 0i64;
+    int128:v = raw natural(raw mant(x),x.e,@scale,c);
+    int128:a = raw mag(v);
+    if (a == 0i128) { drop finish_real(p,w,minus,u,0i64,fp,err); pass NIL; }
+    int128:r = raw mul(a,raw mant(y));
+    int64:e = y.e + scale + (raw split(@r));
+    if (e >= 15i64) { r = 32768i128*u; }
+    else if (e < -70i64) { r = 2i128; }
+    else if (e < 0i64) { r = r >> ((0i64-e) =>! int128); }
+    else { r = r << (e =>! int128); }
+    if ((v < 0i128) != y.minus) { r = 0i128-r; }
+    drop exponentiate(p,w,r,false,false,minus,c,fp,err);
+    pass NIL;
+};
+
+pub func:cube = NIL(int64:p, int64:w, Real->:x, wild int128->:c, FP->:fp, int32->:err) never fails {
+    int64:k = x.e / 3i64;
+    int64:r = x.e - 3i64*k;
+    if (r < 0i64) { r = r + 3i64; k = k - 1i64; }
+    int128:d = (raw mant(x)) << (r =>! int128);
+    int128:v = 2i128 * (raw qone());
+    for (int64:i in 0i64...8i64) {
+        int128:t = raw ratio(d,raw mul(v,v));
+        v = v + (raw mul(t-v,c[6i64]));
+    }
+    drop finish_real(p,w,x.minus,v,k,fp,err);
+    pass NIL;
+};
+
+pub func:length = NIL(int64:p, int64:w, Real->:a, Real->:b, FP->:fp, int32->:err) never fails {
+    int128:x = raw mant(a);
+    int64:k = a.e-b.e;
+    if (b.m == 0u64 || k > 40i64) {
+        if (b.m != 0u64) { x = x + 1i128; }
+    } else {
+        int128:y = (raw mant(b)) >> (k =>! int128);
+        x = raw root((raw mul(x,x)) + (raw mul(y,y)));
+    }
+    drop finish_real(p,w,false,x,a.e,fp,err);
+    pass NIL;
+};
