@@ -695,3 +695,70 @@ done
 ```
 
 The [adapter](../src/x86_64/pthreads.ll) now allocates the frame in the entry block of a separate slow function and retains stack checks on both functions. [The object checks](../tests/run.py) reject extra undefined symbols at both levels. [The nested retry test](../tests/sync_retry.c) checks frame lifetime when an initializer exits. Revisit the separate function if both optimization levels can lower the conditional case without dynamic allocation support.
+
+## N27 — locks, barriers and semaphores
+
+[Package 604](../docs/abi.md#locks-barriers-and-semaphores) uses an [eight-operation workload](primitives.c) with the [pthread driver](pthreads.py). This is the Xeon Gold 6146 KVM guest from N26, Linux 7.0.0-56, GCC 15.2 at O2, LLVM 20.1.8, Nitpick 2ab8d2c4, glibc 2.43 and musl 1.2.5. Other builds shared the guest. Scheduling and CPU frequency affect these elapsed times. Compare variants within a run.
+
+The initial column uses [9c7b7e1](https://github.com/shaglama/npklibc/commit/9c7b7e1fe468df7bf0cdeb115596756f9fed4e93). Rebuilding that version reproduced the saved archive and startup object byte for byte. The driver links the same npklibc caller object twice. It reserves the current 16 bytes for a barrier, enough for the original 12-byte layout. Both implementations initialize their own state through the public API. Each static program starts a C worker and meets it at a barrier before measurement. The driver rotates execution order, drops one warm-up and records seven trials per library. We ran each placement twice.
+
+- Each local loop checks 500,000 successful lock and unlock pairs, failed write tries under a read lock, or semaphore post and wait pairs. The C mutex uses `mtx_plain`.
+- A semaphore round trip posts one request and consumes one reply. The main thread and its peer then enter the same barrier once per round. Both loops run 4,000 times. The serial results across the two threads must sum to 4,000.
+- The [one-CPU trials](2026-12-31-primitives.csv) use CPU 0. With [two CPUs](2026-12-31-primitives-2cpu.csv) both threads may run on either CPU 0 or 1. The [split trials](2026-12-31-primitives-pinned.csv) bind the main thread to CPU 0 and the peer to CPU 1 before setup ends. The repeats use the same setup for [one CPU](2026-12-31-primitives-repeat.csv), [two CPUs](2026-12-31-primitives-2cpu-repeat.csv) and [split workers](2026-12-31-primitives-pinned-repeat.csv). All six files include all eight operations.
+
+Times are the median (minimum–maximum) of the 14 individual samples in ns per operation except where marked µs. The guest had 16 logical CPUs and more runnable tasks than CPUs at the start of both sets.
+
+| Operation | CPUs | Initial npklibc | Current npklibc | glibc | musl |
+| --- | --- | ---: | ---: | ---: | ---: |
+| Read pair | 1 | 19.57 (18.59–26.91) | 15.66 (15.18–19.41) | 16.36 (15.48–24.75) | 19.60 (17.57–43.33) |
+| Write pair | 1 | 20.26 (16.94–33.26) | 17.69 (16.94–23.56) | 25.54 (23.53–36.15) | 15.92 (15.34–37.57) |
+| Busy write try | 1 | 2.04 (2.04–2.67) | 1.57 (1.54–1.68) | 2.09 (2.08–4.41) | 6.65 (6.52–18.65) |
+| Spin pair | 1 | 15.31 (15.11–35.16) | 18.32 (15.16–22.95) | 7.17 (7.01–10.01) | 17.33 (15.73–44.17) |
+| C mutex pair | 1 | 13.09 (12.99–31.87) | 13.21 (13.05–21.49) | 20.27 (16.52–23.21) | 14.65 (13.08–41.20) |
+| Post and wait | 1 | 23.67 (18.55–26.92) | 19.75 (16.69–23.97) | 18.79 (16.72–22.84) | 20.50 (17.73–42.68) |
+| Semaphore round trip, µs | 1 | 6.30 (5.26–14.15) | 6.59 (5.23–7.39) | 6.59 (5.55–7.66) | 5.78 (5.09–20.74) |
+| Semaphore round trip, µs | 2 | 12.16 (5.27–25.89) | 8.90 (5.25–22.36) | 6.25 (5.53–25.32) | 6.47 (5.06–23.88) |
+| Semaphore round trip, µs | split | 21.39 (12.13–26.49) | 10.53 (2.16–23.85) | 20.95 (14.85–30.90) | 17.56 (2.71–27.51) |
+| Barrier round, µs | 1 | 5.29 (4.99–7.58) | 6.23 (5.37–9.73) | 6.55 (5.49–7.45) | 5.09 (4.40–14.95) |
+| Barrier round, µs | 2 | 11.37 (4.99–22.29) | 6.60 (1.44–22.15) | 6.55 (5.46–11.66) | 5.72 (4.38–15.77) |
+| Barrier round, µs | split | 21.76 (14.36–27.14) | 12.48 (1.11–30.32) | 10.59 (7.59–16.18) | 6.74 (0.94–15.45) |
+
+An uncontended read or write now tries a single compare-exchange before entering the common acquisition path. The median read pair took 20% less time than the initial implementation and was within 5% of glibc. A write pair took 13% less time than initially but still took 11% longer than musl. An untimed wait can take an available token directly. The post and wait pair improved 17% and ended within 6% of both references. The spin pair took 20% longer than initially, despite unchanged spin lock source and the same unlock instructions. Both versions had minima near 15 ns. The glibc maximum was only 10.01 ns. See [spin unlock ordering](#spin-unlock-ordering) below.
+
+**Worker placement.** On one CPU, the barrier cost 18% more than initially and 22% more than musl. The semaphore round trip cost 5% more than initially and 14% more than musl. With both CPUs allowed, the semaphore round trip took 42% longer than glibc. With separate pins, both npklibc handoffs improved over the initial implementation in both sets. The pinned barrier still took 85% longer than musl in the pooled data. The current pinned barrier median moved from 6.42 to 21.36 µs between sets, and the semaphore round trip moved from 7.99 to 19.69 µs. Repeat on an idle machine before drawing conclusions about rankings. Test a shorter polling budget for one runnable worker and measure CPU time as well as elapsed time.
+
+GNU `size` reported 19,062 bytes of text for the linked benchmark, up 632 bytes. Data and BSS were unchanged. Running `taskset -c 0,1 strace -qq -f -c -e futex` on each split binary counted 23,688 and 22,220 futex calls for the initial implementation against 3,425 and 1,018 for the current one. This includes startup, both workloads and join. Tracing changes scheduling, and a futex call can return without sleeping.
+
+The initial barrier slept on changes of phase and always issued a wake at the end of both arrival and departure. The current barrier records the need for a wake in the low bit. It polls briefly for a change, then atomically marks that bit before asking the kernel to compare and sleep. The last arrival and last departure each wake only when the bit was set. An untimed semaphore wait can poll before registering when the count and waiter list are both empty. Timed waits go straight to the deadline path.
+
+In an exploratory run, polling up to 4,096 times before every sleep improved the two-CPU barrier median from 13.12 to 0.55 µs but worsened the one-CPU median from 5.52 to 9.28 µs. These exploratory runs predate the initial rendezvous in the driver. The 256-, 1,024- and 4,096-load trials let the scheduler place both threads within the chosen CPU mask. A miss now suppresses polling for about seven waits on the same object. This limits wasted work when only one worker can run. For example, the 0.55 µs median included individual trials from 0.28 to 9.35 µs. The table above measures the final version.
+
+Run `scripts/bench.sh` for the ordinary one-CPU measurements. For the original control, save the O2 archive and matching startup object built at `9c7b7e1` together in one directory. After rebuilding the current checkout with the reference libraries prepared, run the following commands.
+
+```sh
+source scripts/common.sh
+python3 research/pthreads.py --primitives --base DIRECTORY
+python3 research/pthreads.py --primitives --base DIRECTORY --cpus 2
+python3 research/pthreads.py --primitives --base DIRECTORY --cpus 2 --separate
+```
+
+### Spin unlock ordering
+
+**Language and target interaction.** The [spin lock](../src/thread_barrier.npk) uses an atomic store to release ownership. The [standalone probe](spin_unlock.npk) produces a sequentially consistent store and x86-64 `xchg` even without a libc adapter. The pinned [Nitpick type reference](https://github.com/alternative-intelligence-cp/nitpick/blob/2ab8d2c4b258d516400371dc8211d513b915d3cf/meta/specs/TYPE_REFERENCE.md) specifies sequential consistency for high-level atomic methods. GCC emits the same exchange for a sequentially consistent store, while its release control uses `mov`. In the linked glibc program, `__pthread_spin_unlock` uses a store. The musl program has a store and a locked operation on the stack. These instruction sequences help explain the pair timings. The benchmark also includes acquisition and checks.
+
+```sh
+source scripts/common.sh
+mkdir -p build/bench
+.tools/npk/npkc research/spin_unlock.npk --extra-picky=no-wildx -o build/bench/spin.ll
+grep 'store atomic i32 0' build/bench/spin.ll
+opt -O2 build/bench/spin.ll -o build/bench/spin.bc
+llc -O2 -filetype=obj build/bench/spin.bc -o build/bench/spin.o
+objdump -d --disassemble=npk.spin_unlock.clear_word build/bench/spin.o
+gcc -O2 -ffreestanding -xc -c -o build/bench/spin-c.o - <<'C'
+void seq(int *p) { __atomic_store_n(p,0,__ATOMIC_SEQ_CST); }
+void rel(int *p) { __atomic_store_n(p,0,__ATOMIC_RELEASE); }
+C
+objdump -d build/bench/spin-c.o
+```
+
+Keep the Nitpick store. If the compiler exposes release stores, compare this probe, the spin pair and the contended [shared counter](../tests/shared_sync.c) again. Verify the [ordering tests](../tests/atomics.c) and review synchronization with every acquisition path before changing the order.
