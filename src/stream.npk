@@ -18,7 +18,7 @@ pub struct:Stream = {
     int64:report; int64:extent; int64:internal;
     // Zero is unoriented, -1 is byte, positive is the saved MB_CUR_MAX.
     int64:encoding; int64:push_size; int64:locks; State:decoder;
-    int64:owner; int32:gate; int32:reserved;
+    int64:owner;
 };
 
 pub func:stream = wild Stream->(int64:p) never fails { pass #wild_ptr<Stream>(p); };
@@ -129,7 +129,6 @@ pub func:publish_stream = int64(int64:p, StreamList->:list) never fails {
     wild Stream->:f = raw stream(p);
     f.locks = 0i64;
     f.owner = 0i64;
-    f.gate = 0i32;
     f.dynamic = 1i64;
     drop lock((@list.gate) =>! wild int32->);
     f.next = list.head;
@@ -228,6 +227,13 @@ pub func:push_back = int32(wild Stream->:f, int32:c, Errors->:err) never fails {
     pass c & 255i32;
 };
 
+pub func:release_stream = NIL(wild Stream->:f) never fails {
+    if ((atomic_from_ptr::<int64>(@f.owner).swap(0i64) & 1i64) != 0i64) {
+        discard(sys(202i64, @f.owner, 129i64, 1i64) ?| 0i64);
+    }
+    pass NIL;
+};
+
 // Before an interactive input refill, send pending line-buffered
 // prompts. An output error belongs to that output stream.
 func:prompts = NIL(StreamList->:list, Errors->:err) never fails {
@@ -236,13 +242,13 @@ func:prompts = NIL(StreamList->:list, Errors->:err) never fails {
     int64:cur = list.head;
     while (cur != 0i64) unbounded {
         wild Stream->:out = raw stream(cur);
-        if (atomic_from_ptr::<int32>(@out.gate).compare_exchange(0i32, 1i32) == 0i32) {
+        if (atomic_from_ptr::<int64>(@out.owner).compare_exchange(0i64, -2i64) == 0i64) {
             drop unlock((@list.gate) =>! wild int32->);
             if (out.direction == 2i64 && out.policy == 1i64 && out.kind == 0i64 && out.endpos > 0i64) {
                 discard(raw drain(out, err));
             }
             drop lock((@list.gate) =>! wild int32->);
-            drop unlock(@out.gate);
+            drop release_stream(out);
         }
         cur = out.next;
     }

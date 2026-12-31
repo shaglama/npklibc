@@ -29,31 +29,38 @@ pub func:c_fdopen = int64(int32:file, wild uint8->:mode, StreamList->:list, Heap
     pass raw attach(p, file => int64, flags, list);
 };
 
-// A nonzero owner is the caller's stable thread pointer. Only the owner
-// touches the recursion count. Unlock clears the owner before handoff.
+// The thread pointer is aligned. Its low bit requests a futex wake.
+// Count only additional holds so an uncontended pair needs two RMWs.
 pub func:c_flockfile = int32(wild Stream->:f, int64->:self) never fails {
-    if (atomic_from_ptr::<int64>(@f.owner).load() != (<-self)) {
-        drop lock(@f.gate);
-        atomic_from_ptr::<int64>(@f.owner).store(<-self);
+    int64:owner = <-self;
+    int64:v = atomic_from_ptr::<int64>(@f.owner).compare_exchange(0i64,owner);
+    if (v == 0i64) { pass 0i32; }
+    if ((v & -2i64) == owner) {
+        f.locks = f.locks + 1i64;
+        pass 0i32;
     }
-    f.locks = f.locks + 1i64;
+    while (true) unbounded {
+        if ((v & 1i64) != 0i64 ||
+            atomic_from_ptr::<int64>(@f.owner).compare_exchange(v,v | 1i64) == v) {
+            discard(sys(202i64, @f.owner, 128i64, v | 1i64, 0i64) ?| 0i64);
+        }
+        v = atomic_from_ptr::<int64>(@f.owner).compare_exchange(0i64,owner | 1i64);
+        if (v == 0i64) { break; }
+    }
     pass 0i32;
 };
 pub func:c_ftrylockfile = int32(wild Stream->:f, int64->:self) never fails {
-    if (atomic_from_ptr::<int64>(@f.owner).load() != (<-self)) {
-        if (atomic_from_ptr::<int32>(@f.gate).compare_exchange(0i32,1i32) != 0i32) { pass 1i32; }
-        atomic_from_ptr::<int64>(@f.owner).store(<-self);
-    }
+    int64:owner = <-self;
+    int64:v = atomic_from_ptr::<int64>(@f.owner).compare_exchange(0i64,owner);
+    if (v == 0i64) { pass 0i32; }
+    if ((v & -2i64) != owner) { pass 1i32; }
     f.locks = f.locks + 1i64;
     pass 0i32;
 };
 pub func:c_funlockfile = int32(wild Stream->:f, int64->:self) never fails {
-    if (atomic_from_ptr::<int64>(@f.owner).load() == (<-self)) {
-        f.locks = f.locks - 1i64;
-        if (f.locks == 0i64) {
-            atomic_from_ptr::<int64>(@f.owner).store(0i64);
-            drop unlock(@f.gate);
-        }
+    if ((atomic_from_ptr::<int64>(@f.owner).load() & -2i64) == (<-self)) {
+        if (f.locks == 0i64) { drop release_stream(f); }
+        else { f.locks = f.locks - 1i64; }
     }
     pass 0i32;
 };
@@ -268,6 +275,13 @@ pub func:c_fgets = wild uint8->(wild uint8->:dest, int32:n, wild Stream->:f, Str
 pub func:c_fputc = int32(int32:c, wild Stream->:f, Heap->:h, Errors->:err) never fails {
     if (!(raw orient(f,-1i64,err))) { pass -1i32; }
     uint8:b = (c & 255i32) =>! uint8;
+    // The established direction has already checked descriptor access.
+    if (f.direction == 2i64 && f.kind == 0i64 && f.policy == 0i64 && f.endpos < f.capacity) {
+        wild uint8->:buf = #wild_ptr<uint8>(f.buf);
+        buf[f.endpos] = b;
+        f.endpos = f.endpos + 1i64;
+        pass b => int32;
+    }
     if ((raw send(f, (@b) =>! wild uint8->, 1i64, h, err)) != 1i64) { pass 0i32 - 1i32; }
     pass b => int32;
 };

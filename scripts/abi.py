@@ -663,7 +663,7 @@ def error_table():
 def standard_streams(ir):
     # Keep the C globals ready even before the first call into the library.
     # stream.initialize() uses this same header and inline buffer for fopen.
-    shape = '{ ' + 'i64, ' * 25 + '%"npk.multibyte.State", i64, i32, i32 }'
+    shape = '{ ' + 'i64, ' * 25 + '%"npk.multibyte.State", i64 }'
     if '%"npk.stdio.Position" = type { i64, %"npk.multibyte.State" }' not in ir or \
             '%"npk.multibyte.State" = type { i32, i32 }' not in ir:
         sys.exit("unexpected fpos_t layout")
@@ -673,7 +673,7 @@ def standard_streams(ir):
     if '%"npk.stream.StreamList" = type { i64, i32 }' not in ir:
         sys.exit("unexpected stream list layout")
     print("@streams = internal global { ptr, i32 } { ptr @file0, i32 0 }")
-    words = 28  # Includes decoder, owner and gate.
+    words = 27  # Includes decoder and owner.
     for fd, name in enumerate(("stdin", "stdout", "stderr")):
         header = ["i64 0"] * words
         header[0] = f"i64 {fd}"

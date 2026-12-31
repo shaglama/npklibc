@@ -26,3 +26,4 @@ python3 research/tls.py
 python3 research/pthreads.py
 python3 research/pthreads.py --sync
 python3 research/pthreads.py --primitives
+python3 research/pthreads.py --shared

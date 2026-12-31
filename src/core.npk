@@ -38,10 +38,9 @@ pub func:c_fork_snapshot = int32(wild StreamList->:list, wild Heap->:h,
         int64:cur = list.head;
         while (cur != 0i64) unbounded {
             wild Stream->:f = raw stream(cur);
-            if (f.owner != (<-self)) {
+            if ((f.owner & -2i64) != (<-self)) {
                 f.owner = 0i64;
                 f.locks = 0i64;
-                f.gate = 0i32;
             }
             cur = f.next;
         }
