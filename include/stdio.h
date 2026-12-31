@@ -71,6 +71,15 @@ int fgetpos(FILE *restrict, fpos_t *restrict);
 int fsetpos(FILE *, const fpos_t *);
 void rewind(FILE *);
 
+#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 199506L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 500)
+void flockfile(FILE *);
+int ftrylockfile(FILE *);
+void funlockfile(FILE *);
+int getc_unlocked(FILE *);
+int getchar_unlocked(void);
+int putc_unlocked(int, FILE *);
+int putchar_unlocked(int);
+#endif
 #if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
 #include <sys/types.h>
 int renameat(int, const char *, int, const char *);

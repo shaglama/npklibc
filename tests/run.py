@@ -16,9 +16,11 @@ import trans_oracle
 import advanced
 import locale_checks
 import wide_checks
+import lua_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+flockfile ftrylockfile funlockfile getc_unlocked getchar_unlocked putc_unlocked putchar_unlocked
 wprintf fwprintf swprintf vwprintf vfwprintf vswprintf
 wscanf fwscanf swscanf vwscanf vfwscanf vswscanf
 wcstol wcstoll wcstoul wcstoull wcstoimax wcstoumax wcstof wcstod wcstold
@@ -394,6 +396,10 @@ def compare(root, name, length):
     print(f"{root} {name} {result} across glibc, musl and npklibc")
 
 
+def lua(root):
+    lua_checks.exercise(root, executable)
+
+
 def system(root):
     system_programs.services(root)
     system_programs.applications(root, executable)
@@ -402,6 +408,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

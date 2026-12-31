@@ -28,6 +28,20 @@ pub func:c_fdopen = int64(int32:file, wild uint8->:mode, int64->:list, Heap->:h,
     pass raw attach(p, file => int64, flags, list);
 };
 
+// There is a single possible owner until thread support lands. Track
+// recursion independently on each stream, including stdin/out/err.
+pub func:c_flockfile = int32(wild Stream->:f) never fails {
+    f.locks = f.locks + 1i64;
+    pass 0i32;
+};
+pub func:c_ftrylockfile = int32(wild Stream->:f) never fails {
+    pass raw c_flockfile(f);
+};
+pub func:c_funlockfile = int32(wild Stream->:f) never fails {
+    if (f.locks > 0i64) { f.locks = f.locks - 1i64; }
+    pass 0i32;
+};
+
 pub func:c_fileno = int32(wild Stream->:f, Errors->:err) never fails {
     if (f.file < 0i64) { err.code = 9i32; pass 0i32 - 1i32; }
     pass f.file =>! int32;
@@ -125,7 +139,7 @@ pub func:c_setvbuf = int32(int64:p, int64:buf, int32:mode, int64:size, Heap->:h,
         err.code = 22i32;
         pass 0i32 - 1i32;
     }
-    int64:address = p + 200i64;
+    int64:address = p + #size_of<Stream>();
     int64:n = 4096i64;
     int64:owned = 0i64;
     if (mode != 2i32 && size != 0i64) {

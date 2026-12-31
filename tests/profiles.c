@@ -43,6 +43,7 @@ _Static_assert(sizeof(&clearenv) && sizeof(&getpagesize) && sizeof(&putenv), "ex
 #endif
 
 #if !defined(_GNU_SOURCE) && !defined(_POSIX_C_SOURCE)
+int flockfile, ftrylockfile, funlockfile, getc_unlocked, getchar_unlocked, putc_unlocked, putchar_unlocked;
 int open_wmemstream, wcsftime_l;
 int mbsnrtowcs, wcsnrtombs, wcsdup, wcsnlen, wcpcpy, wcpncpy, wcscasecmp, wcsncasecmp;
 int iswalpha_l, wctype_l, towlower_l, towctrans_l, wcscoll_l, wcsxfrm_l;
@@ -58,6 +59,8 @@ int setenv, unsetenv, posix_memalign, strdup, strndup, strnlen, strtok_r;
 #error POSIX limit leaked
 #endif
 #else
+_Static_assert(sizeof(&flockfile) && sizeof(&ftrylockfile) && sizeof(&funlockfile), "stream locks");
+_Static_assert(sizeof(&getc_unlocked) && sizeof(&getchar_unlocked) && sizeof(&putc_unlocked) && sizeof(&putchar_unlocked), "unlocked I/O");
 _Static_assert(sizeof(&wcsftime_l) && sizeof(&wcsdup) && sizeof(&mbsnrtowcs) && sizeof(&wcsnrtombs), "POSIX wide strings");
 _Static_assert(sizeof(&iswalpha_l) && sizeof(&towctrans_l) && sizeof(&wcscoll_l), "wide locale calls");
 _Static_assert(sizeof(locale_t)==8 && sizeof(&uselocale) && sizeof(&newlocale), "locale objects");
