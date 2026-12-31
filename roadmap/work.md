@@ -20,8 +20,8 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 
 | ID | Needs | State | Deliver | Exit test |
 | --- | --- | --- | --- | --- |
-| 101 | 008 | open | LP64 limits, integer types, feature macros and header ownership | Compare sizeof, alignof, offsetof and type identities across three compilers |
-| 102 | 101 | open | mmap and munmap substrate, checked rounding and page size from auxv | Unaligned offsets, overflow, address-space limit, guard faults and unmapping |
+| 101 | 008 | done | LP64 limits, integer types, feature macros and header ownership | Compare sizeof, alignof, offsetof and type identities across three compilers |
+| 102 | 101 | done | mmap and munmap substrate, checked rounding and page size from auxv | Unaligned offsets, overflow, address-space limit, guard faults and unmapping |
 | 103 | 102 | open | malloc and free with direct mappings and explicit zero-size policy | Trace sizes and alignment through max_align_t, force ENOMEM and check leaks |
 | 104 | 103 | open | calloc, realloc, aligned_alloc, posix_memalign | Product overflow, prefix preservation, failed resize keeps old allocation, errno rules |
 | 105 | 104 | open | Small size classes, reuse, coalescing and large allocation policy | Replay random lifetimes against a shadow heap, track RSS and calls to kernel |

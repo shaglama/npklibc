@@ -8,7 +8,7 @@ from cc import compile_c, LOCAL, WARNINGS
 PUBLIC = """
 memcpy memmove memset memchr memcmp strlen strnlen strcmp strncmp strchr strrchr strcpy strncpy
 isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit
-tolower toupper read write close _exit _Exit __errno_location
+tolower toupper read write close mmap mprotect munmap _exit _Exit __errno_location
 """.split()
 FLOOR = "__morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
 
@@ -30,7 +30,7 @@ def symbols(path, flag):
 def artifacts(root):
     exported = symbols(root / "libc.a", "--defined-only")
     require(sorted(exported) == sorted(PUBLIC + FLOOR), f"{root} unexpected exports {exported}")
-    require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["_start", "environ"],
+    require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["_start", "environ", "getpagesize"],
             "unexpected startup symbols")
     for unit in ("bytes", "ctype", "io", "strings"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
@@ -42,9 +42,9 @@ def artifacts(root):
             fields = line.split()
             if len(fields) >= 5 and fields[2].startswith("R_X86_64_"):
                 require(fields[4] not in PUBLIC, f"recursive libc relocation in {unit}: {line}")
-    for path in sorted(Path("include").glob("*.h")):
+    for path in sorted(Path("include").rglob("*.h")):
         subprocess.run(["gcc", *WARNINGS, *LOCAL, "-fsyntax-only", "-xc", "-"],
-                       input=f"#include <{path.name}>\n#include <{path.name}>\n", text=True, check=True)
+                       input=f"#include <{path.relative_to('include')}>\n#include <{path.relative_to('include')}>\n", text=True, check=True)
     subprocess.run(["gcc", *WARNINGS, *LOCAL, "-fsyntax-only", "tests/layout.c"], check=True)
 
 
@@ -70,7 +70,7 @@ def smoke(root):
                     root / "libc.a"], check=True)
     run(stack, status=41)
     run(stack, "second", status=41)
-    for name in ("entry", "guards", "trap", "shout"):
+    for name in ("entry", "guards", "trap", "shout", "map", "types"):
         source = ("examples/" if name == "shout" else "tests/") + name + ".c"
         compile_c(source, root / name, "npklibc", root.name)
         executable(root / name)
@@ -79,6 +79,9 @@ def smoke(root):
     require(run(root / "shout", "Nitpick", "C") == b"NITPICK C\n", "wrong demo output")
     run(root / "trap", status=125)
     run(root / "guards")
+    run(root / "map")
+    run(root / "map", "guard", status=-11)
+    run(root / "map", "unmapped", status=-11)
 
 
 def differential(root):

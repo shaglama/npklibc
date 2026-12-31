@@ -19,48 +19,86 @@ SIGNATURES = {
     "ctype": dict.fromkeys(
         "isalnum isalpha isblank iscntrl isdigit isgraph islower isprint "
         "ispunct isspace isupper isxdigit tolower toupper".split(), "i32 i32"),
-    "io": {"read": "i64 i32 ptr i64", "write": "i64 i32 ptr i64", "close": "i32 i32"},
+    "io": {
+        "read": "i64 i32 ptr i64", "write": "i64 i32 ptr i64", "close": "i32 i32",
+        "mmap": "addr addr i64 i32 i32 i32 i64", "mprotect": "i32 addr i64 i32",
+        "munmap": "i32 addr i64",
+    },
 }
 
 
-def emit(module, ir):
-    print('target triple = "x86_64-unknown-linux-gnu"')
-    print('declare void @npk_trap(i32) noreturn')
-    if module == "io":
-        print('declare ptr @__errno_location()')
-    for name, sig in SIGNATURES[module].items():
-        ret, *args = sig.split()
-        result = f"{{ {ret}, i32 }}"
-        symbol = f"npk.{module}.c_{name}"
-        inputs = ", ".join(f"{t} %a{i}" for i, t in enumerate(args))
-        actuals = inputs
-        if name == "memmove":
-            args.append("i8")
-            actuals += ", i8 %a3"
-        expected = f'define {result} @"{symbol}"({actuals}) "split-stack" null_pointer_is_valid {{'
-        if expected not in ir:
-            sys.exit(f"Nitpick ABI mismatch, expected {expected}")
-        print(f'declare {result} @{symbol}({", ".join(args)})')
-        print(f'define {ret} @{name}({inputs}) "split-stack" null_pointer_is_valid {{')
-        if name == "memmove":
-            print("  %above = icmp ugt ptr %a0, %a1")
-            print("  %a3 = zext i1 %above to i8")
-        print(f"""  %r = call {result} @{symbol}({actuals})
+def params(types):
+    return ", ".join(f"{t} %a{i}" for i, t in enumerate(types))
+
+
+def wrapper(module, name, sig, ir):
+    # 'addr' crosses as a C pointer and an LP64 integer in Nitpick.
+    # Arguments after a colon are private context, absent from the C prototype.
+    api, _, context = sig.partition(":")
+    ret, *args = api.split()
+    ctype = {"addr": "ptr"}
+    native = {"addr": "i64", "void": "i32"}
+    c_ret, n_ret = ctype.get(ret, ret), native.get(ret, ret)
+    c_args = [ctype.get(t, t) for t in args]
+    n_args = [native.get(t, t) for t in args]
+    result = f"{{ {n_ret}, i32 }}"
+    symbol = f"npk.{module}.c_{name}"
+    if name == "memmove":
+        n_args.append("i8")
+    n_args.extend(["ptr"] * len(context.split()))
+    expected = f'define {result} @"{symbol}"({params(n_args)}) "split-stack" null_pointer_is_valid {{'
+    if expected not in ir:
+        sys.exit(f"Nitpick ABI mismatch, expected {expected}")
+    print(f'declare {result} @{symbol}({", ".join(n_args)})')
+    print(f'define {c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid {{')
+    values = []
+    for i, t in enumerate(args):
+        if t == "addr":
+            print(f"  %addr{i} = ptrtoint ptr %a{i} to i64")
+            values.append(f"i64 %addr{i}")
+        else:
+            values.append(f"{t} %a{i}")
+    if name == "memmove":
+        print("  %above = icmp ugt ptr %a0, %a1")
+        print("  %back = zext i1 %above to i8")
+        values.append("i8 %back")
+    for arg in context.split():
+        if arg == "errno":
+            print("  %slot = call ptr @__errno_location()")
+            values.append("ptr %slot")
+        else:
+            values.append(f"ptr @{arg}")
+    print(f"""  %r = call {result} @{symbol}({", ".join(values)})
   %err = extractvalue {result} %r, 1
   %ok = icmp eq i32 %err, 0
   br i1 %ok, label %success, label %failed
-success:
-  %value = extractvalue {result} %r, 0
-  ret {ret} %value
-failed:""")
-        if module == "io":
-            print(f"""  %errno = sub i32 0, %err
+success:""")
+    if ret == "void":
+        print("  ret void")
+    else:
+        print(f"  %value = extractvalue {result} %r, 0")
+        if ret == "addr":
+            print("  %p = inttoptr i64 %value to ptr\n  ret ptr %p")
+        else:
+            print(f"  ret {ret} %value")
+    print("failed:")
+    if module == "io":
+        invalid = "ptr inttoptr (i64 -1 to ptr)" if ret == "addr" else f"{ret} -1"
+        print(f"""  %errno = sub i32 0, %err
   %slot = call ptr @__errno_location()
   store i32 %errno, ptr %slot
-  ret {ret} -1""")
-        else:
-            print("  call void @npk_trap(i32 %err)\n  unreachable")
-        print("}")
+  ret {invalid}""")
+    else:
+        print("  call void @npk_trap(i32 %err)\n  unreachable")
+    print("}")
+
+
+def emit(unit, ir):
+    print('target triple = "x86_64-unknown-linux-gnu"')
+    print('declare void @npk_trap(i32) noreturn')
+    print('declare ptr @__errno_location()')
+    for name, sig in SIGNATURES[unit].items():
+        wrapper(unit, name, sig, ir)
 
 
 if __name__ == "__main__":

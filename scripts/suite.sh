@@ -8,6 +8,9 @@ for name in npkmake npkasm npkcee npkar npkld npkdebug; do
     command -v "$name" || die "missing $name"
 done
 scripts/build.sh -O2
+for cc in clang npkcee; do
+    "$cc" -std=c17 -ffreestanding -nostdinc -Iinclude -c tests/types.c -o "build/$cc-types.o"
+done
 mkdir -p build/suite
 npkmake -B -f tests/suite.mk build/suite/shout
 printf 'NITPICK SUITE\n' >build/suite/expected
