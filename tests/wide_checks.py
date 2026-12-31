@@ -73,3 +73,19 @@ def exercise(root, suite=False):
             if (proc.returncode, proc.stdout, proc.stderr) != (status, out, error):
                 raise SystemExit(f"{demo} wrong result for {len(data)} bytes ending in {data[-4:]!r}")
         print(f"{demo} split input and diagnostics passed", flush=True)
+
+        demo = root / f"temperatures-{cc}"
+        compile_c("examples/temperatures.c", demo, "npklibc", level, cc=cc)
+        for data, status, out, error in [
+            ("18.5 Montréal\n-2　東京".encode(), 0, "Montréal  18.5 °C\n東京  -2.0 °C\n".encode(), b""),
+            (b"1 Paris\n2 \xed\xa0\x80", 1, "Paris  1.0 °C\n".encode(), b"input error on line 2\n"),
+            (b"2 \xe2\x82", 1, b"", b"input error on line 1\n"),
+            (b"inf Paris", 1, b"", b"invalid temperature on line 1\n"),
+            (b"2 \t\n", 1, b"", b"missing name on line 1\n"),
+            (b"2 A\x00B", 1, b"", b"invalid record on line 1\n"),
+            (b"2 "+b"a"*126, 1, b"", b"invalid record on line 1\n"),
+        ]:
+            proc = subprocess.run([demo], input=data, capture_output=True, timeout=10)
+            if (proc.returncode, proc.stdout, proc.stderr) != (status, out, error):
+                raise SystemExit(f"{demo} wrong temperature result for {data!r}")
+        print(f"{demo} wide records and diagnostics passed", flush=True)
