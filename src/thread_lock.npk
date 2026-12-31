@@ -1,0 +1,18 @@
+mod:thread_lock;
+
+// Private three-state lock. An uncontended acquire/release stays in user
+// space. A sleeping waiter takes the lock as contended so wakeups chain.
+pub func:lock = NIL(wild int32->:word) never fails {
+    if (atomic_from_ptr::<int32>(word).compare_exchange(0i32, 1i32) == 0i32) { pass NIL; }
+    while (atomic_from_ptr::<int32>(word).swap(2i32) != 0i32) unbounded {
+        discard(sys(202i64, word, 128i64, 2i64, 0i64) ?| 0i64);
+    }
+    pass NIL;
+};
+
+pub func:unlock = NIL(wild int32->:word) never fails {
+    if (atomic_from_ptr::<int32>(word).swap(0i32) == 2i32) {
+        discard(sys(202i64, word, 129i64, 1i64) ?| 0i64);
+    }
+    pass NIL;
+};

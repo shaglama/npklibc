@@ -18,15 +18,15 @@ compile_unit() {
     llc "$level" -filetype=obj -relocation-model=static -function-sections "$stem.opt.bc" -o "$stem.o"
 }
 objects=()
-for unit in bytes strings ctype io core language numbers util finish tls math real_input trans advanced; do
+for unit in bytes strings ctype io core language numbers util finish pthreads math real_input trans advanced; do
     compile_unit "$unit" src
     objects+=("$out/$unit.o")
 done
 # The test reader verifies each variadic slot independently of formatting.
 if [[ ${BUILD_VA_PROBE:-0} == 1 ]]; then compile_unit va_probe tests; fi
-for unit in crt1 floor fenv; do
+for unit in crt1 floor fenv thread_entry; do
     "${ASM:-nasm}" -f elf64 "src/x86_64/$unit.asm" -o "$out/$unit.o"
 done
 rm -f "$out/libc.a"
-"${AR:-ar}" rcsD "$out/libc.a" "${objects[@]}" "$out/floor.o" "$out/fenv.o"
+"${AR:-ar}" rcsD "$out/libc.a" "${objects[@]}" "$out/floor.o" "$out/fenv.o" "$out/thread_entry.o"
 echo "Built $out/crt1.o and $out/libc.a"

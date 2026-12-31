@@ -26,6 +26,20 @@ build/shout hello Nitpick
 
 The first build fetches and builds the [pinned Nitpick compiler](.github/ci/pins.env) under `.tools/`. Later builds verify and reuse it. `scripts/build.sh -O0` puts an unoptimized build in `build/O0/`. Nothing is installed system-wide.
 
+### Count files in parallel
+
+After `scripts/test.sh`, try the [parallel counter](examples/pcount.c). It counts lines, words separated by ASCII whitespace and bytes, in that order. Each worker reads one file. The main thread joins the workers, then prints the results in argument order.
+
+```sh
+printf 'hello Nitpick\n' >build/one.txt
+printf 'a b\nc\n' >build/two.txt
+build/O2/pcount-npklibc-gcc build/one.txt build/two.txt
+# 1 2 14 build/one.txt
+# 2 3 6 build/two.txt
+```
+
+[The pthread subset](docs/abi.md#pthread-lifecycle) supports creating, joining and detaching threads, caller-supplied stacks, scheduling attributes and thread-specific keys. **Keep shared library state on one thread.** The allocator, stdio, locale and environment still need synchronization. The counter uses independent descriptors and private buffers in its workers.
+
 ### Try thread-local storage
 
 After `scripts/test.sh`, the [freestanding C++ example](examples/tls.cpp) prints `OK` as three local `thread_local` objects are destroyed in reverse order. It uses the same static archive as the C examples, with no C++ library.
@@ -35,7 +49,7 @@ build/O2/tls-cpp-gcc
 # OK
 ```
 
-C programs can use `_Thread_local` and GCC or Clang stack protection. The [tests](docs/testing.md#static-thread-local-storage) also run two workers with separate data and errors. They use a private Linux entry point while the public thread library is under development.
+C programs can use `_Thread_local` and GCC or Clang stack protection. The [tests](docs/testing.md#static-thread-local-storage) also run two workers with separate data and errors. These low-level checks use an independent Linux entry point. The [pthread tests](docs/testing.md#pthread-lifecycle) exercise the public interfaces.
 
 ### Run a Lua program
 
@@ -175,6 +189,7 @@ build/demo/hello
 | Area | Available today |
 | --- | --- |
 | Startup | Static Linux entry, `argc`, `argv`, `environ`, normal and quick exit handlers, immediate exits, `assert` and `abort` |
+| Threads | [pthread.h](include/pthread.h) lifecycle, attributes, identities, keys and destructors, plus GNU `pthread_getattr_np` |
 | Static TLS | [ELF initializers, zero fill, per-thread errno, stack guards and teardown](docs/abi.md#static-thread-local-storage) |
 | Memory | `memcpy`, `memmove`, `memset`, `memcmp`, `memchr` |
 | Allocation | `malloc`, `calloc`, `realloc`, `free`, `aligned_alloc`, `posix_memalign`, memory mappings and protection |
@@ -201,13 +216,13 @@ Use this with small test programs. Headers are partial. Keep the headers and obj
 
 **Recompile callers that use `fpos_t`.** It grew from 8 to 16 bytes so a saved position can hold both the file offset and the conversion state.
 
-The nine [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating point, real and complex math, type-generic calls, built-in locales, multibyte conversion, wide I/O and [static Lua](docs/testing.md#static-lua). See the [math accuracy results](research/advanced-math.md), [wide I/O measurements](research/findings.md#n22--wide-streams-and-formatted-io) and [Lua measurements](research/findings.md#n23--lua-small-heap-spans-and-checked-shift-loops). Stage 6 starts with static TLS. The public runtime still supports one thread. Positional arguments, pthreads, general constructors, dynamic TLS, shared libraries and binary compatibility with existing system libraries remain open.
+The nine [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating point, real and complex math, type-generic calls, built-in locales, multibyte conversion, wide I/O and [static Lua](docs/testing.md#static-lua). See the [math accuracy results](research/advanced-math.md), [wide I/O measurements](research/findings.md#n22--wide-streams-and-formatted-io) and [Lua measurements](research/findings.md#n23--lua-small-heap-spans-and-checked-shift-loops). Stage 6 now covers static TLS and the pthread lifecycle. Public locks, condition variables, cancellation, positional arguments, general constructors, dynamic TLS, shared libraries and binary compatibility with existing system libraries remain open.
 
 ## Test it
 
 - `scripts/test.sh` runs the same checks as hosted CI. It also needs Clang, the C++ front ends for both compilers, curl, tar, dpkg-deb, MPFR 4 and GNU MPC (`libmpfr.so.6` and `libmpc.so.3` for the Python oracles) and glibc development files with the static archive. It verifies downloads of musl, QOI, xxHash, zlib, chibicc and Lua. Process tests use `/bin/sh`, GNU `as`, `/proc/self/fd` and a pseudo-terminal. Worker tests need Linux `clone` and futexes.
 - `scripts/suite.sh` builds and debugs the example with the six sister tools when their binaries are available in adjacent checkouts or on PATH. It also needs the test dependencies above and permission to trace child processes. It compares npkcee and GCC builds of the same tests, image filter, checksum utility, minigzip, directory walker and chibicc. It runs the Lua language tests and byte counter under npkcee.
-- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real and complex math, system calls, locale operations, collation, UTF-8 conversion, wide streams and formatting, character properties, calendar conversion, filename matching, Lua workloads, [static TLS](research/findings.md#n24--static-tls) and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
+- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real and complex math, system calls, locale operations, collation, UTF-8 conversion, wide streams and formatting, character properties, calendar conversion, filename matching, Lua workloads, [static TLS](research/findings.md#n24--static-tls), [pthreads](research/findings.md#n25--pthread-lifecycle) and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
 
 ## Where it fits
 

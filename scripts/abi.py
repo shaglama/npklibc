@@ -94,6 +94,32 @@ SIGNATURES = {
         "__npk_sort_step": "i32 ptr addr i64 i64 i32",
         "__npk_find_step": "i32 ptr addr addr i64 i64 i32",
     },
+    "pthreads": {
+        "pthread_self": "i64:current", "pthread_equal": "i32 i64 i64",
+        "pthread_join": "i32 i64 ptr:registry current",
+        "pthread_detach": "i32 i64:registry current",
+        "pthread_getattr_np": "i32 i64 ptr:registry current",
+        "__npk_prepare": "addr ptr:tls_image registry current",
+        "__npk_publish": "i32 ptr i64 ptr ptr:registry current",
+        "__npk_begin": "i32:registry current",
+        "__npk_retire": "i32 addr:registry current",
+    },
+    "thread_attr": {
+        "pthread_attr_init": "i32 ptr", "pthread_attr_destroy": "i32 ptr",
+        "pthread_attr_setstack": "i32 ptr addr i64", "pthread_attr_getstack": "i32 ptr ptr ptr",
+        **{f"pthread_attr_get{name}": "i32 ptr ptr" for name in
+           ("detachstate", "stacksize", "guardsize", "inheritsched", "scope", "schedpolicy", "schedparam")},
+        **{f"pthread_attr_set{name}": "i32 ptr i32" for name in
+           ("detachstate", "inheritsched", "scope", "schedpolicy")},
+        "pthread_attr_setstacksize": "i32 ptr i64", "pthread_attr_setguardsize": "i32 ptr i64",
+        "pthread_attr_setschedparam": "i32 ptr ptr",
+    },
+    "thread_keys": {
+        "pthread_key_create": "i32 ptr addr:keys", "pthread_key_delete": "i32 i32:keys",
+        "pthread_getspecific": "addr i32:keys current",
+        "pthread_setspecific": "i32 i32 addr:keys current",
+        "__npk_key_pop": "addr ptr:keys current",
+    },
     "tls": {
         "__npk_tls_init": "addr ptr:current tls_image",
         "__npk_tls_create": "addr addr:tls_image",
@@ -398,7 +424,8 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
         name += "_l"
     else:
         print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
+    internal = {"__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
+                "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
     scope = "internal " if name.startswith("vexec") or name in internal else ""
     # Specialize the shared rounding body for the constant format and
@@ -649,10 +676,22 @@ def emit(unit, ir):
         if '%"npk.order.Order" = type { i64, i64, i64, i64, i64, i64, i64 }' not in ir:
             sys.exit("unexpected comparison state layout")
         print("@seed = internal global i32 1")
-    if unit == "tls":
+    if unit == "pthreads":
+        modules = ["tls", "thread_attr", "thread_keys", "pthreads"]
+        for struct, shape in {
+            "pthreads.Registry": "i32, i32, i64, i64, i64, i64",
+            "thread_attr.Attr": "i64, i64, i64, i32, i32, i32, i32",
+            "thread_keys.KeyTable": "i32, i32, [1024 x i64], [1024 x i64]",
+            "thread_keys.Bindings": "[1024 x i64], [1024 x i64]",
+            "thread_keys.Cursor": "i64, i64, i64",
+        }.items():
+            if f'%"npk.{struct}" = type {{ {shape} }}' not in ir:
+                sys.exit(f"unexpected pthread layout for {struct}")
+        print("@registry = internal global { i32, i32, i64, i64, i64, i64 } zeroinitializer")
+        print("@keys = internal global { i32, i32, [1024 x i64], [1024 x i64] } zeroinitializer")
         for struct, shape in {
             "Image": "i64, i64, i64, i64, i64",
-            "Thread": "i64, i32, i32, i32, i32, i64, i64, i64, i64, [7 x i64], i64, i64",
+            "Thread": "i64, i32, i32, i32, i32, " + "i64, " * 9 + "i32, i32, i64, i64, i64, i64, i64",
             "Page": "i64, i64, [510 x i64]",
         }.items():
             if f'%"npk.tls.{struct}" = type {{ {shape} }}' not in ir:
@@ -706,7 +745,9 @@ def emit(unit, ir):
     if unit in ("real_input", "language"):
         import math_abi
         math_abi.conversions(wide=unit == "language")
-    if unit in {"util", "finish", "io", "core", "tls"}:
+    if unit == "pthreads":
+        print(Path("src/x86_64/tls.ll").read_text())
+    if unit in {"util", "finish", "io", "core", "pthreads"}:
         print(Path(f"src/x86_64/{unit}.ll").read_text())
 
 

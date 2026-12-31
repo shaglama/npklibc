@@ -619,3 +619,20 @@ The private create/release measurement includes mapping, guard protection, image
 For the [shout example](../examples/shout.c), link the same GCC O2 freestanding object with the matching startup and archive at `6871cc5` and after 601, using `ld.lld -static --gc-sections`. GNU `size` reports text growing from 3,783 to 5,949 bytes, data unchanged at 12,984 and BSS from 1,724 to 1,768. With `strace -e mmap,mprotect,arch_prctl,munmap`, both versions make one call each to mmap, mprotect and arch_prctl. The [C++ example](../examples/tls.cpp) adds one of each for the guarded TLS mapping and a separate mmap/munmap pair for destructor entries.
 
 The [standalone string control](2026-12-31-tls-rt.csv) still shows the [N01 boundary](#n01--the-string-construction-boundary) at this pin. Elapsed time per concatenation was 2.46, 2.81 and 13.70 µs for 2,047, 2,048 and 2,049 output bytes on CPU 0. All seven 2,049-byte samples exceeded every 2,048-byte sample. Compare within this control when the string builder is available. Its clock and workload differ from the TLS test.
+
+## N25 — pthread lifecycle
+
+[Package 602](../docs/abi.md#pthread-lifecycle) adds a [C microbenchmark](pthreads.c) for short-lived workers and thread-specific data. [Raw results](2026-12-31-pthreads.csv) come from CPU 0 of the same Xeon Gold 6146 guest as N24, Linux 7.0.0-56, GCC 15.2 at O2, LLVM 20.1.8, Nitpick 2ab8d2c4, glibc 2.43 and musl 1.2.5. Each program inherits one logical CPU. The [driver](pthreads.py) rotates library order, discards a warm-up and records seven trials with a monotonic wall clock. Each trial checks 1,000 sequential create-and-join pairs and two million operations per access loop. Volatile function pointers force repeated identity and lookup calls. The set/get loop alternates two distinct addresses and verifies each result.
+
+| Median per operation | First npklibc | Current npklibc | glibc | musl |
+| --- | ---: | ---: | ---: | ---: |
+| Create and join, µs | 60.60 | 42.27 | 32.62 | 47.79 |
+| Self, ns | 1.44 | 1.40 | 1.42 | 1.42 |
+| Get a bound key, ns | 3.10 | 2.32 | 2.24 | 1.69 |
+| Set and get, ns | 6.50 | 5.56 | 4.60 | 3.98 |
+
+The first [implementation](https://github.com/shaglama/npklibc/commit/19b0d2f193862435ef74ac89b2d7df3873339a33) mapped both the stack and TLS on every creation. In a separate trace with `strace -f -c -e mmap,mprotect,munmap,madvise,clone,clone3,futex,rt_sigprocmask,arch_prctl build/bench/pthreads/npklibc`, 1,000 pairs produced 2,003 mappings, 2,002 protection calls and 2,000 unmaps, including startup. Keeping one guarded pair and discarding both writable ranges after kernel exit reduced those counts to 5, 4 and 0, with 2,000 calls to madvise. The cost is up to one default stack and a small TLS mapping in virtual address space. The [reuse test](../tests/thread_limits.c) checks the retained addresses, zeroed memory, initialized data, distinct IDs and lifetime under memory pressure.
+
+The median fell 30%. On this machine the short-lived worker ran about 12% faster than musl and 30% slower than glibc. This workload includes thread creation, kernel scheduling and waiting. It says little about throughput on multiple cores. The key lookup now checks the fixed index range and compares the generation directly. Only a live generation can be stored alongside a non-null binding. This removed redundant checks while retaining Nitpick's checked indexing. Lookup and set/get remain over 35% slower than musl. Recheck those paths before tuning shared synchronization, especially the first-set allocation and the cost of reusing stacks under contention.
+
+Run `scripts/bench.sh` for current measurements. To include the pre-optimization control, save the O2 archive and matching startup object built at `19b0d2f` together, then run `python3 research/pthreads.py --base DIRECTORY` from the current checkout with the usual LLVM tools on PATH and the reference libraries prepared. The driver relinks the same caller object with both pairs.

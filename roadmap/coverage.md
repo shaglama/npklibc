@@ -35,13 +35,15 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 
 [Package 509](../docs/testing.md#static-lua) runs the static Lua 5.4.7 interpreter, including all ten built-in libraries. The POSIX 1995, X/Open 500 and GNU profiles expose `flockfile`, `ftrylockfile`, `funlockfile`, `getc_unlocked`, `getchar_unlocked`, `putc_unlocked` and `putchar_unlocked`. Recursive ownership is tested with one thread. Package 605 covers contention and 704 covers loading C modules.
 
-[Package 601](../docs/abi.md#static-thread-local-storage) supports C17 `_Thread_local` in the static executable, a per-thread `errno` and kernel error, compiler stack guards and local C++ thread destructor registration. The [worker tests](../docs/testing.md#static-thread-local-storage) exercise private lifecycle hooks. The public target stays single-threaded until thread creation, synchronization and the shared-state audit are in place.
+[Package 601](../docs/abi.md#static-thread-local-storage) supports C17 `_Thread_local` in the static executable, a per-thread `errno` and kernel error, compiler stack guards and local C++ thread destructor registration. The [worker tests](../docs/testing.md#static-thread-local-storage) exercise private lifecycle hooks. The private Linux fixture remains an independent check of that ABI.
+
+[Package 602](../docs/abi.md#pthread-lifecycle) adds 29 [pthread.h](../include/pthread.h) functions. The 28 POSIX names cover lifecycle, thread identity, attributes and thread-specific data. `_GNU_SOURCE` adds `pthread_getattr_np`. [sched.h](../include/sched.h) supplies the scheduling policy constants and priority structure used by attributes. Four thread limit queries are available through [unistd.h](../include/unistd.h). The [parallel counter](../examples/pcount.c) uses separate descriptors and buffers. Sharing the allocator, streams, locale or environment concurrently is still outside the supported subset.
 
 ## Remaining work
 
 | Area | First package | Remaining work and profiles |
 | --- | --- | --- |
-| Process startup, exit handlers, errno | 003, 006, 110, 204, 305, 405, 601 | 602–605 for public threads, 701 for PIE, 703 for dynamic TLS |
+| Process startup, exit handlers, errno | 003, 006, 110, 204, 305, 405, 601, 602 | 605 for shared state, 701 for PIE, 703 for dynamic TLS |
 | string.h, strings.h | 004, 005, 108, 305, 506 | 705, 803, 804 for additional collation data and extensions |
 | ctype.h, locale.h, langinfo.h | 007, 506, 507 | 605 for thread isolation, 705 for external locale data |
 | stddef.h, stdint.h, limits.h, inttypes.h, assert.h, stdbool.h, stdlib.h | 101–110, 407, 409, 502, 507, 508 | 803 for remaining C23 changes |
@@ -52,7 +54,7 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 | time.h, sys/time.h, signal.h, setjmp.h | 403–406, 506 | TZif rule tails, thread behavior and POSIX variants in 602–605, 804 |
 | math.h, fenv.h, complex.h, tgmath.h | 501, 504, 505 | 802 for the C17 audit and 803 for C23 |
 | wchar.h, wctype.h, uchar.h | 507, 508 | 705 for external data, 803 for C23 qualifiers |
-| pthread.h, threads.h, semaphore.h | 602–605 | Cancellation, interop, process-sharing and optional groups in 804 |
+| pthread.h, sched.h, threads.h, semaphore.h | 602 | Synchronization, C threads and cancellation in 603–605, scheduling APIs, process sharing and profile audit in 804 |
 | sys/socket.h, netdb.h, arpa/inet.h, poll.h, sys/select.h | 606–608 | Socket options, protocols and Linux-specific APIs in 804 |
 | dlfcn.h, pwd.h, grp.h, iconv.h, regex.h, aio.h, mqueue.h | 704–706 | POSIX and GNU matrix in 804 |
 | stdbit.h, stdckdint.h | 803 | Compiler coordination and C23 conformance |

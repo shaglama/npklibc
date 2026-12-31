@@ -1,0 +1,278 @@
+mod:pthreads;
+use "./tls.npk".*;
+use "./thread_attr.npk".*;
+use "./thread_lock.npk".*;
+use "./thread_keys.npk".*;
+
+// A handle names a registry entry, never an address or a recycled Linux
+// TID. Only the owner of a join claim can remove an exited joinable entry.
+pub struct:Registry = {
+    int32:gate; int32:live; int64:serial; int64:head;
+    int64:spare_stack; int64:spare_tls;
+};
+
+fixed int32:JOINABLE = 0i32;
+fixed int32:DETACHED = 1i32;
+fixed int32:CLAIMED = 2i32;
+fixed int32:ENDED = 3i32;
+fixed int32:ABORTED = 4i32;
+
+pub func:c_pthread_self = int64(wild Thread->:t) never fails { pass t.id; };
+pub func:c_pthread_equal = int32(int64:a, int64:b) never fails {
+    if (a == b) { pass 1i32; }
+    pass 0i32;
+};
+
+// Only the initial thread can enter the registry before the first create.
+// Ask Linux to publish its exit in exactly the same way as a clone child.
+func:enter = NIL(wild Registry->:r, wild Thread->:self) never fails {
+    drop lock(@r.gate);
+    if (r.serial == 0i64) {
+        r.serial = 1i64;
+        r.live = 1i32;
+        r.head = self.address;
+        self.kernel_id = (sys(218i64, @self.kernel_id) ?| 0i64) =>! int32;
+    }
+    pass NIL;
+};
+
+func:lookup = int64(wild Registry->:r, int64:id) never fails {
+    int64:p = r.head;
+    while (p != 0i64) unbounded {
+        wild Thread->:t = #wild_ptr<Thread>(p);
+        if (t.id == id) { pass p; }
+        p = t.next;
+    }
+    pass 0i64;
+};
+
+func:unlink_record = NIL(wild Registry->:r, wild Thread->:t) never fails {
+    if (r.head == t.address) { r.head = t.next; pass NIL; }
+    wild Thread->:prev = #wild_ptr<Thread>(r.head);
+    while (prev.next != t.address) unbounded {
+        prev = #wild_ptr<Thread>(prev.next);
+    }
+    prev.next = t.next;
+    pass NIL;
+};
+
+func:await_exit = NIL(wild Thread->:t) never fails {
+    // clear_child_tid uses a shared futex even within a single process.
+    while (true) unbounded {
+        int32:id = atomic_from_ptr::<int32>(@t.kernel_id).load();
+        if (id == 0i32) { break; }
+        discard(sys(202i64, @t.kernel_id, 0i64, id, 0i64) ?| 0i64);
+    }
+    pass NIL;
+};
+
+func:reclaim = NIL(wild Thread->:t, wild Thread->:self) never fails {
+    if (t.guard >= 0i64) {
+        discard(sys(11i64, t.stack_addr - t.guard, t.size + t.guard) ?| 0i64);
+    }
+    if (t.base != 0i64) { discard(raw c_tls_release(t.address, self)); }
+    pass NIL;
+};
+
+// Keep at most one default pair, only after Linux has cleared the TID.
+// MADV_DONTNEED discards the private pages, including the thread record.
+// The protected pages stay protected. Never retain a large TLS template.
+func:recycle = NIL(wild Registry->:r, wild Thread->:t, wild Thread->:self) never fails {
+    if (t.guard != 4096i64 || t.size != 8388608i64 || t.id == 1i64 || t.length > 65536i64) {
+        drop reclaim(t, self);
+        pass NIL;
+    }
+    int64:lo = t.stack_addr;
+    int64:base = t.base;
+    int64:length = t.length;
+    if ((sys(28i64, lo, 8388608i64, 4i64) ?| -1i64) == 0i64 &&
+        (sys(28i64, base + 4096i64, length - 4096i64, 4i64) ?| -1i64) == 0i64) {
+        drop lock(@r.gate);
+        if (r.spare_stack == 0i64) {
+            r.spare_stack = lo;
+            r.spare_tls = base;
+            drop unlock(@r.gate);
+            pass NIL;
+        }
+        drop unlock(@r.gate);
+    }
+    discard(sys(11i64, lo - 4096i64, 8392704i64) ?| 0i64);
+    discard(sys(11i64, base, length) ?| 0i64);
+    pass NIL;
+};
+
+func:block_signals = int64() never fails {
+    int64:all_bits = -1i64;
+    int64:previous = 0i64;
+    discard(sys(14i64, 2i64, @all_bits, @previous, 8i64) ?| 0i64);
+    pass previous;
+};
+
+func:restore_signals = NIL(int64:mask) never fails {
+    discard(sys(14i64, 2i64, @mask, 0i64, 8i64) ?| 0i64);
+    pass NIL;
+};
+
+// A successful prepare holds the registry lock across clone. Publish
+// releases it on every path. The child cannot call user code before then.
+pub func:c_prepare = int64(wild Attr->:a, Image->:image, wild Registry->:r, wild Thread->:self) never fails {
+    int64:lo = 0i64;
+    int64:n = 8388608i64;
+    int64:g = 4096i64;
+    int32:mode = JOINABLE;
+    if (a != NULL) {
+        lo = a.stack_addr;
+        n = a.size;
+        g = a.guard;
+        mode = a.detached;
+    }
+    int64:spare = 0i64;
+    if (lo == 0i64 && g == 4096i64 && n == 8388608i64) {
+        drop lock(@r.gate);
+        lo = r.spare_stack;
+        spare = r.spare_tls;
+        r.spare_stack = 0i64;
+        r.spare_tls = 0i64;
+        drop unlock(@r.gate);
+    }
+    if (lo == 0i64) {
+        g = (g + 4095i64) & -4096i64;
+        n = (n + 4095i64) & -4096i64;
+        int64:p = sys(9i64, 0i64, g + n, 3i64, 131106i64, -1i64, 0i64) ?| 0i64;
+        if (p == 0i64) { pass 0i64; }
+        if (g != 0i64 && (sys(10i64, p, g, 0i64) ?| -1i64) != 0i64) {
+            discard(sys(11i64, p, g + n) ?| 0i64);
+            pass 0i64;
+        }
+        lo = p + g;
+    } else if (spare == 0i64) {
+        g = -1i64;  // never protect or unmap a caller's stack
+    }
+    int64:tp = raw make_record(lo + 4096i64, image, spare);
+    if (tp == 0i64) {
+        if (g >= 0i64) { discard(sys(11i64, lo - g, n + g) ?| 0i64); }
+        pass 0i64;
+    }
+    wild Thread->:t = #wild_ptr<Thread>(tp);
+    t.stack_addr = lo;
+    t.size = n;
+    t.guard = g;
+    t.state = mode;
+    t.mask = raw block_signals();
+    drop enter(r, self);
+    pass tp;
+};
+
+pub func:c_publish = int32(wild Thread->:t, int64:child, wild Attr->:a, int64->:out,
+                            wild Registry->:r, wild Thread->:self) never fails {
+    int64:mask = t.mask;
+    int32:rc = 0i32;
+    if (child < 0i64) { rc = 11i32; }
+    else if (a != NULL && a.explicit_sched != 0i32) {
+        if ((sys(144i64, child, a.policy, @a.priority) ?| -1i64) != 0i64) { rc = self.kernel; }
+    }
+    if (rc != 0i32) {
+        t.state = ABORTED;
+        drop unlock(@r.gate);
+        if (child > 0i64) { drop await_exit(t); }
+        drop reclaim(t, self);
+    } else {
+        r.serial = r.serial + 1i64;
+        t.id = r.serial;
+        t.next = r.head;
+        r.head = t.address;
+        r.live = r.live + 1i32;
+        (<-out) = t.id;
+        drop unlock(@r.gate);
+    }
+    // A detached child can already have destroyed t at this point.
+    drop restore_signals(mask);
+    pass rc;
+};
+
+pub func:c_begin = int32(wild Registry->:r, wild Thread->:t) never fails {
+    drop lock(@r.gate);
+    int32:state = t.state;
+    drop unlock(@r.gate);
+    if (state == ABORTED) { pass 1i32; }
+    drop restore_signals(t.mask);
+    pass 0i32;
+};
+
+func:collect = int32(int64:id, wild int64->:out, bool:detach, wild Registry->:r,
+                     wild Thread->:self) never fails {
+    if (!detach && id == self.id) { pass 35i32; }
+    drop enter(r, self);
+    int64:p = raw lookup(r, id);
+    if (p == 0i64) { drop unlock(@r.gate); pass 3i32; }
+    wild Thread->:t = #wild_ptr<Thread>(p);
+    if (t.state == CLAIMED || t.state == DETACHED) { drop unlock(@r.gate); pass 22i32; }
+    if (detach && t.state == JOINABLE) {
+        t.state = DETACHED;
+        drop unlock(@r.gate);
+        pass 0i32;
+    }
+    if (!detach && t.joining == self.id) { drop unlock(@r.gate); pass 35i32; }
+    // A late detach reaps an already retired worker like a join.
+    t.state = CLAIMED;
+    self.joining = id;
+    drop unlock(@r.gate);
+    drop await_exit(t);
+    drop lock(@r.gate);
+    self.joining = 0i64;
+    drop unlink_record(r, t);
+    drop unlock(@r.gate);
+    if (out != NULL) { (<-out) = t.outcome; }
+    drop recycle(r, t, self);
+    pass 0i32;
+};
+
+pub func:c_pthread_join = int32(int64:id, wild int64->:out, wild Registry->:r, wild Thread->:self) never fails {
+    pass raw collect(id, out, false, r, self);
+};
+
+pub func:c_pthread_detach = int32(int64:id, wild Registry->:r, wild Thread->:self) never fails {
+    pass raw collect(id, NULL, true, r, self);
+};
+
+// Return 0 for kernel exit, 1 for stackless self-reclamation, 2 for
+// normal process exit. No signal handler may run on a disappearing stack.
+pub func:c_retire = int32(int64:value, wild Registry->:r, wild Thread->:t) never fails {
+    int64:previous = raw block_signals();
+    drop enter(r, t);
+    t.outcome = value;
+    r.live = r.live - 1i32;
+    if (r.live == 0i32) {
+        drop unlock(@r.gate);
+        drop restore_signals(previous);
+        pass 2i32;
+    }
+    if (t.state == DETACHED) {
+        drop unlink_record(r, t);
+        drop unlock(@r.gate);
+        discard(sys(218i64, 0i64) ?| 0i64);
+        pass 1i32;
+    }
+    if (t.state == JOINABLE) { t.state = ENDED; }
+    drop unlock(@r.gate);
+    pass 0i32;
+};
+
+pub func:c_pthread_getattr_np = int32(int64:id, wild Attr->:a, wild Registry->:r, wild Thread->:self) never fails {
+    drop enter(r, self);
+    int64:p = raw lookup(r, id);
+    if (p == 0i64) { drop unlock(@r.gate); pass 3i32; }
+    wild Thread->:t = #wild_ptr<Thread>(p);
+    int32:k = atomic_from_ptr::<int32>(@t.kernel_id).load();
+    if (k == 0i32 || k < 0i32) { drop unlock(@r.gate); pass 3i32; }
+    discard(raw c_pthread_attr_init(a));
+    a.stack_addr = t.stack_addr;
+    a.size = t.size;
+    if (t.guard < 0i64) { a.guard = 0i64; } else { a.guard = t.guard; }
+    if (t.state == DETACHED) { a.detached = 1i32; }
+    a.policy = (sys(145i64, k) ?| -1i64) =>! int32;
+    int32:rc = 0i32;
+    if (a.policy < 0i32 || (sys(143i64, k, @a.priority) ?| -1i64) != 0i64) { rc = self.kernel; }
+    drop unlock(@r.gate);
+    pass rc;
+};
