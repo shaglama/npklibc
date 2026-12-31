@@ -49,12 +49,12 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 
 | ID | Needs | State | Deliver | Exit test |
 | --- | --- | --- | --- | --- |
-| 301 | 101 | open | SysV va_list reader and callback probes | Mix GP, FP, long double, promoted narrow values and stack spills, verify va_copy |
-| 302 | 301 107 | open | Integer, string, character and pointer rendering to a bounded sink | Width, precision, flags, alternate forms, truncation and zero-size destination |
-| 303 | 302 204 | open | printf family, v forms, dprintf and allocated sinks | Formatting versus output errors, length modifiers, percent-n, partial output and overflow |
-| 304 | 107 205 301 | open | scanf family for integers, bytes and scansets | Suppression, field widths, EOF, assignment count, unconsumed bytes and percent-n |
-| 305 | 205 | open | strerror, perror, error tables and reentrant variants | Known and unknown values, short buffers and stream failures in C locale |
-| 306 | 303 304 305 208 | open | xxHash utility and zlib minigzip | Native test vectors, binary pipes, file round trips and damaged inputs |
+| 301 | 101 | done | SysV va_list reader and callback probes | Mix GP, FP, long double, promoted narrow values and stack spills, verify va_copy |
+| 302 | 301 107 | done | Integer, string, character and pointer rendering to a bounded sink | Width, precision, flags, alternate forms, truncation and zero-size destination |
+| 303 | 302 204 | done | printf family, v forms, dprintf and allocated sinks | Formatting versus output errors, length modifiers, percent-n, partial output and overflow |
+| 304 | 107 205 301 | done | scanf family for integers, bytes and scansets | Suppression, field widths, EOF, assignment count, unconsumed bytes and percent-n |
+| 305 | 205 | done | strerror, perror, error tables and reentrant variants | Known and unknown values, short buffers and stream failures in C locale |
+| 306 | 303 304 305 208 | done | xxHash utility and zlib minigzip | Native test vectors, binary pipes, file round trips and damaged inputs |
 
 ## 4. Processes, time and filesystem utilities
 
