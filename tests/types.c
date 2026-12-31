@@ -12,7 +12,7 @@
 #include <stdatomic.h>
 
 _Static_assert(sizeof(pthread_rwlock_t)==8 && _Alignof(pthread_rwlock_t)==4, "read-write lock");
-_Static_assert(sizeof(pthread_barrier_t)==12 && offsetof(pthread_barrier_t,__count)==8, "barrier");
+_Static_assert(sizeof(pthread_barrier_t)==16 && offsetof(pthread_barrier_t,__count)==8, "barrier");
 _Static_assert(sizeof(pthread_spinlock_t)==4 && _Alignof(pthread_spinlock_t)==4, "spin lock");
 _Static_assert(sizeof(sem_t)==16 && _Alignof(sem_t)==8 && offsetof(sem_t,__shared)==8, "semaphore");
 _Static_assert(sizeof(mtx_t)==40 && sizeof(cnd_t)==32 && sizeof(once_flag)==4, "C threads");

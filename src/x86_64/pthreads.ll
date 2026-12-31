@@ -14,10 +14,8 @@ define i32 @pthread_create(ptr %out, ptr %attr, ptr %fn, ptr %arg) "split-stack"
 }
 
 define i32 @thrd_create(ptr %out, ptr %fn, ptr %arg) "split-stack" {
-  %rc = call i32 @create_worker(ptr %out, ptr null, ptr %fn, ptr %arg, i32 1)
-  %ok = icmp eq i32 %rc, 0
-  %result = select i1 %ok, i32 0, i32 2
-  ret i32 %result
+  %rc = tail call i32 @create_worker(ptr %out, ptr null, ptr %fn, ptr %arg, i32 1)
+  ret i32 %rc
 }
 
 define internal i32 @create_worker(ptr %out, ptr %attr, ptr %fn, ptr %arg, i32 %c11) "split-stack" {
@@ -26,11 +24,13 @@ entry:
   %failed = icmp eq ptr %tp, null
   br i1 %failed, label %again, label %launch
 again:
-  ret i32 11
+  %error = call i32 @__npk_create_result(i32 %c11, i32 11, i64 -12)
+  ret i32 %error
 launch:
   %tid = call i64 @__npk_launch(ptr %tp, ptr %fn, ptr %arg, i32 %c11)
   %status = call i32 @__npk_publish(ptr %tp, i64 %tid, ptr %attr, ptr %out)
-  ret i32 %status
+  %result = call i32 @__npk_create_result(i32 %c11, i32 %status, i64 %tid)
+  ret i32 %result
 }
 
 define void @__npk_start(ptr %fn, ptr %arg, i32 %c11) noreturn "split-stack" {

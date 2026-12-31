@@ -47,6 +47,9 @@ def primitives(root, executable, run, suite=False):
         cases = ["rwlock", "barrier", "sem", "sem_race", "shared_sync", "c_threads", "atomics"]
         if target:
             cases += ["primitives_np", "atomic_wide"]
+        else:
+            # Record the reference contract before adding cancellation in 605.
+            cases.append("sem_cancel")
         for name in cases:
             extra = []
             if lib == "musl" and name == "atomics":

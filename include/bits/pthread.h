@@ -15,7 +15,7 @@ typedef struct {
 typedef struct { unsigned long __data[4]; } pthread_cond_t;
 typedef struct { int __state, __shared; } pthread_rwlock_t;
 typedef struct { int __shared; } pthread_rwlockattr_t;
-typedef struct { int __state, __shared, __count; } pthread_barrier_t;
+typedef struct { int __state, __shared, __count, __skip; } pthread_barrier_t;
 typedef struct { int __shared; } pthread_barrierattr_t;
 typedef volatile int pthread_spinlock_t;
 #define PTHREAD_STACK_MIN 16384

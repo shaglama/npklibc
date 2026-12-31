@@ -1,3 +1,5 @@
+#define _POSIX_C_SOURCE 200809L
+#include <pthread.h>
 #include <stdatomic.h>
 #include <stdint.h>
 #include <threads.h>
@@ -24,8 +26,49 @@ static int worker(void *unused)
     return -8;
 }
 
+/* Sequential consistency forbids both loads seeing the initial zero. */
+static atomic_int x,y;
+static pthread_barrier_t phase;
+static int observed;
+static void meet(void)
+{
+    int r=pthread_barrier_wait(&phase);
+    CHECK(!r || r==PTHREAD_BARRIER_SERIAL_THREAD);
+}
+
+static int exchange(void *unused)
+{
+    (void)unused;
+    for (int i=0;i<512;i++) {
+        meet();
+        atomic_store(&x,1);
+        observed=atomic_load(&y);
+        meet();
+    }
+    return 0;
+}
+
+static void ordering(void)
+{
+    thrd_t peer;
+    CHECK(!pthread_barrier_init(&phase,NULL,2));
+    CHECK(thrd_create(&peer,exchange,NULL)==thrd_success);
+    for (int i=0;i<512;i++) {
+        atomic_store(&x,0);
+        atomic_store(&y,0);
+        meet();
+        atomic_store(&y,1);
+        int mine=atomic_load(&x);
+        meet();
+        CHECK(mine || observed);
+    }
+    CHECK(thrd_join(peer,NULL)==thrd_success);
+    CHECK(!pthread_barrier_destroy(&phase));
+}
+
 int main(void)
 {
+    ordering();
     atomic_int a[2];
     int n=0;
     atomic_init(&a[n++],3);

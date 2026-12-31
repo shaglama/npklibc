@@ -158,6 +158,7 @@ SIGNATURES = {
         "sem_timedwait": "i32 addr ptr:current", "sem_clockwait": "i32 addr i32 ptr:current",
     },
     "thread_c": {
+        "__npk_create_result": "i32 i32 i32 i64",
         "thrd_sleep": "i32 ptr ptr:current", "thrd_yield": "void", "sched_yield": "i32:current",
         "tss_create": "i32 ptr addr:keys", "tss_set": "i32 i32 addr:keys current",
         "tss_delete": "void i32:keys", "mtx_init": "i32 ptr i32", "mtx_destroy": "void ptr",
@@ -487,7 +488,7 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
         name += "_l"
     else:
         print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_atomic_compare", "__npk_atomic_native",
+    internal = {"__npk_create_result", "__npk_atomic_compare", "__npk_atomic_native",
                 "__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_once_abandon",
                 "__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
                 "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
@@ -762,8 +763,8 @@ def emit(unit, ir):
             "thread_mutex.Deadline": "i64, i64",
             "thread_cond.Condition": "i32, i32, i64, i64, i32, i32",
             "thread_rw.RW": "i32, i32",
-            "thread_barrier.BarrierState": "i32, i32, i32",
-            "thread_sem.Semaphore": "i64, i32",
+            "thread_barrier.BarrierState": "i32, i32, i32, i32",
+            "thread_sem.Semaphore": "i64, i32, i32",
             "thread_cond.Waiter": "i64, i64, i32",
         }.items():
             if f'%"npk.{struct}" = type {{ {shape} }}' not in ir:

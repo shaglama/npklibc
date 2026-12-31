@@ -6,7 +6,7 @@ use "./thread_rw.npk".*;
 // Count tokens in the low word and registered waiters in the high word.
 // Posting publishes a token and observes the waiter count in one CAS.
 // A consumer may destroy the semaphore as soon as it takes that token.
-struct:Semaphore = { int64:state; int32:shared; };
+struct:Semaphore = { int64:state; int32:shared; int32:skip; };
 fixed int64:UNIT = 4294967296i64;
 fixed int64:MAXIMUM = 2147483647i64;
 
@@ -18,6 +18,7 @@ func:failure = int32(wild Thread->:t, int32:code) never fails {
 pub func:c_sem_init = int32(wild Semaphore->:s, int32:shared, int32:n, wild Thread->:t) never fails {
     if (n < 0i32) { pass raw failure(t, 22i32); }
     s.shared = shared;
+    s.skip = 0i32;
     s.state = n => int64;
     pass 0i32;
 };
@@ -67,6 +68,19 @@ func:take_token = int32(int64:p, bool:attempt, int32:clock, wild Deadline->:d, w
     pass 0i32;
 };
 pub func:c_sem_wait = int32(int64:p, wild Thread->:t) never fails {
+    wild Semaphore->:s = #wild_ptr<Semaphore>(p);
+    int64:v = atomic_from_ptr::<int64>(@s.state).load();
+    if ((v & MAXIMUM) != 0i64) {
+        if (atomic_from_ptr::<int64>(@s.state).compare_exchange(v, v - 1i64) == v) { pass 0i32; }
+    } else if (v == 0i64 && (raw probe_now(@s.skip))) {
+        // With no registered waiters a peer may be about to post.
+        for (int32:i in 0i32...4096i32) {
+            if (atomic_from_ptr::<int64>(@s.state).load() != 0i64) {
+                pass raw take_token(p, false, 0i32, NULL, t);
+            }
+        }
+        atomic_from_ptr::<int32>(@s.skip).store(7i32);
+    }
     pass raw take_token(p, false, 0i32, NULL, t);
 };
 pub func:c_sem_trywait = int32(int64:p, wild Thread->:t) never fails {

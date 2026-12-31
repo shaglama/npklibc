@@ -4,12 +4,58 @@
 #include <semaphore.h>
 #include <threads.h>
 #include <limits.h>
+#include <sys/resource.h>
 #include <errno.h>
 #include <stdlib.h>
 #define CHECK(x) do { if (!(x)) _Exit(__LINE__); } while (0)
 
+static int forbidden(void *arg) { (void)arg; _Exit(120); }
+
+static void no_memory(void)
+{
+    struct rlimit original;
+    CHECK(!getrlimit(RLIMIT_AS,&original));
+    struct rlimit low={1,original.rlim_max};
+    CHECK(!setrlimit(RLIMIT_AS,&low));
+    tss_t key;
+    thrd_t thread;
+    int value;
+    CHECK(tss_create(&key,NULL)==thrd_success);
+    CHECK(tss_set(key,&value)==thrd_error && tss_get(key)==NULL);
+    CHECK(thrd_create(&thread,forbidden,NULL)==thrd_nomem);
+    tss_delete(key);
+    CHECK(!setrlimit(RLIMIT_AS,&original));
+}
+
+static pthread_barrier_t reused;
+static void *arrive(void *arg)
+{
+    int v=pthread_barrier_wait(&reused);
+    CHECK(v==0 || v==PTHREAD_BARRIER_SERIAL_THREAD);
+    return arg;
+}
+
+static void drain(void)
+{
+    for (int i=0;i<32;i++) {
+        pthread_t t;
+        CHECK(!pthread_barrier_init(&reused,NULL,2));
+        CHECK(!pthread_create(&t,NULL,arrive,NULL));
+        while (!__atomic_load_n(&reused.__state,__ATOMIC_ACQUIRE)) CHECK(!sched_yield());
+        CHECK(pthread_barrier_destroy(&reused)==EBUSY);
+        CHECK(pthread_barrier_wait(&reused)==PTHREAD_BARRIER_SERIAL_THREAD);
+        CHECK(!pthread_barrier_destroy(&reused));
+        CHECK(!pthread_barrier_init(&reused,NULL,1));
+        CHECK(!pthread_join(t,NULL));
+        CHECK(pthread_barrier_wait(&reused)==PTHREAD_BARRIER_SERIAL_THREAD);
+        CHECK(!pthread_barrier_destroy(&reused));
+    }
+}
+
 int main(void)
 {
+    no_memory();
+    drain();
     pthread_rwlock_t rw;
     pthread_rwlockattr_t r;
     pthread_barrier_t b;

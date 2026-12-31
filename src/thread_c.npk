@@ -13,6 +13,14 @@ pub func:status = int32(int32:rc) never fails {
     pass 2i32;
 };
 
+// Pthread creation reports EAGAIN on allocation failure. Preserve that
+// result for pthread callers but distinguish thrd_nomem for C callers.
+pub func:c_create_result = int32(int32:c11, int32:rc, int64:child) never fails {
+    if (c11 == 0i32 || rc == 0i32) { pass rc; }
+    if (child == -12i64) { pass 3i32; }
+    pass 2i32;
+};
+
 pub func:c_thrd_sleep = int32(wild Deadline->:d, wild Deadline->:left, wild Thread->:t) never fails {
     if ((sys(35i64, d, left) ?| -1i64) == 0i64) { pass 0i32; }
     if (t.kernel == 4i32) { pass -1i32; }
@@ -32,7 +40,8 @@ pub func:c_tss_create = int32(int32->:out, int64:fn, wild KeyTable->:keys) never
     pass raw status(raw c_pthread_key_create(out, fn, keys));
 };
 pub func:c_tss_set = int32(int32:k, int64:v, wild KeyTable->:keys, wild Thread->:t) never fails {
-    pass raw status(raw c_pthread_setspecific(k, v, keys, t));
+    if ((raw c_pthread_setspecific(k, v, keys, t)) != 0i32) { pass 2i32; }
+    pass 0i32;
 };
 pub func:c_tss_delete = int32(int32:k, wild KeyTable->:keys) never fails {
     pass raw c_pthread_key_delete(k, keys);
