@@ -22,9 +22,12 @@ import thread_checks
 import network_checks
 import message_checks
 import resolver_checks
+import sqlite_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+ioctl __npk_ioctl mremap __npk_mremap utime utimes
+getpwuid getpwnam getpwuid_r getpwnam_r __npk_passwd_path
 getaddrinfo freeaddrinfo getnameinfo gai_strerror __npk_dbpaths
 gethostbyname gethostbyname2 gethostbyaddr __h_errno_location hstrerror getservbyname getservbyport
 pread pwrite readv writev preadv pwritev preadv2 pwritev2 pread64 pwrite64 preadv64 pwritev64 preadv64v2 pwritev64v2
@@ -220,7 +223,8 @@ def artifacts(root):
     for cc, feature in product(("gcc","clang"), ("", "_POSIX_C_SOURCE=199506L", "_POSIX_C_SOURCE=200112L",
                                                 "_XOPEN_SOURCE=600", "_DEFAULT_SOURCE", "_GNU_SOURCE")):
         flags = ["-D"+feature] if feature else []
-        subprocess.run([cc, *WARNINGS, *LOCAL, *flags, "-fsyntax-only", "tests/db_profiles.c"], check=True)
+        for source in ("tests/db_profiles.c", "tests/sqlite_profiles.c"):
+            subprocess.run([cc, *WARNINGS, *LOCAL, *flags, "-fsyntax-only", source], check=True)
 
 
 def limit_memory():
@@ -460,6 +464,10 @@ def compare(root, name, length):
     print(f"{root} {name} {result} across glibc, musl and npklibc")
 
 
+def sqlite(root):
+    sqlite_checks.exercise(root, executable)
+
+
 def resolver(root):
     resolver_checks.exercise(root, executable, run)
 
@@ -501,6 +509,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

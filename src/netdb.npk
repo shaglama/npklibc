@@ -64,9 +64,13 @@ pub func:system_error = int32(Thread->:self) never fails {
 // Return a terminated snapshot, zero for an absent file or a negative
 // EAI result. Leave room for a sentinel even on an exact block boundary.
 pub func:snapshot = int64(int64:path, Heap->:h, Thread->:self) never fails {
+    pass raw read_snapshot(path,true,h,self);
+};
+
+pub func:read_snapshot = int64(int64:path, bool:optional, Heap->:h, Thread->:self) never fails {
     int64:file = sys(2i64,path,526336i64,0i64) ?| -1i64;
     if (file < 0i64) {
-        if (self.kernel == 2i32 || self.kernel == 13i32) { pass 0i64; }
+        if (optional && (self.kernel == 2i32 || self.kernel == 13i32)) { pass 0i64; }
         pass (raw system_error(self)) => int64;
     }
     int64:cap = 16384i64;

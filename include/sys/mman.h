@@ -14,6 +14,12 @@
 #define MAP_ANON MAP_ANONYMOUS
 #endif
 #define MAP_FAILED ((void *)-1)
+#ifdef _GNU_SOURCE
+#define MREMAP_MAYMOVE 1
+#define MREMAP_FIXED 2
+#define MREMAP_DONTUNMAP 4
+void *mremap(void *, size_t, size_t, int, ...);
+#endif
 
 void *mmap(void *, size_t, int, int, int, off_t);
 int mprotect(void *, size_t, int);

@@ -96,7 +96,7 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 | 606 | 201 403 605 | done | [Sockets, numeric addresses, poll, select and epoll](../docs/testing.md#sockets-and-readiness) | IPv4, IPv6 and Unix sockets, nonblocking connect, deadlines, cancellation, half close and [full-duplex relay](../examples/relay.c) |
 | 607 | 606 104 | done | [Vectored and positioned I/O, messages, batches and ancillary data](../docs/testing.md#vectors-and-messages) | [Descriptor transfer](../examples/fdcat.c), truncation, scatter boundaries, shared offsets, cancellation and a 10,000-operation file model |
 | 608 | 606 605 | done | [Host and service lookup, getaddrinfo, getnameinfo and DNS](../docs/testing.md#name-resolution) | [Resolve an endpoint](../examples/resolve.c), 2,048 numeric round trips, private databases, offline UDP and TCP, malformed replies, deadlines, cancellation and cleanup |
-| 609 | 605 607 504 503 401 | open | SQLite static, extension loading disabled | Transactions, locking, rollback and parallel readers, compare database contents after reopen |
+| 609 | 605 607 504 503 401 | done | [Static SQLite engine and shell with extension loading disabled](../docs/testing.md#static-sqlite) | [Inventory demo](../examples/inventory.sql), transactions, cross-process locks, hot journal recovery, four WAL readers, checkpoint and independent comparison of all reopened rows |
 
 ## 7. Broader Unix and shared libraries
 
@@ -106,7 +106,7 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 | 702 | 701 | open | PIC shared objects, loader bootstrap, dependencies and search paths | Relocation fixtures from three linkers, missing libraries and cyclic dependency graphs |
 | 703 | 702 605 | open | Symbol lookup, versions, dynamic TLS, constructors and destructors | Interposition order, late thread access, teardown and invalid ELF fixtures |
 | 704 | 703 | open | dlopen, dlsym, dlclose, dlerror and module integration | Reload shared modules in Lua and SQLite, reference counts and per-thread errors |
-| 705 | 605 408 | open | passwd, group, locale data, iconv, regex and word expansion | Hermetic databases, conversion state, matching corpus and disabled command substitution |
+| 705 | 605 408 | open | Remaining passwd interfaces, group, locale data, iconv, regex and word expansion | Hermetic databases, conversion state, matching corpus and disabled command substitution |
 | 706 | 607 605 | open | POSIX IPC, named semaphores, shared memory, queues, AIO and scheduling | Cross-process visibility, unlink lifetime, timeouts and resource refusal |
 | 707 | 705 706 608 | open | Remaining POSIX utilities used by shell and build tools | Run a small shell and a configure script in a scratch sysroot, classify each missing interface |
 

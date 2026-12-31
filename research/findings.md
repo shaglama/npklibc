@@ -967,3 +967,91 @@ size build/bench/resolver/npklibc build/bench/resolver/glibc build/bench/resolve
 strace -qq -c -e open,openat,read,close,socket,connect,sendto,recvfrom,mmap,munmap \
     build/bench/resolver/npklibc >/dev/null
 ```
+
+## N32 — Static SQLite
+
+**SQLite exposed three costs in the byte loops.** The most visible was an equal-prefix `memcmp` in an update followed by rollback. With 8,193-byte BLOBs, CPU time on logical CPU 0 fell from 11.47 to 4.07 µs per row after the [copy, fill and comparison changes](../src/bytes.npk). glibc took 3.42 µs and musl took 6.76 µs. Indexed lookups are close to glibc on this host. Inserts and sorts need more work.
+
+### Method
+
+The [runner](sqlite_bench.py) linked the same GCC 15.2 C caller and SQLite 3.50.4 engine objects against the [first working archive](https://github.com/shaglama/npklibc/commit/8005764bcf07da12834ebefcbfaa22b4913f51ff) (`base`) and the revised npklibc. It built the two references with their own headers and startup. All use static links, C17, `-O2 -fno-builtin`, the same [engine options](../tests/sqlite_checks.py), thread safety enabled and extension loading omitted. npklibc also uses freestanding compilation and local headers. Nitpick `2ab8d2c4`, LLVM 20.1.8, glibc 2.43, musl 1.2.5, Linux 7.0.0-56-generic, Intel Xeon Gold 6146 guest on 2026-12-31. The two logical CPUs share one busy VM. These are local observations.
+
+One warm-up and seven timed runs per library, rotating the starting library after each round. The [timer](timer.h) uses Linux thread CPU time. The [workload](sqlite_bench.c) opens a fresh in-memory database per payload size, with 4,096-byte pages and temporary storage in memory. These timings exclude disk durability and contention, both covered separately by the [correctness tests](../docs/testing.md#static-sqlite).
+
+- Insert 4,096 rows in one transaction with a unique secondary index. Bind transient binary data on every iteration.
+- Probe the secondary index 16,384 times in permuted order. Check the byte count and both ends of each result.
+- Run eight sorts of all 4,096 keys. Check row order and SQLite's sort counter.
+- Update all rows and roll back the transaction. Check the affected count and every restored amount.
+
+### SQLite results
+
+Medians in ns per row, or per lookup. The full samples include all five payload sizes and every trial on [CPU 0](2026-12-31-sqlite.csv) and [CPU 3](2026-12-31-sqlite-cpu3.csv).
+
+| Workload | Bytes | Base | npklibc | glibc | musl |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Insert | 64 | 1,332 | 1,115 | 877 | 1,816 |
+| Insert | 2,047 | 9,982 | 6,158 | 5,314 | 19,156 |
+| Insert | 2,048 | 10,848 | 7,021 | 3,262 | 19,479 |
+| Insert | 2,049 | 10,695 | 6,933 | 3,303 | 19,594 |
+| Insert | 8,193 | 20,145 | 11,746 | 8,610 | 30,835 |
+| Lookup | 2,048 | 2,492 | 2,273 | 2,118 | 2,721 |
+| Lookup | 8,193 | 4,982 | 4,168 | 3,884 | 5,321 |
+| Sort | 2,048 | 301 | 281 | 220 | 362 |
+| Update and rollback | 2,048 | 10,769 | 10,359 | 8,841 | 11,680 |
+| Update and rollback | 8,193 | 11,470 | 4,069 | 3,419 | 6,764 |
+
+The table uses CPU 0. For npklibc the seven 2,048-byte insert runs ranged from 6,785 to 8,472 ns, the lookups from 2,199 to 2,602 ns and the 8,193-byte rollback from 3,981 to 4,152 ns.
+
+On CPU 3 the same three medians were 7,123 ns (6,923–8,547), 2,229 ns (2,136–2,336) and 4,451 ns (4,089–5,164). Both CPUs showed a 35–37% reduction in 2,048-byte insert time and about 64% for the 8,193-byte update and rollback. npklibc used less CPU than musl in all 20 cases on both CPUs. glibc led all 20. Four lookups met the 10% target on CPU 0 and one did on CPU 3. Treat the small differences between sort builds as unresolved.
+
+### What changed in the byte loops
+
+- With the pinned compiler, `for (int64:i in 0i64...n)` in `memset` kept a scalar byte store. Switching to a checked `while` with `decreases n - i` also left a scalar loop. A decreasing measure of `SLICE_LIMIT - i` gave LLVM a constant upper bound. It emitted two 16-byte stores per full vector iteration. The actual loop guard remains `i < n` and the destination is still a checked slice of length `n`.
+- For `memcpy`, the same change widened the main loop from one eight-byte transfer to two 16-byte transfers. Setting up the vector loop cost more on small buffers. The [short path](../src/bytes.npk) retains the original range loop through 64 bytes. The dispatch still costs around one nanosecond at eight bytes on both CPUs.
+- `memcmp` compares eight bytes at a time for equality. Building a word out of eight separately indexed bytes in a fixed-length checked slice lets LLVM emit a single unaligned load without assuming a word-aligned address. Constructing that word in a helper taking a variable-length slice and an index left function calls and was slower than the original in a first trial. The revised loop skips only complete equal groups and resolves the first unequal group or tail byte by byte. [Opposing mismatches](../tests/compare.c) check unsigned order, and [guard pages](../tests/guards.c) catch any access past the end.
+
+[Hot-buffer controls](bulk.c) on [CPU 0](2026-12-31-sqlite-bytes.csv) and [CPU 3](2026-12-31-sqlite-bytes-cpu3.csv) use the same clock, rotation and archives. Each sample makes `4000000 / (n+8) + 500` calls, with integer division, a memory barrier per call and an observed result. The suffix is the destination offset in bytes. Equal, first and last refer to the position of a mismatch in `memcmp`, with equal indicating none. The zero-length controls all compare empty ranges.
+
+| Operation at offset 0 | Bytes | Base ns | npklibc ns | glibc ns | musl ns |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Copy | 8 | 2.4 | 3.4 | 2.1 | 8.5 |
+| Copy | 64 | 5.1 | 5.6 | 1.6 | 8.3 |
+| Copy | 2,048 | 76.5 | 50.1 | 21.4 | 26.3 |
+| Fill | 2,048 | 1,629.8 | 50.0 | 17.1 | 20.5 |
+| Compare equal | 2,048 | 2,065.0 | 95.4 | 19.3 | 676.9 |
+| Compare first differs | 2,048 | 3.2 | 3.4 | 2.4 | 2.3 |
+| Compare last differs | 2,048 | 2,061.5 | 101.8 | 20.7 | 685.9 |
+
+The table uses CPU 0. The early mismatch cost rose 6% on CPU 0 and 8% on CPU 3. A group mismatch now needs a byte check as well. Keep first and last differences in future comparisons. Revisit the cutoff, constant decreasing measure and explicit eight-byte grouping on the next compiler pin. Prefer the simple loops when they pass the same cases, remove the short-input penalty and retain comparable bulk and application costs.
+
+### Remaining costs
+
+A separate diagnostic link used `ld.lld -r --wrap` on the engine object to count its calls into libc. In the 8,193-byte rollback there were 12,285 calls to `memcmp` covering 33,586,942 bytes. On CPU 4, timestamps around the calls accounted for about 59% of the instrumented phase with the [previous comparison loop](https://github.com/shaglama/npklibc/commit/748af9e1fd5efb69b09a673a8650dc804f191bfb) and 9% with the new one. These are approximate shares including instrumentation and scheduling noise. The timed builds above have no wrappers.
+
+Inserting 2,048-byte values still costs over twice as much as glibc. The trace counted 12,623 `malloc` requests for 38,159,744 bytes and 26,488 `memmove` calls covering 10,134,278 bytes. Both warrant a closer look. Disabling SQLite mutexes in a separate single-threaded process left a large gap on [CPU 0](2026-12-31-sqlite-single.csv) and [CPU 3](2026-12-31-sqlite-single-cpu3.csv). For instance CPU 0 took 6,533 ns per insert with npklibc and 2,789 ns with glibc. The normal integration and concurrency tests always enable mutexes.
+
+| Static benchmark | Text bytes | Peak RSS in KiB | mmap | munmap | brk |
+| --- | ---: | ---: | ---: | ---: | ---: |
+| Base | 1,567,518 | 41,132 | 577 | 575 | 0 |
+| npklibc | 1,569,926 | 41,212 | 577 | 575 | 0 |
+| glibc | 2,578,992 | 41,836 | 1 | 1 | 708 |
+| musl | 1,383,762 | 43,772 | 21,034 | 21,031 | 10 |
+
+GNU `size`, one child per `getrusage(RUSAGE_CHILDREN)` measurement and a separate `strace -c` run cover all five sizes in one process. Allocation policies differ. The syscall counts alone cannot explain time spent in the allocator.
+
+**String builder comparison point.** The [standalone runtime probe](concat.npk) measured a median 3,273 ns, 3,176 ns and 20,932 ns per append for 2,047, 2,048 and 2,049 output bytes. The [seven samples](2026-12-31-sqlite-concat.csv) are noisy monotonic elapsed times. The last step still shows the [N01](#n01--the-string-construction-boundary) cliff at **6.59×**. SQLite binds existing binary buffers. Its numbers do not measure Nitpick string construction.
+
+### Reproduction
+
+Save the first working revision's `build/O2/libc.a` and `crt1.o` under `build/sqlite-base/` for the optional `--base` control. From the revised checkout run `scripts/build.sh -O2` and `scripts/reference.sh`. Put LLVM 20 on PATH. Run once on each available CPU and save the CSVs between runs. Use `--reuse-engine` only when the O2 GCC objects already match the source, options and headers.
+
+```sh
+taskset -c 0 python3 research/sqlite_bench.py --base build/sqlite-base
+taskset -c 0 python3 research/sqlite_bench.py --reuse-engine --single-thread --base build/sqlite-base
+taskset -c 0 python3 research/sqlite_bench.py --bytes --base build/sqlite-base
+size build/bench/sqlite/{base,npklibc,glibc,musl}
+strace -qq -c -e mmap,munmap,mremap,brk,futex build/bench/sqlite/npklibc >/dev/null
+objdump -d -Mintel --disassemble=memcmp build/bench/sqlite/npklibc
+```
+
+The normal and mutex-disabled samples are in `build/bench/sqlite/{samples,single}.csv`. The byte controls are in `build/bench/bulk/samples.csv`. Run `scripts/bench.sh` for a fresh engine build, default SQLite and byte measurements and the independent string probe.

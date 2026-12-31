@@ -1,0 +1,95 @@
+// Local passwd entries. Empty fields and embedded spaces are significant.
+// Every returned string belongs to the supplied buffer or the current thread.
+mod:accounts;
+use "./netdb.npk".*;
+use "./heap.npk".*;
+use "./tls.npk".*;
+use "./strings.npk".*;
+
+pub struct:Entry = {
+    int64:name; int64:password; uint32:user_id; uint32:group_id;
+    int64:gecos; int64:home; int64:shell;
+};
+
+func:lookup = int32(int64:input, int64:key, uint32:id, int64:out, int64:buf, int64:cap,
+                    int64->:answer) never fails {
+    wild uint8->:s = raw octets(input);
+    int64:i = 0i64;
+    while (s[i] != 0u8) unbounded {
+        int64[7]:fields = [input+i,0i64,0i64,0i64,0i64,0i64,0i64];
+        int64:count = 1i64;
+        while (s[i] != 0u8 && s[i] != 10u8) unbounded {
+            if (s[i] == 58u8) {
+                s[i] = 0u8;
+                if (count < 7i64) { fields[count] = input+i+1i64; }
+                count = count+1i64;
+            }
+            i = i+1i64;
+        }
+        if (s[i] == 10u8) { s[i] = 0u8; i = i+1i64; }
+        if (count != 7i64) { continue; }
+        wild uint8->:name = raw octets(fields[0i64]);
+        if (name[0i64] == 0u8 || name[0i64] == 35u8) { continue; }
+        if (key != 0i64 && (raw c_strcmp(raw octets(key),name)) != 0i32) { continue; }
+        int64:user_id = raw decimal(fields[2i64],4294967295i64);
+        if (user_id < 0i64 || (key == 0i64 && user_id != (id => int64))) { continue; }
+        int64:group_id = raw decimal(fields[3i64],4294967295i64);
+        if (group_id < 0i64) { continue; }
+
+        // Two runs of NUL-terminated fields surround the numeric ids.
+        int64:left = fields[2i64]-fields[0i64];
+        int64:right = fields[6i64]+(raw len8(fields[6i64]))+1i64-fields[4i64];
+        if ((cap =>! uint64) < ((left+right) =>! uint64)) { pass 34i32; }
+        drop copy8(buf,fields[0i64],left);
+        drop copy8(buf+left,fields[4i64],right);
+        wild Entry->:e = #wild_ptr<Entry>(out);
+        e.name = buf;
+        e.password = buf+(fields[1i64]-fields[0i64]);
+        e.user_id = user_id =>! uint32;
+        e.group_id = group_id =>! uint32;
+        e.gecos = buf+left;
+        e.home = e.gecos+(fields[5i64]-fields[4i64]);
+        e.shell = e.gecos+(fields[6i64]-fields[4i64]);
+        (<-answer) = out;
+        pass 0i32;
+    }
+    pass 0i32;
+};
+
+func:find = int32(int64:key, uint32:id, int64:out, int64:buf, int64:cap, int64->:answer,
+                  Heap->:h, Thread->:self, int64:path) never fails {
+    (<-answer) = 0i64;
+    int32:saved = self.code;
+    int64:data = raw read_snapshot(path,false,h,self);
+    int32:rc = self.code;
+    self.code = saved;
+    if (data < 0i64) { pass rc; }
+    rc = raw lookup(data,key,id,out,buf,cap,answer);
+    drop dispose(h,data);
+    pass rc;
+};
+
+pub func:c_getpwuid_r = int32(uint32:id, int64:out, int64:buf, int64:cap, int64->:answer,
+                              Heap->:h, Thread->:self, int64:path) never fails {
+    pass raw find(0i64,id,out,buf,cap,answer,h,self,path);
+};
+
+pub func:c_getpwnam_r = int32(int64:key, int64:out, int64:buf, int64:cap, int64->:answer,
+                              Heap->:h, Thread->:self, int64:path) never fails {
+    pass raw find(key,0u32,out,buf,cap,answer,h,self,path);
+};
+
+func:borrow = int64(int64:key, uint32:id, Heap->:h, Thread->:self, int64:path, int64:out) never fails {
+    int64:p = 0i64;
+    int32:rc = raw find(key,id,out,out+48i64,4096i64,@p,h,self,path);
+    if (rc != 0i32) { self.code = rc; }
+    pass p;
+};
+
+pub func:c_getpwuid = int64(uint32:id, Heap->:h, Thread->:self, int64:path, int64:out) never fails {
+    pass raw borrow(0i64,id,h,self,path,out);
+};
+
+pub func:c_getpwnam = int64(int64:key, Heap->:h, Thread->:self, int64:path, int64:out) never fails {
+    pass raw borrow(key,0u32,h,self,path,out);
+};

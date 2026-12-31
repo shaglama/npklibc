@@ -2,10 +2,24 @@
 // views once. Searches that may stop early must only touch the tested byte.
 mod:bytes;
 
+// A valid byte slice has at most 2^47 elements. Using this constant for
+// the decreasing measure lets LLVM 20 vectorize the copy and fill loops. The loop
+// condition and each checked slice still use the caller's exact length.
+fixed int64:SLICE_LIMIT = 140737488355328i64;
+
 pub func:c_memcpy = wild uint8->(wild uint8->:dst, wild uint8->:src, int64:n) never fails {
     uint8[]:out = #wild_slice<uint8>(dst, n);
     uint8[]:input = #wild_slice<uint8>(src, n);
-    for (int64:i in 0i64...n) { out[i] = input[i]; }
+    // Avoid the vector loop's setup and tail for short copies.
+    if (n <= 64i64) {
+        for (int64:j in 0i64...n) { out[j] = input[j]; }
+        pass dst;
+    }
+    int64:i = 0i64;
+    while (i < n) decreases SLICE_LIMIT - i {
+        out[i] = input[i];
+        i = i + 1i64;
+    }
     pass dst;
 };
 
@@ -26,14 +40,38 @@ pub func:c_memmove = wild uint8->(wild uint8->:dst, wild uint8->:src, int64:n, b
 pub func:c_memset = wild uint8->(wild uint8->:dst, int32:c, int64:n) never fails {
     uint8[]:out = #wild_slice<uint8>(dst, n);
     uint8:b = (c & 255i32) =>! uint8;
-    for (int64:i in 0i64...n) { out[i] = b; }
+    int64:i = 0i64;
+    while (i < n) decreases SLICE_LIMIT - i {
+        out[i] = b;
+        i = i + 1i64;
+    }
     pass dst;
 };
 
+// Spell the eight-byte load as checked bytes. This permits any alignment
+// and folds to a single unaligned load on x86-64 at O2.
+func:load8 = uint64(wild uint8->:p) never fails {
+    uint8[]:s = #wild_slice<uint8>(p, 8i64);
+    pass (s[0i64] => uint64) | ((s[1i64] => uint64) << 8u64)
+        | ((s[2i64] => uint64) << 16u64) | ((s[3i64] => uint64) << 24u64)
+        | ((s[4i64] => uint64) << 32u64) | ((s[5i64] => uint64) << 40u64)
+        | ((s[6i64] => uint64) << 48u64) | ((s[7i64] => uint64) << 56u64);
+};
+
 pub func:c_memcmp = int32(wild uint8->:a, wild uint8->:b, int64:n) never fails {
+    // Only skip complete equal groups. Scan the first unequal group in
+    // address order to preserve unsigned-byte ordering on every target.
+    int64:start = 0i64;
+    if (n >= 8i64 && n <= SLICE_LIMIT) {
+        int64:count = n / 8i64;
+        for (int64:j in 0i64...count) {
+            if ((raw load8(@a[start])) != (raw load8(@b[start]))) { break; }
+            start = start + 8i64;
+        }
+    }
     uint8[]:left = #wild_slice<uint8>(a, n);
     uint8[]:right = #wild_slice<uint8>(b, n);
-    for (int64:i in 0i64...n) {
+    for (int64:i in start...n) {
         if (left[i] != right[i]) { pass (left[i] => int32) - (right[i] => int32); }
     }
     pass 0i32;

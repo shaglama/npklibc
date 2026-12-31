@@ -14,11 +14,13 @@ import thread_checks
 import network_checks
 import message_checks
 import resolver_checks
+import sqlite_checks
 import programs
 import system_programs
 from run import executable, file_case, require, run, variadic, check_diagnostics
 
 root = Path("build/suite")
+sqlite_checks.exercise(root, executable, suite=True)
 resolver_checks.exercise(root, executable, run, suite=True)
 message_checks.exercise(root, executable, run, suite=True)
 network_checks.exercise(root, executable, run, suite=True)

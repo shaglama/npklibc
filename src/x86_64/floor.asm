@@ -156,6 +156,27 @@ fcntl:
 .forward:
     jmp __npk_fcntl
 
+; The optional mremap destination is in r8 only for MREMAP_FIXED.
+extern __npk_mremap, __npk_ioctl
+global mremap:function, ioctl:function
+mremap:
+    test ecx, 2
+    jnz .forward
+    xor r8d, r8d
+.forward:
+    jmp __npk_mremap
+
+; Linux interprets the third register according to the device request.
+ioctl:
+    cmp esi, 0x5450             ; FIONCLEX and FIOCLEX take no argument
+    je .noarg
+    cmp esi, 0x5451
+    jne .forward
+.noarg:
+    xor edx, edx
+.forward:
+    jmp __npk_ioctl
+
 ; Linux passes the signal number, siginfo and ucontext in the first
 ; three argument registers. Preserve the private syscall error over calls
 ; into the application, including handlers nested on an alternate stack.
