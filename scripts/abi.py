@@ -5,6 +5,7 @@ import sys
 
 # Literal IR types keep the public signatures independent of compiler output.
 SIGNATURES = {
+    "trans": {"__npk_trans": "i32 addr addr i64 i32:&constants &digits fp errno"},
     "math": {"__npk_whole": "i64 i64 i64 i32",
              "__npk_element": "i64 addr i64 i32 i64 addr:fp errno"},
     "va_probe": {"probe": "i64 ptr i32 ptr"},
@@ -312,7 +313,7 @@ def wrapper(module, name, sig, ir):
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
     print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
+    internal = {"__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
     scope = "internal " if name.startswith("vexec") or name in internal else ""
     # Specialize the shared rounding body for the constant format and
@@ -535,7 +536,7 @@ def emit(unit, ir):
             for alias, target in (("strtoll", a), ("strtoimax", a), ("strtoull", b), ("strtoumax", b)):
                 print(f"@{prefix}{alias} = alias i64 (ptr, ptr, i32), ptr @{prefix}{target}")
         print("@atoll = alias i64 (ptr), ptr @atol")
-    if unit in ("math", "real_input", "core"):
+    if unit in ("math", "real_input", "core", "trans"):
         if '%"npk.binary.FP" = type { i32, i32 }' not in ir:
             sys.exit("unexpected floating environment layout")
         print("declare i32 @fegetround()")
@@ -543,6 +544,9 @@ def emit(unit, ir):
     for module in modules:
         for name, sig in SIGNATURES[module].items():
             wrapper(module, name, sig, ir)
+    if unit == "trans":
+        import trans_abi
+        trans_abi.emit()
     if unit == "math":
         import math_abi
         math_abi.emit()

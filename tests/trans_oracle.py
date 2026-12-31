@@ -84,6 +84,16 @@ def cases(bits, bias, count):
                 for i in range(-4,5):
                     add(halfpi+j*unit+i)
                     add(-(halfpi+j*unit+i))
+        if name=="atan2":
+            # A small vertical coordinate still moves the angle away
+            # from pi on the negative horizontal axis.
+            for k in (34,35,36,38,60,64,65,100,101):
+                for s in (-1,1):
+                    add(s*(one-k*unit),-one)
+                    add(s*(one-k*unit),one)
+            if bits==53:
+                add(num(float.fromhex("0x1665c68bc7ddf7p-848")),
+                    -num(float.fromhex("0x1caa44ee6e02b7p-810")))
         if name=="pow":
             for a in (one-1, one+1, one-unit, one+unit):
                 for e in (bits-1,bits,bits+10):

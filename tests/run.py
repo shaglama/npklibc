@@ -12,6 +12,7 @@ import programs
 import system_programs
 import file_programs
 import floating
+import trans_oracle
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
@@ -71,7 +72,8 @@ fesetexceptflag fegetenv feholdexcept fesetenv feupdateenv
 """.split())
 for name in """fabs copysign sqrt ceil floor trunc round rint nearbyint lrint llrint
 lround llround modf frexp ldexp scalbn scalbln ilogb logb
-nextafter nexttoward fmin fmax fdim fmod remainder nan""".split():
+nextafter nexttoward fmin fmax fdim fmod remainder nan
+exp exp2 expm1 log log2 log10 log1p pow cbrt hypot sin cos tan asin acos atan atan2""".split():
     PUBLIC.extend([name, name+"f", name+"l"])
 FLOOR = "npk_handlers npk_deliver npk_restore npk_raise __morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
 
@@ -95,10 +97,10 @@ def artifacts(root):
     require(sorted(exported) == sorted(PUBLIC + FLOOR), f"{root} unexpected exports {exported}")
     require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["__npk_vdso", "_start", "environ", "getpagesize"],
             "unexpected startup symbols")
-    for unit in ("bytes", "ctype", "io", "strings", "core", "numbers", "util", "finish", "math", "real_input"):
+    for unit in ("bytes", "ctype", "io", "strings", "core", "numbers", "util", "finish", "math", "real_input", "trans"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
         allowed = set(FLOOR + ["__errno_location"])
-        if unit in ("math", "real_input", "core"):
+        if unit in ("math", "real_input", "core", "trans"):
             allowed.update(["fegetround", "feraiseexcept"])
         if unit == "io":
             allowed.add("__npk_vdso")
@@ -367,6 +369,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, floating.exercise, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, floating.exercise, trans_oracle.exercise, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

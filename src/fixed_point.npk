@@ -1,0 +1,83 @@
+// Signed Q108 arithmetic with a separate power of two for the result.
+// A product of two signed 128-bit values always fits in 256 bits.
+mod:fixed_point;
+use "./binary.npk".*;
+
+pub func:qone = int128() never fails { pass 1i128 << 108i128; };
+pub func:mul = int128(int128:x, int128:y) never fails {
+    int256:p = (x => int256) * (y => int256);
+    pass ((p + (1i256 << 107i256)) >> 108i256) =>! int128;
+};
+pub func:mag = int128(int128:x) never fails { pass is (x < 0i128) : 0i128 - x : x; };
+pub func:mant = int128(Real->:x) never fails { pass (x.m => int128) << 45i128; };
+
+// Scale a positive Q108 value into [1,2), returning its binary exponent.
+pub func:split = int64(int128->:x) never fails {
+    int128:m = <-x;
+    int128:u = raw qone();
+    int64:e = 0i64;
+    if (m <= 0i128) { !!! Unreachable; }
+    while (m >= u + u) decreases m { m = m >> 1i128; e = e + 1i64; }
+    while (m < (u >> 15i128)) unbounded { m = m << 16i128; e = e - 16i64; }
+    while (m < u) unbounded { m = m << 1i128; e = e - 1i64; }
+    (<-x) = m;
+    pass e;
+};
+
+// The initial relative error on [1,2] is at most 1/8. Each Newton
+// iteration squares the error, so six steps exhaust the guard bits.
+pub func:reciprocal = int128(int128:x) never fails {
+    int128:u = raw qone();
+    int128:y = (3i128 * u - x) >> 1i128;
+    for (int64:i in 0i64...6i64) {
+        y = raw mul(y, 2i128 * u - (raw mul(x, y)));
+    }
+    pass y;
+};
+
+pub func:ratio = int128(int128:a, int128:b) never fails {
+    int128:d = b;
+    int64:e = raw split(@d);
+    int128:v = raw mul(a, raw reciprocal(d));
+    if (e >= 0i64) { pass v >> (e =>! int128); }
+    pass v << ((0i64 - e) =>! int128);
+};
+
+// Square root of a positive, bounded Q108 argument. Reduce to [1,4)
+// and iterate for the inverse square root before restoring the scale.
+pub func:root = int128(int128:a) never fails {
+    if (a == 0i128) { pass 0i128; }
+    int128:d = a;
+    int64:e = raw split(@d);
+    if ((e & 1i64) != 0i64) { d = d + d; e = e - 1i64; }
+    int128:u = raw qone();
+    int128:v = u >> 1i128;
+    for (int64:i in 0i64...8i64) {
+        v = (raw mul(v, 3i128 * u - (raw mul(d, raw mul(v, v))))) >> 1i128;
+    }
+    v = raw mul(d, v);
+    if (e > 0i64) { pass v << ((e / 2i64) =>! int128); }
+    pass v >> ((0i64 - e / 2i64) =>! int128);
+};
+
+pub func:finish_real = NIL(int64:p, int64:w, bool:negative, int128:value, int64:power, FP->:fp, int32->:err) never fails {
+    if (value == 0i128) { drop encode(p, w, negative, 0i64, 0u64); pass NIL; }
+    int128:v = value;
+    int64:e = (raw split(@v)) + power;
+    int64:cut = 109i64 - (raw precision(w));
+    int64:emin = 1i64 - (raw bias(w));
+    if (e < emin) { cut = cut + emin - e; e = emin; }
+    uint64:m = 0u64;
+    int32:cmp = -1i32;
+    if (cut <= 109i64) {
+        int128:s = cut =>! int128;
+        int128:half = 1i128 << (s - 1i128);
+        int128:tail = v & ((half + half) - 1i128);
+        m = (v >> s) =>! uint64;
+        if (tail == 0i128) { cmp = -2i32; }
+        else if (tail == half) { cmp = 0i32; }
+        else if (tail > half) { cmp = is (tail >= half + (half >> 1i128)) : 2i32 : 1i32; }
+    }
+    drop rounded(p,w,negative,e,m,cmp,fp,err);
+    pass NIL;
+};
