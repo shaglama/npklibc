@@ -15,9 +15,12 @@ import floating
 import trans_oracle
 import advanced
 import locale_checks
+import wide_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+btowc wctob mbsinit mbrlen mbrtowc wcrtomb mbrtoc8 mbrtoc16 mbrtoc32 c8rtomb c16rtomb c32rtomb
+mblen mbtowc wctomb mbstowcs wcstombs mbsrtowcs wcsrtombs mbsnrtowcs wcsnrtombs
 setlocale localeconv __npk_mb_cur_max newlocale duplocale freelocale uselocale
 nl_langinfo nl_langinfo_l strcoll strxfrm strcoll_l strxfrm_l strerror_l
 strcasecmp_l strncasecmp_l strftime_l strptime_l
@@ -381,6 +384,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, locale_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

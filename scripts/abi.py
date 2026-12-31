@@ -30,6 +30,23 @@ SIGNATURES = {
     "ctype": dict.fromkeys(
         "isalnum isalpha isblank iscntrl isdigit isgraph islower isprint "
         "ispunct isspace isupper isxdigit tolower toupper".split(), "i32 i32"),
+    "multibyte": {
+        "btowc": "i32 i32", "wctob": "i32 i32", "mbsinit": "i32 ptr",
+        "mblen": "i32 ptr i64:lc_state errno",
+        "mbtowc": "i32 ptr ptr i64:lc_state errno",
+        "wctomb": "i32 ptr i32:lc_state errno",
+        "mbstowcs": "i64 ptr addr i64:lc_state errno",
+        "wcstombs": "i64 ptr addr i64:lc_state errno",
+        **{name: sig + f":mb_{name} lc_state errno" for name, sig in {
+            "mbrlen": "i64 ptr i64 ptr",
+            "mbrtowc": "i64 ptr ptr i64 ptr", "wcrtomb": "i64 ptr i32 ptr",
+            "mbrtoc8": "i64 ptr ptr i64 ptr", "c8rtomb": "i64 ptr i8 ptr",
+            "mbrtoc16": "i64 ptr ptr i64 ptr", "c16rtomb": "i64 ptr i16 ptr",
+            "mbrtoc32": "i64 ptr ptr i64 ptr", "c32rtomb": "i64 ptr i32 ptr",
+            "mbsrtowcs": "i64 ptr ptr i64 ptr", "wcsrtombs": "i64 ptr ptr i64 ptr",
+            "mbsnrtowcs": "i64 ptr ptr i64 i64 ptr", "wcsnrtombs": "i64 ptr ptr i64 i64 ptr",
+        }.items()},
+    },
     "locales": {
         "setlocale": "addr i32 addr:lc_state &lc_names lc_keys environ errno",
         "localeconv": "addr:&lc_conv",
@@ -481,11 +498,12 @@ def emit(unit, ir):
     if unit == "advanced":
         modules.append("ordinary")
     if unit == "core":
-        modules = ["heap", "env", "locales", "text", "files", "stdio", "extended", "render", "scan",
+        modules = ["heap", "env", "locales", "multibyte", "text", "files", "stdio", "extended", "render", "scan",
                    "diagnostics", "directory", "match", "expand", "clocks", "calendar",
                    "dates", "signals", "execute", "spawn", "resources"]
         for struct, shape in {
             "locales.LocaleState": "i64, i64",
+            "multibyte.State": "i32, i32",
             "spawn.Attributes": "i32, i32, i64, i64",
             "spawn.Actions": "i64, i64, i64",
             "spawn.Action": "i64, i64, i64, i64, i32, i32",
@@ -527,6 +545,9 @@ def emit(unit, ir):
         encoded = "".join(f"\\{b:02X}" for b in data)
         print(f'@dates = internal constant [{len(data)} x i8] c"{encoded}"')
         locale_abi.tables(words.split())
+        for name, sig in SIGNATURES["multibyte"].items():
+            if ":mb_" in sig:
+                print(f"@mb_{name} = internal global {{ i32, i32 }} zeroinitializer")
         print("@datebuf = internal global [26 x i8] zeroinitializer")
         print("@npk_handlers = external global [65 x ptr]")
         print("declare void @npk_deliver()")

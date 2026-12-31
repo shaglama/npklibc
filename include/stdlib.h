@@ -4,6 +4,11 @@
 
 size_t __npk_mb_cur_max(void);
 #define MB_CUR_MAX (__npk_mb_cur_max())
+int mblen(const char *, size_t);
+int mbtowc(wchar_t *restrict, const char *restrict, size_t);
+int wctomb(char *, wchar_t);
+size_t mbstowcs(wchar_t *restrict, const char *restrict, size_t);
+size_t wcstombs(char *restrict, const wchar_t *restrict, size_t);
 
 #define RAND_MAX 2147483647
 int rand(void);

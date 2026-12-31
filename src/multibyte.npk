@@ -1,0 +1,295 @@
+// Incomplete UTF-8 stores the remaining byte count and accumulated bits.
+// Negative tags distinguish a queued UTF-16 unit and queued UTF-8 output.
+// The ABI adapter supplies a separate fallback object per restartable API.
+mod:multibyte;
+use "./locales.npk".*;
+
+pub struct:State = { int32:pending; uint32:value; };
+fixed int32:LOW = -1i32;
+fixed int32:HIGH = -2i32;
+fixed int32:OCTETS = -3i32;
+
+func:select_state = wild State->(wild State->:s, wild State->:fallback) never fails {
+    if (s == NULL) { pass fallback; }
+    pass s;
+};
+pub func:c_mbsinit = int32(wild State->:s) never fails {
+    pass is (s == NULL || s.pending == 0i32) : 1i32 : 0i32;
+};
+pub func:c_btowc = int32(int32:b) never fails {
+    pass is (b >= 0i32 && b < 128i32) : b : -1i32;
+};
+pub func:c_wctob = int32(int32:w) never fails { pass raw c_btowc(w); };
+
+func:bad = int64(wild State->:p, int32->:err) never fails {
+    p.pending = 0i32;
+    (<-err) = 84i32;
+    pass -1i64;
+};
+
+// Return bytes from this call only. The four special second-byte bounds
+// reject overlong encodings, surrogates and values above U+10FFFF as
+// soon as the prefix becomes impossible, even on a split input.
+func:decode = int64(wild uint8->:s, uint64:n, wild State->:p, bool:utf, int32->:err) never fails {
+    if (s == NULL) {
+        if (p.pending != 0i32) { pass raw bad(p,err); }
+        pass 0i64;
+    }
+    if (n == 0u64) { pass -2i64; }
+    int64:i = 0i64;
+    int32:left = p.pending;
+    uint32:v = p.value;
+    if (left == 0i32) {
+        uint32:b = s[0i64] => uint32;
+        if (b < 128u32) {
+            p.value = b;
+            pass is (b == 0u32) : 0i64 : 1i64;
+        }
+        if (!utf || b < 194u32 || b > 244u32) { pass raw bad(p,err); }
+        if (b < 224u32) { v = b & 31u32; left = 1i32; }
+        else if (b < 240u32) { v = b & 15u32; left = 2i32; }
+        else { v = b & 7u32; left = 3i32; }
+        i = 1i64;
+    } else if (!utf || left < 0i32 || left > 3i32) { pass raw bad(p,err); }
+    while (left > 0i32) decreases left {
+        if ((i =>! uint64) == n) {
+            p.pending = left;
+            p.value = v;
+            pass -2i64;
+        }
+        uint32:b = s[i] => uint32;
+        if (b < 128u32 || b >= 192u32 ||
+            (left == 2i32 && ((v == 0u32 && b < 160u32) || (v == 13u32 && b >= 160u32))) ||
+            (left == 3i32 && ((v == 0u32 && b < 144u32) || (v == 4u32 && b >= 144u32)))) {
+            pass raw bad(p,err);
+        }
+        v = (v << 6u32) | (b & 63u32);
+        i = i + 1i64;
+        left = left - 1i32;
+    }
+    p.pending = 0i32;
+    p.value = v;
+    pass i;
+};
+
+func:length = int64(uint32:v, bool:utf) never fails {
+    if (v < 128u32) { pass 1i64; }
+    if (!utf || v > 1114111u32 || (v >= 55296u32 && v < 57344u32)) { pass -1i64; }
+    if (v < 2048u32) { pass 2i64; }
+    pass is (v < 65536u32) : 3i64 : 4i64;
+};
+
+// Call only after checking the scalar and the full destination extent.
+func:put = NIL(wild uint8->:dst, uint32:v, int64:n) never fails {
+    if (n == 1i64) { dst[0i64] = v =>! uint8; pass NIL; }
+    uint32:x = v;
+    int64:i = n - 1i64;
+    while (i > 0i64) decreases i {
+        dst[i] = (128u32 | (x & 63u32)) =>! uint8;
+        x = x >> 6u32;
+        i = i - 1i64;
+    }
+    uint32:lead = is (n == 2i64) : 192u32 : (is (n == 3i64) : 224u32 : 240u32);
+    dst[0i64] = (lead | x) =>! uint8;
+    pass NIL;
+};
+
+func:encode = int64(wild uint8->:dst, uint32:v, wild State->:p, bool:utf, int32->:err) never fails {
+    if (p.pending != 0i32) { pass raw bad(p,err); }
+    if (dst == NULL) { pass 1i64; }
+    int64:n = raw length(v,utf);
+    if (n < 0i64) { pass raw bad(p,err); }
+    drop put(dst,v,n);
+    pass n;
+};
+
+pub func:c_mbrtowc = int64(wild uint32->:dst, wild uint8->:s, uint64:n, wild State->:ps,
+                           wild State->:fallback, LocaleState->:lc, int32->:err) never fails {
+    wild State->:p = raw select_state(ps,fallback);
+    int64:k = raw decode(s,n,p,(raw c_mb_cur_max(lc)) == 4i64,err);
+    if (k >= 0i64 && dst != NULL && s != NULL) { dst[0i64] = p.value; }
+    pass k;
+};
+pub func:c_mbrlen = int64(wild uint8->:s, uint64:n, wild State->:ps,
+                          wild State->:fallback, LocaleState->:lc, int32->:err) never fails {
+    pass raw c_mbrtowc(NULL,s,n,ps,fallback,lc,err);
+};
+pub func:c_wcrtomb = int64(wild uint8->:dst, uint32:v, wild State->:ps,
+                           wild State->:fallback, LocaleState->:lc, int32->:err) never fails {
+    pass raw encode(dst,v,raw select_state(ps,fallback),(raw c_mb_cur_max(lc)) == 4i64,err);
+};
+pub func:c_mbrtoc32 = int64(wild uint32->:dst, wild uint8->:s, uint64:n, wild State->:ps,
+                            wild State->:fallback, LocaleState->:lc, int32->:err) never fails {
+    pass raw c_mbrtowc(dst,s,n,ps,fallback,lc,err);
+};
+pub func:c_c32rtomb = int64(wild uint8->:dst, uint32:v, wild State->:ps,
+                            wild State->:fallback, LocaleState->:lc, int32->:err) never fails {
+    pass raw c_wcrtomb(dst,v,ps,fallback,lc,err);
+};
+
+pub func:c_mbrtoc16 = int64(wild uint16->:dst, wild uint8->:s, uint64:n, wild State->:ps,
+                            wild State->:fallback, LocaleState->:lc, int32->:err) never fails {
+    wild State->:p = raw select_state(ps,fallback);
+    if (p.pending == LOW) {
+        if (dst != NULL && s != NULL) { dst[0i64] = p.value =>! uint16; }
+        p.pending = 0i32;
+        pass -3i64;
+    }
+    int64:k = raw decode(s,n,p,(raw c_mb_cur_max(lc)) == 4i64,err);
+    if (k < 0i64 || s == NULL) { pass k; }
+    uint32:v = p.value;
+    if (v >= 65536u32) {
+        v = v - 65536u32;
+        p.pending = LOW;
+        p.value = 56320u32 | (v & 1023u32);
+        v = 55296u32 | (v >> 10u32);
+    }
+    if (dst != NULL) { dst[0i64] = v =>! uint16; }
+    pass k;
+};
+pub func:c_c16rtomb = int64(wild uint8->:dst, uint16:code, wild State->:ps,
+                            wild State->:fallback, LocaleState->:lc, int32->:err) never fails {
+    wild State->:p = raw select_state(ps,fallback);
+    uint32:v = is (dst == NULL) : 0u32 : (code => uint32);
+    if (p.pending == HIGH) {
+        if (v < 56320u32 || v >= 57344u32) { pass raw bad(p,err); }
+        v = 65536u32 + ((p.value - 55296u32) << 10u32) + (v - 56320u32);
+        p.pending = 0i32;
+    } else if (v >= 55296u32 && v < 56320u32 && p.pending == 0i32) {
+        p.pending = HIGH;
+        p.value = v;
+        pass 0i64;
+    }
+    pass raw encode(dst,v,p,(raw c_mb_cur_max(lc)) == 4i64,err);
+};
+
+// C23 char8_t. A successful input conversion queues up to three more
+// units. Returning -3 consumes no input, even when n is zero.
+pub func:c_mbrtoc8 = int64(wild uint8->:dst, wild uint8->:s, uint64:n, wild State->:ps,
+                           wild State->:fallback, LocaleState->:lc, int32->:err) never fails {
+    wild State->:p = raw select_state(ps,fallback);
+    if (p.pending == OCTETS) {
+        if (dst != NULL && s != NULL) { dst[0i64] = p.value =>! uint8; }
+        p.value = p.value >> 8u32;
+        if (p.value == 0u32) { p.pending = 0i32; }
+        pass -3i64;
+    }
+    int64:k = raw decode(s,n,p,(raw c_mb_cur_max(lc)) == 4i64,err);
+    if (k < 0i64 || s == NULL) { pass k; }
+    uint8[4]:bytes = [0u8,0u8,0u8,0u8];
+    int64:count = raw length(p.value,true);
+    drop put((@bytes[0i64]) =>! wild uint8->,p.value,count);
+    if (dst != NULL) { dst[0i64] = bytes[0i64]; }
+    if (count > 1i64) {
+        p.pending = OCTETS;
+        p.value = (bytes[1i64] => uint32) | ((bytes[2i64] => uint32) << 8u32) | ((bytes[3i64] => uint32) << 16u32);
+    }
+    pass k;
+};
+pub func:c_c8rtomb = int64(wild uint8->:dst, uint8:code, wild State->:ps,
+                           wild State->:fallback, LocaleState->:lc, int32->:err) never fails {
+    wild State->:p = raw select_state(ps,fallback);
+    uint8:b = is (dst == NULL) : 0u8 : code;
+    int64:k = raw decode((@b) =>! wild uint8->,1u64,p,true,err);
+    if (k == -2i64) { pass 0i64; }
+    if (k == -1i64) { pass k; }
+    pass raw encode(dst,p.value,p,(raw c_mb_cur_max(lc)) == 4i64,err);
+};
+
+// The legacy calls have no resumable shift state in either profile.
+pub func:c_mbtowc = int32(wild uint32->:dst, wild uint8->:s, uint64:n, LocaleState->:lc, int32->:err) never fails {
+    State:tmp = State{pending:0i32,value:0u32};
+    int64:k = raw c_mbrtowc(dst,s,n,NULL,(@tmp) =>! wild State->,lc,err);
+    if (k == -2i64) { (<-err) = 84i32; pass -1i32; }
+    pass k =>! int32;
+};
+pub func:c_mblen = int32(wild uint8->:s, uint64:n, LocaleState->:lc, int32->:err) never fails {
+    pass raw c_mbtowc(NULL,s,n,lc,err);
+};
+pub func:c_wctomb = int32(wild uint8->:dst, uint32:v, LocaleState->:lc, int32->:err) never fails {
+    if (dst == NULL) { pass 0i32; }
+    State:tmp = State{pending:0i32,value:0u32};
+    pass (raw encode(dst,v,(@tmp) =>! wild State->,(raw c_mb_cur_max(lc)) == 4i64,err)) =>! int32;
+};
+
+// Keep the caller's state and source cursor untouched for sizing calls.
+// With a bounded source, consume a valid partial prefix into the state.
+pub func:c_mbsnrtowcs = int64(wild uint32->:dst, int64->:src, uint64:bound, uint64:cap, wild State->:ps,
+                               wild State->:fallback, LocaleState->:lc, int32->:err) never fails {
+    wild State->:active = raw select_state(ps,fallback);
+    State:tmp = State{pending:active.pending,value:active.value};
+    wild State->:p = (@tmp) =>! wild State->;
+    bool:utf = (raw c_mb_cur_max(lc)) == 4i64;
+    int64:at = <-src;
+    uint64:remain = bound;
+    int64:i = 0i64;
+    while (remain > 0u64 && (dst == NULL || (i =>! uint64) < cap)) unbounded {
+        wild uint8->:s = #wild_ptr<uint8>(at);
+        int64:k = 1i64;
+        if (p.pending == 0i32 && s[0i64] < 128u8) { p.value = s[0i64] => uint32; }
+        else {
+            k = raw decode(s,remain,p,utf,err);
+            if (k == -1i64) { i = -1i64; break; }
+            if (k == -2i64) { at = at + (remain =>! int64); break; }
+        }
+        if (dst != NULL) { dst[i] = p.value; }
+        if (p.value == 0u32) { at = 0i64; break; }
+        at = at + k;
+        remain = remain - (k =>! uint64);
+        i = i + 1i64;
+    }
+    if (dst != NULL) {
+        (<-src) = at;
+        active.pending = p.pending;
+        active.value = p.value;
+    }
+    pass i;
+};
+pub func:c_mbsrtowcs = int64(wild uint32->:dst, int64->:src, uint64:cap, wild State->:ps,
+                              wild State->:fallback, LocaleState->:lc, int32->:err) never fails {
+    pass raw c_mbsnrtowcs(dst,src,~0u64,cap,ps,fallback,lc,err);
+};
+pub func:c_mbstowcs = int64(wild uint32->:dst, int64:src, uint64:cap, LocaleState->:lc, int32->:err) never fails {
+    State:tmp = State{pending:0i32,value:0u32};
+    int64:at = src;
+    pass raw c_mbsrtowcs(dst,@at,cap,NULL,(@tmp) =>! wild State->,lc,err);
+};
+
+pub func:c_wcsnrtombs = int64(wild uint8->:dst, int64->:src, uint64:bound, uint64:cap, wild State->:ps,
+                               wild State->:fallback, LocaleState->:lc, int32->:err) never fails {
+    wild State->:p = raw select_state(ps,fallback);
+    bool:utf = (raw c_mb_cur_max(lc)) == 4i64;
+    wild uint32->:s = #wild_ptr<uint32>(<-src);
+    int64:i = 0i64;
+    int64:used = 0i64;
+    while ((i =>! uint64) < bound && (dst == NULL || (used =>! uint64) < cap)) unbounded {
+        uint32:v = s[i];
+        int64:k = raw length(v,utf);
+        if (k < 0i64 || p.pending != 0i32) {
+            (<-err) = 84i32;
+            if (dst != NULL) { (<-src) = (<-src) + 4i64*i; p.pending = 0i32; }
+            pass -1i64;
+        }
+        if (dst != NULL) {
+            if ((k =>! uint64) > cap - (used =>! uint64)) { break; }
+            drop put((@dst[used]) =>! wild uint8->,v,k);
+        }
+        if (v == 0u32) {
+            if (dst != NULL) { (<-src) = 0i64; }
+            pass used;
+        }
+        used = used + k;
+        i = i + 1i64;
+    }
+    if (dst != NULL) { (<-src) = (<-src) + 4i64*i; }
+    pass used;
+};
+pub func:c_wcsrtombs = int64(wild uint8->:dst, int64->:src, uint64:cap, wild State->:ps,
+                              wild State->:fallback, LocaleState->:lc, int32->:err) never fails {
+    pass raw c_wcsnrtombs(dst,src,~0u64,cap,ps,fallback,lc,err);
+};
+pub func:c_wcstombs = int64(wild uint8->:dst, int64:src, uint64:cap, LocaleState->:lc, int32->:err) never fails {
+    State:tmp = State{pending:0i32,value:0u32};
+    int64:at = src;
+    pass raw c_wcsrtombs(dst,@at,cap,NULL,(@tmp) =>! wild State->,lc,err);
+};
