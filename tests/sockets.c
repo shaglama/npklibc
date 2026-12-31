@@ -95,10 +95,22 @@ static void stream(int family)
     }
     char data[8];
     CHECK(recv(server,data,1,0)==-1 && errno==EAGAIN);
-    CHECK(send(client,"X\0Y",3,MSG_NOSIGNAL)==3);
+    const char msg[]="X\0Y";
+    for (int done=0;done<3;) {
+        ready(client,POLLOUT);
+        int sent=send(client,msg+done,3-done,MSG_NOSIGNAL);
+        CHECK(sent>0);
+        done+=sent;
+    }
     ready(server,POLLIN);
     CHECK(recv(server,data,1,MSG_PEEK)==1 && data[0]=='X');
-    CHECK(recv(server,data,sizeof data,0)==3 && !memcmp(data,"X\0Y",3));
+    for (int done=0;done<3;) {
+        ready(server,POLLIN);
+        int got=recv(server,data+done,3-done,0);
+        CHECK(got>0);
+        done+=got;
+    }
+    CHECK(!memcmp(data,msg,3));
     CHECK(!shutdown(client,SHUT_WR));
     ready(server,POLLIN);
     CHECK(recv(server,data,1,0)==0);
@@ -106,6 +118,12 @@ static void stream(int family)
     ready(client,POLLIN);
     CHECK(recv(client,data,1,0)==1 && data[0]=='!');
     CHECK(send(client,"x",1,MSG_NOSIGNAL)==-1 && errno==EPIPE);
+    CHECK(!close(server) && !close(client));
+    client=socket(family,SOCK_STREAM,0);
+    CHECK(client>=0 && !connect(client,&addr.sa,size));
+    ready(listener,POLLIN);
+    server=accept(listener,NULL,NULL);
+    CHECK(server>=0 && !(fcntl(server,F_GETFL)&O_NONBLOCK));
     CHECK(!close(server) && !close(client) && !close(listener));
 }
 
@@ -137,6 +155,17 @@ int main(void)
     datagram(AF_INET);
     datagram(AF_INET6);
     datagram(AF_UNIX);
+    /* A bound but non-listening loopback port cannot be taken by another test. */
+    int idle=socket(AF_INET,SOCK_STREAM,0);
+    int client=socket(AF_INET,SOCK_STREAM|SOCK_NONBLOCK,0);
+    CHECK(idle>=0 && client>=0);
+    union endpoint addr;
+    socklen_t n=local_address(idle,AF_INET,&addr);
+    CHECK(connect(client,&addr.sa,n)==-1 && errno==EINPROGRESS);
+    ready(client,POLLOUT);
+    CHECK(option(client,SOL_SOCKET,SO_ERROR)==ECONNREFUSED);
+    CHECK(option(client,SOL_SOCKET,SO_ERROR)==0);
+    CHECK(!close(idle) && !close(client));
     int fds[2];
     CHECK(!socketpair(AF_UNIX,SOCK_SEQPACKET|SOCK_CLOEXEC,0,fds));
     CHECK(send(fds[0],"abc",3,0)==3);

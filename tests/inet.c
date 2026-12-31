@@ -42,6 +42,13 @@ int main(void)
     CHECK(inet_pton(AF_UNIX,"0",&a)==-1 && errno==EAFNOSUPPORT);
     CHECK(!inet_ntop(AF_UNIX,&a,line,sizeof line) && errno==EAFNOSUPPORT);
 
+#ifdef NPK
+    unsigned char raw[32];
+    struct in6_addr *ptr=&one;
+    CHECK(IN6_IS_ADDR_LOOPBACK(ptr++) && ptr==&one+1);
+    CHECK(inet_pton(AF_INET6,"abcd:123::5",raw+1)==1);
+    CHECK(inet_ntop(AF_INET6,raw+1,line,sizeof line)==line && !strcmp(line,"abcd:123::5"));
+#endif
     unsigned char *input=edge(),*bytes=edge(),*out=edge();
     const char hex[]="0123456789abcdef";
     while (fgets(line,sizeof line,stdin)) {

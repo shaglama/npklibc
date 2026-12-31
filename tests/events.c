@@ -74,6 +74,23 @@ static void bits(int a,int b)
     for (int i=0;i<FD_SETSIZE;i++) CHECK(!!FD_ISSET(i,&r)==(i%3==0));
     for (int i=0;i<FD_SETSIZE;i+=3) FD_CLR(i,&r);
     for (int i=0;i<FD_SETSIZE;i++) CHECK(!FD_ISSET(i,&r));
+#ifdef NPK
+    int i=63;
+    fd_set *probe=&r;
+    FD_SET(i++,probe++);
+    CHECK(i==64 && probe==&r+1 && FD_ISSET(--i,--probe));
+    CHECK(i==63 && probe==&r);
+    FD_CLR(i++,probe++);
+    CHECK(i==64 && probe==&r+1 && !FD_ISSET(63,&r));
+    struct timeval zero={0,0};
+    struct timespec ts={0,0};
+    CHECK(select(FD_SETSIZE+1,NULL,NULL,NULL,&zero)==-1 && errno==EINVAL);
+    CHECK(pselect(FD_SETSIZE+1,NULL,NULL,NULL,&ts,NULL)==-1 && errno==EINVAL);
+    CHECK(poll(NULL,1UL<<32,0)==-1 && errno==EINVAL);
+    CHECK(ppoll(NULL,1UL<<32,&ts,NULL)==-1 && errno==EINVAL);
+    errno=EDOM;
+    CHECK(!ppoll(NULL,0,&ts,NULL) && errno==EDOM);
+#endif
     int high=fcntl(a,F_DUPFD,128);
     CHECK(high>=128 && high<FD_SETSIZE);
     FD_SET(high,&r);

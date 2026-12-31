@@ -48,13 +48,16 @@ def addresses(path, lib, run):
                 text = "::ffff:"+str(ip.ipv4_mapped)
             elif v==6 and 65536<=int(ip)<=0xffffffff and lib!="musl":
                 text = "::"+str(IPv4Address(int(ip)))
+            elif lib=="musl" and v==6 and text.startswith("::"):
+                # In a tie the pinned musl prefers an interior run to a leading
+                # one. Match its exact spelling, including the uncompressed prefix.
+                words = [w.lstrip("0") or "0" for w in ip.exploded.split(":")]
+                n = next((i for i,w in enumerate(words) if w!="0"),8)
+                for i in range(n+1,8-n):
+                    if words[i:i+n]==["0"]*n:
+                        text = ":".join(words[:i])+"::"+":".join(words[i+n:])
+                        break
             expected = f"{ip.packed.hex()} {text}".encode()
-            # musl can prefer an equally long interior run over a
-            # leading run. Require the same bytes and a valid round trip.
-            if lib=="musl" and v==6 and text.startswith("::") and actual!=expected:
-                raw,_,other = actual.partition(b" ")
-                if raw==ip.packed.hex().encode() and IPv6Address(other.decode())==ip:
-                    continue
         if actual!=expected:
             raise SystemExit(f"{path} IPv{v} {s[:55]!r} got {actual!r}, expected {expected!r}")
     return len(rows)
@@ -78,4 +81,12 @@ def exercise(root, executable, run, suite=False):
                 count = addresses(path,lib,run)
             elif run(path):
                 raise SystemExit(f"{path} unexpected output")
-        print(f"{root} {lib} {cc} {count} addresses, sockets and readiness passed",flush=True)
+        path = root/f"relay-{lib}-{cc}"
+        compile_c("examples/relay.c",path,lib,level,cc)
+        if lib=="npklibc":
+            executable(path)
+        for size in (0,1,2047,2048,2049,65537,1048576):
+            data = random.Random(size).randbytes(size)
+            if run(path,data=data)!=data:
+                raise SystemExit(f"{path} relay changed the {size}-byte input")
+        print(f"{root} {lib} {cc} {count} addresses, sockets, readiness and relay passed",flush=True)
