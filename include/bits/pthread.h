@@ -7,10 +7,10 @@ typedef int pthread_once_t;
 typedef struct { int __kind; } pthread_mutexattr_t;
 typedef struct { int __clock; } pthread_condattr_t;
 typedef struct {
-    int __gate, __kind;
-    unsigned long __owner;
-    int __depth, __error;
+    unsigned long __state;
+    int __kind, __depth;
     unsigned long __prev, __next;
+    int __error;
 } pthread_mutex_t;
 typedef struct { unsigned long __data[4]; } pthread_cond_t;
 #define PTHREAD_STACK_MIN 16384

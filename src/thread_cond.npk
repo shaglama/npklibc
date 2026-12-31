@@ -67,7 +67,7 @@ pub func:c_pthread_cond_destroy = int32(wild Condition->:c) never fails {
 };
 
 func:remove_waiter = NIL(wild Condition->:c, wild Waiter->:w) never fails {
-    if (w.prev == 0i64) { c.head = w.next; }
+    if (w.prev == 0i64) { atomic_from_ptr::<int64>(@c.head).store(w.next); }
     else {
         wild Waiter->:prev = #wild_ptr<Waiter>(w.prev);
         prev.next = w.next;
@@ -83,21 +83,33 @@ func:remove_waiter = NIL(wild Condition->:c, wild Waiter->:w) never fails {
 func:notify = int32(wild Condition->:c, bool:all) never fails {
     drop lock(@c.gate);
     while (c.head != 0i64) unbounded {
+        int64:wake = c.head + 16i64;
         wild Waiter->:w = #wild_ptr<Waiter>(c.head);
         drop remove_waiter(c, w);
         atomic_from_ptr::<int32>(@w.ready).store(1i32);
-        discard(sys(202i64, @w.ready, 129i64, 1i64) ?| 0i64);
-        if (!all) { break; }
+        // Release the gate before waking the last worker. As on mutex
+        // unlock, the numeric futex address is only a kernel wake key.
+        // The worker can already be gone. Never dereference w again.
+        if (!all || c.head == 0i64) {
+            drop unlock(@c.gate);
+            discard(sys(202i64, wake, 129i64, 1i64) ?| 0i64);
+            pass 0i32;
+        }
+        discard(sys(202i64, wake, 129i64, 1i64) ?| 0i64);
     }
     drop unlock(@c.gate);
     pass 0i32;
 };
 
 pub func:c_pthread_cond_signal = int32(wild Condition->:c) never fails {
+    // An empty signal linearizes at this load. Recheck under the gate
+    // before ever dereferencing a node.
+    if (atomic_from_ptr::<int64>(@c.head).load() == 0i64) { pass 0i32; }
     pass raw notify(c, false);
 };
 
 pub func:c_pthread_cond_broadcast = int32(wild Condition->:c) never fails {
+    if (atomic_from_ptr::<int64>(@c.head).load() == 0i64) { pass 0i32; }
     pass raw notify(c, true);
 };
 
@@ -109,7 +121,7 @@ func:suspend_waiter = int32(wild Condition->:c, int64:m, int32:clock, wild Deadl
     w.next = 0i64;
     drop lock(@c.gate);
     w.prev = c.tail;
-    if (c.tail == 0i64) { c.head = node; }
+    if (c.tail == 0i64) { atomic_from_ptr::<int64>(@c.head).store(node); }
     else {
         wild Waiter->:tail = #wild_ptr<Waiter>(c.tail);
         tail.next = node;

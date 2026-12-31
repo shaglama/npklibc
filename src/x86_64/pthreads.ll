@@ -34,6 +34,20 @@ run:
 ; The frame links nested pending initializers until the callback returns.
 define i32 @pthread_once(ptr %control, ptr %fn) "split-stack" {
 entry:
+  %ready = call i32 @__npk_once_done(ptr %control)
+  %complete = icmp ne i32 %ready, 0
+  br i1 %complete, label %done, label %claim
+claim:
+  %status = tail call i32 @__npk_once_slow(ptr %control, ptr %fn)
+  ret i32 %status
+done:
+  ret i32 0
+}
+
+; Keep the fixed allocation in an entry block. A conditional alloca
+; requests LLVM's dynamic split-stack allocator even for 16 bytes at O0.
+define internal i32 @__npk_once_slow(ptr %control, ptr %fn) noinline "split-stack" {
+entry:
   %frame = alloca { ptr, ptr }, align 8
   %start = call i32 @__npk_once_enter(ptr %control, ptr %frame)
   %winner = icmp ne i32 %start, 0

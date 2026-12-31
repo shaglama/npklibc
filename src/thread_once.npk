@@ -32,6 +32,12 @@ pub func:c_once_enter = int32(int64:control, int64:frame, wild Thread->:t) never
     pass 0i32;
 };
 
+// The completed case needs neither a callback frame nor a TLS lookup.
+pub func:c_once_done = int32(wild int32->:word) never fails {
+    if (atomic_from_ptr::<int32>(word).load() == DONE) { pass 1i32; }
+    pass 0i32;
+};
+
 func:pop = NIL(wild Thread->:t, int32:state) never fails {
     wild Frame->:f = #wild_ptr<Frame>(t.once);
     wild int32->:word = #wild_ptr<int32>(f.word);

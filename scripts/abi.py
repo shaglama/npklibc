@@ -105,7 +105,7 @@ SIGNATURES = {
         "__npk_retire": "i32 addr:registry current",
     },
     "thread_once": {
-        "__npk_once_enter": "i32 addr addr:current",
+        "__npk_once_done": "i32 ptr", "__npk_once_enter": "i32 addr addr:current",
         "__npk_once_complete": "void:current", "__npk_once_abandon": "void:current",
     },
     "thread_mutex": {
@@ -448,14 +448,14 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
         name += "_l"
     else:
         print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_once_enter", "__npk_once_complete", "__npk_once_abandon",
+    internal = {"__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_once_abandon",
                 "__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
                 "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
     scope = "internal " if name.startswith("vexec") or name in internal else ""
-    # Specialize the shared rounding body for the constant format and
-    # operation of each C entry point, retaining the Nitpick checks.
-    inline = " alwaysinline" if name in ("__npk_whole", "__npk_quick", "__npk_ordinary", "__npk_fast_plane") else ""
+    # Specialize shared rounding and inline the completed-once check
+    # at the C callback boundary, retaining the Nitpick checks.
+    inline = " alwaysinline" if name in ("__npk_once_done", "__npk_whole", "__npk_quick", "__npk_ordinary", "__npk_fast_plane") else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid{inline} {{')
     values = []
     for j, t in enumerate(args):
@@ -714,7 +714,7 @@ def emit(unit, ir):
             "thread_keys.Bindings": "[1024 x i64], [1024 x i64]",
             "thread_keys.Cursor": "i64, i64, i64",
             "thread_once.Frame": "i64, i64",
-            "thread_mutex.MutexState": "i32, i32, i64, i32, i32, i64, i64",
+            "thread_mutex.MutexState": "i64, i32, i32, i64, i64, i32",
             "thread_mutex.Deadline": "i64, i64",
             "thread_cond.Condition": "i32, i32, i64, i64, i32, i32",
             "thread_cond.Waiter": "i64, i64, i32",

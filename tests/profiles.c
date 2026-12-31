@@ -23,7 +23,8 @@
 _Static_assert(sizeof(pthread_once_t)==4 && sizeof(pthread_mutexattr_t)==4 &&
                sizeof(pthread_condattr_t)==4, "synchronization attributes");
 _Static_assert(sizeof(pthread_mutex_t)==40 && _Alignof(pthread_mutex_t)==8 &&
-               offsetof(pthread_mutex_t,__owner)==8 && offsetof(pthread_mutex_t,__prev)==24,
+               offsetof(pthread_mutex_t,__kind)==8 && offsetof(pthread_mutex_t,__prev)==16 &&
+               offsetof(pthread_mutex_t,__error)==32,
                "mutex layout");
 _Static_assert(sizeof(pthread_cond_t)==32 && _Alignof(pthread_cond_t)==8, "condition layout");
 #if defined(_GNU_SOURCE) || _POSIX_C_SOURCE >= 202405L || _XOPEN_SOURCE >= 800
