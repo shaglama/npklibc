@@ -74,9 +74,9 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 
 | ID | Needs | State | Deliver | Exit test |
 | --- | --- | --- | --- | --- |
-| 501 | 101 | open | float.h, classification, fenv and elementary libm | Verify signed zero, subnormals, exception flags, rounding modes and x87 precision |
-| 502 | 501 107 | open | Decimal and hex strtof, strtod and strtold | Compare hard ties, halfway neighbors, huge exponents, end pointer and range against MPFR |
-| 503 | 502 303 304 | open | Floating printf and scanf conversions | Round trips, ties, hex, signed zero, special values, precision limits and stream errors |
+| 501 | 101 | done | float.h, classification, fenv and elementary libm | Verify signed zero, subnormals, exception flags, rounding modes and x87 precision |
+| 502 | 501 107 | done | Decimal and hex strtof, strtod and strtold | Compare hard ties, halfway neighbors, huge exponents, end pointer and range against MPFR |
+| 503 | 502 303 304 | done | Floating printf and scanf conversions | Round trips, ties, hex, signed zero, special values, precision limits and stream errors |
 | 504 | 501 | open | Exponential, logarithmic, power and trigonometric families | Publish per-type error bounds and worst inputs against high precision at range boundaries |
 | 505 | 504 | open | Hyperbolic, special, complex and type-generic mathematics | Check poles, branch cuts, infinities, dispatch and exception behavior by function |
 | 506 | 007 104 | open | C and UTF-8 locale objects, localeconv, collation and time categories | Isolated state, category switches, invalid locale and consistent transformation keys |

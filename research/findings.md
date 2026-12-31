@@ -204,3 +204,55 @@ The initial clock read always entered the kernel. The [vDSO path](../src/vdso.np
 The original UTC conversion recomputed January boundaries and walked the months. [calendar.npk](../src/calendar.npk) now breaks days into 400-year cycles and uses the repeated five-month pattern starting in March. It retains the checked arithmetic and rejects years that cannot fit in `struct tm`. See the independent [146,097-day test](../tests/calendar.c).
 
 Load varied between runs. Neither `fnmatch` nor `getpid` changed, and even the glibc matching time changed substantially. Treat the two targeted gains as local evidence. Next measure patterns with long literal runs, bracket sets and several retry points before specializing matching. Keep timing outside the CI pass criteria.
+
+## N14 — changes to the floating-point environment under optimization
+
+Two independent effects showed up on 2026-12-31. In [the caller probe](rounding.c), set the rounding mode down and compare `nearbyint(1.5)` to 1. With the sibling npkcee binary (SHA-256 `836192c63c78dcc53263ef27e329e364ff4baf75c7b23cd02c89984abfca7ef3`) the default optimized caller returned 1. The same caller built with `-frounding-math` returned 0. GCC and Clang returned 0 with both sets of flags. Reproduce after `scripts/build.sh` with the desired compiler on PATH.
+
+```sh
+source scripts/common.sh
+for option in '' -frounding-math; do
+    npkcee -O2 -std=c17 -fno-builtin -ffreestanding -fno-stack-protector \
+        -nostdinc -Iinclude $option -c research/rounding.c -o build/rounding.o
+    ld.lld -static --gc-sections -o build/rounding \
+        build/O2/crt1.o build/rounding.o build/O2/libc.a
+    build/rounding && echo pass || echo "status $?"
+done
+```
+
+The original [environment caller](../tests/environment.c) exited 43. Its optimized object retained the call but assumed the nearest-mode result in the comparison. Use the dynamic rounding flag for callers that depend on mode changes. Recheck the probe on compiler updates.
+
+Separately, the original LLVM adapter allowed an ordinary addition to quiet a NaN. At `-O2` that addition could execute even for equal finite operands, with a select choosing the correct return value. `nextafterl(LDBL_MAX, LDBL_MAX)` then raised a spurious overflow. The [adapter](../scripts/math_abi.py) now uses strict constrained arithmetic for these conditional operations. [The regression test](../tests/elementary.c) checks flags as well as results for adjacent values, integral rounding and positive differences at both optimization levels.
+
+## N15 — rounding into the smallest normal value
+
+With nearest-even rounding, `strtof("0xffffffp-150", 0)` produces `FLT_MIN`. Our first implementation checked the final exponent alone and missed `ERANGE`. At this midpoint the value is still tiny when rounded to 24 bits with no lower exponent bound. A slightly larger input can still round to the same normal float while losing tininess in that first test. [binary.npk](../src/binary.npk) now distinguishes those cases. The [MPFR corpus](../tests/mpfr_oracle.py) probes the boundary on both sides, with both signs in each format and rounding direction.
+
+On 2026-12-31, npklibc and glibc 2.43 matched all 3,156 oracle values and range indicators. The musl 1.2.5 build had 130 differing values and 299 differing range indicators. These counts can overlap. For example, under downward rounding, converting positive `0x1.0p-151` to float returned negative zero with musl and positive zero with the other two libraries and MPFR. All three set `ERANGE`. The first four bytes below encode the float in little-endian order and the last byte records the range indicator.
+
+```sh
+for lib in npklibc glibc musl; do
+    printf '3f0x1.0p-151!\n' | build/O2/real_input-$lib-gcc | od -An -tx1
+done
+```
+
+For a longer local sweep, run `python3 tests/mpfr_oracle.py build/O2/real_input-npklibc-gcc` after `scripts/test.sh`. All 22,272 extra conversions matched for GCC and Clang callers at both optimization levels and for the optimized npkcee caller. Keep the ordinary corpus in CI and recheck the reference differences when changing versions.
+
+## N16 — elementary math and real number conversion
+
+On 2026-12-31, [the floating benchmark](floating.c) ran 50,000 calls per batch. Each batch uses a single input and checks the results. The square root and floor arguments come from volatile loads. Compare the [initial timings](2026-12-31-floating-before.csv) with the [full benchmark run](2026-12-31-floating.csv) after optimizing conversion and integral rounding. Both use CPU 0, the same host and tool versions as N13, one warm-up and seven interleaved trials. The table gives median ns per call. Reference columns come from the second run.
+
+| Operation and input | npklibc before | npklibc after | musl | glibc |
+| --- | ---: | ---: | ---: | ---: |
+| `sqrt(2.25)` | 1.95 | 1.65 | 1.61 | 1.82 |
+| `floor(-3.125)` | 100.34 | 4.13 | 2.85 | 1.86 |
+| `strtod` on `1234.56` | 630.42 | 95.14 | 136.60 | 87.07 |
+| `strtod` on `3.1415926535897931e-201` | 2660.41 | 879.88 | 1875.94 | 252.04 |
+| `snprintf` on π as `%.17g` | 220.07 | 189.44 | 327.27 | 181.10 |
+| `sscanf` on `1234.56` as `%lf` | 639.84 | 96.14 | 234.62 | 159.61 |
+
+The short decimal now needs only one rounded hardware division after parsing. The longer input still requires [multiword arithmetic](../src/limbs.npk), which now extracts up to 31 quotient bits per step. The common float and double integral operations use [a direct bit path](../src/math.npk) without unpacking the full extended representation. Each change keeps the Nitpick checks enabled.
+
+For these inputs, short decimal parsing, printing and square root came within 10% of the faster reference. Scanning was faster than both references. Floor and the larger exponent still cost about 2.2 and 3.5 times the glibc medians. Next vary exponents, digit counts, signs and rounding directions in the same batch before deciding where to specialize. Keep N15 as a check on any faster conversion. Timings for unchanged operations also moved between runs, so small differences need more samples.
+
+The separate N01 concatenation workload still took 1,557 ns at 2,048 bytes and 9,504 ns at 2,049 bytes. The floating formatter writes directly to the destination and [the tests](../tests/real_io.c) cross that boundary with three consecutive precisions. Repeat the standalone measurement when the string builder is available.
