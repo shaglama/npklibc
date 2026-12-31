@@ -216,9 +216,22 @@ pub func:service_file = int32(int64:path, int64:key, int32:port, int32:kind, Por
         if (t < 0i32 || (kind != 0i32 && kind != t)) { continue; }
         if (key != 0i64) {
             int64:rest = row;
-            int64:word = name;
-            while (word != 0i64 && !(raw same_name(word,key))) unbounded { word = raw field(@rest); }
-            if (word == 0i64) { continue; }
+            bool:matched = raw same_name(name,key);
+            while (!matched) unbounded {
+                int64:word = raw field(@rest);
+                if (word == 0i64) { break; }
+                matched = raw same_name(word,key);
+                // field terminates each token. Restore its separator for
+                // the second pass that copies the entire alias vector.
+                if (out != 0i64) {
+                    int64:stop = word+(raw len8(word));
+                    if (stop < rest) {
+                        wild uint8->:sep = raw octets(stop);
+                        sep[0i64] = 32u8;
+                    }
+                }
+            }
+            if (!matched) { continue; }
         }
         if ((raw len8(name)) > 255i64) { continue; }
         if (t == 1i32 && ports.tcp < 0i32) { ports.tcp = n =>! int32; }
