@@ -35,7 +35,14 @@ pub func:c_pthread_sigmask = int32(int32:how, wild int64->:set, wild int64->:pre
     pass 0i32;
 };
 
+pub func:c_kill = int32(int32:process_id, int32:sig, Errors->:err) never fails {
+    if (sig == 32i32) { err.code = 22i32; pass -1i32; }
+    Result<int64>:r = sys(62i64, process_id, sig);
+    if (r.is_error) { pass raw failed(err); }
+    pass 0i32;
+};
 pub func:c_raise = int32(int32:sig, Errors->:err) never fails {
+    if (sig == 32i32) { err.code = 22i32; pass -1i32; }
     int64:process_id = sys(39i64) ?| 0i64;
     int64:thread_id = sys(186i64) ?| 0i64;
     Result<int64>:r = sys(234i64, process_id, thread_id, sig);

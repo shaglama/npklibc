@@ -1,4 +1,5 @@
 mod:execute;
+use "./thread_lock.npk".*;
 use "./args.npk".*;
 use "./files.npk".*;
 use "./heap.npk".*;
@@ -120,30 +121,70 @@ pub func:run_shell = NIL(int64:cmd, int64:shell, int64->:envp) never fails {
     !!! Unreachable;
 };
 
-pub func:c_system = int32(int64:cmd, int64:shell, int64->:envp, Errors->:err) never fails {
+// Overlapping system calls share one saved pair of dispositions.
+// No signal or environment gate is held while waiting on the child.
+pub struct:ShellState = { int64:users; int64[4]:intr; int64[4]:quit; };
+
+pub func:restore_actions = NIL(wild ShellState->:a) never fails {
+    discard(sys(13i64, 2i64, @a.intr[0i64], 0i64, 8i64) ?| 0i64);
+    discard(sys(13i64, 3i64, @a.quit[0i64], 0i64, 8i64) ?| 0i64);
+    pass NIL;
+};
+
+func:wait_shell = int32(int64:child, Errors->:err) never fails {
+    int32:status = 0i32;
+    while (true) unbounded {
+        Result<int64>:r = sys(4096i64 + 61i64, child, @status, 0i64, 0i64);
+        if (!r.is_error) { pass status; }
+        if (err.kernel == 125i32) {
+            // The shell is still our child. Reap without a second
+            // cancellation point before restoring the caller's state.
+            discard(sys(62i64, child, 9i64) ?| 0i64);
+            discard(raw reap(child, err));
+            pass -1i32;
+        }
+        if (err.kernel != 4i32) { pass raw failed(err); }
+    }
+    pass -1i32;
+};
+
+pub func:c_system = int32(int64:cmd, int64:shell, int64->:envp, wild ShellState->:a,
+                          wild Shared->:shared, Errors->:err) never fails {
     if (cmd == 0i64) {
         Result<int64>:probe = sys(21i64, shell, 1i64);
         pass is (probe.is_error) : 0i32 : 1i32;
     }
     int64[4]:ignore = [1i64, 0i64, 0i64, 0i64];
-    int64[4]:intr = [0i64, 0i64, 0i64, 0i64];
-    int64[4]:quit = [0i64, 0i64, 0i64, 0i64];
-    int64:mask = 65536i64;
+    int64:all_bits = -1i64;
     int64:saved = 0i64;
-    discard(sys(14i64, 0i64, @mask, @saved, 8i64) ?| 0i64);
-    discard(sys(13i64, 2i64, @ignore[0i64], @intr[0i64], 8i64) ?| 0i64);
-    discard(sys(13i64, 3i64, @ignore[0i64], @quit[0i64], 8i64) ?| 0i64);
+    discard(sys(14i64, 2i64, @all_bits, @saved, 8i64) ?| 0i64);
+    drop lock(@shared.signals);
+    if (a.users == 0i64) {
+        discard(sys(13i64, 2i64, @ignore[0i64], @a.intr[0i64], 8i64) ?| 0i64);
+        discard(sys(13i64, 3i64, @ignore[0i64], @a.quit[0i64], 8i64) ?| 0i64);
+    }
+    a.users = a.users + 1i64;
+    drop lock(@shared.env);
     Result<int64>:r = sys(57i64);
     int32:rc = -1i32;
     if (r.is_error) { rc = raw failed(err); }
     else if (r.value == 0i64) {
-        discard(sys(13i64, 2i64, @intr[0i64], 0i64, 8i64) ?| 0i64);
-        discard(sys(13i64, 3i64, @quit[0i64], 0i64, 8i64) ?| 0i64);
+        drop restore_actions(a);
         discard(sys(14i64, 2i64, @saved, 0i64, 8i64) ?| 0i64);
         drop run_shell(cmd, shell, envp);
-    } else { rc = raw reap(r.value, err); }
-    discard(sys(13i64, 2i64, @intr[0i64], 0i64, 8i64) ?| 0i64);
-    discard(sys(13i64, 3i64, @quit[0i64], 0i64, 8i64) ?| 0i64);
+    }
+    drop unlock(@shared.env);
+    drop unlock(@shared.signals);
+    if (!r.is_error) {
+        int64:mask = saved | 65536i64;
+        discard(sys(14i64, 2i64, @mask, 0i64, 8i64) ?| 0i64);
+        rc = raw wait_shell(r.value, err);
+        discard(sys(14i64, 2i64, @all_bits, 0i64, 8i64) ?| 0i64);
+    }
+    drop lock(@shared.signals);
+    a.users = a.users - 1i64;
+    if (a.users == 0i64) { drop restore_actions(a); }
+    drop unlock(@shared.signals);
     discard(sys(14i64, 2i64, @saved, 0i64, 8i64) ?| 0i64);
     pass rc;
 };

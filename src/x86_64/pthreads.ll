@@ -1,5 +1,5 @@
-; Only the clone return boundary, indirect C calls and nonreturning exits
-; need adapters. Ownership and decisions live in the Nitpick modules.
+; Clone return, indirect calls and nonreturning exits use C ABI adapters.
+; Ownership and state transitions live in the Nitpick modules.
 declare i64 @__npk_launch(ptr, ptr, ptr, i32)
 declare void @__npk_end(i32) noreturn
 declare void @exit(i32) noreturn

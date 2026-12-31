@@ -100,7 +100,7 @@ SIGNATURES = {
         "pthread_testcancel": "void:current", "pthread_setcancelstate": "i32 i32 ptr:current",
         "pthread_setcanceltype": "i32 i32 ptr:current", "__npk_cancel_finish": "void:current",
     },
-    "core": {"__npk_fork_snapshot": "i32:streams heap current errno"},
+    "core": {"__npk_fork_snapshot": "i32:streams heap current shells errno"},
     "pthreads": {
         "pthread_atfork": "i32 addr addr addr:hooks registry",
         "__npk_fork_count": "i64:hooks", "__npk_fork_hook": "addr i64 i64 i32:hooks",
@@ -328,6 +328,7 @@ SIGNATURES = {
         "strptime": "ptr ptr ptr ptr:&dates",
     },
     "signals": {
+        "kill": "i32 i32 i32:errno",
         "sigemptyset": "i32 ptr",
         "sigfillset": "i32 ptr", "pthread_sigmask": "i32 i32 ptr ptr:errno",
         "sigaddset": "i32 ptr i32:errno",
@@ -344,7 +345,7 @@ SIGNATURES = {
         "vexecl": "i32 addr addr ptr:environ &shell heap errno",
         "vexeclp": "i32 addr addr ptr:environ &shell heap errno",
         "vexecle": "i32 addr addr ptr:environ &shell heap errno",
-        "system": "i32 addr:&shell environ errno",
+        "system": "i32 addr:&shell environ shells __npk_shared errno",
     },
     "spawn": {
         "posix_spawn": "i32 ptr addr ptr ptr addr addr:environ &shell heap errno",
@@ -403,7 +404,6 @@ SIGNATURES = {
         "sigpending": "i32 ptr",
         "sigsuspend": "i32 ptr",
         "sigaltstack": "i32 ptr ptr",
-        "kill": "i32 i32 i32",
         "pause": "i32",
         "getpid": "i32",
         "getppid": "i32",
@@ -515,7 +515,7 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None, unlock
     # at the C callback boundary, retaining the Nitpick checks.
     inline = " alwaysinline" if name in ("__npk_once_done", "__npk_whole", "__npk_quick", "__npk_ordinary", "__npk_fast_plane") else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid{inline} {{')
-    if name == "close":
+    if name in ("close", "system"):
         print("  call void @pthread_testcancel()")
     values = []
     for j, t in enumerate(args):
@@ -764,6 +764,9 @@ def emit(unit, ir):
         print("@npk_handlers = external global [65 x ptr]")
         print("declare void @npk_deliver()")
         print("declare void @npk_restore()")
+        if '%"npk.execute.ShellState" = type { i64, [4 x i64], [4 x i64] }' not in ir:
+            sys.exit("unexpected system signal layout")
+        print("@shells = internal global [9 x i64] zeroinitializer")
         print(r'@shell = internal constant [30 x i8] c"/bin/sh\00-c\00PATH\00/bin:/usr/bin\00"')
         standard_streams(ir)
         error_table()

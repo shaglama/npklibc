@@ -25,12 +25,16 @@ use "./thread_lock.npk".*;
 // Called with the registry and shared library gates held and signals
 // blocked. Never run an application handler under these locks.
 pub func:c_fork_snapshot = int32(wild StreamList->:list, wild Heap->:h,
-                                  int64->:self, Errors->:err) never fails {
+                                  int64->:self, wild ShellState->:shells, Errors->:err) never fails {
     drop lock(@list.gate);
     drop lock(@h.gate);
     int64:child = sys(57i64) ?| -1i64;
     if (child == -1i64) { err.code = err.kernel; }
     if (child == 0i64) {
+        if (shells.users != 0i64) {
+            drop restore_actions(shells);
+            shells.users = 0i64;
+        }
         int64:cur = list.head;
         while (cur != 0i64) unbounded {
             wild Stream->:f = raw stream(cur);
