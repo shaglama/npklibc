@@ -762,3 +762,53 @@ objdump -d build/bench/spin-c.o
 ```
 
 Keep the Nitpick store. If the compiler exposes release stores, compare this probe, the spin pair and the contended [shared counter](../tests/shared_sync.c) again. Verify the [ordering tests](../tests/atomics.c) and review synchronization with every acquisition path before changing the order.
+
+## N28 — cancellation and shared state
+
+[Package 605](../docs/abi.md#cancellation-and-fork) adds real stream ownership, cancellation points and synchronization for [shared library state](../docs/abi.md#shared-library-state). The [workload](shared.c) parks a peer on a semaphore so every library has created a second thread. Only the main thread uses the measured services. These numbers measure uncontended costs. See [the tests](../docs/testing.md#cancellation-and-shared-state) for contention and cancellation during a wait.
+
+We used CPU 0 of a 16-CPU Xeon Gold 6146 KVM guest, Linux 7.0.0-56, GCC 15.2 at O2 with builtins disabled, LLVM 20.1.8, Nitpick 2ab8d2c4, glibc 2.43 and musl 1.2.5. Other builds shared the guest. The [driver](pthreads.py) rotates the order of four static executables, discards a warm-up and records seven trials. Each row reports median (minimum–maximum) of 14 samples across two runs in **ns of calling thread CPU time** per operation. Each loop runs 300,000 times. The file checks cover the length and one byte from each of three sections. The final flush and readback fall outside the timers. Environment size and key position are fixed.
+
+### Cost of synchronization
+
+The [first run](2026-12-31-shared-base.csv) and [repeat](2026-12-31-shared-base-repeat.csv) use [604](https://github.com/shaglama/npklibc/commit/1493d5c80296a8008143b602990cfba515d9f2f8) as `base`. Both npklibc binaries use the same C object, each with its matching startup and archive. The 604 stream pair only adjusted a depth counter. Its allocator and environment had no mutual exclusion.
+
+| Operation | 604 | 605 | glibc | musl |
+| --- | ---: | ---: | ---: | ---: |
+| Allocate and free 64 B | 31.34 (30.95–34.07) | 49.61 (49.01–52.67) | 7.06 (7.00–7.54) | 150.01 (147.21–155.49) |
+| Allocate and free 2,049 B | 26.82 (26.51–29.44) | 44.67 (44.08–48.50) | 41.09 (40.80–42.98) | 228.25 (223.21–242.12) |
+| Environment lookup | 24.18 (23.39–26.37) | 35.73 (35.42–38.22) | 7.24 (7.17–7.57) | 33.17 (31.90–36.33) |
+| MB_CUR_MAX | 1.32 (1.29–2.11) | 1.56 (1.55–2.77) | 1.06 (1.03–1.08) | 1.82 (1.70–3.60) |
+| Stream lock and unlock | 2.37 (2.32–2.44) | 15.07 (14.93–16.11) | 13.52 (13.29–13.87) | 16.96 (16.90–19.69) |
+| Buffered fputc | 14.34 (14.23–17.68) | 18.97 (18.82–20.57) | 16.33 (16.20–19.73) | 17.64 (17.54–18.56) |
+| Unlocked byte | 14.48 (14.32–22.16) | 6.81 (6.75–8.69) | 2.56 (2.38–3.10) | 2.98 (2.82–4.48) |
+| Write 64 B | 81.31 (79.87–92.81) | 86.27 (85.61–99.82) | 68.71 (67.93–81.45) | 121.24 (120.20–129.60) |
+
+Allocation and free now take about 18 ns more per pair at both sizes. The [arena paths](../src/heap.npk) each take a lock. The 2,049-byte pair finished within 9% of glibc. At 64 bytes glibc still took one seventh of our time. Both sizes were faster than musl here. The sizes exercise the C allocator. The [Nitpick string construction probe](concat.npk) measures a different cost near 2,048 bytes.
+
+The environment lookup grew by 48% with serialization, within 8% of musl but almost five times the glibc time. The encoding query now loads a process snapshot, saves it at FS+176 and checks the thread selection at FS+184. Its median was 0.50 ns above glibc. Revisit bounded per-thread free lists with cross-thread release and memory-pressure tests. For environment reads, evaluate the cost of immutable snapshots and their lifetime before changing the [pointer contract](../docs/abi.md#shared-library-state).
+
+### Stream tuning
+
+The [tuning run](2026-12-31-shared-tuning.csv) and [repeat](2026-12-31-shared-tuning-repeat.csv) use the [first synchronized implementation](https://github.com/shaglama/npklibc/commit/7b3122309ef5fb5215954a668622d91d97c02a89) as `base`. This isolates the stream changes. The unit and sample count are the same as above.
+
+| Operation | Initial 605 | Tuned 605 | glibc | musl |
+| --- | ---: | ---: | ---: | ---: |
+| Stream lock and unlock | 25.57 (25.44–26.03) | 15.06 (14.91–15.28) | 13.53 (13.33–13.84) | 17.01 (16.90–17.75) |
+| Buffered fputc | 33.58 (33.38–34.65) | 18.89 (18.79–20.79) | 16.29 (16.19–17.72) | 17.73 (17.52–18.97) |
+| Unlocked byte | 14.58 (14.38–16.76) | 6.80 (6.78–7.35) | 2.56 (2.40–3.13) | 2.97 (2.94–3.14) |
+| Write 64 B | 91.36 (90.68–99.34) | 86.54 (85.55–92.80) | 69.94 (68.33–77.23) | 121.80 (120.28–127.88) |
+
+- [Stream ownership](../src/stdio.npk) now shares a word with the wake bit. An uncontended pair uses one locked compare-exchange and one exchange. Only a recursive acquisition increments the counter. The private header shrank from 224 to 216 bytes. The lock pair took 41% less time, 11% more than glibc and 11% less than musl.
+- On a byte-oriented descriptor stream already writing into a fully buffered region with room left, `fputc` can put the byte directly in the buffer. The ordinary call still acquires ownership and checks for cancellation after release. Its median fell 44%. The unlocked loop takes one explicit lock outside the timer. Its median fell 53%, still 2.65 times glibc. The 64-byte write improved 5% with overlapping ranges and remained 24% above glibc.
+- Two unchanged operations also shifted. Environment and encoding took 6% and 21% longer in this comparison. The linked wrappers have the same instruction sequences after ignoring addresses. The cause remains open. Repeat with controlled code placement and an idle machine before attributing those changes to Nitpick or the stream code.
+
+GNU `size` reported 134,473 bytes of text in the final program, up 6,968 from 604 and 168 from initial 605. Data and BSS totaled 105,800 bytes. Separate `strace -qq -f -c -e write,writev` runs counted 4,835 writes each for 604, 605 and glibc. Musl issued 18,233 vector writes and one write. These include the binary result record. A separate trace with futexes counted seven futex calls in the entire 605 run, including creation, semaphore handshakes and join. Tracing changes scheduling.
+
+Run `scripts/bench.sh` for the current three-library comparison. To repeat either four-way comparison, save `build/O2/crt1.o` and `build/O2/libc.a` together at the indicated baseline commit. Rebuild the current version, prepare the reference libraries, then run this twice with the saved directory.
+
+```sh
+source scripts/common.sh
+env -i PATH="$PATH" LC_ALL=C TZ=UTC NPK_MEASURE=K \
+    python3 research/pthreads.py --shared --base DIRECTORY
+```

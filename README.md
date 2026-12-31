@@ -38,7 +38,7 @@ build/O2/pcount-npklibc-gcc build/one.txt build/two.txt
 # 2 3 6 build/two.txt
 ```
 
-[The pthread subset](docs/abi.md#pthread-lifecycle) supports creating, joining and detaching threads, caller-supplied stacks, scheduling attributes and thread-specific keys. **Keep shared library state on one thread.** The allocator, stdio, locale and environment still need synchronization. The counter uses independent descriptors and private buffers in its workers.
+[The pthread subset](docs/abi.md#pthread-lifecycle) supports creating, joining and detaching threads, caller-supplied stacks, scheduling attributes and thread-specific keys. The counter uses independent descriptors and private buffers. Workers can also [share the allocator and streams](docs/abi.md#shared-library-state) and select their own locale with `uselocale`.
 
 ### Pass buffers between workers
 
@@ -63,6 +63,10 @@ build/O2/psort-npklibc-gcc 17 -5 6 6 1 -8 42
 ```
 
 The [thread interfaces](docs/abi.md#locks-barriers-and-semaphores) also support read-write locks, spin locks and unnamed semaphores in shared memory. [C atomics](docs/abi.md#c-threads-and-atomics) include a built-in fallback for larger structures.
+
+### Cancel a worker
+
+[The cancellation example in the tests](tests/cancel_wait.c) shows how to arrange cleanup around a wait. A worker locks a mutex, registers an unlock callback and waits on a condition. If the main thread calls `pthread_cancel`, the worker reacquires the mutex before running the callback. The joiner receives `PTHREAD_CANCELED`. See [cancellation points and fork handlers](docs/abi.md#cancellation-and-fork) for the supported calls and limits.
 
 ### Try thread-local storage
 
@@ -138,7 +142,7 @@ LC_ALL= LANG=C.UTF-8 LC_CTYPE=C.UTF-8 LC_TIME=POSIX build/O2/locale-gcc
 # LC_TIME=C  Thursday, 29 February 2024
 ```
 
-Both built-in profiles use English calendar names, a decimal point and bytewise collation. The [locale notes](docs/abi.md#locales) cover masks, snapshots, accepted names and the single-thread limit. The C locale accepts ASCII. C.UTF-8 adds strict UTF-8 conversion and Unicode 17 character properties.
+Both built-in profiles use English calendar names, a decimal point and bytewise collation. The [locale notes](docs/abi.md#locales) cover masks, snapshots, accepted names and per-thread selection. The C locale accepts ASCII. C.UTF-8 adds strict UTF-8 conversion and Unicode 17 character properties.
 
 ### Count UTF-8 text
 
@@ -213,7 +217,7 @@ build/demo/hello
 | Area | Available today |
 | --- | --- |
 | Startup | Static Linux entry, `argc`, `argv`, `environ`, normal and quick exit handlers, immediate exits, `assert` and `abort` |
-| Threads | [pthread.h](include/pthread.h) lifecycle, attributes, identities, keys and destructors, plus GNU `pthread_getattr_np` |
+| Threads | [pthread.h](include/pthread.h) lifecycle, attributes, identities, keys, destructors, [cancellation, cleanup, thread signals and fork handlers](docs/abi.md#cancellation-and-fork), plus GNU `pthread_getattr_np` |
 | Synchronization | [Private mutexes, owner recovery, once and condition variables](docs/abi.md#pthread-synchronization), [read-write locks, spin locks, barriers and unnamed semaphores](docs/abi.md#locks-barriers-and-semaphores) |
 | C concurrency | [threads.h](include/threads.h) and [stdatomic.h](include/stdatomic.h) |
 | Static TLS | [ELF initializers, zero fill, per-thread errno, stack guards and teardown](docs/abi.md#static-thread-local-storage) |
@@ -242,13 +246,13 @@ Use this with small test programs. Headers are partial. Keep the headers and obj
 
 **Recompile callers that use `fpos_t`.** It grew from 8 to 16 bytes so a saved position can hold both the file offset and the conversion state.
 
-The nine [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating point, real and complex math, type-generic calls, built-in locales, multibyte conversion, wide I/O and [static Lua](docs/testing.md#static-lua). See the [math accuracy results](research/advanced-math.md), [wide I/O measurements](research/findings.md#n22--wide-streams-and-formatted-io) and [Lua measurements](research/findings.md#n23--lua-small-heap-spans-and-checked-shift-loops). Stage 6 covers static TLS, pthread lifecycle and synchronization, unnamed semaphores, C threads and atomics. Cancellation, named semaphores, positional arguments, general constructors, dynamic TLS, shared libraries and binary compatibility with existing system libraries remain open.
+The nine [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating point, real and complex math, type-generic calls, built-in locales, multibyte conversion, wide I/O and [static Lua](docs/testing.md#static-lua). See the [math accuracy results](research/advanced-math.md), [wide I/O measurements](research/findings.md#n22--wide-streams-and-formatted-io) and [Lua measurements](research/findings.md#n23--lua-small-heap-spans-and-checked-shift-loops). Stage 6 covers static TLS, pthread lifecycle and synchronization, unnamed semaphores, C threads, atomics, cancellation and shared libc state. Named semaphores, positional arguments, general constructors, dynamic TLS, shared libraries and binary compatibility with existing system libraries remain open.
 
 ## Test it
 
 - `scripts/test.sh` runs the same checks as hosted CI. It also needs Clang, the C++ front ends for both compilers, curl, tar, dpkg-deb, MPFR 4 and GNU MPC (`libmpfr.so.6` and `libmpc.so.3` for the Python oracles) and glibc development files with the static archive. It verifies downloads of musl, QOI, xxHash, zlib, chibicc and Lua. Process tests use `/bin/sh`, GNU `as`, `/proc/self/fd` and a pseudo-terminal. Worker tests need Linux `clone` and futexes.
 - `scripts/suite.sh` builds and debugs the example with the six sister tools when their binaries are available in adjacent checkouts or on PATH. It also needs the test dependencies above and permission to trace child processes. It compares npkcee and GCC builds of the same tests, image filter, checksum utility, minigzip, directory walker and chibicc. It runs the Lua language tests and byte counter under npkcee. The local thread checks include the histogram and parallel sort.
-- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real and complex math, system calls, locale operations, collation, UTF-8 conversion, wide streams and formatting, character properties, calendar conversion, filename matching, Lua workloads, [static TLS](research/findings.md#n24--static-tls), [pthread lifecycle](research/findings.md#n25--pthread-lifecycle), [synchronization](research/findings.md#n26--pthread-synchronization), [barriers and semaphore handoffs](research/findings.md#n27--locks-barriers-and-semaphores) and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
+- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real and complex math, system calls, locale operations, collation, UTF-8 conversion, wide streams and formatting, character properties, calendar conversion, filename matching, Lua workloads, [static TLS](research/findings.md#n24--static-tls), [pthread lifecycle](research/findings.md#n25--pthread-lifecycle), [synchronization](research/findings.md#n26--pthread-synchronization), [barriers and semaphore handoffs](research/findings.md#n27--locks-barriers-and-semaphores), [shared library costs](research/findings.md#n28--cancellation-and-shared-state) and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
 
 ## Where it fits
 
