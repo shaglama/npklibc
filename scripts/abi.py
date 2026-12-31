@@ -116,7 +116,7 @@ SIGNATURES = {
         "strncasecmp": "i32 ptr ptr i64",
     },
     "expand": {
-        "glob": "i32 ptr i32 addr ptr:heap errno",
+        "__npk_glob_step": "i32 ptr ptr i32 ptr i32:&dot heap errno",
         "globfree": "void ptr:heap",
     },
     "clocks": {
@@ -311,7 +311,7 @@ def wrapper(module, name, sig, ir):
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
     print(f'declare {result} @{symbol}({", ".join(n_args)})')
     internal = {"__npk_fp_prefix", "__npk_pop", "__npk_quotient", "__npk_sort_step",
-                "__npk_find_step", "__npk_resolve_clock", "__npk_clock_syscall"}
+                "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
     scope = "internal " if name.startswith("vexec") or name in internal else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid {{')
     values = []
@@ -437,6 +437,7 @@ def emit(unit, ir):
             "spawn.Actions": "i64, i64, i64",
             "spawn.Action": "i64, i64, i64, i64, i32, i32",
             "expand.Paths": "i64, i64, i64, i64",
+            "expand.Cursor": 'i64, ' * 8 + '%"npk.expand.Paths", %"npk.expand.Paths"',
         }.items():
             if f'%"npk.{struct}" = type {{ {shape} }}' not in ir:
                 sys.exit(f"unexpected layout for {struct}")
@@ -514,7 +515,7 @@ def emit(unit, ir):
             wrapper(module, name, sig, ir)
     if unit == "core":
         variadic_entries(["render", "scan", "execute"])
-    if unit in {"util", "finish", "numbers", "io"}:
+    if unit in {"util", "finish", "numbers", "io", "core"}:
         print(Path(f"src/x86_64/{unit}.ll").read_text())
 
 

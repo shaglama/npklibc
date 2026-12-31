@@ -41,7 +41,7 @@ func:add = bool(Paths->:g, int64:p, Heap->:h, Errors->:err) never fails {
     pass true;
 };
 
-func:join = int32(wild uint8->:prefix, wild uint8->:name, bool:directory, int32:flags,
+func:join = int32(wild uint8->:prefix, wild uint8->:name, bool:directory, bool:literal, int32:flags,
                   Paths->:out, Heap->:h, Errors->:err) never fails {
     int64:n = raw c_strlen(prefix);
     int64:m = raw c_strlen(name);
@@ -50,8 +50,17 @@ func:join = int32(wild uint8->:prefix, wild uint8->:name, bool:directory, int32:
     wild uint8->:path = #wild_ptr<uint8>(p);
     discard(raw c_memcpy(path, prefix, n));
     discard(raw c_memcpy((@path[n]) =>! wild uint8->, name, m + 1i64));
-    if (directory || (flags & 2i32) != 0i32) {
+    if (literal || directory || (flags & 2i32) != 0i32) {
         int64[18]:st = [0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+        if (literal && !directory) {
+            // lstat accepts a dangling symlink as a final match.
+            Result<int64>:exists = sys(262i64, -100i64, p, @st[0i64], 256i64);
+            if (exists.is_error) { drop dispose(h, p); pass 0i32; }
+            if ((flags & 2i32) == 0i32) {
+                if (!(raw add(out, p, h, err))) { pass 1i32; }
+                pass 0i32;
+            }
+        }
         Result<int64>:r = sys(262i64, -100i64, p, @st[0i64], 0i64);
         if (!r.is_error && (st[3i64] & 61440i64) == 16384i64) {
             path[n + m] = 47u8;
@@ -65,6 +74,15 @@ func:join = int32(wild uint8->:prefix, wild uint8->:name, bool:directory, int32:
 func:expand_dir = int32(int64:base, wild uint8->:pat, bool:directory, int32:flags,
                         Paths->:out, Heap->:h, Errors->:err) never fails {
     wild uint8->:prefix = #wild_ptr<uint8>(base);
+    // A literal can traverse a search-only directory. Avoid readdir
+    // unless the pattern actually needs to enumerate the parent.
+    int64:i = 0i64;
+    while (pat[i] != 0u8) unbounded {
+        uint8:c = pat[i];
+        if (c == 42u8 || c == 63u8 || c == 91u8 || (c == 92u8 && (flags & 64i32) == 0i32)) { break; }
+        i = i + 1i64;
+    }
+    if (pat[i] == 0u8) { pass raw join(prefix, pat, directory, true, flags, out, h, err); }
     int64:dir = 0i64;
     if (prefix[0i64] == 0u8) {
         uint8[2]:dot = [46u8, 0u8];
@@ -72,7 +90,7 @@ func:expand_dir = int32(int64:base, wild uint8->:pat, bool:directory, int32:flag
     } else { dir = raw c_opendir(prefix, h, err); }
     if (dir == 0i64) {
         if (err.code == 12i32) { pass 1i32; }
-        pass is ((flags & 1i32) != 0i32) : 2i32 : 0i32;
+        pass 2i32;
     }
     int32:how = is ((flags & 64i32) != 0i32) : 6i32 : 4i32;
     int32:rc = 0i32;
@@ -80,70 +98,92 @@ func:expand_dir = int32(int64:base, wild uint8->:pat, bool:directory, int32:flag
         err.code = 0i32;
         int64:entry = raw c_readdir(dir, err);
         if (entry == 0i64) {
-            if (err.code != 0i32 && (flags & 1i32) != 0i32) { rc = 2i32; }
+            if (err.code != 0i32) { rc = 2i32; }
             break;
         }
         wild uint8->:name = #wild_ptr<uint8>(entry + 19i64);
         if ((raw c_fnmatch(pat, name, how)) != 0i32) { continue; }
-        rc = raw join(prefix, name, directory, flags, out, h, err);
+        rc = raw join(prefix, name, directory, false, flags, out, h, err);
         if (rc != 0i32) { break; }
     }
     discard(raw c_closedir(dir, h, err));
     pass rc;
 };
 
-// Keep only the prefixes at the current path depth. The final component
-// appends to the caller's vector. No recursion or fixed component limit.
-func:expand = int32(int64:p, int32:flags, Paths->:out, Heap->:h, Errors->:err) never fails {
-    wild uint8->:pat = #wild_ptr<uint8>(p);
-    Paths:cur = Paths{count: 0i64, items: 0i64, offset: 0i64, capacity: 0i64};
-    int64:i = 0i64;
-    while (pat[i] == 47u8) unbounded { i = i + 1i64; }
-    if (pat[i] == 0u8) {
-        if (i != 0i64 && !(raw add(out, raw c_strdup(pat, h, @err.code), h, err))) { pass 1i32; }
-        pass 0i32;
-    }
-    if (!(raw add(@cur, raw c_strndup(pat, i =>! uint64, h, @err.code), h, err))) { pass 1i32; }
-    int32:rc = 0i32;
-    while (cur.count != 0i64) unbounded {
-        int64:start = i;
-        while (pat[i] != 0u8 && pat[i] != 47u8) unbounded { i = i + 1i64; }
-        bool:slash = pat[i] == 47u8;
-        if (slash) {
-            pat[i] = 0u8;
-            i = i + 1i64;
-            while (pat[i] == 47u8) unbounded { i = i + 1i64; }
-        }
-        Paths:next = Paths{count: 0i64, items: 0i64, offset: 0i64, capacity: 0i64};
-        wild int64->:v = #wild_ptr<int64>(cur.items);
-        for (int64:j in 0i64...cur.count) {
-            wild uint8->:component = #wild_ptr<uint8>(p + start);
-            if (pat[i] == 0u8) { rc = raw expand_dir(v[j], component, slash, flags, out, h, err); }
-            else { rc = raw expand_dir(v[j], component, true, flags, @next, h, err); }
-            if (rc != 0i32) { break; }
-        }
-        discard(raw c_globfree(@cur, h));
-        cur = next;
-        if (rc != 0i32 || pat[i] == 0u8) { break; }
-    }
-    discard(raw c_globfree(@cur, h));
-    pass rc;
+// Save the two sets of prefixes and the current component across an
+// error callback. The ABI bridge owns one zeroed cursor per glob call.
+pub struct:Cursor = {
+    int64:problem; int64:code; int64:pattern; int64:before;
+    int64:i; int64:start; int64:j; int64:slash;
+    Paths:cur; Paths:next;
 };
 
-pub func:c_glob = int32(wild uint8->:pat, int32:flags, int64:callback, Paths->:out, Heap->:h, Errors->:err) never fails {
+func:begin = int32(Cursor->:s, wild uint8->:pat, int32:flags, Paths->:out, Heap->:h, Errors->:err) never fails {
     if ((flags & 32i32) == 0i32) {
         out.count = 0i64;
         out.items = 0i64;
         out.capacity = 0i64;
         if ((flags & 8i32) == 0i32) { out.offset = 0i64; }
     }
-    if (callback != 0i64) { err.code = 95i32; pass 2i32; }
-    int64:p = raw c_strdup(pat, h, @err.code);
-    if (p == 0i64) { pass 1i32; }
-    int64:old_count = out.count;
-    int32:rc = raw expand(p, flags, out, h, err);
-    drop dispose(h, p);
+    s.before = out.count;
+    s.pattern = raw c_strdup(pat, h, @err.code);
+    if (s.pattern == 0i64) { pass 1i32; }
+    while (pat[s.i] == 47u8) unbounded { s.i = s.i + 1i64; }
+    if (pat[s.i] == 0u8) {
+        if (s.i != 0i64 && !(raw add(out, raw c_strdup(pat, h, @err.code), h, err))) { pass 1i32; }
+    } else if (!(raw add(@s.cur, raw c_strndup(pat, s.i =>! uint64, h, @err.code), h, err))) { pass 1i32; }
+    pass 0i32;
+};
+
+func:expand = int32(Cursor->:s, int32:flags, Paths->:out, int64:dot, Heap->:h, Errors->:err) never fails {
+    wild uint8->:pat = #wild_ptr<uint8>(s.pattern);
+    while (s.cur.count != 0i64) unbounded {
+        if (s.j == 0i64) {
+            s.start = s.i;
+            while (pat[s.i] != 0u8 && pat[s.i] != 47u8) unbounded { s.i = s.i + 1i64; }
+            s.slash = is (pat[s.i] == 47u8) : 1i64 : 0i64;
+            if (s.slash != 0i64) {
+                pat[s.i] = 0u8;
+                s.i = s.i + 1i64;
+                while (pat[s.i] == 47u8) unbounded { s.i = s.i + 1i64; }
+            }
+        }
+        wild int64->:v = #wild_ptr<int64>(s.cur.items);
+        wild uint8->:component = #wild_ptr<uint8>(s.pattern + s.start);
+        while (s.j < s.cur.count) unbounded {
+            int64:base = v[s.j];
+            s.j = s.j + 1i64;
+            int32:rc = 0i32;
+            if (pat[s.i] == 0u8) { rc = raw expand_dir(base, component, s.slash != 0i64, flags, out, h, err); }
+            else { rc = raw expand_dir(base, component, true, flags, @s.next, h, err); }
+            if (rc == 2i32) {
+                wild uint8->:prefix = #wild_ptr<uint8>(base);
+                s.problem = is (prefix[0i64] == 0u8) : dot : base;
+                s.code = err.code => int64;
+                pass -1i32;
+            }
+            if (rc != 0i32) { pass rc; }
+        }
+        discard(raw c_globfree(@s.cur, h));
+        s.cur = s.next;
+        s.next = Paths{count: 0i64, items: 0i64, offset: 0i64, capacity: 0i64};
+        s.j = 0i64;
+    }
+    pass 0i32;
+};
+
+pub func:c_glob_step = int32(Cursor->:s, wild uint8->:pat, int32:flags, Paths->:out, int32:stop,
+                             int64:dot, Heap->:h, Errors->:err) never fails {
+    int32:rc = 0i32;
+    if (s.pattern == 0i64) { rc = raw begin(s, pat, flags, out, h, err); }
+    else if (stop != 0i32 || (flags & 1i32) != 0i32) { rc = 2i32; }
+    if (rc == 0i32) { rc = raw expand(s, flags, out, dot, h, err); }
+    if (rc == -1i32) { pass rc; }
+    discard(raw c_globfree(@s.cur, h));
+    discard(raw c_globfree(@s.next, h));
+    if (s.pattern != 0i64) { drop dispose(h, s.pattern); }
     if (rc != 0i32) { pass rc; }
+    int64:old_count = s.before;
     if (out.count == old_count) {
         if ((flags & 16i32) == 0i32) { pass 3i32; }
         if (!(raw add(out, raw c_strdup(pat, h, @err.code), h, err))) { pass 1i32; }

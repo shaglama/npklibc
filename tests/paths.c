@@ -13,6 +13,13 @@
 #include <stdio.h>
 #define CHECK(x) do { if (!(x)) return __LINE__; } while (0)
 
+static int calls, stop;
+static int fail_dir(const char *path, int code) {
+    if (code!=EACCES || strncmp(path,"moved",5)) _exit(120);
+    ++calls;
+    return stop;
+}
+
 int main(void) {
     char tmp[4096], longname[256], *base = getcwd(NULL, 0);
     CHECK(base && getcwd(tmp, sizeof tmp) && !strcmp(tmp, base));
@@ -75,6 +82,23 @@ int main(void) {
     CHECK(glob("missing*", 0, NULL, &g) == GLOB_NOMATCH);
     CHECK(!glob("missing*", GLOB_NOCHECK, NULL, &g) && !strcmp(g.gl_pathv[0], "missing*"));
     globfree(&g);
+    CHECK(!glob("moved/s*/*",0,fail_dir,&g) && g.gl_pathc==2 && !calls);
+    globfree(&g);
+    CHECK(!chmod("moved",0100));
+    if (access("moved",R_OK)<0) {
+        CHECK(!glob("moved/sub/a",0,fail_dir,&g) && g.gl_pathc==1 && !calls);
+        globfree(&g);
+        stop=1;
+        CHECK(glob("moved/*",0,fail_dir,&g)==GLOB_ABORTED && calls==1);
+        globfree(&g);
+        stop=0;
+        CHECK(glob("moved/*",GLOB_NOCHECK,fail_dir,&g)==0 && calls==2);
+        CHECK(g.gl_pathc==1 && !strcmp(g.gl_pathv[0],"moved/*"));
+        globfree(&g);
+        CHECK(glob("moved/*",GLOB_ERR,fail_dir,&g)==GLOB_ABORTED && calls==3);
+        globfree(&g);
+    }
+    CHECK(!chmod("moved",0700));
     CHECK(!rmdir("moved/sub/.hidden") && !unlink("moved/sub/z") && !unlink("moved/sub/a"));
     CHECK(!unlink("moved/alias") && !rmdir("moved/sub") && !rmdir("moved"));
     char *args[] = {"demo", "-abstuff", "-c", "next", "--", "-z", NULL};
