@@ -1,0 +1,123 @@
+# Implementation queue
+
+Read each row as an ID, the IDs it needs, the current state, a change and the evidence required to close it. A dash means no prerequisite. Use `open`, `active`, `blocked` or `done`. Keep rows in dependency order. Each stage carries forward the tests from earlier stages. When a row needs several reviews, split it and preserve its downstream dependencies.
+
+## 0. First static executable
+
+| ID | Needs | State | Deliver | Exit test |
+| --- | --- | --- | --- | --- |
+| 001 | - | done | Bootstrap pinned npkc and LLVM, check the plan | Cold and cached verification, reject corrupt input and broken dependency |
+| 002 | 001 | open | Typed C entry wrappers and deterministic archive | Reject a changed IR signature, allowlist exports and inspect undefined symbols |
+| 003 | 002 | open | crt1, stack limit, argv, envp, immediate termination | Check aligned C entry, argv sentinels, returned status and deliberate trap |
+| 004 | 003 | open | memcpy, memmove, memset, memcmp, memchr | Sweep overlap directions, canaries, unsigned bytes, alignment and exact bounds |
+| 005 | 004 | open | Length, comparison, search and copy of byte strings | Match both references through NUL, count limits, high bytes and guard pages |
+| 006 | 003 | open | Single-thread errno, read, write, close | Pipe echo including embedded NUL, EOF, bad descriptor and errno preservation |
+| 007 | 003 | open | C locale ctype functions | Match all unsigned bytes and EOF after predicate normalization |
+| 008 | 004 005 006 007 | open | Static C demo using suite tools | Check exact stdout and status, inspect ELF, run at O0 and O2 |
+| 009 | 005 | open | Local baseline and language probes | Report both native libraries and scan across the 2048 byte boundary |
+
+## 1. Allocation, environment and scalar conversions
+
+| ID | Needs | State | Deliver | Exit test |
+| --- | --- | --- | --- | --- |
+| 101 | 008 | open | LP64 limits, integer types, feature macros and header ownership | Compare sizeof, alignof, offsetof and type identities across three compilers |
+| 102 | 101 | open | mmap and munmap substrate, checked rounding and page size from auxv | Unaligned offsets, overflow, address-space limit, guard faults and unmapping |
+| 103 | 102 | open | malloc and free with direct mappings and explicit zero-size policy | Trace sizes and alignment through max_align_t, force ENOMEM and check leaks |
+| 104 | 103 | open | calloc, realloc, aligned_alloc, posix_memalign | Product overflow, prefix preservation, failed resize keeps old allocation, errno rules |
+| 105 | 104 | open | Small size classes, reuse, coalescing and large allocation policy | Replay random lifetimes against a shadow heap, track RSS and calls to kernel |
+| 106 | 104 | open | getenv, environ, putenv, setenv, unsetenv and clearenv | Check inherited and empty values, aliasing and injected allocation failure |
+| 107 | 007 101 | open | strtol family, intmax, atoi family and C23 base prefixes | All bases, no digits, end pointer, signed extrema, saturation and ERANGE |
+| 108 | 104 | open | strdup, strndup, spans, tokenization, concatenation and substring search | Match offsets and writes, adversarial repeated prefixes, independent strtok_r state |
+| 109 | 101 | open | abs, div families, rand, srand, bsearch and qsort | Check signed division, seed replay, duplicates, awkward widths and callbacks |
+| 110 | 104 106 | open | atexit, quick_exit, exit, assert and abort | Child harness checks LIFO order, recursion, NDEBUG, signal and status |
+| 111 | 105 107 108 109 110 | open | Option-driven in-memory filter and QOI without stdio | Rebuild from source, decode and encode a tiny image, compare pixels and failure cleanup |
+
+## 2. Descriptors to streams
+
+| ID | Needs | State | Deliver | Exit test |
+| --- | --- | --- | --- | --- |
+| 201 | 101 | open | open, openat, creat, lseek, fcntl, dup family and pipe | Probe variadic mode, close-on-exec, offsets beyond 4 GiB, short writes and nonblocking pipes |
+| 202 | 201 | open | stat family, access, umask, truncate, unlink, rename and temporary files | Compare layouts and metadata, symlinks, sparse files and exclusive creation |
+| 203 | 104 201 | open | Opaque FILE, stdin, stdout, stderr, fopen, fdopen, fclose | Check mode grammar, append, ownership on failure, descriptor reuse and leak counts |
+| 204 | 203 110 | open | fread, fwrite, fflush, setvbuf and exit flushing | Force split items, full pipe, delayed errors, line buffering and update-stream switches |
+| 205 | 204 | open | getc, putc families, fgets, fputs, puts, ungetc and status flags | Distinguish EOF from 0xff, pushback, clearerr, bounded input and unterminated final line |
+| 206 | 205 | open | ftell, fseek, fgetpos, fsetpos, rewind, freopen and fileno | Logical offsets after read-ahead and pushback, append seeks, failed reopen and ESPIPE |
+| 207 | 206 | open | getline, getdelim, tmpfile, fmemopen and open_memstream | Embedded zeros, growth, borrowed buffers, final NUL and exhaustion |
+| 208 | 202 207 111 | open | Copy program and QOI file round trip | Compare file bytes, outputs after close and truncated-input behavior against both libraries |
+
+## 3. Common formatting and diagnostics
+
+| ID | Needs | State | Deliver | Exit test |
+| --- | --- | --- | --- | --- |
+| 301 | 101 | open | SysV va_list reader and callback probes | Mix GP, FP, long double, promoted narrow values and stack spills, verify va_copy |
+| 302 | 301 107 | open | Integer, string, character and pointer rendering to a bounded sink | Width, precision, flags, alternate forms, truncation and zero-size destination |
+| 303 | 302 204 | open | printf family, v forms, dprintf and allocated sinks | Formatting versus output errors, length modifiers, percent-n, partial output and overflow |
+| 304 | 107 205 301 | open | scanf family for integers, bytes and scansets | Suppression, field widths, EOF, assignment count, unconsumed bytes and percent-n |
+| 305 | 205 | open | strerror, perror, error tables and reentrant variants | Known and unknown values, short buffers and stream failures in C locale |
+| 306 | 303 304 305 208 | open | xxHash utility and zlib minigzip | Native test vectors, binary pipes, file round trips and damaged inputs |
+
+## 4. Processes, time and filesystem utilities
+
+| ID | Needs | State | Deliver | Exit test |
+| --- | --- | --- | --- | --- |
+| 401 | 202 | open | Directories, links, permissions, ownership, cwd and *at calls | Walk a sandbox with long names, symlinks, renamed parents and vanished entries |
+| 402 | 401 108 | open | getopt, basename, dirname, realpath, fnmatch and glob | Escapes, leading dots, option termination, symlink loops and sorted results |
+| 403 | 101 | open | clock_gettime, timespec_get, time, difftime, sleep and timers | Compare resolution, monotonic ordering, EINTR remainder and overflow |
+| 404 | 403 | open | UTC calendar, local zones, mktime, strftime and parsing | Leap centuries, negative epochs, 2038, DST folds and pinned zone transitions |
+| 405 | 003 | open | Signal masks, actions, raise, alternate stack and restorer | Deliver to isolated children, test masks, reentry and interrupted I/O |
+| 406 | 405 | open | setjmp, longjmp and signal-preserving forms | Callee-saved registers, zero maps to one, nested jumps and restored mask |
+| 407 | 201 405 106 | open | fork, exec family, wait, spawn, system and popen | Child environment, PATH lookup, descriptor actions, statuses and no zombies |
+| 408 | 401 403 | open | IDs, groups, resources, sysconf, terminal modes and isatty | Unprivileged failures, limits and pseudo-terminal round trip |
+| 409 | 306 402 404 406 407 408 | open | Directory walker and chibicc driver | Rebuild, preprocess, compile and run a fixture, compare diagnostics and exit status |
+
+## 5. Floating point, locale and wide interfaces
+
+| ID | Needs | State | Deliver | Exit test |
+| --- | --- | --- | --- | --- |
+| 501 | 101 | open | float.h, classification, fenv and elementary libm | Verify signed zero, subnormals, exception flags, rounding modes and x87 precision |
+| 502 | 501 107 | open | Decimal and hex strtof, strtod and strtold | Compare hard ties, halfway neighbors, huge exponents, end pointer and range against MPFR |
+| 503 | 502 303 304 | open | Floating printf and scanf conversions | Round trips, ties, hex, signed zero, special values, precision limits and stream errors |
+| 504 | 501 | open | Exponential, logarithmic, power and trigonometric families | Publish per-type error bounds and worst inputs against high precision at range boundaries |
+| 505 | 504 | open | Hyperbolic, special, complex and type-generic mathematics | Check poles, branch cuts, infinities, dispatch and exception behavior by function |
+| 506 | 007 104 | open | C and UTF-8 locale objects, localeconv, collation and time categories | Isolated state, category switches, invalid locale and consistent transformation keys |
+| 507 | 506 | open | uchar, multibyte conversion, wide classification and string routines | Split every UTF-8 length, invalid sequences, reset state, WEOF and surrogate handling |
+| 508 | 507 503 | open | Wide streams, orientation, wide formats and numeric conversions | Mixed orientation refusal, stateful seeks, code point counts and EILSEQ |
+| 509 | 409 504 503 506 | open | Lua without dynamic modules | Run language tests under fixed locale and timezone, log each omitted module and reason |
+
+## 6. Concurrency and network programs
+
+| ID | Needs | State | Deliver | Exit test |
+| --- | --- | --- | --- | --- |
+| 601 | 405 104 | open | Static TLS image, guards, per-thread errno and teardown | Independent aligned initializers, zero fill, stack trap and destructor order |
+| 602 | 601 | open | pthread lifecycle, attributes, join, detach, self and keys | Race startup and exit, reuse IDs, bound mappings and count destructors |
+| 603 | 602 | open | Futex locks, mutex attributes, once and condition variables | Contention, timeout clocks, spurious wakeups and lost wakeup stress |
+| 604 | 603 | open | rwlocks, barriers, spin locks, semaphores, C threads and atomics | Litmus tests with bounded timeouts, try paths, alignments and cancellation points |
+| 605 | 603 407 204 105 506 | open | Cancellation, cleanup, atfork and shared-state audit | Concurrent alloc, locale, environment, streams, fork and signal delivery under pressure |
+| 606 | 201 403 | open | poll, select, epoll, socket lifecycle and address conversion | Loopback IPv4, IPv6 and Unix sockets, nonblocking connect, deadlines and half close |
+| 607 | 606 104 | open | sendmsg, recvmsg, ancillary data, vectored and positioned I/O | Descriptor transfer, truncation, scatter boundaries and preserved offsets |
+| 608 | 606 605 | open | hosts, services, getaddrinfo, getnameinfo and DNS | Offline fixture server with timeouts, aliases, malformed replies, TCP fallback and cleanup |
+| 609 | 605 607 504 503 401 | open | SQLite static, extension loading disabled | Transactions, locking, rollback and parallel readers, compare database contents after reopen |
+
+## 7. Broader Unix and shared libraries
+
+| ID | Needs | State | Deliver | Exit test |
+| --- | --- | --- | --- | --- |
+| 701 | 601 202 | open | Static PIE startup and relocation before first C call | Multiple randomized load bases, TLS and constructors, reject unsupported relocation |
+| 702 | 701 | open | PIC shared objects, loader bootstrap, dependencies and search paths | Relocation fixtures from three linkers, missing libraries and cyclic dependency graphs |
+| 703 | 702 605 | open | Symbol lookup, versions, dynamic TLS, constructors and destructors | Interposition order, late thread access, teardown and invalid ELF fixtures |
+| 704 | 703 | open | dlopen, dlsym, dlclose, dlerror and module integration | Reload shared modules in Lua and SQLite, reference counts and per-thread errors |
+| 705 | 605 408 | open | passwd, group, locale data, iconv, regex and word expansion | Hermetic databases, conversion state, matching corpus and disabled command substitution |
+| 706 | 607 605 | open | POSIX IPC, shared memory, queues, AIO and scheduling | Cross-process visibility, unlink lifetime, timeouts and resource refusal |
+| 707 | 705 706 608 | open | Remaining POSIX utilities used by shell and build tools | Run a small shell and a configure script in a scratch sysroot, classify each missing interface |
+
+## 8. Completeness and performance review
+
+| ID | Needs | State | Deliver | Exit test |
+| --- | --- | --- | --- | --- |
+| 801 | 101 | open | Inventory all profile declarations and feature guards | Every required header, macro, type, function and object has a test or an open row |
+| 802 | 801 505 508 604 | open | Close C17 gaps and reconcile compiler headers | Hosted conformance runs with npkcee, GCC and Clang, no missing required entries |
+| 803 | 802 | open | C23 delta including stdbit, stdckdint, sized free and explicit clearing | Test versioned namespaces, new conversions, optimizer retention and negative compile cases |
+| 804 | 801 707 704 | open | POSIX option groups and prioritized GNU and BSD additions | Publish support matrix by option, legacy alias and real consumer, test feature isolation |
+| 805 | 009 111 208 | open | Tune byte operations, allocator and stream hot paths as they land | Baseline and optimized results with guards, code size, fallback CPU and real application |
+| 806 | 803 804 805 509 609 | open | Versioned sysroot, pkg-config and toolchain release scripts | Two clean builds match, install under a temporary prefix, rebuild samples, uninstall cleanly |
+| 807 | 806 | open | Evaluate i386, time64, other targets and binary compatibility | Explicit feasibility record per ABI with tool gaps, layout probes and maintenance cost |
