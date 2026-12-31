@@ -13,7 +13,9 @@ int main(void) {
     struct timespec a,b,r;
     struct timeval tv;
     CHECK(!clock_getres(CLOCK_MONOTONIC,&r) && (r.tv_nsec || r.tv_sec));
-    CHECK(!clock_gettime(CLOCK_MONOTONIC,&a));
+    errno=EDOM;
+    CHECK(!clock_gettime(CLOCK_MONOTONIC,&a) && errno==EDOM);
+    CHECK(clock_gettime(99999,&b)==-1 && errno==EINVAL);
     struct timespec delay = {0,1000000};
     CHECK(!nanosleep(&delay,NULL) && !clock_nanosleep(CLOCK_MONOTONIC,0,&delay,NULL));
     CHECK(!clock_gettime(CLOCK_MONOTONIC,&b) && (b.tv_sec-a.tv_sec)*1000000000L+b.tv_nsec-a.tv_nsec >= 2000000);
@@ -37,6 +39,24 @@ int main(void) {
         CHECK(strftime(buf,11,"%F",&t) == 10 && !strcmp(buf,dates[i]));
         CHECK(!strftime(buf,10,"%F",&t));
     }
+    /* Check a whole Gregorian cycle, including every century boundary,
+       against a simple forward counter starting on Saturday 1600-01-01. */
+    time_t tick=-11676096000L;
+    int dow=6;
+    const int lengths[]={31,28,31,30,31,30,31,31,30,31,30,31};
+    for (int y=1600;y<2000;y++) {
+        int yd=0, leap=(y%4==0 && (y%100!=0 || y%400==0));
+        for (int m=0;m<12;m++) {
+            for (int d=1;d<=lengths[m]+(leap && m==1);d++) {
+                CHECK(gmtime_r(&tick,&t) && t.tm_year==y-1900 && t.tm_mon==m && t.tm_mday==d);
+                CHECK(t.tm_yday==yd && t.tm_wday==dow);
+                tick+=86400;
+                yd++;
+                dow=(dow+1)%7;
+            }
+        }
+    }
+    CHECK(tick==946684800L && dow==6);
     time_t huge = LONG_MAX;
     CHECK(!gmtime_r(&huge,&t) && errno == EOVERFLOW);
     for (time_t s=-12000000000L; s<12000000000L; s+=5432191) {

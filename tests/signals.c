@@ -62,7 +62,9 @@ static int exercise(void) {
     }
     struct sigaction timer = {.sa_handler=tick};
     CHECK(!sigemptyset(&timer.sa_mask) && !sigaction(SIGALRM,&timer,NULL));
-    struct itimerval delay={{0,0},{0,20000}};
+    /* Keep a second tick available if the child is descheduled between
+       arming the timer and entering a blocking call. */
+    struct itimerval delay={{0,20000},{0,20000}}, off={{0,0},{0,0}};
     struct timespec req={2,0}, rem={0,0};
     CHECK(!setitimer(ITIMER_REAL,&delay,NULL));
     CHECK(nanosleep(&req,&rem)<0 && errno==EINTR && rem.tv_sec>=1 && interrupted==SIGALRM);
@@ -72,6 +74,7 @@ static int exercise(void) {
     CHECK(!close(pipefd[0]) && !close(pipefd[1]));
     CHECK(!sigemptyset(&mask) && !setitimer(ITIMER_REAL,&delay,NULL));
     CHECK(sigsuspend(&mask)==-1 && errno==EINTR);
+    CHECK(!setitimer(ITIMER_REAL,&off,NULL));
     return 0;
 }
 int main(void) {

@@ -25,6 +25,10 @@ def services(root, suite=False):
     subprocess.run([linker, "-static", "--gc-sections", "-o", jump, root / "crt1.o",
                     root / "jump.o", root / "libc.a"], check=True)
     check(jump)
+    fallback = root / "clock-fallback"
+    compile_c("tests/clock_fallback.c", fallback, "npklibc", "O2" if suite else root.name,
+              "npkcee" if suite else "gcc")
+    check(fallback)
     for name in ("paths", "calendar", "signals", "process", "resources", "literals"):
         reference = None
         for lib in (("glibc", "npklibc") if suite else ("glibc", "musl", "npklibc")):

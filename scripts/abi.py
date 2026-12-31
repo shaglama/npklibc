@@ -190,6 +190,7 @@ SIGNATURES = {
         "cfsetospeed": "i32 ptr i32:errno",
         "sysconf": "i64 i32:errno",
     },
+    "vdso": {"__npk_resolve_clock": "addr addr ptr"},
     "io": {
         "getuid": "i32",
         "geteuid": "i32",
@@ -226,7 +227,7 @@ SIGNATURES = {
         "waitpid": "i32 i32 ptr i32",
         "wait": "i32 ptr",
         "time": "i64 ptr",
-        "clock_gettime": "i32 i32 ptr",
+        "__npk_clock_syscall": "i32 i32 ptr",
         "clock_getres": "i32 i32 ptr",
         "nanosleep": "i32 ptr ptr",
         "gettimeofday": "i32 ptr ptr",
@@ -309,7 +310,9 @@ def wrapper(module, name, sig, ir):
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
     print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    scope = "internal " if name.startswith("vexec") or name in {"__npk_fp_prefix", "__npk_pop", "__npk_quotient", "__npk_sort_step", "__npk_find_step"} else ""
+    internal = {"__npk_fp_prefix", "__npk_pop", "__npk_quotient", "__npk_sort_step",
+                "__npk_find_step", "__npk_resolve_clock", "__npk_clock_syscall"}
+    scope = "internal " if name.startswith("vexec") or name in internal else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid {{')
     values = []
     for i, t in enumerate(args):
@@ -424,7 +427,7 @@ def emit(unit, ir):
     print('declare ptr @__errno_location()')
     if unit in ("core", "va_probe") and '%"npk.args.Args" = type { i32, i32, i64, i64 }' not in ir:
         sys.exit("unexpected SysV va_list layout")
-    modules = [unit]
+    modules = ["io", "vdso"] if unit == "io" else [unit]
     if unit == "core":
         modules = ["heap", "env", "text", "files", "stdio", "extended", "render", "scan",
                    "diagnostics", "directory", "match", "expand", "clocks", "calendar",
@@ -511,7 +514,7 @@ def emit(unit, ir):
             wrapper(module, name, sig, ir)
     if unit == "core":
         variadic_entries(["render", "scan", "execute"])
-    if unit in {"util", "finish", "numbers"}:
+    if unit in {"util", "finish", "numbers", "io"}:
         print(Path(f"src/x86_64/{unit}.ll").read_text())
 
 

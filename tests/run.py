@@ -18,8 +18,13 @@ isatty tcsetattr cfmakeraw cfgetospeed cfgetispeed cfsetispeed cfsetospeed sysco
 getuid geteuid getgid getegid getgroups setuid setgid seteuid setegid
 getpgrp getpgid setpgid getsid setsid getrlimit setrlimit getrusage tcgetattr
 tcdrain tcflow tcflush tcsendbreak
-posix_spawn posix_spawnp posix_spawn_file_actions_init posix_spawn_file_actions_destroy posix_spawn_file_actions_addclose posix_spawn_file_actions_adddup2 posix_spawn_file_actions_addopen posix_spawnattr_init posix_spawnattr_destroy
-posix_spawnattr_getflags posix_spawnattr_setflags posix_spawnattr_getpgroup posix_spawnattr_setpgroup posix_spawnattr_getsigmask posix_spawnattr_setsigmask posix_spawnattr_getsigdefault posix_spawnattr_setsigdefault
+posix_spawn posix_spawnp posix_spawn_file_actions_init posix_spawn_file_actions_destroy
+posix_spawn_file_actions_addclose posix_spawn_file_actions_adddup2
+posix_spawn_file_actions_addopen posix_spawnattr_init posix_spawnattr_destroy
+posix_spawnattr_getflags posix_spawnattr_setflags
+posix_spawnattr_getpgroup posix_spawnattr_setpgroup
+posix_spawnattr_getsigmask posix_spawnattr_setsigmask
+posix_spawnattr_getsigdefault posix_spawnattr_setsigdefault
 popen pclose
 execv execvp execvpe execl execlp execle system
 sigemptyset sigfillset sigaddset sigdelset sigismember raise sigaction signal setjmp
@@ -79,11 +84,13 @@ def symbols(path, flag):
 def artifacts(root):
     exported = symbols(root / "libc.a", "--defined-only")
     require(sorted(exported) == sorted(PUBLIC + FLOOR), f"{root} unexpected exports {exported}")
-    require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["_start", "environ", "getpagesize"],
+    require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["__npk_vdso", "_start", "environ", "getpagesize"],
             "unexpected startup symbols")
     for unit in ("bytes", "ctype", "io", "strings", "core", "numbers", "util", "finish"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
         allowed = set(FLOOR + ["__errno_location"])
+        if unit == "io":
+            allowed.add("__npk_vdso")
         if unit == "core":
             allowed.add("environ")
         if unit == "finish":

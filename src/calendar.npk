@@ -46,19 +46,30 @@ func:split = bool(int64:stamp, wild TM->:t, Errors->:err) never fails {
     if (stamp < -68000000000000000i64 || stamp > 68000000000000000i64) { err.code = 75i32; pass false; }
     int64:days = raw floor_div(stamp, 86400i64);
     int64:sec = stamp - days * 86400i64;
-    int64:y = raw year_of(days);
-    if (y - 1900i64 < -2147483648i64 || y - 1900i64 > 2147483647i64) { err.code = 75i32; pass false; }
-    int64:day = days - (raw jan(y));
-    t.year = (y - 1900i64) =>! int32;
-    t.yday = day =>! int32;
-    t.wday = (raw weekday(days)) =>! int32;
-    int64:m = 0i64;
-    while (day >= (raw month_days(y, m))) decreases day {
-        day = day - (raw month_days(y, m));
-        m = m + 1i64;
+    // Start each 400-year cycle on March 1, so February 29 ends a year.
+    // Within a cycle remove the extra days at four-year boundaries, put
+    // the three skipped century days back, and cap the final leap day.
+    int64:march = days + 719468i64;
+    int64:cycle = raw floor_div(march, 146097i64);
+    int64:d = march - cycle * 146097i64;
+    int64:yr = (d - d / 1460i64 + d / 36524i64 - d / 146096i64) / 365i64;
+    int64:day = d - (365i64 * yr + yr / 4i64 - yr / 100i64);
+    // March through July and August through December each take 153 days.
+    int64:m = (5i64 * day + 2i64) / 153i64;
+    int64:y = cycle * 400i64 + yr;
+    t.mday = (day - (153i64 * m + 2i64) / 5i64 + 1i64) =>! int32;
+    if (m >= 10i64) {
+        y = y + 1i64;
+        t.month = (m - 10i64) =>! int32;
+        t.yday = (day - 306i64) =>! int32;
+    } else {
+        bool:leap = yr % 4i64 == 0i64 && (yr == 0i64 || yr % 100i64 != 0i64);
+        t.month = (m + 2i64) =>! int32;
+        t.yday = (day + (is (leap) : 60i64 : 59i64)) =>! int32;
     }
-    t.month = m =>! int32;
-    t.mday = (day + 1i64) =>! int32;
+    if (y - 1900i64 < -2147483648i64 || y - 1900i64 > 2147483647i64) { err.code = 75i32; pass false; }
+    t.year = (y - 1900i64) =>! int32;
+    t.wday = (raw weekday(days)) =>! int32;
     t.sec = (sec % 60i64) =>! int32;
     t.minute = (sec / 60i64 % 60i64) =>! int32;
     t.hour = (sec / 3600i64) =>! int32;
