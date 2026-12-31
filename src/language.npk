@@ -5,3 +5,4 @@ use "./multibyte.npk".*;
 use "./wide.npk".*;
 use "./calendar.npk".*;
 use "./dates.npk".*;
+use "./wnumbers.npk".*;

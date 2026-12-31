@@ -1,4 +1,4 @@
-// One pending byte is enough to preserve the first nonmatching character.
+// One pending input unit is enough to preserve the first nonmatching character.
 // Do not refill on advance. A width-limited field on a pipe must finish
 // without waiting for another byte.
 mod:scan;
@@ -7,6 +7,10 @@ use "./real_input.npk".*;
 use "./args.npk".*;
 use "./bytes.npk".*;
 use "./stdio.npk".*;
+use "./wio.npk".*;
+use "./wstrings.npk".*;
+use "./multibyte.npk".*;
+use "./space.npk".*;
 use "./stream.npk".*;
 use "./files.npk".*;
 use "./numbers.npk".*;
@@ -14,15 +18,18 @@ use "./ctype.npk".*;
 
 fixed int32:EMPTY = -2i32;
 fixed int32:END = -1i32;
-struct:Source = { int64:file; int64:data; int64:used; int32:pending; };
+struct:Source = { int64:file; int64:data; int64:used; int32:pending; bool:utf; };
 
-func:peek = int32(Source->:src, int64->:list, Errors->:err) never fails {
+// Specialize the scanner for the input unit, so byte scans never have
+// to choose between a byte load and a scalar decoder in the inner loop.
+func:peek<T> = int32(Source->:src, int64->:list, Errors->:err) never fails {
+    bool:wide = #size_of<T>() == 4i64;
     if (src.pending == EMPTY) {
         if (src.file == 0i64) {
-            wild uint8->:p = #wild_ptr<uint8>(src.data);
-            int32:c = p[src.used] => int32;
+            int32:c = raw format_unit(src.data,wide,src.used);
             src.pending = is (c == 0i32) : END : c;
-        } else { src.pending = raw c_fgetc(raw stream(src.file), list, err); }
+        } else if (wide) { src.pending = raw read_wide(raw stream(src.file),list,err); }
+        else { src.pending = raw c_fgetc(raw stream(src.file), list, err); }
     }
     pass src.pending;
 };
@@ -33,14 +40,26 @@ func:advance = NIL(Source->:src) never fails {
     pass NIL;
 };
 
-func:spaces = NIL(Source->:src, int64->:list, Errors->:err) never fails {
-    while ((raw c_isspace(raw peek(src, list, err))) != 0i32) unbounded { drop advance(src); }
+func:spaces<T> = NIL(Source->:src, int64->:list, Errors->:err) never fails {
+    bool:utf = #size_of<T>() == 4i64 && src.utf;
+    if (src.file == 0i64) {
+        int64:i = src.used;
+        int32:c = raw format_unit(src.data,#size_of<T>() == 4i64,i);
+        while (raw wide_space(c,utf)) unbounded {
+            i = i + 1i64;
+            c = raw format_unit(src.data,#size_of<T>() == 4i64,i);
+        }
+        src.used = i;
+        src.pending = is (c == 0i32) : END : c;
+        pass NIL;
+    }
+    while (raw wide_space(raw peek::<T>(src,list,err),utf)) unbounded { drop advance(src); }
     pass NIL;
 };
 
 // Called with the first non-space character pending. An incomplete sign
 // or prefix is a matching failure after consuming that prefix.
-func:integer = bool(Source->:src, uint8:c, int64:width, int64:size, int64:dest,
+func:integer<T> = bool(Source->:src, uint8:c, int64:width, int64:size, int64:dest,
                     int64->:list, Errors->:err) never fails {
     uint64:base = 10u64;
     if (c == 105u8) { base = 0u64; }
@@ -52,7 +71,7 @@ func:integer = bool(Source->:src, uint8:c, int64:width, int64:size, int64:dest,
     if (c == 112u8 && src.pending == 40i32) {
         wild uint8->:p = "(nil)".ptr =>! wild uint8->;
         for (int64:i in 0i64...5i64) {
-            if (i >= width || (raw peek(src, list, err)) != (p[i] => int32)) { pass false; }
+            if (i >= width || (raw peek::<T>(src, list, err)) != (p[i] => int32)) { pass false; }
             drop advance(src);
         }
         if (dest != 0i64) { drop store_int(dest, 8i64, 0i64); }
@@ -64,12 +83,12 @@ func:integer = bool(Source->:src, uint8:c, int64:width, int64:size, int64:dest,
         remaining = remaining - 1i64;
     }
     bool:seen = false;
-    if (remaining > 0i64 && (raw peek(src, list, err)) == 48i32) {
+    if (remaining > 0i64 && (raw peek::<T>(src, list, err)) == 48i32) {
         drop advance(src);
         remaining = remaining - 1i64;
         seen = true;
         if (remaining > 0i64 && (base == 0u64 || base == 2u64 || base == 16u64)) {
-            int32:prefix = (raw peek(src, list, err)) | 32i32;
+            int32:prefix = (raw peek::<T>(src, list, err)) | 32i32;
             if ((prefix == 120i32 && base != 2u64) || (prefix == 98i32 && base == 2u64)) {
                 drop advance(src);
                 remaining = remaining - 1i64;
@@ -82,8 +101,8 @@ func:integer = bool(Source->:src, uint8:c, int64:width, int64:size, int64:dest,
     if (base == 0u64) { base = 10u64; }
     uint64:v = 0u64;
     while (remaining > 0i64) decreases remaining {
-        int32:ch = raw peek(src, list, err);
-        if (ch == END) { break; }
+        int32:ch = raw peek::<T>(src,list,err);
+        if (ch < 0i32 || ch > 127i32) { break; }
         uint64:d = raw digit(ch =>! uint8);
         if (d >= base) { break; }
         v = v *% base +% d;
@@ -98,16 +117,31 @@ func:integer = bool(Source->:src, uint8:c, int64:width, int64:size, int64:dest,
     pass seen;
 };
 
+// Check the remaining field width once per block, like strlen. Loading
+// each byte only after the previous test keeps an early NUL at a page
+// boundary safe even when the field has no explicit width.
+func:word_length = int64(wild uint8->:p, int64:width) never fails {
+    int64:i = 0i64;
+    while (width - i >= 8i64) unbounded {
+        for (int64:j in i...(i + 8i64)) {
+            uint8:b = p[j];
+            if (b == 0u8 || (raw c_isspace(b => int32)) != 0i32) { pass j; }
+        }
+        i = i + 8i64;
+    }
+    while (i < width && p[i] != 0u8 && (raw c_isspace(p[i] => int32)) == 0i32) unbounded {
+        i = i + 1i64;
+    }
+    pass i;
+};
+
 func:byte_field = bool(Source->:src, uint8:c, int64:width, int64:dest, wild uint8->:fmt,
                        int64->:at, int64->:list, Errors->:err) never fails {
     // sscanf can walk the caller's string directly and copy one span.
     // No stream refill, pushback or per-byte cursor mutation is needed.
     if (src.file == 0i64 && c == 115u8) {
         wild uint8->:p = #wild_ptr<uint8>(src.data + src.used);
-        int64:count = 0i64;
-        while (count < width && p[count] != 0u8 && (raw c_isspace(p[count] => int32)) == 0i32) unbounded {
-            count = count + 1i64;
-        }
+        int64:count = raw word_length(p,width);
         if (count == 0i64) { pass false; }
         if (dest != 0i64) {
             wild uint8->:dst = #wild_ptr<uint8>(dest);
@@ -142,7 +176,7 @@ func:byte_field = bool(Source->:src, uint8:c, int64:width, int64:dest, wild uint
     }
     int64:n = 0i64;
     while (n < width) unbounded {
-        int32:ch = raw peek(src, list, err);
+        int32:ch = raw peek::<uint8>(src, list, err);
         if (ch == END) { break; }
         if (c == 115u8 && (raw c_isspace(ch)) != 0i32) { break; }
         if (c == 91u8) {
@@ -166,36 +200,172 @@ func:byte_field = bool(Source->:src, uint8:c, int64:width, int64:dest, wild uint
     pass true;
 };
 
-func:scan = int32(int64:file, int64:data, wild uint8->:fmt, Args->:ap, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
-    Source:src = Source{file: file, data: data, used: 0i64, pending: EMPTY};
+// A wide scanset can contain arbitrary scalar ranges. Walk the format
+// directly, without allocating a bitmap for all of Unicode.
+func:set_char = int32(int64:fmt, bool:wide, int64->:at, bool:utf, Errors->:err) never fails {
+    int64:i = <-at;
+    int32:c = raw format_unit(fmt,wide,i);
+    if (wide || c < 128i32) { (<-at) = i + 1i64; pass c; }
+    State:st = State{pending:0i32,value:0u32};
+    int64:k = raw decode_scalar(#wild_ptr<uint8>(fmt+i),4u64,(@st) =>! wild State->,utf,@err.code);
+    if (k <= 0i64) { pass -1i32; }
+    (<-at) = i + k;
+    pass st.value =>! int32;
+};
+
+func:member = bool(int64:fmt, bool:wide, int64:first, int64:stop, int32:c, bool:utf, Errors->:err) never fails {
+    int64:i = first;
+    while (i < stop) unbounded {
+        int32:lo = raw set_char(fmt,wide,@i,utf,err);
+        if (lo < 0i32) { pass false; }
+        if (lo == c) { pass true; }
+        if (i+1i64 < stop && (raw format_unit(fmt,wide,i)) == 45i32) {
+            int64:j = i+1i64;
+            int32:hi = raw set_char(fmt,wide,@j,utf,err);
+            if (hi >= lo) {
+                if (c >= lo && c <= hi) { pass true; }
+                i = j;
+            }
+        }
+    }
+    pass false;
+};
+
+// Byte scanf counts consumed bytes for %n even when the destination is
+// wide. A width stops after complete characters, with no extra refill.
+func:read_scalar = int32(Source->:src, int64->:list, Errors->:err) never fails {
+    State:st = State{pending:0i32,value:0u32};
+    while (true) unbounded {
+        int32:c = raw peek::<uint8>(src,list,err);
+        if (c == END) { err.code = 84i32; pass END; }
+        uint8:b = c =>! uint8;
+        drop advance(src);
+        int64:k = raw decode_scalar((@b) =>! wild uint8->,1u64,(@st) =>! wild State->,src.utf,@err.code);
+        if (k == -1i64) { src.pending = END; pass END; }
+        if (k != -2i64) { pass st.value =>! int32; }
+    }
+};
+
+func:character_field<T> = bool(Source->:src, uint8:c, int64:width, bool:wide_dest, int64:dest,
+                            int64:fmt, int64->:at, int64->:list, Errors->:err) never fails {
+    bool:wide = #size_of<T>() == 4i64;
+    if (src.file == 0i64 && wide && wide_dest && c == 115u8) {
+        wild int32->:s = #wild_ptr<int32>(src.data+4i64*src.used);
+        int64:k = 0i64;
+        while (k < width && s[k] != 0i32 && !(raw wide_space(s[k],src.utf))) unbounded { k = k + 1i64; }
+        if (k == 0i64) { pass false; }
+        if (dest != 0i64) {
+            wild int32->:ws = #wild_ptr<int32>(dest);
+            discard(raw c_wmemcpy(ws,s,k));
+            ws[k] = 0i32;
+        }
+        src.used = src.used + k;
+        src.pending = EMPTY;
+        pass true;
+    }
+    int64:first = <-at;
+    int64:stop = first;
+    bool:negate = false;
+    if (c == 91u8) {
+        negate = (raw format_unit(fmt,wide,first)) == 94i32;
+        if (negate) { first = first + 1i64; }
+        stop = first;
+        while (true) unbounded {
+            int32:item = raw format_unit(fmt,wide,stop);
+            if (item == 0i32) { err.code = 22i32; pass false; }
+            if (item == 93i32 && stop != first) { break; }
+            if ((raw set_char(fmt,wide,@stop,src.utf,err)) < 0i32) { pass false; }
+        }
+        (<-at) = stop + 1i64;
+    }
+    int64:written = 0i64;
+    int64:n = 0i64;
+    while (n < width) unbounded {
+        int32:ch = raw peek::<T>(src,list,err);
+        if (ch == END) { break; }
+        if (c == 115u8 && (raw wide_space(ch,wide && src.utf))) { break; }
+        int64:before = src.used;
+        if (!wide) {
+            ch = raw read_scalar(src,list,err);
+            if (ch == END) { pass false; }
+        }
+        if (c == 91u8 && (raw member(fmt,wide,first,stop,ch,src.utf,err)) == negate) {
+            if (!wide) {
+                if (src.file != 0i64) { discard(raw push_scalar(ch,raw stream(src.file),src.utf,err)); }
+                src.used = before;
+            }
+            break;
+        }
+        if (dest != 0i64) {
+            if (wide_dest) {
+                wild int32->:ws = #wild_ptr<int32>(dest);
+                ws[n] = ch;
+            } else {
+                int64:k = raw encoded_length(ch =>! uint32,src.utf);
+                if (k < 0i64) { err.code = 84i32; src.pending = END; pass false; }
+                drop put_scalar(#wild_ptr<uint8>(dest+written),ch =>! uint32,k);
+                written = written + k;
+            }
+        }
+        if (wide) { drop advance(src); }
+        n = n + 1i64;
+    }
+    if (c == 99u8) { pass n == width; }
+    if (n == 0i64) { pass false; }
+    if (dest != 0i64) {
+        if (wide_dest) {
+            wild int32->:ws = #wild_ptr<int32>(dest);
+            ws[n] = 0i32;
+        } else {
+            wild uint8->:s = #wild_ptr<uint8>(dest);
+            s[written] = 0u8;
+        }
+    }
+    pass true;
+};
+
+func:scan<T> = int32(int64:file, int64:data, int64:fmt, Args->:ap, int64:encoding,
+                  int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+    bool:wide = #size_of<T>() == 4i64;
+    if (file != 0i64 && !(raw orient(raw stream(file),is (wide) : encoding : -1i64,err))) { pass END; }
+    Source:src = Source{file:file,data:data,used:0i64,pending:EMPTY,utf:encoding == 4i64};
     int32:assigned = 0i32;
     bool:converted = false;
     int64:i = 0i64;
-    while (fmt[i] != 0u8) unbounded {
-        uint8:c = fmt[i];
+    while (true) unbounded {
+        int32:code = raw format_unit(fmt,wide,i);
+        if (code == 0i32) { break; }
         i = i + 1i64;
-        if ((raw c_isspace(c => int32)) != 0i32) {
-            drop spaces(@src, list, err);
+        if (raw wide_space(code,wide && src.utf)) {
+            drop spaces::<T>(@src,list,err);
             continue;
         }
-        if (c != 37u8 || fmt[i] == 37u8) {
-            if (c == 37u8) { i = i + 1i64; drop spaces(@src, list, err); }
-            int32:ch = raw peek(@src, list, err);
-            if (ch != (c => int32)) {
+        if (code != 37i32 || (raw spec_byte(fmt,wide,i)) == 37u8) {
+            if (code == 37i32) { i = i + 1i64; drop spaces::<T>(@src,list,err); }
+            int32:ch = raw peek::<T>(@src,list,err);
+            if (ch != code) {
                 if (ch == END && !converted) { assigned = END; }
                 break;
             }
             drop advance(@src);
-            if (c == 37u8) { converted = true; }
+            if (code == 37i32) { converted = true; }
             continue;
         }
-        bool:suppress = fmt[i] == 42u8;
+        bool:suppress = (raw spec_byte(fmt,wide,i)) == 42u8;
         if (suppress) { i = i + 1i64; }
-        int64:width = raw decimal_field(fmt, @i);
-        int64:size = 16i64;
-        if (fmt[i] == 76u8) { i = i + 1i64; }
-        else { size = raw field_size(fmt, @i); }
-        c = fmt[i];
+        int64:width = 0i64;
+        int64:size = 4i64;
+        uint8:c = raw spec_byte(fmt,wide,i);
+        if (c >= 48u8 && c <= 57u8) {
+            width = raw decimal_field(fmt,wide,@i);
+            c = raw spec_byte(fmt,wide,i);
+        }
+        if (c == 76u8) { size = 16i64; i = i + 1i64; c = raw spec_byte(fmt,wide,i); }
+        else if (raw is_length(c)) {
+            size = raw field_size(fmt,wide,@i);
+            c = raw spec_byte(fmt,wide,i);
+        }
+        if (c == 67u8 || c == 83u8) { c = c + 32u8; size = 8i64; }
         if (c == 0u8 || width > 2147483647i64) { err.code = 22i32; break; }
         i = i + 1i64;
         if (size == 16i64 && !(raw real_field(c))) { err.code = 22i32; break; }
@@ -205,8 +375,12 @@ func:scan = int32(int64:file, int64:data, wild uint8->:fmt, Args->:ap, int64->:l
             converted = true;
             continue;
         }
-        if (c != 99u8 && c != 91u8) { drop spaces(@src, list, err); }
-        if ((raw peek(@src, list, err)) == END) {
+        // Consume a run of spaces only when the next unit starts one.
+        int32:first = raw peek::<T>(@src, list, err);
+        if (c != 99u8 && c != 91u8 && (raw wide_space(first,wide && src.utf))) {
+            drop spaces::<T>(@src, list, err);
+        }
+        if (src.pending == END) {
             if (!converted) { assigned = END; }
             break;
         }
@@ -216,32 +390,51 @@ func:scan = int32(int64:file, int64:data, wild uint8->:fmt, Args->:ap, int64->:l
             if (size < 4i64) { err.code = 22i32; break; }
             Token:t = raw start_token(work);
             while (t.count < width) unbounded {
-                int32:ch = raw peek(@src, list, err);
-                if (ch == END || !(raw feed(@t, ch =>! uint8))) { break; }
+                int32:ch = raw peek::<T>(@src, list, err);
+                if (ch < 0i32 || ch > 127i32 || !(raw feed(@t, ch =>! uint8))) { break; }
                 drop advance(@src);
             }
             if (t.accepted == 0i64 || t.accepted != t.count) { break; }
             if (!suppress) { drop convert_token(@t, dest, size, fp, @err.code); }
         } else if (c == 99u8 || c == 115u8 || c == 91u8) {
-            if (size != 4i64) { err.code = 22i32; break; }
-            if (!(raw byte_field(@src, c, width, dest, fmt, @i, list, err))) {
+            if (size != 4i64 && size != 8i64) { err.code = 22i32; break; }
+            bool:ok = false;
+            if (!wide && size == 4i64) {
+                ok = raw byte_field(@src,c,width,dest,#wild_ptr<uint8>(fmt),@i,list,err);
+            } else {
+                ok = raw character_field::<T>(@src,c,width,size == 8i64,dest,fmt,@i,list,err);
+            }
+            if (!ok) {
                 if (src.pending == END && !converted) { assigned = END; }
                 break;
             }
-        } else if (!(raw integer(@src, c, width, size, dest, list, err))) { break; }
+        } else if (!(raw integer::<T>(@src, c, width, size, dest, list, err))) { break; }
         converted = true;
         if (!suppress) { assigned = assigned + 1i32; }
     }
-    if (file != 0i64 && src.pending >= 0i32) { discard(raw push_back(raw stream(file), src.pending, err)); }
+    if (file != 0i64 && src.pending >= 0i32) {
+        if (wide) { discard(raw c_ungetwc(src.pending,raw stream(file),encoding,err)); }
+        else { discard(raw push_back(raw stream(file),src.pending,err)); }
+    }
     pass assigned;
 };
 
-pub func:c_vsscanf = int32(int64:data, wild uint8->:fmt, Args->:ap, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
-    pass raw scan(0i64, data, fmt, ap, list, work, fp, err);
+pub func:c_vsscanf = int32(int64:data, int64:fmt, Args->:ap, int64:encoding, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+    pass raw scan::<uint8>(0i64, data, fmt, ap, encoding, list, work, fp, err);
 };
-pub func:c_vfscanf = int32(int64:file, wild uint8->:fmt, Args->:ap, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
-    pass raw scan(file, 0i64, fmt, ap, list, work, fp, err);
+pub func:c_vfscanf = int32(int64:file, int64:fmt, Args->:ap, int64:encoding, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+    pass raw scan::<uint8>(file, 0i64, fmt, ap, encoding, list, work, fp, err);
 };
-pub func:c_vscanf = int32(wild uint8->:fmt, Args->:ap, int64->:input, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
-    pass raw c_vfscanf(<-input, fmt, ap, list, work, fp, err);
+pub func:c_vscanf = int32(int64:fmt, Args->:ap, int64->:input, int64:encoding, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+    pass raw c_vfscanf(<-input, fmt, ap, encoding, list, work, fp, err);
+};
+
+pub func:c_vswscanf = int32(int64:data, int64:fmt, Args->:ap, int64:encoding, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+    pass raw scan::<int32>(0i64, data, fmt, ap, encoding, list, work, fp, err);
+};
+pub func:c_vfwscanf = int32(int64:file, int64:fmt, Args->:ap, int64:encoding, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+    pass raw scan::<int32>(file, 0i64, fmt, ap, encoding, list, work, fp, err);
+};
+pub func:c_vwscanf = int32(int64:fmt, Args->:ap, int64->:input, int64:encoding, int64->:list, int64:work, FP->:fp, Errors->:err) never fails {
+    pass raw c_vfwscanf(<-input, fmt, ap, encoding, list, work, fp, err);
 };

@@ -1,0 +1,60 @@
+// Share the integer cutoffs, real input grammar and exact rounding with
+// byte callers. Only whitespace and the end pointer depend on width.
+mod:wnumbers;
+use "./space.npk".*;
+use "./locales.npk".*;
+use "./numbers.npk".*;
+use "./binary.npk".*;
+use "./real_input.npk".*;
+
+func:skip = int64(int64:s, bool:utf) never fails {
+    wild int32->:p = #wild_ptr<int32>(s);
+    int64:i = 0i64;
+    while (raw wide_space(p[i],utf)) unbounded { i = i + 1i64; }
+    pass i;
+};
+
+pub func:c_wcstol = uint64(int64:s, int64:endptr, int32:base, LocaleState->:lc, int32->:err) never fails {
+    bool:utf = (raw c_mb_cur_max(lc)) == 4i64;
+    pass raw parse_integer(s,endptr,base,true,false,true,raw skip(s,utf),err);
+};
+
+pub func:c_wcstoul = uint64(int64:s, int64:endptr, int32:base, LocaleState->:lc, int32->:err) never fails {
+    bool:utf = (raw c_mb_cur_max(lc)) == 4i64;
+    pass raw parse_integer(s,endptr,base,false,false,true,raw skip(s,utf),err);
+};
+
+pub func:c_binary_wcstol = uint64(int64:s, int64:endptr, int32:base, LocaleState->:lc, int32->:err) never fails {
+    bool:utf = (raw c_mb_cur_max(lc)) == 4i64;
+    pass raw parse_integer(s,endptr,base,true,true,true,raw skip(s,utf),err);
+};
+
+pub func:c_binary_wcstoul = uint64(int64:s, int64:endptr, int32:base, LocaleState->:lc, int32->:err) never fails {
+    bool:utf = (raw c_mb_cur_max(lc)) == 4i64;
+    pass raw parse_integer(s,endptr,base,false,true,true,raw skip(s,utf),err);
+};
+
+pub func:c_wcstol_l = uint64(int64:s, int64:endptr, int32:base, int64:loc, int64:table, int32->:err) never fails {
+    bool:utf = raw locale_utf8(loc,table);
+    pass raw parse_integer(s,endptr,base,true,false,true,raw skip(s,utf),err);
+};
+
+pub func:c_wcstoul_l = uint64(int64:s, int64:endptr, int32:base, int64:loc, int64:table, int32->:err) never fails {
+    bool:utf = raw locale_utf8(loc,table);
+    pass raw parse_integer(s,endptr,base,false,false,true,raw skip(s,utf),err);
+};
+
+pub func:c_parse_wide = int32(int64:input, int64:endptr, int64:dest, int64:w, int64:loc,
+                               LocaleState->:lc, int64:table, int64:work, FP->:fp, int32->:err) never fails {
+    bool:utf = is (loc == 0i64) : (raw c_mb_cur_max(lc)) == 4i64 : raw locale_utf8(loc,table);
+    int64:i = raw skip(input,utf);
+    wild uint32->:s = #wild_ptr<uint32>(input);
+    Token:t = raw start_token(work);
+    while (s[i+t.count] < 128u32 && (raw feed(@t,s[i+t.count] =>! uint8))) unbounded {}
+    if (endptr != 0i64) {
+        wild int64->:out = #wild_ptr<int64>(endptr);
+        out[0i64] = is (t.accepted == 0i64) : input : input + 4i64*(i+t.accepted);
+    }
+    drop convert_token(@t,dest,w,fp,err);
+    pass 0i32;
+};

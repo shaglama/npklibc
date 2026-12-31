@@ -2,6 +2,8 @@
 // including the three statically allocated standard streams.
 mod:stdio;
 use "./execute.npk".*;
+use "./multibyte.npk".*;
+pub struct:Position = { int64:offset; State:decoder; };
 use "./stream.npk".*;
 use "./heap.npk".*;
 use "./files.npk".*;
@@ -37,7 +39,7 @@ pub func:c_fflush = int32(int64:p, int64->:list, Errors->:err) never fails {
     int32:rc = 0i32;
     while (cur != 0i64) unbounded {
         wild Stream->:f = raw stream(cur);
-        if ((f.direction == 2i64 || f.kind == 2i64) && (raw sync(f, err)) != 0i32) { rc = 0i32 - 1i32; }
+        if ((f.direction == 2i64 || f.kind >= 2i64) && (raw sync(f, err)) != 0i32) { rc = 0i32 - 1i32; }
         cur = f.next;
     }
     pass rc;
@@ -46,7 +48,7 @@ pub func:c_fflush = int32(int64:p, int64->:list, Errors->:err) never fails {
 pub func:c_fclose = int32(int64:p, int64->:list, Heap->:h, Errors->:err) never fails {
     wild Stream->:f = raw stream(p);
     int32:rc = 0i32;
-    if (f.direction == 2i64 || f.kind == 2i64) { rc = raw sync(f, err); }
+    if (f.direction == 2i64 || f.kind >= 2i64) { rc = raw sync(f, err); }
     if (f.kind == 0i64) {
         // A duplicated descriptor can outlive the stream. Return any
         // read-ahead to seekable files before releasing our descriptor.
@@ -123,7 +125,7 @@ pub func:c_setvbuf = int32(int64:p, int64:buf, int32:mode, int64:size, Heap->:h,
         err.code = 22i32;
         pass 0i32 - 1i32;
     }
-    int64:address = p + 176i64;
+    int64:address = p + 200i64;
     int64:n = 4096i64;
     int64:owned = 0i64;
     if (mode != 2i32 && size != 0i64) {
@@ -158,17 +160,18 @@ func:extent = int64(wild Stream->:f, int64:width, int64:count, Errors->:err) nev
 
 pub func:c_fread = int64(wild uint8->:dest, int64:width, int64:count, wild Stream->:f, int64->:list, Errors->:err) never fails {
     int64:n = raw extent(f, width, count, err);
-    if (n == 0i64) { pass 0i64; }
+    if (n == 0i64 || !(raw orient(f,-1i64,err))) { pass 0i64; }
     pass (raw receive(f, dest, n, list, err)) / width;
 };
 
 pub func:c_fwrite = int64(wild uint8->:src, int64:width, int64:count, wild Stream->:f, Heap->:h, Errors->:err) never fails {
     int64:n = raw extent(f, width, count, err);
-    if (n == 0i64) { pass 0i64; }
+    if (n == 0i64 || !(raw orient(f,-1i64,err))) { pass 0i64; }
     pass (raw send(f, src, n, h, err)) / width;
 };
 
 pub func:c_fgetc = int32(wild Stream->:f, int64->:list, Errors->:err) never fails {
+    if (!(raw orient(f,-1i64,err))) { pass -1i32; }
     uint8:c = 0u8;
     if ((raw receive(f, (@c) =>! wild uint8->, 1i64, list, err)) != 1i64) { pass 0i32 - 1i32; }
     pass c => int32;
@@ -178,10 +181,12 @@ pub func:c_getchar = int32(int64->:input, int64->:list, Errors->:err) never fail
     pass raw c_fgetc(raw stream(<-input), list, err);
 };
 pub func:c_ungetc = int32(int32:c, wild Stream->:f, Errors->:err) never fails {
+    if (!(raw orient(f,-1i64,err))) { pass -1i32; }
     pass raw push_back(f, c, err);
 };
 
 pub func:c_fgets = wild uint8->(wild uint8->:dest, int32:n, wild Stream->:f, int64->:list, Errors->:err) never fails {
+    if (!(raw orient(f,-1i64,err))) { pass NULL; }
     if (n <= 0i32) { pass NULL; }
     int64:i = 0i64;
     while (i < (n => int64) - 1i64) unbounded {
@@ -205,6 +210,7 @@ pub func:c_fgets = wild uint8->(wild uint8->:dest, int32:n, wild Stream->:f, int
 };
 
 pub func:c_fputc = int32(int32:c, wild Stream->:f, Heap->:h, Errors->:err) never fails {
+    if (!(raw orient(f,-1i64,err))) { pass -1i32; }
     uint8:b = (c & 255i32) =>! uint8;
     if ((raw send(f, (@b) =>! wild uint8->, 1i64, h, err)) != 1i64) { pass 0i32 - 1i32; }
     pass b => int32;
@@ -214,6 +220,7 @@ pub func:c_putchar = int32(int32:c, int64->:output, Heap->:h, Errors->:err) neve
 };
 
 pub func:c_fputs = int32(wild uint8->:src, wild Stream->:f, Heap->:h, Errors->:err) never fails {
+    if (!(raw orient(f,-1i64,err))) { pass -1i32; }
     int64:n = raw c_strlen(src);
     if ((raw send(f, src, n, h, err)) != n) { pass 0i32 - 1i32; }
     pass 0i32;
@@ -236,14 +243,17 @@ pub func:c_ftell = int64(wild Stream->:f, Errors->:err) never fails { pass raw t
 pub func:c_fseek = int32(wild Stream->:f, int64:n, int32:how, Errors->:err) never fails {
     pass raw seek(f, n, how, err);
 };
-pub func:c_fgetpos = int32(wild Stream->:f, int64->:out, Errors->:err) never fails {
+pub func:c_fgetpos = int32(wild Stream->:f, wild Position->:out, Errors->:err) never fails {
     int64:n = raw tell(f, err);
     if (n < 0i64) { pass 0i32 - 1i32; }
-    (<-out) = n;
+    out.offset = n;
+    out.decoder = f.decoder;
     pass 0i32;
 };
-pub func:c_fsetpos = int32(wild Stream->:f, int64->:pos, Errors->:err) never fails {
-    pass raw seek(f, <-pos, 0i32, err);
+pub func:c_fsetpos = int32(wild Stream->:f, wild Position->:pos, Errors->:err) never fails {
+    if ((raw seek(f, pos.offset, 0i32, err)) != 0i32) { pass -1i32; }
+    f.decoder = pos.decoder;
+    pass 0i32;
 };
 pub func:c_rewind = int32(wild Stream->:f, Errors->:err) never fails {
     discard(raw seek(f, 0i64, 0i32, err));

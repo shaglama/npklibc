@@ -90,6 +90,35 @@ int main(void)
         if (wcslen(s)!=n-1 || wcschr(s,0)!=s+n-1 || wcpcpy(out,s)!=out+n-1) return 20;
         if (wcsxfrm(out,s,n)!=n-1 || wcscmp(s,out) || wcsstr(s,out)!=s) return 21;
     }
+    /* A string field can finish exactly at the width or at an earlier
+       terminator. Neither case permits reading the following page. */
+    for (int i=1;i<=64;i++) {
+        char fmt[16], text[65];
+        char *s=pages+8192-i;
+        memset(s,'a',i);
+        int n=-1;
+        if (snprintf(fmt,sizeof fmt,"%%%ds%%n",i)<0) return 35;
+        if (sscanf(s,fmt,text,&n)!=1 || n!=i || memcmp(text,s,i) || text[i]) return 36;
+        s[i-1]=0;
+        if (i>1 && (sscanf(s,"%64s%n",text,&n)!=1 || n!=i-1 || strcmp(text,s))) return 37;
+    }
+    /* Precision and width may be the only bounds on these arrays.
+       Place data, output and a format string next to the guard. */
+    char *last=pages+8192-4;
+    wchar_t *edge=(wchar_t *)(pages+16384);
+    memcpy(last,face,4);
+    edge[-1]=0x1f30d;
+    if (snprintf(NULL,0,"%.4ls",edge-1)!=4) return 27;
+    if (swprintf(edge-2,2,L"%.1s",last)!=1 || edge[-2]!=0x1f30d || edge[-1]) return 28;
+    wchar_t result[3];
+    if (sscanf(last,"%1lc",result)!=1 || result[0]!=0x1f30d) return 29;
+    edge[-1]=0x4e2d;
+    if (swscanf(edge-1,L"%1ls",result)!=1 || result[0]!=0x4e2d || result[1]) return 30;
+    if (swprintf(result,2,L"%.1ls",edge-1)!=1 || result[0]!=0x4e2d || result[1]) return 31;
+    if (swprintf(edge-2,2,L"%*d",2147483647,1)>=0 || edge[-1]) return 32;
+    wcscpy(edge-4,L"%lc");
+    if (swprintf(result,2,edge-4,(wint_t)0x4e2d)!=1 || result[0]!=0x4e2d) return 33;
+    if (swscanf(L"é",edge-4,result)!=1 || result[0]!=0xe9) return 34;
     if (!setlocale(LC_CTYPE,"C")) return 22;
     /* Delimiters at every alignment and at the final readable byte.
        A second pass without the delimiter must stop at the same page. */

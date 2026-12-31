@@ -13,6 +13,8 @@ _Static_assert(sizeof(ptrdiff_t) == 8 && (ptrdiff_t)-1 < 0, "ptrdiff_t");
 struct pair { char a; void *b; };
 _Static_assert(offsetof(struct pair, b) == 8, "pointer alignment");
 
+#include <stdio.h>
+_Static_assert(sizeof(fpos_t)==16 && offsetof(fpos_t,__state)==8, "stream position");
 #include <wchar.h>
 #include <wctype.h>
 #include <uchar.h>

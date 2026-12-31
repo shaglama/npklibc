@@ -99,6 +99,14 @@ SIGNATURES = {
         "__npk_pop": "addr ptr", "abort": "void", "__npk_assert_fail": "void ptr ptr i32 ptr",
     },
     "real_input": {"__npk_parse_real": "i32 addr addr addr i64:work fp errno"},
+    "wnumbers": {
+        "wcstol": "i64 addr addr i32:lc_state errno", "wcstoul": "i64 addr addr i32:lc_state errno",
+        "__npk_binary_wcstol": "i64 addr addr i32:lc_state errno",
+        "__npk_binary_wcstoul": "i64 addr addr i32:lc_state errno",
+        "wcstol_l": "i64 addr addr i32 addr:&lc_names errno",
+        "wcstoul_l": "i64 addr addr i32 addr:&lc_names errno",
+        "__npk_parse_wide": "i32 addr addr addr i64 addr:lc_state &lc_names work fp errno",
+    },
     "numbers": {
         "strtol": "i64 addr addr i32:errno", "strtoul": "i64 addr addr i32:errno",
         "__npk_binary_long": "i64 addr addr i32:errno", "__npk_binary_ulong": "i64 addr addr i32:errno",
@@ -115,19 +123,30 @@ SIGNATURES = {
         "__xpg_strerror_r": "i32 i32 ptr i64:messages", "perror": "void ptr:stderr messages heap errno",
     },
     "scan": {
-        "vsscanf": "i32 addr ptr ptr:streams work fp errno", "vfscanf": "i32 addr ptr ptr:streams work fp errno",
-        "vscanf": "i32 ptr ptr:stdin streams work fp errno",
+        **{prefix + "scanf": "i32 addr addr ptr:encoding streams work fp errno"
+           for prefix in ("vs", "vf", "vsw", "vfw")},
+        **{name: "i32 addr ptr:stdin encoding streams work fp errno" for name in ("vscanf", "vwscanf")},
     },
     "render": {
-        "vsnprintf": "i32 addr i64 ptr ptr:heap work fp errno", "vsprintf": "i32 addr ptr ptr:heap work fp errno",
-        "vfprintf": "i32 addr ptr ptr:heap work fp errno", "vprintf": "i32 ptr ptr:stdout heap work fp errno",
-        "vdprintf": "i32 i32 ptr ptr:heap work fp errno", "vasprintf": "i32 addr ptr ptr:heap work fp errno",
+        **{name: "i32 addr i64 addr ptr:encoding heap work fp errno" for name in ("vsnprintf", "vswprintf")},
+        **{name: "i32 addr addr ptr:encoding heap work fp errno"
+           for name in ("vsprintf", "vasprintf", "vfprintf", "vfwprintf")},
+        **{name: "i32 addr ptr:stdout encoding heap work fp errno" for name in ("vprintf", "vwprintf")},
+        "vdprintf": "i32 i32 addr ptr:encoding heap work fp errno",
     },
     "extended": {
         "tmpfile": "addr:streams heap errno",
         "fmemopen": "addr addr i64 ptr:streams heap errno",
         "open_memstream": "addr addr addr:streams heap errno",
         "getline": "i64 addr addr ptr:streams heap errno", "getdelim": "i64 addr addr i32 ptr:streams heap errno",
+    },
+    "wio": {
+        "fwide": "i32 ptr i32:encoding",
+        "fgetwc": "i32 ptr:encoding streams errno", "getwchar": "i32:stdin encoding streams errno",
+        "ungetwc": "i32 i32 ptr:encoding errno", "fgetws": "ptr ptr i32 ptr:encoding streams errno",
+        "fputwc": "i32 i32 ptr:encoding heap errno", "putwchar": "i32 i32:stdout encoding heap errno",
+        "fputws": "i32 ptr ptr:encoding heap errno",
+        "open_wmemstream": "addr addr addr:streams heap errno",
     },
     "stdio": {
         "popen": "addr addr ptr:streams environ &shell heap errno", "pclose": "i32 addr:streams heap errno",
@@ -191,6 +210,7 @@ SIGNATURES = {
         "asctime": "ptr ptr:datebuf &dates errno",
         "ctime_r": "ptr ptr ptr:&dates &zone &tzkey environ &utc errno",
         "ctime": "ptr ptr:datebuf &dates &zone &tzkey environ &utc errno",
+        "wcsftime": "i64 ptr i64 ptr ptr:&dates",
         "strftime": "i64 ptr i64 ptr ptr:&dates",
         "strptime": "ptr ptr ptr ptr:&dates",
     },
@@ -357,7 +377,7 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
     symbol = f"npk.{module}.c_{name.removeprefix('__npk_').removeprefix('__')}"
     if name in ("memmove", "wmemmove"):
         n_args.append("i8")
-    n_args.extend("i64" if arg == "work" or arg.startswith("&") else "ptr" for arg in context.split())
+    n_args.extend("i64" if arg in ("work", "encoding") or arg.startswith("&") else "ptr" for arg in context.split())
     expected = f'define {result} @"{symbol}"({params(n_args)}) "split-stack" null_pointer_is_valid {{'
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
@@ -370,7 +390,7 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
         name += "_l"
     else:
         print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
+    internal = {"__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
     scope = "internal " if name.startswith("vexec") or name in internal else ""
     # Specialize the shared rounding body for the constant format and
@@ -393,7 +413,10 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
         print("  %back = zext i1 %above to i8")
         values.append("i8 %back")
     for arg in context.split():
-        if arg == "work":
+        if arg == "encoding":
+            print("  %encoding = call i64 @__npk_mb_cur_max()")
+            values.append("i64 %encoding")
+        elif arg == "work":
             size = 18432 if module == "render" else 12288
             print(f"  %work = alloca [{size} x i8], align 16")
             print("  %addr = ptrtoint ptr %work to i64")
@@ -486,22 +509,28 @@ def error_table():
 def standard_streams(ir):
     # Keep the C globals ready even before the first call into the library.
     # stream.initialize() uses this same header and inline buffer for fopen.
-    shape = "{ " + ", ".join(["i64"] * 22) + " }"
+    shape = '{ ' + 'i64, ' * 24 + '%"npk.multibyte.State" }'
+    if '%"npk.stdio.Position" = type { i64, %"npk.multibyte.State" }' not in ir or \
+            '%"npk.multibyte.State" = type { i32, i32 }' not in ir:
+        sys.exit("unexpected fpos_t layout")
+    print("declare i64 @__npk_mb_cur_max()")
     if f'%"npk.stream.Stream" = type {shape}' not in ir:
         sys.exit("unexpected FILE layout")
     print("@streams = internal global ptr @file0")
     for fd, name in enumerate(("stdin", "stdout", "stderr")):
-        header = ["i64 0"] * 22
+        header = ["i64 0"] * 25
         header[0] = f"i64 {fd}"
         header[1] = "i64 1" if not fd else "i64 2"
         if fd < 2:
             header[2] = f"i64 ptrtoint (ptr @file{fd + 1} to i64)"
-        header[4] = f"i64 ptrtoint (ptr getelementptr (i8, ptr @file{fd}, i64 176) to i64)"
+        header[4] = f"i64 ptrtoint (ptr getelementptr (i8, ptr @file{fd}, i64 200) to i64)"
         header[5] = "i64 4096"
         header[6] = ("i64 -1", "i64 -1", "i64 2")[fd]
-        print(f"@file{fd} = internal global {{ [22 x i64], [4096 x i8] }} "
-              f"{{ [22 x i64] [{', '.join(header)}], [4096 x i8] zeroinitializer }}")
+        print(f"@file{fd} = internal global {{ [25 x i64], [4096 x i8] }} "
+              f"{{ [25 x i64] [{', '.join(header)}], [4096 x i8] zeroinitializer }}")
         print(f"@{name} = global ptr @file{fd}")
+    print("@getwc = alias i32 (ptr), ptr @fgetwc")
+    print("@putwc = alias i32 (i32, ptr), ptr @fputwc")
     print("@getc = alias i32 (ptr), ptr @fgetc")
     print("@putc = alias i32 (i32, ptr), ptr @fputc")
     print("@ftello = alias i64 (ptr), ptr @ftell")
@@ -520,7 +549,7 @@ def emit(unit, ir):
     if unit == "advanced":
         modules.append("ordinary")
     if unit == "language":
-        modules = ["locales", "multibyte", "wide", "calendar", "dates"]
+        modules = ["locales", "multibyte", "wide", "calendar", "dates", "wnumbers"]
         if '%"npk.locales.LocaleState" = type { i64, i64 }' not in ir:
             sys.exit("unexpected locale state layout")
         if '%"npk.multibyte.State" = type { i32, i32 }' not in ir:
@@ -557,7 +586,7 @@ def emit(unit, ir):
                 print(f"@mb_{name} = internal global {{ i32, i32 }} zeroinitializer")
         print("@datebuf = internal global [26 x i8] zeroinitializer")
     if unit == "core":
-        modules = ["heap", "env", "wstrings", "text", "files", "stdio", "extended", "render", "scan",
+        modules = ["heap", "env", "wstrings", "text", "files", "stdio", "wio", "extended", "render", "scan",
                    "diagnostics", "directory", "match", "expand", "clocks",
                    "signals", "execute", "spawn", "resources"]
         for struct, shape in {
@@ -615,7 +644,14 @@ def emit(unit, ir):
         print("@strtoll_l = alias i64 (ptr, ptr, i32, ptr), ptr @strtol_l")
         print("@strtoull_l = alias i64 (ptr, ptr, i32, ptr), ptr @strtoul_l")
         print("@atoll = alias i64 (ptr), ptr @atol")
-    if unit in ("math", "real_input", "core", "trans", "advanced"):
+    if unit == "language":
+        for prefix in ("", "__npk_binary_"):
+            for alias, target in (("wcstoll", "wcstol"), ("wcstoimax", "wcstol"),
+                                  ("wcstoull", "wcstoul"), ("wcstoumax", "wcstoul")):
+                print(f"@{prefix}{alias} = alias i64 (ptr, ptr, i32), ptr @{prefix}{target}")
+        print("@wcstoll_l = alias i64 (ptr, ptr, i32, ptr), ptr @wcstol_l")
+        print("@wcstoull_l = alias i64 (ptr, ptr, i32, ptr), ptr @wcstoul_l")
+    if unit in ("math", "real_input", "core", "language", "trans", "advanced"):
         if '%"npk.binary.FP" = type { i32, i32 }' not in ir:
             sys.exit("unexpected floating environment layout")
         print("declare i32 @fegetround()")
@@ -639,9 +675,9 @@ def emit(unit, ir):
         math_abi.emit()
     if unit == "core":
         variadic_entries(["render", "scan", "execute"])
-    if unit == "real_input":
+    if unit in ("real_input", "language"):
         import math_abi
-        math_abi.conversions()
+        math_abi.conversions(wide=unit == "language")
     if unit in {"util", "finish", "io", "core"}:
         print(Path(f"src/x86_64/{unit}.ll").read_text())
 

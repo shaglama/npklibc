@@ -1,14 +1,19 @@
 #ifndef NPKLIBC_INTTYPES_H
 #define NPKLIBC_INTTYPES_H
 #include <stdint.h>
+#include <stddef.h>
 typedef struct { intmax_t quot, rem; } imaxdiv_t;
 intmax_t imaxabs(intmax_t);
 imaxdiv_t imaxdiv(intmax_t, intmax_t);
 
 #if __STDC_VERSION__ > 201710L
+#define wcstoimax __npk_binary_wcstoimax
+#define wcstoumax __npk_binary_wcstoumax
 #define strtoimax __npk_binary_strtoimax
 #define strtoumax __npk_binary_strtoumax
 #endif
+intmax_t wcstoimax(const wchar_t *restrict, wchar_t **restrict, int);
+uintmax_t wcstoumax(const wchar_t *restrict, wchar_t **restrict, int);
 intmax_t strtoimax(const char *restrict, char **restrict, int);
 uintmax_t strtoumax(const char *restrict, char **restrict, int);
 

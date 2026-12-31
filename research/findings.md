@@ -459,3 +459,81 @@ The `mbs` rows measure `mbsrtowcs` and the `wcs` rows measure `wcsrtombs`. Each 
 At 2,048 bytes, ASCII decoding was close to glibc and encoding took less than half its time. musl was faster in both directions. Mixed encoding took about 10% longer than glibc and 15% longer than musl. Mixed decoding still took 2.25 times as long as glibc and 2.59 times as long as musl. The O2 object contains a call to the restartable decoder on the non-ASCII path. Measure the cost of that call separately before changing the shared logic. Long `wcslen` scans also need work, with the same page-boundary constraint as the [byte scans](#n02--first-byte-loop-costs).
 
 The four npklibc conversion medians each varied by less than 2% across 2,047, 2,048 and 2,049 bytes. The [standalone concatenation control](#n01--the-string-construction-boundary) measured 1,565, 1,585 and 11,473 ns respectively in the same run. The runtime allocation step remains visible there. These conversion loops write into caller-provided buffers.
+
+## N22 — wide streams and formatted I/O
+
+### Where the references disagree
+
+The common tests use the same UTF-8 input in all three libraries. The following local probes gave different results with glibc 2.43 and musl 1.2.5. The [stream](../tests/wide_io.c) and [format](../tests/wide_format.c) checks pin the choices for npklibc separately.
+
+| Probe in C.UTF-8 | npklibc | glibc | musl |
+| --- | --- | --- | --- |
+| `fgetwc` at EOF after bytes E2 82 | `WEOF`, error only | `WEOF`, error only | `WEOF`, error and EOF |
+| `sscanf("A中!", "%2ls%n", w, &n)` | 1 assignment, n = 4 | 1 assignment, n = 4 | EOF, n unchanged |
+| `sscanf("\xff", "%lc", w)` | EOF | 0 | EOF |
+
+Both encoding errors set `EILSEQ` in all three libraries. In the middle row, two wide elements consume four bytes. The field width counts complete characters and `%n` reports bytes. For comparison, `swscanf(L"é中!", L"%2s%n", bytes, &n)` sets n to 2 while writing five bytes and a NUL in all three. See the conversion rules for [fscanf](https://man7.org/linux/man-pages/man3/fscanf.3p.html), [fwscanf](https://man7.org/linux/man-pages/man3/fwscanf.3p.html) and [fwprintf](https://man7.org/linux/man-pages/man3/fwprintf.3p.html).
+
+One integration bug needed two consecutive failed matches. A byte stream scanning `ab🌍` with `%l[a-z]` must put back the four bytes of the globe. A following `%d` rejects the lead byte too. The original single-byte pushback test refused that byte while the other three were still queued. The new test reads all four back from a nonblocking pipe and verifies their order.
+
+### Repeating the measurements
+
+Run `scripts/bench.sh` for current results. [wide_io.py](wide_io.py) discards one warm-up and retains seven trials in `build/bench/wide/samples.csv`. It rotates the library order and uses thread CPU time to reduce scheduling noise. The [saved trials](2026-12-31-wide-io.csv) used the same guest and toolchain as N01. Each optional baseline uses the current entry point and the same compiled C caller object. To include them, save an O2 archive from each indicated revision before running the script with the current build.
+
+```sh
+source scripts/common.sh
+python3 research/wide_io.py --base build/7832776/libc.a --previous build/a5a1614/libc.a
+```
+
+[Wide workloads](wide_io.c) repeat `Aé中🌍` and end each line with LF. Sizes count wide elements, including LF and excluding the terminator. The 511, 512 and 513 element rows span 2,048 bytes of wide storage. The separately encoded UTF-8 has a different size. The file write timing includes a final flush. The memory stream also includes growth. The scan stops before LF. The suffixes `-s` and `-ls` identify format directives. The last two workloads use [a fixed integer prefix and a byte string](format.c). They measure changes to the previous package's byte interfaces.
+
+Medians are in nanoseconds per call. The baseline is the first working wide implementation (`7832776`) for wide workloads and the previous package (`a5a1614`) for the last two. Change is the relative difference in npklibc time.
+
+| Operation | Elements | Baseline | npklibc | musl | glibc | Change |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: |
+| `fputws` | 16 | 137.72 | 86.70 | 133.29 | 99.54 | -37.0% |
+| `fputws` | 2,048 | 15,608.95 | 10,053.95 | 11,355.70 | 10,891.23 | -35.6% |
+| `fputws` | 8,192 | 62,978.31 | 40,221.81 | 45,729.19 | 43,652.88 | -36.1% |
+| `fgetws` | 16 | 250.81 | 154.79 | 164.39 | 67.01 | -38.3% |
+| `fgetws` | 2,048 | 31,562.31 | 18,805.34 | 21,239.61 | 7,584.70 | -40.4% |
+| `fgetws` | 8,192 | 127,779.38 | 76,213.75 | 85,907.38 | 30,458.75 | -40.4% |
+| `fputws-mem` | 16 | 337.96 | 134.35 | 253.71 | 85.16 | -60.2% |
+| `fputws-mem` | 2,048 | 41,015.27 | 8,747.41 | 23,522.75 | 4,629.69 | -78.7% |
+| `fputws-mem` | 8,192 | 162,988.75 | 35,867.19 | 99,697.50 | 19,412.38 | -78.0% |
+| `swprintf-ls` | 16 | 76.58 | 50.20 | 277.05 | 30.92 | -34.4% |
+| `swprintf-ls` | 2,048 | 4,826.64 | 1,266.69 | 27,792.92 | 177.52 | -73.8% |
+| `swprintf-ls` | 8,192 | 19,163.44 | 5,183.88 | 112,414.94 | 1,082.69 | -72.9% |
+| `swscanf-ls` | 16 | 145.87 | 70.45 | 448.99 | 118.59 | -51.7% |
+| `swscanf-ls` | 2,048 | 13,523.92 | 4,679.27 | 51,286.20 | 7,316.66 | -65.4% |
+| `swscanf-ls` | 8,192 | 53,824.75 | 18,832.69 | 208,606.50 | 29,665.00 | -65.0% |
+| `snprintf-ls` | 16 | 257.66 | 125.80 | 568.52 | 104.88 | -51.2% |
+| `snprintf-ls` | 2,048 | 27,848.02 | 12,530.98 | 62,857.36 | 8,250.42 | -55.0% |
+| `snprintf-ls` | 8,192 | 111,791.44 | 50,221.69 | 252,281.38 | 33,307.25 | -55.1% |
+| `swprintf-s` | 16 | 231.97 | 125.54 | 410.37 | 93.14 | -45.9% |
+| `swprintf-s` | 2,048 | 24,005.83 | 12,692.23 | 46,228.58 | 11,436.83 | -47.1% |
+| `swprintf-s` | 8,192 | 95,240.88 | 50,565.50 | 184,475.62 | 45,423.38 | -46.9% |
+| `snprintf` | 0 | 202.62 | 207.75 | 379.15 | 95.80 | +2.5% |
+| `snprintf` | 16 | 212.59 | 215.49 | 382.16 | 98.86 | +1.4% |
+| `snprintf` | 2,048 | 922.13 | 861.36 | 683.17 | 125.51 | -6.6% |
+| `sscanf` | 0 | 78.45 | 98.37 | 185.66 | 163.62 | +25.4% |
+| `sscanf` | 16 | 100.34 | 113.96 | 200.31 | 206.76 | +13.6% |
+| `sscanf` | 2,048 | 1,829.32 | 1,102.26 | 3,659.62 | 5,197.46 | -39.7% |
+
+At 2,048 elements the file write and `swscanf` string case took less time than both references. File reads took about 2.5 times as long as glibc's. The wide-to-wide `swprintf` case still took 7.1 times as long as glibc's. Measure the length scan and the copy separately before changing the shared wide string helpers.
+
+The first version sent each scalar through the generic stream path. [The current writer](../src/wio.npk) encodes straight into available space in a fully buffered stream and copies spans into wide memory streams. The reader tries a single decode for a contiguous scalar. If that fails it replays the bytes to stop at the exact invalid byte. Formatting avoids a second conversion pass when the field needs no leading padding. The wide timings at 2,048 elements fell by 36–79% against the first implementation.
+
+The [standalone runtime control](#n01--the-string-construction-boundary) took 1,554, 1,554 and 9,485 ns of wall time at 2,047, 2,048 and 2,049 bytes. The separate CPU measurements showed less than 1% spread for each byte formatter there. At 511–513 and 2,047–2,049 wide elements the largest spread was 11.2% or less for growing memory streams and under 4.3% for the other six wide cases. These loops do not build Nitpick strings.
+
+### Alignment and short scans
+
+A single link hid how sensitive the byte benchmark is to code placement. The [placement run](2026-12-31-format-layout.csv) links one caller with each of three complete archives at four placements. Run `python3 research/locale_layout.py --format build/before/libc.a build/f1f293d/libc.a` after sourcing `scripts/common.sh`. Use `a5a1614` for `before` and `f1f293d` for the specialized parser before the last loop change. The current build is labeled `O2`. The linker inserts unused padding to shift the parser entry in 16-byte increments. Compare the same entry offset modulo 64. Other instructions can still move relative to that entry.
+
+| Bytes after numeric prefix | Package 507, ns | Specialized scanner, ns | Final scanner, ns |
+| ---: | ---: | ---: | ---: |
+| 16 | 101–107 | 121–136 | 114–129 |
+| 64 | 118–148 | 163–172 | 139–147 |
+| 2,048 | 714–1,843 | 1,277–1,869 | 808–1,185 |
+| 16,384 | 5,014–14,054 | 9,354–14,128 | 5,572–8,724 |
+
+The [string field loop](../src/scan.npk) checks the remaining width once per eight bytes and the delimiter before every subsequent load. It reduced the 2,048-byte time by 36–55% against the specialized scanner at all four placements. Relative to package 507, the change ranged from 56% faster to 66% slower. The 16-byte case still cost 7–24% more than package 507 at matching placements. A follow-up should isolate the fixed cost of parsing the two numeric fields and the locale lookup. Repeat the placement sweep before attributing any improvement to a compiler change.

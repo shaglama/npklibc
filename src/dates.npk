@@ -254,3 +254,41 @@ pub func:c_strptime = wild uint8->(wild uint8->:s, wild uint8->:fmt, wild TM->:t
     }
     pass @s[j];
 };
+
+// Keep literal wide characters intact. The built-in calendar templates
+// are ASCII and fit in 64 bytes. Zone names are variable length.
+pub func:c_wcsftime = int64(wild int32->:dest, uint64:cap, wild int32->:fmt, wild TM->:t, int64:data) never fails {
+    int64:n = 0i64;
+    int64:i = 0i64;
+    uint64[8]:scratch = [0u64,0u64,0u64,0u64,0u64,0u64,0u64,0u64];
+    uint8[3]:spec = [37u8,0u8,0u8];
+    while ((n =>! uint64) < cap) unbounded {
+        int32:c = fmt[i];
+        i = i + 1i64;
+        if (c != 37i32) {
+            dest[n] = c;
+            if (c == 0i32) { pass n; }
+            n = n + 1i64;
+            continue;
+        }
+        if (fmt[i] == 69i32 || fmt[i] == 79i32) { i = i + 1i64; }
+        c = fmt[i];
+        i = i + 1i64;
+        if (c <= 0i32 || c > 127i32) { pass 0i64; }
+        wild uint8->:s = (@scratch[0i64]) =>! wild uint8->;
+        int64:len = 0i64;
+        if (c == 90i32) {
+            if (t.zone == 0i64) { continue; }
+            s = #wild_ptr<uint8>(t.zone);
+            len = raw c_strlen(s);
+        } else {
+            spec[1i64] = c =>! uint8;
+            len = raw c_strftime(s,64i64,(@spec[0i64]) =>! wild uint8->,t,data);
+            if (len == 0i64) { pass 0i64; }
+        }
+        if (((n + len) =>! uint64) >= cap) { pass 0i64; }
+        for (int64:j in 0i64...len) { dest[n+j] = s[j] => int32; }
+        n = n + len;
+    }
+    pass 0i64;
+};

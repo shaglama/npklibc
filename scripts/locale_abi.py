@@ -42,5 +42,5 @@ def invariant(module, name):
     return module=="ctype" or name in {
         "wctype", "wctrans", "wcscoll", "wcsxfrm",
         "strcoll", "strxfrm", "strcasecmp", "strncasecmp", "strerror",
-        "strftime", "strptime", "strtol", "strtoul",
+        "strftime", "wcsftime", "strptime", "strtol", "strtoul",
     }

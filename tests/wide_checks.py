@@ -9,11 +9,16 @@ from cc import compile_c
 def exercise(root, suite=False):
     level = "O2" if suite else root.name
     compilers = ["npkcee"] if suite else ["gcc", "clang"]
-    for name, size in [("multibyte", 1074), ("wide", 360)]:
+    for name, size in [("multibyte", 1074), ("wide", 360), ("wide_io", 27),
+                       ("wide_numbers", 650), ("wide_format", 19817)]:
         expected = None
         for lib, cc in [("glibc", "gcc"), ("musl", "gcc")] + [("npklibc", c) for c in compilers]:
             path = root / f"{name}-{lib}-{cc}"
             flags = ["-DNPKLIBC"] if lib == "npklibc" else []
+            # Static glibc 2.43 leaves the weak wide allocator unresolved
+            # for a standalone caller using tmpfile and fputwc.
+            if lib == "glibc" and name in ("wide_io", "wide_format"):
+                flags.append("-Wl,-u,_IO_wfile_doallocate")
             compile_c(f"tests/{name}.c", path, lib, level, cc=cc, flags=flags)
             proc = subprocess.run([path], capture_output=True, timeout=60)
             if proc.returncode or proc.stderr:
@@ -68,3 +73,19 @@ def exercise(root, suite=False):
             if (proc.returncode, proc.stdout, proc.stderr) != (status, out, error):
                 raise SystemExit(f"{demo} wrong result for {len(data)} bytes ending in {data[-4:]!r}")
         print(f"{demo} split input and diagnostics passed", flush=True)
+
+        demo = root / f"temperatures-{cc}"
+        compile_c("examples/temperatures.c", demo, "npklibc", level, cc=cc)
+        for data, status, out, error in [
+            ("18.5 Montréal\n-2　東京".encode(), 0, "Montréal  18.5 °C\n東京  -2.0 °C\n".encode(), b""),
+            (b"1 Paris\n2 \xed\xa0\x80", 1, "Paris  1.0 °C\n".encode(), b"input error on line 2\n"),
+            (b"2 \xe2\x82", 1, b"", b"input error on line 1\n"),
+            (b"inf Paris", 1, b"", b"invalid temperature on line 1\n"),
+            (b"2 \t\n", 1, b"", b"missing name on line 1\n"),
+            (b"2 A\x00B", 1, b"", b"invalid record on line 1\n"),
+            (b"2 "+b"a"*126, 1, b"", b"invalid record on line 1\n"),
+        ]:
+            proc = subprocess.run([demo], input=data, capture_output=True, timeout=10)
+            if (proc.returncode, proc.stdout, proc.stderr) != (status, out, error):
+                raise SystemExit(f"{demo} wrong temperature result for {data!r}")
+        print(f"{demo} wide records and diagnostics passed", flush=True)

@@ -11,3 +11,4 @@ opt -O2 build/bench/concat.ll -o build/bench/concat.bc
 llc -O2 -filetype=obj -relocation-model=static build/bench/concat.bc -o build/bench/concat.o
 ld.lld -static -o build/bench/concat build/bench/concat.o .tools/npk/npkrt.o
 python3 research/measure.py
+python3 research/wide_io.py

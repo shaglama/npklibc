@@ -130,15 +130,21 @@ define {t} @nan{suffix}(ptr %tag) "split-stack" {{
 }}""")
 
 
-def conversions():
+def conversions(wide=False):
+    parser = "__npk_parse_wide" if wide else "__npk_parse_real"
     for name, (t, _, _, width) in zip(("strtof", "strtod", "strtold"), FORMATS):
+        if wide:
+            name = "wcs" + name.removeprefix("str")
         for suffix,extra in (("",""),("_l",", ptr %locale")):
+            locale = (extra or ", ptr null") if wide else ""
             print(f"""define {t} @{name}{suffix}(ptr %s, ptr %end{extra}) "split-stack" {{
   %slot = alloca {t}, align 16
-  call i32 @__npk_parse_real(ptr %s, ptr %end, ptr %slot, i64 {width})
+  call i32 @{parser}(ptr %s, ptr %end, ptr %slot, i64 {width}{locale})
   %result = load {t}, ptr %slot
   ret {t} %result
 }}""")
+    if wide:
+        return
     print("""define double @atof(ptr %s) "split-stack" {
   %value = call double @strtod(ptr %s, ptr null)
   ret double %value
