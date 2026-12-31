@@ -854,3 +854,60 @@ To reproduce after `scripts/build.sh -O2` and `scripts/reference.sh`, run the fo
 python3 research/pthreads.py --network
 taskset -c 3 python3 research/network_layout.py
 ```
+
+## N30 — Vectors and messages
+
+Batching four local datagrams reduced npklibc thread CPU time by **37.5%**, from 10.81 to 6.75 µs per group. Splitting a cached 4 KiB read into 1,024 pieces instead of eight increased time by about 15× on all three libraries. The largest npklibc gap to the faster reference across these 13 workloads was 2.3% for descriptor passing. The sample ranges overlap for differences this small. Repeat on other hosts before drawing conclusions about the wrappers.
+
+**Method.** The [benchmark](vectors.c) uses static GCC 15.2 callers with `-O2 -fno-builtin -ffreestanding -fno-stack-protector -pthread`. The [library under test](https://github.com/shaglama/npklibc/commit/51469bb1c917ab8f156fc54512f5f15b8f7be63e) used Nitpick `2ab8d2c4` and LLVM 20.1.8 at O2. The references were glibc 2.43 and musl 1.2.5. The [driver](pthreads.py) pinned each binary to logical CPU 0 in a shared 16-vCPU KVM guest reporting Xeon Gold 6146 and Linux 7.0.0-56. Other builds were active. Each run rotated the libraries, discarded one warm-up per library and recorded seven samples of 10,000 iterations with the [thread CPU clock](timer.h).
+
+- The file rows transfer 4,096 bytes at offset one in an unlinked temporary file. A suffix gives the element count. Both v2 calls use flags zero. The pipe row includes one eight-element write and read.
+- The message rows send and receive four 1,024-byte Unix datagrams with two elements each. The batch row uses one call per direction. The rights row transfers a tag and a descriptor, requests close-on-exec at receipt and closes the copy.
+
+The table pools [the first run](2026-12-31-vectors.csv) and [the repeat](2026-12-31-vectors-repeat.csv). Values are median thread CPU nanoseconds per iteration with minimum and maximum across all 14 samples. The last column is the percentage difference from the smaller reference median. A positive value means more CPU time.
+
+| Operation | npklibc | glibc | musl | vs faster reference |
+| --- | ---: | ---: | ---: | ---: |
+| `pread` | 965.8 (935.4–1,021.9) | 971.6 (935.6–1,052.4) | 998.6 (977.3–1,081.9) | -0.6% |
+| `pwrite` | 1,299.4 (1,259.6–1,379.7) | 1,283.2 (1,262.3–1,377.4) | 1,295.2 (1,261.2–1,370.9) | +1.3% |
+| `preadv-1` | 1,026.3 (998.9–1,095.2) | 1,007.2 (995.2–1,117.9) | 1,054.0 (1,034.8–1,130.0) | +1.9% |
+| `preadv-8` | 1,213.7 (1,194.1–1,289.0) | 1,201.1 (1,195.3–1,276.5) | 1,227.5 (1,211.6–1,346.5) | +1.1% |
+| `preadv-9` | 1,264.4 (1,255.7–1,341.4) | 1,277.3 (1,253.5–1,342.8) | 1,284.5 (1,270.7–1,359.0) | -1.0% |
+| `preadv-1024` | 18,014.0 (17,794.0–18,974.3) | 17,987.0 (17,736.9–18,259.2) | 17,931.3 (17,787.8–18,238.9) | +0.5% |
+| `pwritev-8` | 1,515.6 (1,491.1–1,582.4) | 1,505.5 (1,497.1–1,579.3) | 1,519.6 (1,501.2–1,592.6) | +0.7% |
+| `preadv2-8` | 1,212.5 (1,195.8–1,281.8) | 1,203.3 (1,196.1–1,264.3) | 1,231.2 (1,212.1–1,308.1) | +0.8% |
+| `pwritev2-8` | 1,517.7 (1,499.3–1,745.5) | 1,508.0 (1,491.1–1,589.3) | 1,530.0 (1,496.9–1,582.1) | +0.6% |
+| `pipe` | 2,079.4 (2,063.7–2,178.0) | 2,087.7 (2,060.4–2,202.1) | 2,097.0 (2,084.6–2,117.3) | -0.4% |
+| `messages-4` | 10,813.7 (10,742.9–11,078.1) | 10,637.8 (10,521.4–10,986.6) | 10,642.2 (10,539.3–10,927.4) | +1.7% |
+| `batch-4` | 6,753.2 (6,657.3–6,839.4) | 6,646.8 (6,590.1–6,806.3) | 8,647.1 (8,565.5–8,831.5) | +1.6% |
+| `rights` | 3,924.5 (3,829.1–4,005.3) | 3,836.3 (3,758.4–4,009.9) | 3,895.7 (3,805.3–3,954.7) | +2.3% |
+
+**System calls.** Batching saved 37.5% for glibc and 18.7% for musl. Separate traces counted 240,005 selected calls in both npklibc and glibc and 270,005 in musl. All three made 10,000 `recvmmsg` calls. For sending, npklibc and glibc made 10,000 `sendmmsg` and 50,000 `sendmsg` calls each. The pinned musl used 90,000 `sendmsg` calls, including four for each batch. Musl also routed zero-flag v2 calls through `preadv` and `pwritev`. GNU `size` reported 17,207 bytes of text for npklibc, 704,715 for glibc and 9,836 for musl in these static programs.
+
+### The 2,048-byte boundary
+
+The [size sweep](vector_sizes.c) reads the same bytes at offset one into unaligned storage, first with `pread` and then with eight or nine `preadv` entries. Each timed sample covers 4,096 reads. Across 12 sizes from zero through 1 MiB and three operations, the largest excess over the faster reference median was 4.1% on [logical CPU 0](2026-12-31-vector-sizes.csv) and 2.5% on [logical CPU 3](2026-12-31-vector-sizes-cpu3.csv). Both peaks occurred at 1 MiB. These are two logical CPUs in the same guest.
+
+At the string boundary, npklibc read times changed less than 1% from 2,048 to 2,049 bytes on either CPU. The [separate concatenation probe](concat.npk) appended one byte to an existing Nitpick string. Its [median elapsed time](2026-12-31-vector-concat.csv) rose 6.75× at the same boundary. The table gives median nanoseconds. Read columns show thread CPU time on CPU 0 / CPU 3. Concatenation uses monotonic elapsed time on CPU 0 over 10,000 operations per sample. Compare changes within each column because the clocks and work differ.
+
+| Bytes | `pread` | `preadv` with 8 entries | `preadv` with 9 entries | Nitpick concatenation |
+| ---: | ---: | ---: | ---: | ---: |
+| 2,047 | 900.3 / 878.4 | 1,139.9 / 1,116.0 | 1,214.5 / 1,188.5 | 1,600.8 |
+| 2,048 | 908.4 / 878.5 | 1,145.2 / 1,117.7 | 1,210.9 / 1,188.5 | 1,754.2 |
+| 2,049 | 900.3 / 881.8 | 1,140.1 / 1,120.5 | 1,217.3 / 1,180.5 | 11,833.1 |
+
+The [file paths](../src/io.npk) take caller-owned C buffers directly. Keep the [boundary tests](../tests/vectors.c) and rerun both probes when the runtime or string builder changes. This experiment measures local, cached transfers. Disk latency, remote network behavior and contention require separate workloads.
+
+To reproduce, put LLVM 20 on PATH and run the following after `scripts/build.sh -O2` and `scripts/reference.sh`. Save `build/bench/vectors/samples.csv` between repetitions and `build/bench/vector_sizes/samples.csv` between CPU selections. Choose available CPU numbers on the host. The trace runs outside the timing samples. The full [benchmark script](../scripts/bench.sh) also writes the `concat` rows to `build/bench/samples.csv`.
+
+```sh
+python3 research/pthreads.py --vectors
+taskset -c 0 python3 research/pthreads.py --vector-sizes
+cp build/bench/vector_sizes/samples.csv build/bench/vector_sizes/cpu0.csv
+taskset -c 3 python3 research/pthreads.py --vector-sizes
+for lib in npklibc glibc musl
+do
+    strace -qq -c -e pread64,pwrite64,preadv,pwritev,preadv2,pwritev2,readv,writev,sendmsg,recvmsg,recvmmsg,sendmmsg,close \
+        "build/bench/vectors/$lib" >/dev/null
+done
+```
