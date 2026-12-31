@@ -142,6 +142,19 @@ static int strings(void) {
 
 static int strict(void) {
 #ifdef NPKLIBC
+    /* Classify every two-byte prefix independently of the decoder state.
+       Single bytes stop without inspecting the second byte. */
+    for (int a=0;a<256;a++) for (int b=0;b<256;b++) {
+        char pair[]={(char)a,(char)b};
+        int lo=a==0xe0?0xa0:a==0xf0?0x90:0x80;
+        int hi=a==0xed?0x9f:a==0xf4?0x8f:0xbf;
+        int possible=a>=0xc2 && a<=0xf4 && lo<=b && b<=hi;
+        size_t want=a<128?(a?1:0):!possible?INVALID:a<0xe0?2:PART;
+        mbstate_t state={0};
+        errno=0;
+        CHECK(mbrlen(pair,2,&state)==want && !!mbsinit(&state)==(want!=PART));
+        CHECK(errno==(want==INVALID?EILSEQ:0));
+    }
     const char *bad[]={"\x80","\xbf","\xc0","\xc1","\xf5","\xff","\xe0\x9f","\xed\xa0",
                        "\xf0\x8f","\xf4\x90","\xc2x","\xe2\x82x","\xf0\x90\x80x"};
     for (size_t i=0;i<sizeof bad/sizeof *bad;i++) {
@@ -169,6 +182,10 @@ static int strict(void) {
     CHECK(c16rtomb(out,0xdc00,&st)==INVALID && errno==EILSEQ);
     CHECK(!c16rtomb(out,0xd800,&st) && c16rtomb(out,'x',&st)==INVALID && mbsinit(&st));
     CHECK(c8rtomb(out,0xc0,&st)==INVALID && errno==EILSEQ);
+    CHECK(!c16rtomb(out,0xd800,&st) && c16rtomb(NULL,0xdc00,&st)==INVALID && mbsinit(&st));
+    CHECK(!c8rtomb(out,0xc2,&st) && c8rtomb(NULL,0x80,&st)==INVALID && mbsinit(&st));
+    CHECK(mbrtoc16(NULL,"\xf0\x90\x80\x80",4,&st)==4 && !mbsinit(&st));
+    CHECK(mbrtoc16(NULL,"!",1,&st)==MORE && mbsinit(&st));
     CHECK(mbrtowc(NULL,"\xf0",1,&st)==PART && mbrtowc(NULL,NULL,0,&st)==INVALID && mbsinit(&st));
     CHECK(mbrtowc(NULL,"\xc2",1,NULL)==PART && mbrlen("A",1,NULL)==1);
     CHECK(mbrtoc32(NULL,"B",1,NULL)==1 && mbrtowc(NULL,"\x80",1,NULL)==1);

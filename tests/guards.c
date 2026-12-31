@@ -59,6 +59,29 @@ int main(void)
         if (n<4 && (cursor!=&wc || (n && *p!='!'))) return 17;
         if (n==4 && memcmp(p,face,n)) return 18;
     }
+    /* Give the ASCII loops ample output room but put each possible
+       terminator position at the very end of the readable page. */
+    for (size_t n=0;n<=32;n++) {
+        char *p=pages+8192-1-n, buf[40];
+        wchar_t *s=(wchar_t *)(pages+16384-4*(n+1)), text[40];
+        memset(p,'a',n);
+        p[n]=0;
+        wmemset(s,'a',n);
+        s[n]=0;
+        text[n+1]='!';
+        buf[n+1]='!';
+        if (mbstowcs(text,p,40)!=n || wmemcmp(text,s,n+1) || text[n+1]!='!') return 23;
+        if (wcstombs(buf,s,40)!=n || memcmp(buf,p,n+1) || buf[n+1]!='!') return 24;
+        if (n) {
+            p[n-1]='b';
+            s[n-1]='b';
+            const char *a=p;
+            const wchar_t *b=s;
+            mbstate_t st={0};
+            if (mbsnrtowcs(text,&a,n,40,&st)!=n || a!=p+n || text[n-1]!='b') return 25;
+            if (wcsnrtombs(buf,&b,n,40,&st)!=n || b!=s+n || buf[n-1]!='b') return 26;
+        }
+    }
     for (size_t n=1;n<=1024;n++) {
         wchar_t *s=(wchar_t *)(pages+8192-4*n), *out=(wchar_t *)(pages+16384-4*n);
         wmemset(s,0x4e2d,n);
