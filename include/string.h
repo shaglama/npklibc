@@ -40,4 +40,12 @@ char *strndup(const char *, size_t);
 size_t strnlen(const char *, size_t);
 #endif
 
+int strcoll(const char *, const char *);
+size_t strxfrm(char *restrict, const char *restrict, size_t);
+#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 700)
+#include <bits/locale.h>
+int strcoll_l(const char *, const char *, locale_t);
+size_t strxfrm_l(char *restrict, const char *restrict, size_t, locale_t);
+char *strerror_l(int, locale_t);
+#endif
 #endif

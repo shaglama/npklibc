@@ -8,6 +8,15 @@ use "./ctype.npk".*;
 use "./files.npk".*;
 use "./bytes.npk".*;
 
+// Neither built-in LC_TIME has alternative eras or digits. E and O
+// therefore select the ordinary form of the following directive.
+func:conversion = uint8(wild uint8->:f, int64->:index) never fails {
+    int64:i = <-index;
+    if (f[i] == 69u8 || f[i] == 79u8) { i = i + 1i64; }
+    (<-index) = i + 1i64;
+    pass f[i];
+};
+
 func:composite = int64(uint8:c) never fails {
     if (c == 70u8) { pass 0i64; }
     if (c == 84u8 || c == 88u8) { pass 1i64; }
@@ -66,8 +75,7 @@ pub func:c_strftime = int64(wild uint8->:dest, int64:cap, wild uint8->:fmt, wild
             continue;
         }
         if (c != 37u8) { dest[n] = c; n = n + 1i64; continue; }
-        c = f[i];
-        i = i + 1i64;
+        c = raw conversion(f,@i);
         int64:sub = raw composite(c);
         if (sub >= 0i64) {
             back = i;
@@ -152,6 +160,8 @@ pub func:c_strptime = wild uint8->(wild uint8->:s, wild uint8->:fmt, wild TM->:t
     wild uint8->:f = fmt;
     int32:fields = 0i32;
     int32:pm = -1i32;
+    int32:century = -1i32;
+    int32:year_part = -1i32;
     while (true) unbounded {
         uint8:c = f[i];
         i = i + 1i64;
@@ -163,7 +173,7 @@ pub func:c_strptime = wild uint8->(wild uint8->:s, wild uint8->:fmt, wild TM->:t
             continue;
         }
         bool:directive = c == 37u8;
-        if (directive) { c = f[i]; i = i + 1i64; }
+        if (directive) { c = raw conversion(f,@i); }
         if ((!directive && (raw c_isspace(c => int32)) != 0i32) || (directive && (c == 110u8 || c == 116u8))) {
             while ((raw c_isspace(s[j] => int32)) != 0i32) unbounded { j = j + 1i64; }
             continue;
@@ -211,8 +221,16 @@ pub func:c_strptime = wild uint8->(wild uint8->:s, wild uint8->:fmt, wild TM->:t
             j = j + 1i64;
         }
         if (first == j) { pass NULL; }
-        if (c == 89u8 || c == 121u8) {
-            if (c == 121u8) { v = v + (is (v < 69i32) : 2000i32 : 1900i32); }
+        if (c == 89u8 || c == 121u8 || c == 67u8) {
+            // %C and %y can occur in either order. A full %Y
+            // supersedes both, including the 69 pivot for %y alone.
+            if (c == 89u8) { century = -1i32; year_part = -1i32; }
+            else {
+                if (c == 67u8) { century = v; }
+                else { year_part = v; }
+                int32:hundreds = is (century >= 0i32) : century : (is (year_part < 69i32) : 20i32 : 19i32);
+                v = hundreds * 100i32 + (is (year_part >= 0i32) : year_part : 0i32);
+            }
             t.year = v - 1900i32;
             fields = fields | 1i32;
         } else if (c == 109u8 && v >= 1i32 && v <= 12i32) { t.month = v - 1i32; fields = fields | 2i32; }
@@ -221,6 +239,7 @@ pub func:c_strptime = wild uint8->(wild uint8->:s, wild uint8->:fmt, wild TM->:t
         else if (c == 73u8 && v >= 1i32 && v <= 12i32) { t.hour = v % 12i32; }
         else if (c == 77u8 && v < 60i32) { t.minute = v; }
         else if (c == 83u8 && v <= 60i32) { t.sec = v; }
+        else if (c == 117u8 && v >= 1i32 && v <= 7i32) { t.wday = v % 7i32; }
         else if (c == 119u8 && v <= 6i32) { t.wday = v; }
         else if (c == 106u8 && v >= 1i32 && v <= 366i32) { t.yday = v - 1i32; }
         else { pass NULL; }

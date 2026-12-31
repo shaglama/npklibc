@@ -83,6 +83,14 @@ For each function and type, the test writes the maximum step distance and provok
 
 [advanced.py](../tests/advanced.py) builds the [real](../tests/special.c), [complex](../tests/complex.c) and [type-generic](../tests/generic.c) callers with the same compiler and reference combinations. It also runs the [roots example](../examples/roots.c) on ordinary points, both sides of the cut, a large coordinate and rejected inputs. The real stream includes four rounding modes and checks fused arithmetic, remainders and three signed quotient bits exactly. The complex stream carries two pairs of ten-byte input fields. Each output component is measured separately against GNU MPC in nearest mode. Reference differences are reported separately from the npklibc gates. See [error limits and rerun instructions](../research/advanced-math.md).
 
+### Locale checks
+
+[locale_checks.py](../tests/locale_checks.py) runs [one C program](../tests/locales.c) against static glibc, musl and npklibc under an inherited `LC_ALL=C.UTF-8`. It checks that startup stays in C until the program calls `setlocale`. It compares 1,392 bytes per build, including the four composite time formats, English weekday and month names and all 324 pairwise ordering signs for 18 strings under each profile. Assertions cover all `lconv` fields, byte classification and case conversion from EOF through 255, explicit locale calls, length-only transformations and bounded writes. [Protected pages](../tests/guards.c) put terminators at the last readable byte for lengths from 0 to 4,095.
+
+[State tests](../tests/locale_state.c) visit all 64 process masks and restore mixed names. For each base they apply all 64 update masks with both profiles, giving 8,192 substitutions. They also check precedence after changing the environment, failure without partial updates, active and global snapshots, unknown information items, date modifiers and numeric extensions. [Header tests](../tests/profiles.c) enforce the ISO, POSIX and GNU boundaries. The [demo](../examples/locale.c) runs in fresh environments including a rejected selection.
+
+The independent libraries differ in names, maximum encoded length, composite representation and handling of unknown locale data. The common checks compare codeset changes and formatted output. Exact npklibc policies are tested separately. See [locale behavior](abi.md#locales) and the [performance log](../research/findings.md).
+
 ## Proving failure paths
 
 When adding a gate, change one input on a disposable branch and verify failure in the intended step. Check the log for the expected diagnostic. A download outage or compiler crash cannot prove a result comparison worked. Keep planted faults out of main, close the test PR, delete its branch and record the results on the real PR.

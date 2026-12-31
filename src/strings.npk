@@ -1,10 +1,19 @@
 // C supplies a terminator, not a length. Stop at the first NUL even for
 // size_t limits larger than a signed index, and never fetch the next byte.
 mod:strings;
+use "./bytes.npk".*;
 
+// Check the end index once per group. The inner loop still stops at
+// the first terminator, including at a page boundary.
 pub func:c_strlen = int64(wild uint8->:s) never fails {
     int64:i = 0i64;
-    while (s[i] != 0u8) unbounded { i = i + 1i64; }
+    while (true) unbounded {
+        int64:stop_at = i + 16i64;
+        for (int64:j in i...stop_at) {
+            if (s[j] == 0u8) { pass j; }
+        }
+        i = stop_at;
+    }
     pass i;
 };
 
@@ -70,4 +79,20 @@ pub func:c_strncpy = wild uint8->(wild uint8->:dst, wild uint8->:src, int64:n) n
         i = i + 1i64;
     }
     pass dst;
+};
+
+// The C ordering is unsigned byte order. Lexicographic UTF-8 has
+// the same order for scalar values, so both profiles use identity keys.
+pub func:c_strcoll = int32(wild uint8->:a, wild uint8->:b) never fails {
+    pass raw c_strcmp(a, b);
+};
+pub func:c_strxfrm = int64(wild uint8->:dst, wild uint8->:src, uint64:n) never fails {
+    // A short destination still needs the full length. Once known,
+    // the copy can use the checked slice path for the exact extent.
+    int64:len = raw c_strlen(src);
+    if (n > 0u64) {
+        int64:size = is (n > (len =>! uint64)) : len + 1i64 : n =>! int64;
+        discard(raw c_memcpy(dst, src, size));
+    }
+    pass len;
 };

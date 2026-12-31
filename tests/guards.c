@@ -35,6 +35,9 @@ int main(void)
             return 6;
         if (memmove(dst, src, size) != dst || memmove(src, dst, size) != src)
             return 7;
+        if (strxfrm(NULL, src, 0) != size - 1 || strxfrm(dst, src, size) != size - 1 ||
+            strcoll(src, dst) || strxfrm(dst+1, src, size-1) != size - 1)
+            return 11;
     }
     /* Delimiters at every alignment and at the final readable byte.
        A second pass without the delimiter must stop at the same page. */

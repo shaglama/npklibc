@@ -14,9 +14,16 @@ import file_programs
 import floating
 import trans_oracle
 import advanced
+import locale_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+setlocale localeconv __npk_mb_cur_max newlocale duplocale freelocale uselocale
+nl_langinfo nl_langinfo_l strcoll strxfrm strcoll_l strxfrm_l strerror_l
+strcasecmp_l strncasecmp_l strftime_l strptime_l
+strtol_l strtoul_l strtoll_l strtoull_l strtof_l strtod_l strtold_l
+isalnum_l isalpha_l isblank_l iscntrl_l isdigit_l isgraph_l islower_l isprint_l
+ispunct_l isspace_l isupper_l isxdigit_l tolower_l toupper_l
 isatty tcsetattr cfmakeraw cfgetospeed cfgetispeed cfsetispeed cfsetospeed sysconf
 getuid geteuid getgid getegid getgroups setuid setgid seteuid setegid
 getpgrp getpgid setpgid getsid setsid getrlimit setrlimit getrusage tcgetattr
@@ -374,6 +381,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, locale_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)
