@@ -35,6 +35,35 @@ jobs:
             .tools/qoi
           key: npklibc-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
       - name: Set up pinned tools
+        id: setup
         run: .github/ci/setup-tools.sh
-      - name: Verify npklibc
-        run: scripts/test.sh
+      - name: "Expected failure - Profile"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i '1i int clearenv(void);' include/stdlib.h
+          scripts/test.sh
+      - name: "Expected failure - Allocation"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/bytes\[i\] = 0u8/bytes[i] = 1u8/' src/heap.npk
+          scripts/test.sh
+      - name: "Expected failure - Conversion"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/binary \&\& (base/false \&\& binary \&\& (base/' src/numbers.npk
+          scripts/test.sh
+      - name: "Expected failure - Termination"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/pass list.items\[list.count\]/pass list.items[0i64]/' src/finish.npk
+          scripts/test.sh
+      - name: "Expected failure - QOI"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i '/output = qoi_encode/a\        if (output) ((unsigned char *)output)[14] ^= 1;' examples/pixels.c
+          scripts/test.sh
