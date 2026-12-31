@@ -57,5 +57,6 @@ def exercise(root, executable, run, suite=False):
                 counts(path, run)
             else:
                 check(run(path, limited=True) == b"", f"{path} lifetime under memory pressure")
+                run(path, "reuse", limited=True)
                 run(path, "guard", status=-signal.SIGSEGV)
         print(f"{root} {lib} {cc} pthread lifecycle, keys and parallel counts passed", flush=True)

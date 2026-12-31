@@ -89,17 +89,20 @@ func:layout = bool(wild int64->:aux, Image->:image) never fails {
     pass true;
 };
 
-pub func:c_tls_create = int64(int64:stack_low, Image->:image) never fails {
+pub func:make_record = int64(int64:stack_low, Image->:image, int64:spare) never fails {
     int64:mask = image.alignment - 1i64;
     int64:length = 4096i64 + image.distance + mask + #size_of<Thread>();
-    int64:base = sys(9i64, 0i64, length, 3i64, 34i64, 0i64 - 1i64, 0i64) ?| 0i64;
-    if (base == 0i64) { pass 0i64; }
-    if ((sys(10i64, base, 4096i64, 0i64) ?| -1i64) != 0i64) {
-        discard(sys(11i64, base, length) ?| 0i64);
-        pass 0i64;
+    int64:base = spare;
+    if (base == 0i64) {
+        base = sys(9i64, 0i64, length, 3i64, 34i64, 0i64 - 1i64, 0i64) ?| 0i64;
+        if (base == 0i64) { pass 0i64; }
+        if ((sys(10i64, base, 4096i64, 0i64) ?| -1i64) != 0i64) {
+            discard(sys(11i64, base, length) ?| 0i64);
+            pass 0i64;
+        }
     }
     int64:tp = (base + 4096i64 + image.distance + mask) & (~mask);
-    // A fresh anonymous mapping already supplies the zero-filled tail.
+    // Fresh mappings and successfully discarded private pages start zeroed.
     if (image.bytes != 0i64) {
         uint8[]:src = #wild_slice<uint8>(#wild_ptr<uint8>(image.source), image.bytes);
         uint8[]:dst = #wild_slice<uint8>(#wild_ptr<uint8>(tp - image.distance), image.bytes);
@@ -112,6 +115,10 @@ pub func:c_tls_create = int64(int64:stack_low, Image->:image) never fails {
     t.canary = image.canary;
     t.stack_low = stack_low;
     pass tp;
+};
+
+pub func:c_tls_create = int64(int64:stack_low, Image->:image) never fails {
+    pass raw make_record(stack_low, image, 0i64);
 };
 
 // crt1 has installed the zeroed bootstrap record and a checked stack.

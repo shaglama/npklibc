@@ -43,10 +43,12 @@ pub func:c_pthread_key_delete = int32(int32:k, wild KeyTable->:keys) never fails
 };
 
 pub func:c_pthread_getspecific = int64(int32:k, wild KeyTable->:keys, wild Thread->:t) never fails {
-    if (k < 0i32 || k >= t.key_limit) { pass 0i64; }
+    if (k < 0i32 || k >= 1024i32 || t.specific == 0i64) { pass 0i64; }
     wild Bindings->:b = #wild_ptr<Bindings>(t.specific);
     int64:g = atomic_from_ptr::<int64>(@keys.generation[k]).load();
-    if ((g & 1i64) == 0i64 || g != b.stamp[k]) { pass 0i64; }
+    // Only live (odd) generations can be stored. Two zero stamps also
+    // agree for a never-used binding, whose value is already null.
+    if (g != b.stamp[k]) { pass 0i64; }
     pass b.value[k];
 };
 

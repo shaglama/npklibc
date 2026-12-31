@@ -679,7 +679,7 @@ def emit(unit, ir):
     if unit == "pthreads":
         modules = ["tls", "thread_attr", "thread_keys", "pthreads"]
         for struct, shape in {
-            "pthreads.Registry": "i32, i32, i64, i64",
+            "pthreads.Registry": "i32, i32, i64, i64, i64, i64",
             "thread_attr.Attr": "i64, i64, i64, i32, i32, i32, i32",
             "thread_keys.KeyTable": "i32, i32, [1024 x i64], [1024 x i64]",
             "thread_keys.Bindings": "[1024 x i64], [1024 x i64]",
@@ -687,7 +687,7 @@ def emit(unit, ir):
         }.items():
             if f'%"npk.{struct}" = type {{ {shape} }}' not in ir:
                 sys.exit(f"unexpected pthread layout for {struct}")
-        print("@registry = internal global { i32, i32, i64, i64 } zeroinitializer")
+        print("@registry = internal global { i32, i32, i64, i64, i64, i64 } zeroinitializer")
         print("@keys = internal global { i32, i32, [1024 x i64], [1024 x i64] } zeroinitializer")
         for struct, shape in {
             "Image": "i64, i64, i64, i64, i64",

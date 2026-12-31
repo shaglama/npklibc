@@ -8,6 +8,7 @@ use "./thread_keys.npk".*;
 // TID. Only the owner of a join claim can remove an exited joinable entry.
 pub struct:Registry = {
     int32:gate; int32:live; int64:serial; int64:head;
+    int64:spare_stack; int64:spare_tls;
 };
 
 fixed int32:JOINABLE = 0i32;
@@ -73,6 +74,33 @@ func:reclaim = NIL(wild Thread->:t, wild Thread->:self) never fails {
     pass NIL;
 };
 
+// Keep at most one default pair, only after Linux has cleared the TID.
+// MADV_DONTNEED discards the private pages, including the thread record.
+// The protected pages stay protected. Never retain a large TLS template.
+func:recycle = NIL(wild Registry->:r, wild Thread->:t, wild Thread->:self) never fails {
+    if (t.guard != 4096i64 || t.size != 8388608i64 || t.id == 1i64 || t.length > 65536i64) {
+        drop reclaim(t, self);
+        pass NIL;
+    }
+    int64:lo = t.stack_addr;
+    int64:base = t.base;
+    int64:length = t.length;
+    if ((sys(28i64, lo, 8388608i64, 4i64) ?| -1i64) == 0i64 &&
+        (sys(28i64, base + 4096i64, length - 4096i64, 4i64) ?| -1i64) == 0i64) {
+        drop lock(@r.gate);
+        if (r.spare_stack == 0i64) {
+            r.spare_stack = lo;
+            r.spare_tls = base;
+            drop unlock(@r.gate);
+            pass NIL;
+        }
+        drop unlock(@r.gate);
+    }
+    discard(sys(11i64, lo - 4096i64, 8392704i64) ?| 0i64);
+    discard(sys(11i64, base, length) ?| 0i64);
+    pass NIL;
+};
+
 func:block_signals = int64() never fails {
     int64:all_bits = -1i64;
     int64:previous = 0i64;
@@ -98,6 +126,15 @@ pub func:c_prepare = int64(wild Attr->:a, Image->:image, wild Registry->:r, wild
         g = a.guard;
         mode = a.detached;
     }
+    int64:spare = 0i64;
+    if (lo == 0i64 && g == 4096i64 && n == 8388608i64) {
+        drop lock(@r.gate);
+        lo = r.spare_stack;
+        spare = r.spare_tls;
+        r.spare_stack = 0i64;
+        r.spare_tls = 0i64;
+        drop unlock(@r.gate);
+    }
     if (lo == 0i64) {
         g = (g + 4095i64) & -4096i64;
         n = (n + 4095i64) & -4096i64;
@@ -108,10 +145,10 @@ pub func:c_prepare = int64(wild Attr->:a, Image->:image, wild Registry->:r, wild
             pass 0i64;
         }
         lo = p + g;
-    } else {
+    } else if (spare == 0i64) {
         g = -1i64;  // never protect or unmap a caller's stack
     }
-    int64:tp = raw c_tls_create(lo + 4096i64, image);
+    int64:tp = raw make_record(lo + 4096i64, image, spare);
     if (tp == 0i64) {
         if (g >= 0i64) { discard(sys(11i64, lo - g, n + g) ?| 0i64); }
         pass 0i64;
@@ -186,7 +223,7 @@ func:collect = int32(int64:id, wild int64->:out, bool:detach, wild Registry->:r,
     drop unlink_record(r, t);
     drop unlock(@r.gate);
     if (out != NULL) { (<-out) = t.outcome; }
-    drop reclaim(t, self);
+    drop recycle(r, t, self);
     pass 0i32;
 };
 

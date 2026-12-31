@@ -72,6 +72,43 @@ static void *fast(void *arg)
     return arg;
 }
 
+static unsigned long slot,stack_low;
+static void *reused(void *arg)
+{
+    pthread_attr_t a;
+    void *base;
+    size_t n;
+    CHECK(!pthread_getattr_np(pthread_self(),&a));
+    CHECK(!pthread_attr_getstack(&a,&base,&n) && n==8388608);
+    CHECK(!pthread_attr_destroy(&a));
+    if (slot) CHECK(slot==(unsigned long)&marker && stack_low==(unsigned long)base);
+    slot=(unsigned long)&marker;
+    stack_low=(unsigned long)base;
+    CHECK(marker==37 && !errno && !pthread_getspecific(keys[0]));
+    CHECK(!pthread_setspecific(keys[0],arg));
+    CHECK(!__cxa_thread_atexit_impl(tls_destructor,&marker,NULL));
+    marker++;
+    errno=ERANGE;
+    return arg;
+}
+
+static void reuse(void)
+{
+    CHECK(!pthread_key_create(keys,key_destructor));
+    pthread_t old=0;
+    for (int i=0;i<64;i++) {
+        pthread_t t;
+        CHECK(!pthread_create(&t,NULL,reused,&token));
+        CHECK(!pthread_equal(t,old));
+        if (old) CHECK(pthread_detach(old)==ESRCH);
+        void *out=NULL;
+        CHECK(!pthread_join(t,&out) && out==&token);
+        CHECK(destroyed==i+1);
+        old=t;
+    }
+    CHECK(!pthread_key_delete(keys[0]));
+}
+
 static void churn(pthread_attr_t *a)
 {
     pthread_t t,old=0;
@@ -94,6 +131,7 @@ static void churn(pthread_attr_t *a)
 
 int main(int argc, char **argv)
 {
+    if (argc>1 && *argv[1]=='r') { reuse(); return 0; }
     int fault=argc>1 && *argv[1]=='g';
     CHECK(!pipe(ready) && !pipe(proceed));
     errno=EDOM;
