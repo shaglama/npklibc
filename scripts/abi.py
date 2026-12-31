@@ -33,6 +33,18 @@ SIGNATURES = {
         "strtok": "addr addr ptr:token", "strtok_r": "addr addr ptr ptr",
         "strstr": "ptr ptr ptr",
     },
+    "util": {
+        "abs": "i32 i32", "labs": "i64 i64", "div": "i64 i32 i32",
+        "__npk_quotient": "i64 i64 i64 ptr", "srand": "void i32:seed", "rand": "i32:seed",
+    },
+    "order": {
+        "__npk_sort_step": "i32 ptr addr i64 i64 i32",
+        "__npk_find_step": "i32 ptr addr addr i64 i64 i32",
+    },
+    "finish": {
+        "atexit": "i32 addr:normal", "at_quick_exit": "i32 addr:quick",
+        "__npk_pop": "addr ptr", "abort": "void", "__npk_assert_fail": "void ptr ptr i32 ptr",
+    },
     "numbers": {
         "strtol": "i64 addr addr i32:errno", "strtoul": "i64 addr addr i32:errno",
         "__npk_binary_long": "i64 addr addr i32:errno", "__npk_binary_ulong": "i64 addr addr i32:errno",
@@ -75,7 +87,8 @@ def wrapper(module, name, sig, ir):
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
     print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    print(f'define {c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid {{')
+    scope = "internal " if name in {"__npk_pop", "__npk_quotient", "__npk_sort_step", "__npk_find_step"} else ""
+    print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid {{')
     values = []
     for i, t in enumerate(args):
         if t == "addr":
@@ -134,6 +147,16 @@ def emit(unit, ir):
             if f'%"npk.heap.{struct}" = type {shape}' not in ir:
                 sys.exit(f"unexpected heap layout for {struct}")
         print("@heap = internal global { [14 x i64], i64 } zeroinitializer")
+    if unit == "util":
+        modules = ["util", "order"]
+        if '%"npk.order.Order" = type { i64, i64, i64, i64, i64, i64, i64 }' not in ir:
+            sys.exit("unexpected comparison state layout")
+        print("@seed = internal global i32 1")
+    if unit == "finish":
+        if '%"npk.finish.Handlers" = type { i64, [64 x i64] }' not in ir:
+            sys.exit("unexpected exit list layout")
+        for name in ("normal", "quick"):
+            print(f"@{name} = internal global {{ i64, [64 x i64] }} zeroinitializer")
     if unit == "numbers":
         for prefix in ("", "__npk_binary_"):
             a, b = ("long", "ulong") if prefix else ("strtol", "strtoul")
@@ -143,6 +166,8 @@ def emit(unit, ir):
     for module in modules:
         for name, sig in SIGNATURES[module].items():
             wrapper(module, name, sig, ir)
+    if unit in {"util", "finish"}:
+        print(Path(f"src/x86_64/{unit}.ll").read_text())
 
 
 if __name__ == "__main__":

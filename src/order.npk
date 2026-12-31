@@ -1,0 +1,94 @@
+// The comparator has the caller's C ABI. Each step requests a comparison
+// by writing left and right, or returns zero with the result in left.
+// The adapter keeps this state on the caller's stack, including on reentry.
+mod:order;
+
+pub struct:Order = {
+    int64:left;
+    int64:right;
+    int64:lo;
+    int64:hi;
+    int64:root;
+    int64:child;
+    int64:phase;
+};
+
+pub func:c_find_step = int32(Order->:s, int64:key, int64:base, int64:n,
+                             int64:width, int32:comparison) never fails {
+    if (s.phase == 0i64) {
+        s.lo = 0i64;
+        s.hi = n;
+        s.phase = 1i64;
+    } else if (comparison == 0i32) { s.left = s.right; pass 0i32; }
+    else if (comparison < 0i32) { s.hi = s.root; }
+    else { s.lo = s.root + 1i64; }
+    if (s.lo >= s.hi) { s.left = 0i64; pass 0i32; }
+    s.root = s.lo + (s.hi - s.lo) / 2i64;
+    s.left = key;
+    s.right = base + s.root * width;
+    pass 1i32;
+};
+
+func:exchange = NIL(int64:a, int64:b, int64:width) never fails {
+    uint8[]:x = #wild_slice<uint8>(#wild_ptr<uint8>(a), width);
+    uint8[]:y = #wild_slice<uint8>(#wild_ptr<uint8>(b), width);
+    for (int64:i in 0i64...width) {
+        uint8:v = x[i];
+        x[i] = y[i];
+        y[i] = v;
+    }
+    pass NIL;
+};
+
+// In-place heapsort. First sift every parent from the bottom up, then
+// move the maximum to the final unsorted slot and restore the heap.
+fixed int64:START = 1i64;
+fixed int64:SIFT = 2i64;
+fixed int64:CHOOSE = 3i64;
+fixed int64:COMPARE = 4i64;
+
+pub func:c_sort_step = int32(Order->:s, int64:base, int64:n, int64:width, int32:comparison) never fails {
+    if (s.phase == 0i64) {
+        s.lo = n / 2i64;
+        s.hi = n;
+        s.phase = START;
+    }
+    while (true) unbounded {
+        if (s.phase == START) {
+            if (s.lo > 0i64) {
+                s.lo = s.lo - 1i64;
+                s.root = s.lo;
+            } else {
+                if (s.hi <= 1i64) { pass 0i32; }
+                s.hi = s.hi - 1i64;
+                drop exchange(base, base + s.hi * width, width);
+                s.root = 0i64;
+            }
+            s.phase = SIFT;
+        }
+        if (s.phase == SIFT) {
+            if (s.root >= s.hi / 2i64) { s.phase = START; continue; }
+            s.child = 2i64 * s.root + 1i64;
+            if (s.child + 1i64 < s.hi) {
+                s.left = base + s.child * width;
+                s.right = s.left + width;
+                s.phase = CHOOSE;
+                pass 1i32;
+            }
+        }
+        if (s.phase == COMPARE) {
+            if (comparison >= 0i32) { s.phase = START; }
+            else {
+                drop exchange(s.left, s.right, width);
+                s.root = s.child;
+                s.phase = SIFT;
+            }
+        } else {
+            if (s.phase == CHOOSE && comparison < 0i32) { s.child = s.child + 1i64; }
+            s.left = base + s.root * width;
+            s.right = base + s.child * width;
+            s.phase = COMPARE;
+            pass 1i32;
+        }
+    }
+};

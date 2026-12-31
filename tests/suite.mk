@@ -1,6 +1,6 @@
 # Run by scripts/suite.sh in this checkout, using the sister binaries on PATH.
 OUT := build/suite
-CORE := build/O2/bytes.o build/O2/strings.o build/O2/ctype.o build/O2/io.o build/O2/core.o build/O2/numbers.o
+CORE := build/O2/bytes.o build/O2/strings.o build/O2/ctype.o build/O2/io.o build/O2/core.o build/O2/numbers.o build/O2/util.o build/O2/finish.o
 
 $(OUT)/shout: $(OUT)/shout.o $(OUT)/crt1.o $(OUT)/libc.a
 	npkld -static --gc-sections -o $@ $(OUT)/crt1.o $(OUT)/shout.o $(OUT)/libc.a

@@ -1,6 +1,9 @@
 #ifndef NPKLIBC_INTTYPES_H
 #define NPKLIBC_INTTYPES_H
 #include <stdint.h>
+typedef struct { intmax_t quot, rem; } imaxdiv_t;
+intmax_t imaxabs(intmax_t);
+imaxdiv_t imaxdiv(intmax_t, intmax_t);
 
 #if __STDC_VERSION__ > 201710L
 #define strtoimax __npk_binary_strtoimax

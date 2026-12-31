@@ -1,0 +1,74 @@
+mod:finish;
+use "./strings.npk".*;
+
+pub struct:Handlers = { int64:count; int64[64]:items; };
+
+func:add = int32(int64:fn, Handlers->:list) never fails {
+    if (list.count == 64i64 || fn == 0i64) { pass 1i32; }
+    list.items[list.count] = fn;
+    list.count = list.count + 1i64;
+    pass 0i32;
+};
+
+pub func:c_atexit = int32(int64:fn, Handlers->:list) never fails {
+    pass raw add(fn, list);
+};
+pub func:c_at_quick_exit = int32(int64:fn, Handlers->:list) never fails {
+    pass raw add(fn, list);
+};
+
+// Pop before invoking. A handler can register another one or call exit.
+pub func:c_pop = int64(Handlers->:list) never fails {
+    if (list.count == 0i64) { pass 0i64; }
+    list.count = list.count - 1i64;
+    pass list.items[list.count];
+};
+
+func:send_abort = NIL() never fails {
+    int64:mask = 32i64; // SIGABRT = 6
+    discard(sys(14i64, 1i64, @mask, 0i64, 8i64) ?| 0i64);
+    int64:process_id = sys(39i64) ?| 0i64;
+    if (process_id > 0i64) { discard(sys(62i64, process_id, 6i64) ?| 0i64); }
+    pass NIL;
+};
+
+pub func:c_abort = int32() never fails {
+    drop send_abort();
+    // An inherited ignored disposition or a handler that returned.
+    int64[4]:action = [0i64, 0i64, 0i64, 0i64];
+    discard(sys(13i64, 6i64, @action, 0i64, 8i64) ?| 0i64);
+    drop send_abort();
+    discard(sys(231i64, 134i64) ?| 0i64);
+    !!! Unreachable;
+};
+
+func:literal = NIL(string:s) never fails {
+    discard(sys(1i64, 2i64, s.ptr =>! wild uint8->, s.len) ?| 0i64);
+    pass NIL;
+};
+
+func:message = NIL(wild uint8->:s) never fails {
+    discard(sys(1i64, 2i64, s, raw c_strlen(s)) ?| 0i64);
+    pass NIL;
+};
+
+pub func:c_assert_fail = int32(wild uint8->:test, wild uint8->:file, int32:line, wild uint8->:fn) never fails {
+    drop message(file);
+    drop literal(":");
+    uint8[10]:digits = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    int64:i = 10i64;
+    int32:n = line;
+    while (i > 0i64) decreases i {
+        i = i - 1i64;
+        digits[i] = (48i32 + n % 10i32) =>! uint8;
+        n = n / 10i32;
+        if (n == 0i32) { break; }
+    }
+    discard(sys(1i64, 2i64, @digits[i], 10i64 - i) ?| 0i64);
+    drop literal(" in ");
+    drop message(fn);
+    drop literal(" assertion failed: ");
+    drop message(test);
+    drop literal("\n");
+    pass raw c_abort();
+};

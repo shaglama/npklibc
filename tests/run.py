@@ -9,6 +9,8 @@ from cc import compile_c, LOCAL, WARNINGS
 PUBLIC = """
 memcpy memmove memset memchr memcmp strlen strnlen strcmp strncmp strchr strrchr strcpy strncpy
 isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit
+abs labs llabs imaxabs div ldiv lldiv imaxdiv qsort bsearch rand srand
+__npk_assert_fail abort at_quick_exit atexit exit quick_exit
 atoi atol atoll strtol strtoul strtoll strtoull strtoimax strtoumax
 __npk_binary_long __npk_binary_ulong __npk_binary_strtoll __npk_binary_strtoull
 __npk_binary_strtoimax __npk_binary_strtoumax
@@ -39,9 +41,9 @@ def artifacts(root):
     require(sorted(exported) == sorted(PUBLIC + FLOOR), f"{root} unexpected exports {exported}")
     require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["_start", "environ", "getpagesize"],
             "unexpected startup symbols")
-    for unit in ("bytes", "ctype", "io", "strings", "core", "numbers"):
+    for unit in ("bytes", "ctype", "io", "strings", "core", "numbers", "util", "finish"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
-        require(set(refs) <= set(FLOOR + ["__errno_location", "environ"]), f"{unit} unexpected calls {refs}")
+        require(set(refs) <= set(FLOOR + ["__errno_location", "environ", "_Exit"]), f"{unit} unexpected calls {refs}")
     # LLVM can lower a loop back to the very libc routine being defined.
     for unit in ("bytes", "strings"):
         relocs = output("readelf", "-rW", root / (unit + ".o"))
@@ -107,6 +109,24 @@ def allocation(root):
             run(path, "burst", limited=True)
 
 
+def termination(root):
+    for lib in ("glibc", "musl", "npklibc"):
+        path = root / ("finish-" + lib)
+        compile_c("tests/finish.c", path, lib, root.name)
+        for mode, status, expected in (("q", 40, b"AB"), ("i", 41, b""),
+                                       ("e", 43, b"BA"), ("m", 44, b"CBA")):
+            require(run(path, mode, status=status) == expected, f"{path} {mode} handler order")
+        run(path, "a", status=-6)
+        p = subprocess.run([path, "f"], capture_output=True, timeout=5)
+        require(p.returncode == -6 and not p.stdout and
+                all(s in p.stderr for s in (b"finish.c", b"main", b"argc == 0")),
+                f"wrong assertion outcome {p}")
+        if lib == "npklibc":
+            require(run(path, "r", status=42) == b"RA", "recursive exit")
+    compile_c("tests/finish.c", root / "disabled", "npklibc", root.name, flags=["-DNDEBUG"])
+    require(run(root / "disabled", "f", status=5) == b"A", "NDEBUG assertion evaluated")
+
+
 def services(root):
     for standard in ("c17", "c2x"):
         path = root / ("binary-" + standard)
@@ -114,7 +134,7 @@ def services(root):
         run(path)
     compile_c("tests/pressure.c", root / "pressure", "npklibc", root.name)
     run(root / "pressure", limited=True)
-    for name, length in (("text", 0), ("numbers", 29376)):
+    for name, length in (("text", 0), ("util", 0), ("numbers", 29376)):
         compare(root, name, length)
 
 
@@ -136,12 +156,13 @@ def compare(root, name, length):
             offset = next(i for i, (a, b) in enumerate(zip(traces[0], data)) if a != b)
             sys.exit(f"{path} differs from glibc at byte {offset}, see {root}/*.trace")
         traces.append(data)
-    print(f"{root} {name} matched all {len(traces[0])} bytes across glibc, musl and npklibc")
+    result = f"matched all {length} bytes" if length else "passed"
+    print(f"{root} {name} {result} across glibc, musl and npklibc")
 
 
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, smoke, allocation, services, differential):
+        for test in (artifacts, smoke, allocation, services, termination, differential):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

@@ -9,7 +9,7 @@ scripts/toolchain.sh
 out=build/${level#-}
 mkdir -p "$out"
 objects=()
-for unit in bytes strings ctype io core numbers; do
+for unit in bytes strings ctype io core numbers util finish; do
     stem="$out/$unit"
     .tools/npk/npkc "src/$unit.npk" --extra-picky=no-wildx -o "$stem.ll"
     python3 scripts/abi.py "$unit" "$stem.ll" > "$stem.abi.ll"

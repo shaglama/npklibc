@@ -1,0 +1,29 @@
+mod:util;
+use "./order.npk".*;
+
+pub func:c_abs = int32(int32:n) never fails { pass is (n < 0i32) : 0i32 - n : n; };
+pub func:c_labs = int64(int64:n) never fails { pass is (n < 0i64) : 0i64 - n : n; };
+
+// div_t is two 32-bit words in rax. The wide forms use rax and rdx.
+pub func:c_div = uint64(int32:n, int32:d) never fails {
+    uint32:q = (n / d) =>! uint32;
+    uint32:r = (n % d) =>! uint32;
+    pass (q => uint64) | ((r => uint64) << 32u64);
+};
+
+pub func:c_quotient = int64(int64:n, int64:d, int64->:remainder) never fails {
+    (<-remainder) = n % d;
+    pass n / d;
+};
+
+pub func:c_srand = int32(uint32:seed, uint32->:state) never fails {
+    (<-state) = seed;
+    pass 0i32;
+};
+
+pub func:c_rand = int32(uint32->:state) never fails {
+    // Full-width LCG. Return the high 31 bits.
+    uint32:x = (<-state) *% 1664525u32 +% 1013904223u32;
+    (<-state) = x;
+    pass (x >> 1u32) =>! int32;
+};

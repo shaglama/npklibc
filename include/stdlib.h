@@ -2,6 +2,21 @@
 #define NPKLIBC_STDLIB_H
 #include <stddef.h>
 
+#define RAND_MAX 2147483647
+int rand(void);
+void srand(unsigned int);
+int abs(int);
+long labs(long);
+long long llabs(long long);
+typedef struct { int quot, rem; } div_t;
+typedef struct { long quot, rem; } ldiv_t;
+typedef struct { long long quot, rem; } lldiv_t;
+div_t div(int, int);
+ldiv_t ldiv(long, long);
+lldiv_t lldiv(long long, long long);
+void qsort(void *, size_t, size_t, int (*)(const void *, const void *));
+void *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));
+
 #define EXIT_SUCCESS 0
 #define EXIT_FAILURE 1
 #if __STDC_VERSION__ > 201710L
@@ -39,6 +54,11 @@ void *aligned_alloc(size_t, size_t);
 int posix_memalign(void **, size_t, size_t);
 #endif
 
+int atexit(void (*)(void));
+int at_quick_exit(void (*)(void));
+_Noreturn void exit(int);
+_Noreturn void quick_exit(int);
+_Noreturn void abort(void);
 _Noreturn void _Exit(int);
 
 #endif

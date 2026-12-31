@@ -3,7 +3,7 @@
 bits 64
 default rel
 global _start:function, environ:data, getpagesize:function
-extern main, _Exit
+extern main, _Exit, exit
 
 section .bss
 align 16
@@ -68,7 +68,7 @@ _start:
     mov rdx, [environ]
     call main
     mov edi, eax
-    jmp _Exit
+    call exit
 .failed:
     mov edi, 126
     jmp _Exit
