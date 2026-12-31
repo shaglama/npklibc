@@ -3,6 +3,7 @@
 // without waiting for another byte.
 mod:scan;
 use "./args.npk".*;
+use "./bytes.npk".*;
 use "./stdio.npk".*;
 use "./stream.npk".*;
 use "./files.npk".*;
@@ -47,8 +48,7 @@ func:integer = bool(Source->:src, uint8:c, int64:width, int64:size, int64:dest,
     else if (c != 100u8 && c != 117u8) { err.code = 22i32; pass false; }
     int64:remaining = width;
     if (c == 112u8 && src.pending == 40i32) {
-        string:nil_text = "(nil)";
-        wild uint8->:p = nil_text.ptr =>! wild uint8->;
+        wild uint8->:p = "(nil)".ptr =>! wild uint8->;
         for (int64:i in 0i64...5i64) {
             if (i >= width || (raw peek(src, list, err)) != (p[i] => int32)) { pass false; }
             drop advance(src);
@@ -98,6 +98,24 @@ func:integer = bool(Source->:src, uint8:c, int64:width, int64:size, int64:dest,
 
 func:byte_field = bool(Source->:src, uint8:c, int64:width, int64:dest, wild uint8->:fmt,
                        int64->:at, int64->:list, Errors->:err) never fails {
+    // sscanf can walk the caller's string directly and copy one span.
+    // No stream refill, pushback or per-byte cursor mutation is needed.
+    if (src.file == 0i64 && c == 115u8) {
+        wild uint8->:p = #wild_ptr<uint8>(src.data + src.used);
+        int64:count = 0i64;
+        while (count < width && p[count] != 0u8 && (raw c_isspace(p[count] => int32)) == 0i32) unbounded {
+            count = count + 1i64;
+        }
+        if (count == 0i64) { pass false; }
+        if (dest != 0i64) {
+            wild uint8->:dst = #wild_ptr<uint8>(dest);
+            discard(raw c_memcpy(dst, p, count));
+            dst[count] = 0u8;
+        }
+        src.pending = EMPTY;
+        src.used = src.used + count;
+        pass true;
+    }
     uint64[4]:bits = [0u64, 0u64, 0u64, 0u64];
     bool:negate = false;
     if (c == 91u8) {

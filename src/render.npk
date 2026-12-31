@@ -75,10 +75,8 @@ func:emit = bool(Sink->:out, wild uint8->:s, int64:n, int32:fill, Heap->:h, Erro
     } else if (fill == 0i32) {
         if (!(raw transfer(out, s, n, h, err))) { pass false; }
     } else {
-        string:zeros = "0000000000000000000000000000000000000000000000000000000000000000";
-        string:spaces = "                                                                ";
-        wild uint8->:block = spaces.ptr =>! wild uint8->;
-        if (fill == 48i32) { block = zeros.ptr =>! wild uint8->; }
+        wild uint8->:block = "                                                                ".ptr =>! wild uint8->;
+        if (fill == 48i32) { block = "0000000000000000000000000000000000000000000000000000000000000000".ptr =>! wild uint8->; }
         int64:left = n;
         while (left > 0i64) decreases left {
             int64:count = is (left > 64i64) : 64i64 : left;
@@ -146,8 +144,7 @@ func:number = bool(Sink->:out, Field->:f, uint8:c, Args->:ap, Heap->:h, Errors->
     if (pointer) { f.size = 8i64; f.alt = true; }
     uint64:v = raw narrow(raw next_arg(ap), f.size, signed_mode);
     if (pointer && v == 0u64) {
-        string:nil_text = "(nil)";
-        pass raw text_field(out, f, nil_text.ptr =>! wild uint8->, 5i64, h, err);
+        pass raw text_field(out, f, "(nil)".ptr =>! wild uint8->, 5i64, h, err);
     }
     uint8[2]:prefix = [0u8, 0u8];
     int64:plen = 0i64;
@@ -212,10 +209,13 @@ func:render = bool(Sink->:out, wild uint8->:fmt, Args->:ap, Heap->:h, Errors->:e
                 uint8:b = value =>! uint8;
                 if (!(raw text_field(out, @f, (@b) =>! wild uint8->, 1i64, h, err))) { pass false; }
             } else {
-                string:null_text = "(null)";
-                wild uint8->:s = null_text.ptr =>! wild uint8->;
-                if (value != 0i64) { s = #wild_ptr<uint8>(value); }
-                int64:n = raw c_strnlen(s, f.precision =>! uint64);
+                wild uint8->:s = "(null)".ptr =>! wild uint8->;
+                int64:n = 6i64;
+                if (value != 0i64) {
+                    s = #wild_ptr<uint8>(value);
+                    if (f.precision < 0i64) { n = raw c_strlen(s); }
+                    else { n = raw c_strnlen(s, f.precision =>! uint64); }
+                } else if (f.precision >= 0i64 && f.precision < n) { n = f.precision; }
                 if (!(raw text_field(out, @f, s, n, h, err))) { pass false; }
             }
         } else if (!(raw number(out, @f, c, ap, h, err))) { pass false; }

@@ -16,10 +16,9 @@ func:lookup = wild uint8->(int32:code, wild int64->:messages) never fails {
 
 func:unknown = NIL(int32:code, wild uint8->:buf, uint64:n) never fails {
     if (n == 0u64) { pass NIL; }
-    string:prefix = "Unknown error ";
-    wild uint8->:text = prefix.ptr =>! wild uint8->;
+    wild uint8->:text = "Unknown error ".ptr =>! wild uint8->;
     int64:i = 0i64;
-    while (i < prefix.len && ((i + 1i64) =>! uint64) < n) unbounded {
+    while (i < "Unknown error ".len && ((i + 1i64) =>! uint64) < n) unbounded {
         buf[i] = text[i];
         i = i + 1i64;
     }
@@ -70,9 +69,8 @@ pub func:c_perror = int32(wild uint8->:label, int64->:output, wild int64->:messa
     bool:ok = true;
     if (label != NULL && label[0i64] != 0u8) {
         int64:len = raw c_strlen(label);
-        string:sep = ": ";
         ok = (raw send(f, label, len, h, err)) == len
-             && (raw send(f, sep.ptr =>! wild uint8->, 2i64, h, err)) == 2i64;
+             && (raw send(f, ": ".ptr =>! wild uint8->, 2i64, h, err)) == 2i64;
     }
     if (ok) {
         uint8[32]:temp = [

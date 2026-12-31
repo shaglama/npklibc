@@ -1,0 +1,14 @@
+// Both functions read the same static bytes. Inspect their reachable
+// callees separately at O0 and O2 using llvm-link --only-needed.
+mod:literal;
+
+pub func:named = uint8(int64:i) never fails {
+    string:s = "example";
+    wild uint8->:bytes = s.ptr =>! wild uint8->;
+    pass bytes[i];
+};
+
+pub func:direct = uint8(int64:i) never fails {
+    wild uint8->:bytes = "example".ptr =>! wild uint8->;
+    pass bytes[i];
+};

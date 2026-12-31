@@ -40,6 +40,8 @@ int main(void) {
     CHECK(sscanf("x", "%u", &b) == 0 && sscanf("42:", "%d:%u", &a, &b) == 1 && a == 42);
     CHECK(sscanf(" \n", "%d", &a) == EOF && sscanf("", "%c", &end) == EOF);
     CHECK(sscanf("x", "%n", &n) == 0 && n == 0);
+    CHECK(sscanf("  alpha beta!", "%*s %4s%n%c", s, &n, &end) == 2);
+    CHECK(!strcmp(s, "beta") && n == 12 && end == '!');
     signed char sc, cc;
     short sh, consumed;
     long l;
