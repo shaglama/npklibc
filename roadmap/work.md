@@ -95,7 +95,7 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 | 605 | 604 407 204 105 506 | done | [Cancellation, cleanup, atfork and shared-state audit](../docs/testing.md#cancellation-and-shared-state) | Target cancellation points including [semaphore waits](../tests/sem_cancel.c), concurrent alloc, locale, environment, streams, fork and signal delivery under pressure |
 | 606 | 201 403 605 | done | [Sockets, numeric addresses, poll, select and epoll](../docs/testing.md#sockets-and-readiness) | IPv4, IPv6 and Unix sockets, nonblocking connect, deadlines, cancellation, half close and [full-duplex relay](../examples/relay.c) |
 | 607 | 606 104 | done | [Vectored and positioned I/O, messages, batches and ancillary data](../docs/testing.md#vectors-and-messages) | [Descriptor transfer](../examples/fdcat.c), truncation, scatter boundaries, shared offsets, cancellation and a 10,000-operation file model |
-| 608 | 606 605 | open | hosts, services, getaddrinfo, getnameinfo and DNS | Offline fixture server with timeouts, aliases, malformed replies, TCP fallback and cleanup |
+| 608 | 606 605 | done | [Host and service lookup, getaddrinfo, getnameinfo and DNS](../docs/testing.md#name-resolution) | [Resolve an endpoint](../examples/resolve.c), 2,048 numeric round trips, private databases, offline UDP and TCP, malformed replies, deadlines, cancellation and cleanup |
 | 609 | 605 607 504 503 401 | open | SQLite static, extension loading disabled | Transactions, locking, rollback and parallel readers, compare database contents after reopen |
 
 ## 7. Broader Unix and shared libraries

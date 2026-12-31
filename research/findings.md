@@ -911,3 +911,57 @@ do
         "build/bench/vectors/$lib" >/dev/null
 done
 ```
+
+## N31 — Name resolution
+
+The first numeric IPv4 lookup cost **184 ns** including address parsing, result allocation, validation and release. Parsing directly into the first address slot and clearing result padding in aligned words brought it down to **97 ns**. Numeric IPv6 fell from 206 to 118 ns. These are medians for [the original resolver](https://github.com/shaglama/npklibc/commit/5868cf1e3d0f17cd2c17f0387dda8d6a9ee22864) and [the revised resolver](https://github.com/shaglama/npklibc/commit/b7d2c859e0c6aa847ae314c9d6d0ff21b1c0d3d8) using the same caller on logical CPU 0. Both produced identical endpoint bytes in the [guard-page test](../tests/resolve_numeric.c).
+
+The [benchmark](resolver.c) uses GCC 15.2 with `-O2 -fno-builtin -ffreestanding -fno-stack-protector -pthread`, static links, Nitpick `2ab8d2c4`, LLVM 20.1.8, glibc 2.43 and musl 1.2.5. The [driver](pthreads.py) rotates program order, discards one warm-up per program and saves seven samples using the [thread CPU clock](timer.h). This shared 16-vCPU KVM guest reported a Xeon Gold 6146 and Linux 7.0.0-56. Other builds ran concurrently.
+
+- `lookup4`, `lookup6` and `mapped` make 50,000 TCP endpoint requests per sample for port 8080. The mapped case supplies an IPv4 literal and asks for IPv6 with `AI_V4MAPPED`.
+- `reverse4` and `reverse6` time 50,000 calls to `getnameinfo` per sample with both numeric flags. Address setup, the final string check and release are outside the timed loop.
+- `service` looks up `http/tcp` for a numeric IPv4 address. `port` looks up the TCP service for port 80. Each sample covers 1,000 calls with a warm filesystem cache and a 12,990-byte `/etc/services`. File contents, record position and system name-service configuration can change these figures. None of the workloads measures DNS latency.
+
+The table shows median nanoseconds per operation with the sample range on [logical CPU 0](2026-12-31-resolver.csv). A positive difference means more CPU time than the faster reference. On [logical CPU 3](2026-12-31-resolver-cpu3.csv) the forward numeric operations again used 6.7–9.9% less CPU time than glibc. Reverse IPv4 cost 1.5% more, within overlapping sample ranges. Both CPUs belong to the same VM.
+
+| Operation | npklibc | glibc | musl | vs faster reference |
+| --- | ---: | ---: | ---: | ---: |
+| `lookup4` | 96.8 (95.2–101.6) | 103.8 (102.1–104.6) | 503.5 (498.7–519.3) | -6.7% |
+| `lookup6` | 117.9 (117.0–118.5) | 130.6 (129.9–148.6) | 481.0 (474.4–485.7) | -9.7% |
+| `mapped` | 97.3 (95.9–100.2) | 104.7 (104.2–118.0) | 513.2 (503.9–519.3) | -7.1% |
+| `reverse4` | 55.5 (55.0–56.5) | 54.8 (54.6–58.1) | 1,015.0 (1,009.7–1,019.4) | +1.3% |
+| `reverse6` | 70.5 (69.8–76.7) | 72.5 (71.4–75.3) | 1,128.0 (1,125.4–1,133.0) | -2.7% |
+| `service` | 9,909.3 (9,468.2–11,032.2) | 13,217.5 (12,582.8–14,715.2) | 43,258.2 (42,478.9–49,655.9) | -25.0% |
+| `port` | 9,191.2 (8,827.3–11,005.3) | 12,896.2 (12,012.9–14,451.3) | 10,611.0 (10,032.6–12,764.2) | -13.4% |
+
+### What changed in the generated code
+
+The [publisher](../src/resolver.npk) allocates 80 bytes plus an optional canonical name. The initial `calloc` cleared the entire block a byte at a time. Calling the byte clear with a constant count still left a loop. The revised version initializes the first four fields directly and clears eight aligned 64-bit elements in a checked slice. LLVM emitted four 16-byte stores at O2. The canonical name, when present, is copied with its terminator. This change is local to the result layout. It keeps the ordinary heap and bounds checks.
+
+A separate [five-build comparison](2026-12-31-resolver-stages.csv) on CPU 3 rotated the executables for ten measured rounds after a warm-up. The columns below give medians in ns. The largest change came from how the fixed record is initialized.
+
+| Build | Change from previous row | IPv4 | IPv6 | Mapped |
+| --- | --- | ---: | ---: | ---: |
+| `base` | Original `calloc` and temporary address | 186.4 | 208.6 | 183.8 |
+| `fixed` | `malloc` and `clear8(p,80i64)` | 168.9 | 189.4 | 168.5 |
+| `direct` | Parse numeric literals into the first empty slot | 160.7 | 180.8 | 156.4 |
+| [`words`](https://github.com/shaglama/npklibc/commit/c9c12eb02c3334bb764e19b84e52afd36433b4a3) | Clear eight words | 99.1 | 118.9 | 97.3 |
+| `npklibc` | Preserve all legacy service aliases | 98.6 | 119.6 | 98.1 |
+
+**Open questions.** The two file cases used 6.5–12.9% more CPU than `base` in the four-library runs, though both remained ahead of the reference medians. The five-build comparison showed only 1.5–1.7% more. The cause is unresolved. A separate trace counted 2,000 opens, 4,000 reads, 2,000 closes and zero sockets for npklibc. GNU `size` reported 48,423 bytes of text for npklibc, 960,049 for glibc and 68,558 for musl. Remeasure on a quieter machine with a fixed service file before changing file parsing or adding a cache.
+
+Repeat the fixed byte clear on future compiler pins. Prefer the simpler clear when it generates comparable code, passes the [resolver tests](../docs/testing.md#name-resolution) and retains the measured cost. DNS messages and file snapshots use byte buffers. The [Nitpick string concatenation boundary](#n01--the-string-construction-boundary) is a separate measurement.
+
+To reconstruct `fixed`, start from `base` and replace the publisher's `c_calloc(1i64,80i64+extra,h,@self.code)` with `c_malloc(80i64+extra,h,@self.code)`. Add `drop clear8(p,80i64);` just after handling a null result. To reconstruct `direct`, start from `words` and replace the two lines declaring and clearing `record` with the same byte clear. The five-build comparison relinked the same benchmark object against each build's startup and archive, starting in table order for warm-up and moving the first program to the end after each round.
+
+For the four-library comparison, save `build/O2/libc.a` and `build/O2/crt1.o` from the original resolver together in `build/resolver-base`. Build the revised tree with `scripts/build.sh -O2` and prepare the references with `scripts/reference.sh`. The optional `--base` relinks the exact same npklibc caller. Choose logical CPUs available on the host.
+
+```sh
+taskset -c 0 python3 research/pthreads.py --resolver --base build/resolver-base
+cp build/bench/resolver/samples.csv build/bench/resolver/cpu0.csv
+taskset -c 3 python3 research/pthreads.py --resolver --base build/resolver-base
+objdump -d -Mintel --disassemble=npk.resolver.publish build/bench/resolver/npklibc
+size build/bench/resolver/npklibc build/bench/resolver/glibc build/bench/resolver/musl
+strace -qq -c -e open,openat,read,close,socket,connect,sendto,recvfrom,mmap,munmap \
+    build/bench/resolver/npklibc >/dev/null
+```
