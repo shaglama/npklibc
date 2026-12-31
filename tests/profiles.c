@@ -1,4 +1,6 @@
 #include <stdlib.h>
+#include <stdio.h>
+#include <fcntl.h>
 #include <string.h>
 #include <limits.h>
 #include <sys/mman.h>
@@ -6,7 +8,7 @@
 
 /* These incompatible declarations should only compile when names are hidden. */
 #ifndef _GNU_SOURCE
-int clearenv, getpagesize, putenv;
+int clearenv, getpagesize, putenv, pipe2, dup3, mkostemp;
 #ifdef MAP_ANONYMOUS
 #error anonymous mapping leaked
 #endif
@@ -16,11 +18,14 @@ _Static_assert(sizeof(&clearenv) && sizeof(&getpagesize) && sizeof(&putenv), "ex
 #endif
 
 #if !defined(_GNU_SOURCE) && !defined(_POSIX_C_SOURCE)
+int fdopen, fileno, getdelim, getline, fmemopen, open_memstream, mkstemp, mkdtemp;
 int setenv, unsetenv, posix_memalign, strdup, strndup, strnlen, strtok_r;
 #ifdef SSIZE_MAX
 #error POSIX limit leaked
 #endif
 #else
+_Static_assert(sizeof(&fdopen) && sizeof(&fileno) && sizeof(&getline) && sizeof(&getdelim), "stream I/O");
+_Static_assert(sizeof(&fmemopen) && sizeof(&open_memstream), "memory streams");
 _Static_assert(SSIZE_MAX == LONG_MAX, "LP64");
 _Static_assert(sizeof(&setenv) && sizeof(&unsetenv) && sizeof(&posix_memalign), "POSIX allocation");
 _Static_assert(sizeof(&strdup) && sizeof(&strndup) && sizeof(&strnlen) && sizeof(&strtok_r), "POSIX strings");

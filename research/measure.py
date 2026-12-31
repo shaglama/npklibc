@@ -22,11 +22,17 @@ print(platform.release(), next(line for line in Path("/proc/cpuinfo").read_text(
 print(subprocess.check_output(["gcc", "--version"], text=True).splitlines()[0])
 for lib in libs:
     compile_c("research/bytes.c", root / lib, lib)
+    compile_c("research/streams.c", root / ("streams-" + lib), lib)
     print(lib, (root / lib).stat().st_size, "bytes")
 
 samples = {}
 for trial in range(8):  # first round warms everything up
     for lib in libs[trial % 3:] + libs[:trial % 3]:
+        data = subprocess.check_output([root / ("streams-" + lib)], timeout=30)
+        for n, reps, output, read, line in struct.iter_unpack("<5Q", data):
+            if trial:
+                for operation, elapsed in (("fwrite", output), ("fread", read), ("getline", line)):
+                    samples.setdefault((operation, n, 0, lib), []).append(elapsed / reps)
         data = subprocess.check_output([root / lib], timeout=30)
         for n, offset, reps, scan, copy, cycles, elapsed in struct.iter_unpack("<7Q", data):
             if trial:

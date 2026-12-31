@@ -40,6 +40,7 @@ pub func:c_fmemopen = int64(int64:buf, int64:n, wild uint8->:mode, int64->:list,
     discard(raw attach(p, 0i64 - 1i64, flags, list));
     wild Stream->:f = raw stream(p);
     f.kind = 1i64;
+    f.policy = 2i64;
     f.base = base;
     f.internal = is (buf == 0i64) : 1i64 : 0i64;
     f.size = n;
@@ -65,6 +66,7 @@ pub func:c_open_memstream = int64(int64:out, int64:size, int64->:list, Heap->:h,
     discard(raw attach(p, 0i64 - 1i64, 2i64, list));
     wild Stream->:f = raw stream(p);
     f.kind = 2i64;
+    f.policy = 2i64;
     f.base = base;
     f.size = 128i64;
     f.length = 0i64;
@@ -74,7 +76,7 @@ pub func:c_open_memstream = int64(int64:out, int64:size, int64->:list, Heap->:h,
     pass p;
 };
 
-pub func:c_getdelim = int64(int64:out, int64:size, int32:sep, wild Stream->:f, Heap->:h, Errors->:err) never fails {
+pub func:c_getdelim = int64(int64:out, int64:size, int32:sep, wild Stream->:f, int64->:list, Heap->:h, Errors->:err) never fails {
     if (out == 0i64 || size == 0i64) {
         discard(raw bad(f, err, 22i32));
         pass 0i64 - 1i64;
@@ -97,19 +99,23 @@ pub func:c_getdelim = int64(int64:out, int64:size, int32:sep, wild Stream->:f, H
             cap = next;
         }
         wild uint8->:data = #wild_ptr<uint8>(line[0i64]);
-        int32:c = raw c_fgetc(f, err);
-        if (c < 0i32) {
-            if (used == 0i64 || f.eof == 0i64) { pass 0i64 - 1i64; }
-            break;
+        int64:chunk = raw line_chunk(f, (@data[used]) =>! wild uint8->, cap - used - 1i64, sep =>! uint8);
+        if (chunk > 0i64) { used = used + chunk; }
+        else {
+            int32:c = raw c_fgetc(f, list, err);
+            if (c < 0i32) {
+                if (used == 0i64 || f.eof == 0i64) { pass 0i64 - 1i64; }
+                break;
+            }
+            data[used] = c =>! uint8;
+            used = used + 1i64;
         }
-        data[used] = c =>! uint8;
-        used = used + 1i64;
         data[used] = 0u8;
-        if (c == (sep & 255i32)) { break; }
+        if (data[used - 1i64] == (sep =>! uint8)) { break; }
     }
     pass used;
 };
 
-pub func:c_getline = int64(int64:out, int64:size, wild Stream->:f, Heap->:h, Errors->:err) never fails {
-    pass raw c_getdelim(out, size, 10i32, f, h, err);
+pub func:c_getline = int64(int64:out, int64:size, wild Stream->:f, int64->:list, Heap->:h, Errors->:err) never fails {
+    pass raw c_getdelim(out, size, 10i32, f, list, h, err);
 };

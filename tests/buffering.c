@@ -43,7 +43,14 @@ static int line(void)
     CHECK(!setvbuf(out, buf, _IOLBF, sizeof buf));
     CHECK(fputs("ab", out) >= 0 && read(p[0], got, 1) < 0 && errno == EAGAIN);
     CHECK(fputs("c\nd", out) >= 0 && read(p[0], got, 8) == 4 && !memcmp(got, "abc\n", 4));
-    CHECK(!fclose(out) && read(p[0], got, 8) == 1 && got[0] == 'd');
+    int input[2];
+    CHECK(!pipe(input));
+    FILE *in = fdopen(input[0], "r");
+    CHECK(in && !setvbuf(in, NULL, _IOLBF, 64));
+    CHECK(write(input[1], "x", 1) == 1 && getc(in) == 'x');
+    CHECK(read(p[0], got, 8) == 1 && got[0] == 'd');
+    CHECK(!fclose(in) && !close(input[1]));
+    CHECK(!fclose(out));
     CHECK(!close(p[0]));
     return 0;
 }
@@ -74,6 +81,14 @@ int main(void)
         f = fopen("test", "r");
         CHECK(f && fileno(f) == 3 && !fclose(f));
     }
+    f = fopen("test", "w+");
+    CHECK(f && fputs("abcdefgh", f) >= 0 && !fseek(f, 0, SEEK_SET));
+    int shadow = dup(fileno(f));
+    CHECK(shadow >= 0 && getc(f) == 'a' && !fclose(f));
+    CHECK(lseek(shadow, 0, SEEK_CUR) == 1 && !close(shadow));
+    f = fopen("test", "a+");
+    CHECK(f && !fseek(f, 4, SEEK_SET) && freopen(NULL, "w+", f) == f);
+    CHECK(ftell(f) == 0 && !(fcntl(fileno(f), F_GETFL) & O_APPEND) && !fclose(f));
     CHECK(!remove("test"));
     return 0;
 }

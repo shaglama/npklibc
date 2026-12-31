@@ -60,16 +60,16 @@ SIGNATURES = {
         "tmpfile": "addr:streams heap errno",
         "fmemopen": "addr addr i64 ptr:streams heap errno",
         "open_memstream": "addr addr addr:streams heap errno",
-        "getline": "i64 addr addr ptr:heap errno", "getdelim": "i64 addr addr i32 ptr:heap errno",
+        "getline": "i64 addr addr ptr:streams heap errno", "getdelim": "i64 addr addr i32 ptr:streams heap errno",
     },
     "stdio": {
         "fopen": "addr addr ptr:streams heap errno", "fdopen": "addr i32 ptr:streams heap errno",
         "freopen": "addr addr ptr addr:streams heap errno", "fileno": "i32 ptr:errno",
         "fclose": "i32 addr:streams heap errno", "fflush": "i32 addr:streams errno",
         "setvbuf": "i32 addr addr i32 i64:heap errno", "setbuf": "void addr addr:heap errno",
-        "fread": "i64 ptr i64 i64 ptr:errno", "fwrite": "i64 ptr i64 i64 ptr:heap errno",
-        "fgetc": "i32 ptr:errno", "getchar": "i32:stdin errno", "ungetc": "i32 i32 ptr:errno",
-        "fgets": "ptr ptr i32 ptr:errno", "fputc": "i32 i32 ptr:heap errno",
+        "fread": "i64 ptr i64 i64 ptr:streams errno", "fwrite": "i64 ptr i64 i64 ptr:heap errno",
+        "fgetc": "i32 ptr:streams errno", "getchar": "i32:stdin streams errno", "ungetc": "i32 i32 ptr:errno",
+        "fgets": "ptr ptr i32 ptr:streams errno", "fputc": "i32 i32 ptr:heap errno",
         "putchar": "i32 i32:stdout heap errno", "fputs": "i32 ptr ptr:heap errno",
         "puts": "i32 ptr:stdout heap errno", "feof": "i32 ptr", "ferror": "i32 ptr",
         "clearerr": "void ptr", "ftell": "i64 ptr:errno", "fseek": "i32 ptr i64 i32:errno",
@@ -193,7 +193,7 @@ def standard_streams(ir):
             header[2] = f"i64 ptrtoint (ptr @file{fd + 1} to i64)"
         header[4] = f"i64 ptrtoint (ptr getelementptr (i8, ptr @file{fd}, i64 176) to i64)"
         header[5] = "i64 4096"
-        header[6] = ("i64 0", "i64 -1", "i64 2")[fd]
+        header[6] = ("i64 -1", "i64 -1", "i64 2")[fd]
         print(f"@file{fd} = internal global {{ [22 x i64], [4096 x i8] }} "
               f"{{ [22 x i64] [{', '.join(header)}], [4096 x i8] zeroinitializer }}")
         print(f"@{name} = global ptr @file{fd}")

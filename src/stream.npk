@@ -81,7 +81,7 @@ pub func:initialize = NIL(int64:p, int64:file, int64:flags) never fails {
     f.access = flags;
     f.buf = p + 176i64;
     f.capacity = 4096i64;
-    f.policy = 0i64;
+    f.policy = 0i64 - 1i64;
     f.owned = 0i64;
     f.direction = 0i64;
     f.at = 0i64;
@@ -173,7 +173,7 @@ func:begin_io = bool(wild Stream->:f, int64:dir, Errors->:err) never fails {
     if (f.direction != 0i64 && f.direction != dir) {
         if ((raw sync(f, err)) != 0i32) { f.problem = 1i64; pass false; }
     }
-    // Delay the terminal check until stdout is actually used.
+    // Detect a terminal only on the first descriptor transfer.
     if (f.policy < 0i64) {
         int64[8]:term = [0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
         Result<int64>:t = sys(16i64, f.file, 21505i64, @term[0i64]);
@@ -190,9 +190,23 @@ pub func:push_back = int32(wild Stream->:f, int32:c, Errors->:err) never fails {
     pass c & 255i32;
 };
 
+// Before an interactive input refill, send pending line-buffered
+// prompts. An output error belongs to that output stream.
+func:prompts = NIL(int64:head, Errors->:err) never fails {
+    int64:cur = head;
+    while (cur != 0i64) unbounded {
+        wild Stream->:out = raw stream(cur);
+        if (out.direction == 2i64 && out.policy == 1i64 && out.kind == 0i64 && out.endpos > 0i64) {
+            discard(raw drain(out, err));
+        }
+        cur = out.next;
+    }
+    pass NIL;
+};
+
 // Consume pushback first. Large requests read directly into the destination.
 // A short kernel transfer alone does not prove end of file.
-pub func:receive = int64(wild Stream->:f, wild uint8->:dest, int64:n, Errors->:err) never fails {
+pub func:receive = int64(wild Stream->:f, wild uint8->:dest, int64:n, int64->:list, Errors->:err) never fails {
     if (!(raw begin_io(f, 1i64, err)) || f.eof != 0i64) { pass 0i64; }
     int64:got = 0i64;
     if (f.pushed != 0i64) {
@@ -227,6 +241,7 @@ pub func:receive = int64(wild Stream->:f, wild uint8->:dest, int64:n, Errors->:e
         wild uint8->:target = #wild_ptr<uint8>(f.buf);
         if (direct) { target = (@dest[got]) =>! wild uint8->; }
         int64:amount = is (direct) : want : f.capacity;
+        if (f.policy != 0i64) { drop prompts(<-list, err); }
         Result<int64>:r = sys(0i64, f.file, target, amount);
         if (r.is_error) {
             if (err.kernel == 4i32) { continue; }
@@ -364,4 +379,50 @@ pub func:seek = int32(wild Stream->:f, int64:offset, int32:whence, Errors->:err)
     f.direction = 0i64;
     f.eof = 0i64;
     pass 0i32;
+};
+
+// Return the byte count through the first delimiter, or n. Only inspect
+// complete aligned words inside the readable part of this buffer. A zero
+// lane after XOR indicates a possible match. Check that word bytewise.
+func:through = int64(int64:address, int64:n, uint8:sep) never fails {
+    wild uint8->:data = #wild_ptr<uint8>(address);
+    int64:i = 0i64;
+    while (i < n && ((address + i) & 7i64) != 0i64) decreases n - i {
+        if (data[i] == sep) { pass i + 1i64; }
+        i = i + 1i64;
+    }
+    if (n - i >= 8i64) {
+        uint64:ones = 72340172838076673u64;
+        uint64:mask = ones * (sep => uint64);
+        int64:count = (n - i) / 8i64;
+        uint64[]:words = #wild_slice<uint64>(#wild_ptr<uint64>(address + i), count);
+        for (int64:j in 0i64...count) {
+            uint64:x = words[j] ^ mask;
+            if (((x -% ones) & (~x) & (ones << 7u64)) != 0u64) { break; }
+            i = i + 8i64;
+        }
+    }
+    while (i < n) decreases n - i {
+        if (data[i] == sep) { pass i + 1i64; }
+        i = i + 1i64;
+    }
+    pass n;
+};
+
+// Share the buffered path of fgets and getdelim. Refills, errors and
+// pushback stay in receive(). A stream with no available bytes returns 0.
+pub func:line_chunk = int64(wild Stream->:f, wild uint8->:dest, int64:room, uint8:sep) never fails {
+    if (f.direction != 1i64 || f.pushed != 0i64 || f.eof != 0i64) { pass 0i64; }
+    int64:have = f.endpos - f.at;
+    int64:address = f.buf + f.at;
+    if (f.kind != 0i64) {
+        have = f.length - f.pos;
+        address = f.base + f.pos;
+    }
+    if (have <= 0i64) { pass 0i64; }
+    int64:n = raw through(address, is (have < room) : have : room, sep);
+    discard(raw c_memcpy(dest, #wild_ptr<uint8>(address), n));
+    if (f.kind != 0i64) { f.pos = f.pos + n; }
+    else { f.at = f.at + n; }
+    pass n;
 };
