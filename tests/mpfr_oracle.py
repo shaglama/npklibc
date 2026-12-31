@@ -80,7 +80,7 @@ def encoded(x, bits, bias, size):
 
 
 @lru_cache(maxsize=1)
-def vectors():
+def vectors(generate=inputs):
     original = lib.mpfr_get_emin(), lib.mpfr_get_emax()
     rows = []
     for kind, (bits, bias, size) in FORMATS.items():
@@ -89,7 +89,7 @@ def vectors():
         try:
             if lib.mpfr_set_emin(3-bias-bits) or lib.mpfr_set_emax(bias+1):
                 raise RuntimeError("MPFR exponent range unavailable")
-            for s in inputs(bits,bias):
+            for s in generate(bits,bias):
                 for mode in range(4):
                     lib.mpfr_clear_flags()
                     end = c.c_char_p()
@@ -107,8 +107,8 @@ def vectors():
     return rows
 
 
-def check(path, library):
-    rows = vectors()
+def check(path, library, generate=inputs):
+    rows = vectors(generate)
     p = subprocess.run([path], input=b"".join(r[0] for r in rows), capture_output=True, timeout=60)
     if p.returncode or p.stderr:
         raise SystemExit(f"{path} input check exited {p.returncode}, stderr {p.stderr[:120]!r}")
@@ -128,3 +128,29 @@ def check(path, library):
         raise SystemExit(f"{path} trailing bytes")
     print(f"{path} vs MPFR, {len(rows)} conversions, {different} value differences, "
           f"{ranges} range differences", flush=True)
+
+
+def stress(bits, bias):
+    """Longer, deterministic local sweep, including distant exponents."""
+    random = Random(bits)
+    for _ in range(1800):
+        places = random.choice((1, 2, 6, 7, 15, 16, 17, 20, 35, 80, 120, 320, 810))
+        e = random.choice((0, random.randint(-bias*31//100, bias*31//100),
+                           random.randint(-36, 36)))
+        sign = random.choice(("", "-"))
+        digits = str(random.randrange(10**(places-1), 10**places))
+        yield sign + digits + "e" + str(e-places)
+    for k in range(1, 5):
+        for e in (1-bias, -bias, bias, -1):
+            for digit in "07f":
+                yield "0x1." + "f"*(bits//4+k) + digit + "p" + str(e)
+    for n in (0, 1, 2, 3):
+        for sign in ("", "-"):
+            yield sign + "0x" + format((1<<bits)-n, "x") + "p" + str(1-bias-bits)
+
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv) != 2:
+        raise SystemExit("usage: mpfr_oracle.py path-to-npklibc-real_input")
+    check(sys.argv[1], "npklibc", stress)

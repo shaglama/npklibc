@@ -40,5 +40,19 @@ int main(void) {
     FILE *f = fdopen(fds[0], "r");
     CHECK(f && fprintf(f, "%s", "x") < 0 && ferror(f) && errno == EBADF);
     CHECK(!fclose(f) && !close(fds[1]));
+
+    /* Width must stop a pipe read even when more input could arrive. */
+    CHECK(!pipe2(fds, O_NONBLOCK));
+    f = fdopen(fds[0], "r");
+    double x = 0;
+    CHECK(f && write(fds[1], "1.25", 4) == 4);
+    CHECK(fscanf(f, "%4lf", &x) == 1 && x == 1.25 && !ferror(f));
+    errno = 0;
+    CHECK(fscanf(f, "%lf", &x) == EOF && ferror(f) && errno == EAGAIN);
+    clearerr(f);
+    CHECK(write(fds[1], "1e+!", 4) == 4);
+    CHECK(fscanf(f, "%lf", &x) == 0 && x == 1.25 && getc(f) == '!');
+    CHECK(fprintf(f, "%.2f", x) < 0 && ferror(f) && errno == EBADF);
+    CHECK(!fclose(f) && !close(fds[1]));
     return 0;
 }
