@@ -7,6 +7,7 @@
 #include <stdlib.h>
 #include <stdio.h>
 #include <time.h>
+#include <termios.h>
 #include <unistd.h>
 #include <sys/wait.h>
 #define CHECK(x) do { if (!(x)) _Exit(__LINE__); } while (0)
@@ -57,6 +58,8 @@ static void *shell(void *unused)
     return NULL;
 }
 
+static void descriptors(void);
+
 int main(void)
 {
     int old=91;
@@ -94,5 +97,46 @@ int main(void)
     CHECK(!pthread_cancel(t) && !pthread_join(t,&v) && v==PTHREAD_CANCELED);
     CHECK(waitpid(-1,NULL,WNOHANG)==-1 && errno==ECHILD);
     CHECK(!raise(SIGINT) && hits==1);
+    descriptors();
     return 0;
+}
+
+/* No children remain and no other thread touches this file. Each
+   cancellation must win before the syscall, even on an error path. */
+static int file;
+static char path[64];
+static void *pending_io(void *arg)
+{
+    struct flock lock={.l_type=F_WRLCK,.l_whence=SEEK_SET};
+    CHECK(!pthread_cancel(pthread_self()));
+    CHECK(fcntl(file,F_GETFD)>=0);
+    switch (*(int *)arg) {
+    case 0: write(file,"Y",1); break;
+    case 1: close(file); break;
+    case 2: open(path,O_WRONLY|O_TRUNC); break;
+    case 3: openat(AT_FDCWD,path,O_WRONLY|O_TRUNC); break;
+    case 4: creat(path,0600); break;
+    case 5: fcntl(file,F_SETLKW,&lock); break;
+    case 6: fsync(file); break;
+    case 7: fdatasync(file); break;
+    case 8: tcdrain(file); break;
+    case 9: wait(NULL); break;
+    case 10: waitpid(-1,NULL,WNOHANG); break;
+    }
+    return NULL;
+}
+static void descriptors(void)
+{
+    FILE *f=tmpfile();
+    CHECK(f && (file=fileno(f))>=0);
+    CHECK(snprintf(path,sizeof path,"/proc/self/fd/%d",file)>0);
+    CHECK(write(file,"X",1)==1);
+    for (int i=0;i<=10;i++) {
+        pthread_t t;
+        void *v;
+        CHECK(!pthread_create(&t,NULL,pending_io,&i));
+        CHECK(!pthread_join(t,&v) && v==PTHREAD_CANCELED);
+        CHECK(lseek(file,0,SEEK_END)==1);
+    }
+    CHECK(!fclose(f));
 }

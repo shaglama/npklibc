@@ -9,7 +9,7 @@
 static pthread_key_t key;
 static pthread_once_t once=PTHREAD_ONCE_INIT;
 static sem_t ready, block;
-static int seq[8], n, calls, mode;
+static int seq[8], n, calls, mode, spinning;
 static int marks[]={0,1,2,3,4,5};
 static void record(void *arg) { seq[n++]=*(int *)arg; }
 
@@ -50,7 +50,7 @@ static void *worker(void *arg)
     CHECK(!pthread_setcancelstate(PTHREAD_CANCEL_ENABLE,NULL));
     if (mode==2) {
         CHECK(!pthread_setcanceltype(PTHREAD_CANCEL_ASYNCHRONOUS,&old) && old==PTHREAD_CANCEL_DEFERRED);
-        CHECK(!sem_post(&ready));
+        __atomic_store_n(&spinning,1,__ATOMIC_RELEASE);
         for (;;) { }
     }
     if (mode==3) pthread_once(&once,initialize);
@@ -73,7 +73,8 @@ int main(void)
         pthread_t t;
         CHECK(!pthread_create(&t,NULL,worker,NULL));
         if (mode==2 || mode==3) {
-            CHECK(!sem_wait(&ready));
+            if (mode==3) CHECK(!sem_wait(&ready));
+            else while (!__atomic_load_n(&spinning,__ATOMIC_ACQUIRE)) { }
             CHECK(!pthread_cancel(t));
         }
         void *v;
