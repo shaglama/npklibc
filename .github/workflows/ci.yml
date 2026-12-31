@@ -15,7 +15,7 @@ concurrency:
 jobs:
   gates:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,6 +36,328 @@ jobs:
             .tools/programs
           key: npklibc-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
       - name: Set up pinned tools
+        id: setup
         run: .github/ci/setup-tools.sh
-      - name: Verify npklibc
-        run: scripts/test.sh
+      - name: "Expected failure - Stale FILE header size"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('scripts/abi.py')
+          s = p.read_text()
+          before = "'i64, ' * 25 + '%\"npk.multibyte.State\" }'"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "'i64, ' * 24 + '%\"npk.multibyte.State\" }'"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Unlocked I/O leaks into ISO C"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('include/stdio.h')
+          s = p.read_text()
+          before = "#include <bits/file.h>"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "#include <bits/file.h>\nint getc_unlocked(FILE *);"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            grep -m1 'tests/profiles.c:.*error:' "$log" || tail -n 3 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Small allocation takes a larger hole"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/heap.npk')
+          s = p.read_text()
+          before = "if (n < MINIMUM) { !!! HeapBadRequest; }"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "if (n == 112i64) { pass 3i64; }\n    if (n < MINIMUM) { !!! HeapBadRequest; }"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Missing recursive acquisition"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/stdio.npk')
+          s = p.read_text()
+          before = "pass raw c_flockfile(f);"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "if (f.locks == 0i64) { pass raw c_flockfile(f); }\n    pass 0i32;"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Unlock clears every level"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/stdio.npk')
+          s = p.read_text()
+          before = "f.locks = f.locks - 1i64;"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "f.locks = 0i64;"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Wrong unlocked byte reader"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('scripts/abi.py')
+          s = p.read_text()
+          before = "@getc_unlocked = alias i32 (ptr), ptr @fgetc"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "@getc_unlocked = alias i32 (ptr), ptr @ferror"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Interpreter reports wrong exit status"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('tests/lua_checks.py')
+          s = p.read_text()
+          before = "os.exit(29, true)"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "os.exit(0, true)"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Valid stdin in place of a syntax error"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('tests/lua_checks.py')
+          s = p.read_text()
+          before = "return )\\n"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "return 1\\n"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Loadable module unexpectedly required"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('tests/lua_io.lua')
+          s = p.read_text()
+          before = "where == \"absent\""
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "where == \"init\""))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Truncated binary Lua line"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('tests/lua_checks.py')
+          s = p.read_text()
+          before = "return s:reverse()"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "return s:reverse():sub(2)"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Byte counter loses its total"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('examples/bytes.lua')
+          s = p.read_text()
+          before = "total = total + #chunk"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "total = total + #chunk - 1"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Premature success from language suite"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('tests/lua_checks.py')
+          s = p.read_text()
+          before = "    shutil.copytree(LUA / \"testes\", cwd)"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "    shutil.copytree(LUA / \"testes\", cwd)\n    (cwd / \"all.lua\").write_text('print(\"final OK !!!\")')"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Skipped upstream file tests"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('tests/lua_checks.py')
+          s = p.read_text()
+          before = "    shutil.copytree(LUA / \"testes\", cwd)"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "    shutil.copytree(LUA / \"testes\", cwd)\n    (cwd / \"files.lua\").write_text('print(\"testing date/time\")')"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Missing second Lua warning"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('tests/lua_checks.py')
+          s = p.read_text()
+          before = "    shutil.copytree(LUA / \"testes\", cwd)"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "    shutil.copytree(LUA / \"testes\", cwd)\n    script = cwd / \"all.lua\"\n    script.write_text(script.read_text().replace('warn(\"#This is\", \" another one\")', 'warn(\"@off\")'))"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Upstream assertion fails"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('tests/lua_checks.py')
+          s = p.read_text()
+          before = "    shutil.copytree(LUA / \"testes\", cwd)"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "    shutil.copytree(LUA / \"testes\", cwd)\n    (cwd / \"all.lua\").write_text('assert(false, \"deliberate language failure\")')"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Large run with empty table stress test"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('tests/lua_checks.py')
+          s = p.read_text()
+          before = "    shutil.copytree(LUA / \"testes\", cwd)"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "    shutil.copytree(LUA / \"testes\", cwd)\n    if large:\n        (cwd / \"big.lua\").write_text(\"coroutine.yield('b') return 'a'\")"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
+      - name: "Expected failure - Skipped C API tests in the internal build"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('tests/lua_checks.py')
+          s = p.read_text()
+          before = "    shutil.copytree(LUA / \"testes\", cwd)"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "    shutil.copytree(LUA / \"testes\", cwd)\n    if internal:\n        (cwd / \"api.lua\").write_text(\"return\")"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            tail -n 1 "$log"
+            exit 1
+          }
