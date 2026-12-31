@@ -24,8 +24,10 @@ iswpunct iswspace iswupper iswxdigit wctype iswctype wctrans towctrans
 towlower towupper wcscasecmp wcsncasecmp iswalnum_l iswalpha_l iswblank_l
 iswcntrl_l iswdigit_l iswgraph_l iswlower_l iswprint_l iswpunct_l
 iswspace_l iswupper_l iswxdigit_l wctype_l iswctype_l wctrans_l towctrans_l
-towlower_l towupper_l wcscasecmp_l wcsncasecmp_l wcwidth
-wcswidth
+towlower_l towupper_l wcscasecmp_l wcsncasecmp_l wcwidth wcswidth
+wmemcpy wmempcpy wmemmove wmemset wmemchr wmemcmp wcsnlen wcslen wcsdup
+wcpcpy wcscpy wcpncpy wcsncpy wcsncat wcscat wcsncmp wcscmp wcscoll wcscoll_l
+wcsxfrm wcsxfrm_l wcschrnul wcschr wcsrchr wcsspn wcscspn wcspbrk wcstok wcsstr wcswcs
 btowc wctob mbsinit mbrlen mbrtowc wcrtomb mbrtoc8 mbrtoc16 mbrtoc32 c8rtomb c16rtomb c32rtomb
 mblen mbtowc wctomb mbstowcs wcstombs mbsrtowcs wcsrtombs mbsnrtowcs wcsnrtombs
 setlocale localeconv __npk_mb_cur_max newlocale duplocale freelocale uselocale

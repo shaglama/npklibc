@@ -4,6 +4,8 @@
 #include <string.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <locale.h>
+#include <wchar.h>
 
 static char pages[5 * 4096] __attribute__((aligned(4096)));
 
@@ -39,6 +41,33 @@ int main(void)
             strcoll(src, dst) || strxfrm(dst+1, src, size-1) != size - 1)
             return 11;
     }
+    /* Every partial UTF-8 prefix and every short output ends at the
+       protection boundary. Never read one more byte to guess the length. */
+    if (!setlocale(LC_CTYPE,"C.UTF-8")) return 12;
+    const char *face="\xf0\x9f\x8c\x8d";
+    for (size_t n=0;n<=4;n++) {
+        mbstate_t st={0};
+        char *p=pages+8192-n;
+        if (n) memcpy(p,face,n);
+        wchar_t wc=-1;
+        if (mbrtowc(&wc,p,n,&st)!=(n==4?4:(size_t)-2)) return 13;
+        if (n<4 && mbrtowc(&wc,face+n,4-n,&st)!=4-n) return 14;
+        if (wc!=0x1f30d || !mbsinit(&st)) return 15;
+        const wchar_t *cursor=&wc;
+        memset(p,'!',n);
+        if (wcsnrtombs(p,&cursor,1,n,&st)!=(n==4?4:0)) return 16;
+        if (n<4 && (cursor!=&wc || (n && *p!='!'))) return 17;
+        if (n==4 && memcmp(p,face,n)) return 18;
+    }
+    for (size_t n=1;n<=1024;n++) {
+        wchar_t *s=(wchar_t *)(pages+8192-4*n), *out=(wchar_t *)(pages+16384-4*n);
+        wmemset(s,0x4e2d,n);
+        if (wcsnlen(s,n)!=n || wmemchr(s,0,n) || wcpncpy(out,s,n)!=out+n) return 19;
+        s[n-1]=0;
+        if (wcslen(s)!=n-1 || wcschr(s,0)!=s+n-1 || wcpcpy(out,s)!=out+n-1) return 20;
+        if (wcsxfrm(out,s,n)!=n-1 || wcscmp(s,out) || wcsstr(s,out)!=s) return 21;
+    }
+    if (!setlocale(LC_CTYPE,"C")) return 22;
     /* Delimiters at every alignment and at the final readable byte.
        A second pass without the delimiter must stop at the same page. */
     char *line = NULL;

@@ -81,15 +81,16 @@ pub func:c_strtok = int64(int64:input, wild uint8->:sep, int64->:saved) never fa
 };
 
 // Two-Way search. Compute the critical split using maximal suffixes
-// under both byte orders. The split is the length of the left half.
-func:suffix = int64(wild uint8->:s, int64:n, bool:reverse, int64->:period) never fails {
+// under both orders. Only the split needs ordering, so keep the two
+// integer reads concrete and use generic equality for the search.
+func:suffix = int64(wild uint8->:s, wild int32->:wide, int64:n, bool:reverse, int64->:period) never fails {
     int64:left = 0i64;
     int64:right = 1i64;
     int64:k = 0i64;
     int64:p = 1i64;
     while (right + k < n) unbounded {
-        uint8:a = s[left + k];
-        uint8:b = s[right + k];
+        int32:a = is (wide == NULL) : (s[left+k] => int32) : wide[left+k];
+        int32:b = is (wide == NULL) : (s[right+k] => int32) : wide[right+k];
         if (a == b) {
             k = k + 1i64;
             if (k == p) { right = right + p; k = 0i64; }
@@ -114,13 +115,26 @@ pub func:c_strstr = wild uint8->(wild uint8->:s, wild uint8->:word) never fails 
     int64:m = raw c_strlen(word);
     int64:n = raw c_strlen(s);
     if (m > n) { pass NULL; }
+    pass raw two_way::<uint8>(s,word,n,m,word,NULL);
+};
+
+// Call after handling empty and single-element needles. Supply the
+// needle in exactly one of the two typed positions for the split.
+pub func:two_way<T> = wild T->(wild T->:s, wild T->:word, int64:n, int64:m,
+                               wild uint8->:bytes, wild int32->:wide) never fails {
     int64:step = 0i64;
     int64:other = 0i64;
-    int64:cut = raw suffix(word, m, false, @step);
-    int64:second = raw suffix(word, m, true, @other);
+    int64:cut = raw suffix(bytes, wide, m, false, @step);
+    int64:second = raw suffix(bytes, wide, m, true, @other);
     if (second > cut) { cut = second; step = other; }
     int64:reuse = m - step;
-    if (step + cut > m || (raw c_strncmp(word, @word[step], cut =>! uint64)) != 0i32) {
+    int64:prefix = 0i64;
+    if (step + cut <= m) {
+        while (prefix < cut && word[prefix] == word[step+prefix]) decreases cut - prefix {
+            prefix = prefix + 1i64;
+        }
+    }
+    if (prefix < cut || step + cut > m) {
         step = is (cut > m - cut) : cut : m - cut + 1i64;
         reuse = 0i64;
     }

@@ -1,0 +1,180 @@
+// The target wchar_t is signed 32-bit. Compare by ordering instead of
+// subtraction so even opposite signed extremes are well defined.
+mod:wstrings;
+use "./heap.npk".*;
+use "./text.npk".*;
+
+pub func:c_wmemcpy = wild int32->(wild int32->:dst, wild int32->:src, int64:n) never fails {
+    int32[]:out = #wild_slice<int32>(dst,n);
+    int32[]:input = #wild_slice<int32>(src,n);
+    for (int64:i in 0i64...n) { out[i] = input[i]; }
+    pass dst;
+};
+pub func:c_wmempcpy = wild int32->(wild int32->:dst, wild int32->:src, int64:n) never fails {
+    discard(raw c_wmemcpy(dst,src,n));
+    pass @dst[n];
+};
+pub func:c_wmemmove = wild int32->(wild int32->:dst, wild int32->:src, int64:n, bool:back) never fails {
+    if (!back) { pass raw c_wmemcpy(dst,src,n); }
+    int32[]:out = #wild_slice<int32>(dst,n);
+    int32[]:input = #wild_slice<int32>(src,n);
+    int64:i = n;
+    while (i > 0i64) decreases i {
+        i = i - 1i64;
+        out[i] = input[i];
+    }
+    pass dst;
+};
+pub func:c_wmemset = wild int32->(wild int32->:dst, int32:c, int64:n) never fails {
+    int32[]:out = #wild_slice<int32>(dst,n);
+    for (int64:i in 0i64...n) { out[i] = c; }
+    pass dst;
+};
+pub func:c_wmemchr = wild int32->(wild int32->:s, int32:c, uint64:n) never fails {
+    int64:i = 0i64;
+    while ((i =>! uint64) < n) unbounded {
+        if (s[i] == c) { pass @s[i]; }
+        i = i + 1i64;
+    }
+    pass NULL;
+};
+pub func:c_wmemcmp = int32(wild int32->:a, wild int32->:b, uint64:n) never fails {
+    int64:i = 0i64;
+    while ((i =>! uint64) < n) unbounded {
+        if (a[i] != b[i]) { pass is (a[i] < b[i]) : -1i32 : 1i32; }
+        i = i + 1i64;
+    }
+    pass 0i32;
+};
+
+pub func:c_wcsnlen = int64(wild int32->:s, uint64:n) never fails {
+    int64:i = 0i64;
+    while ((i =>! uint64) < n && s[i] != 0i32) unbounded { i = i + 1i64; }
+    pass i;
+};
+pub func:c_wcslen = int64(wild int32->:s) never fails { pass raw c_wcsnlen(s,~0u64); };
+pub func:c_wcsdup = int64(wild int32->:s, Heap->:h, int32->:err) never fails {
+    int64:n = (raw c_wcslen(s)) + 1i64;
+    int64:p = raw c_malloc(n*4i64,h,err);
+    if (p != 0i64) { discard(raw c_wmemcpy(#wild_ptr<int32>(p),s,n)); }
+    pass p;
+};
+pub func:c_wcpcpy = wild int32->(wild int32->:dst, wild int32->:src) never fails {
+    int64:i = 0i64;
+    while (true) unbounded {
+        dst[i] = src[i];
+        if (src[i] == 0i32) { pass @dst[i]; }
+        i = i + 1i64;
+    }
+};
+pub func:c_wcscpy = wild int32->(wild int32->:dst, wild int32->:src) never fails {
+    discard(raw c_wcpcpy(dst,src));
+    pass dst;
+};
+pub func:c_wcpncpy = wild int32->(wild int32->:dst, wild int32->:src, int64:n) never fails {
+    int64:i = raw c_wcsnlen(src,n =>! uint64);
+    discard(raw c_wmemcpy(dst,src,i));
+    if (i < n) { discard(raw c_wmemset((@dst[i]) =>! wild int32->,0i32,n-i)); }
+    pass @dst[i];
+};
+pub func:c_wcsncpy = wild int32->(wild int32->:dst, wild int32->:src, int64:n) never fails {
+    discard(raw c_wcpncpy(dst,src,n));
+    pass dst;
+};
+pub func:c_wcsncat = wild int32->(wild int32->:dst, wild int32->:src, uint64:n) never fails {
+    int64:at = raw c_wcslen(dst);
+    int64:i = 0i64;
+    while ((i =>! uint64) < n && src[i] != 0i32) unbounded {
+        dst[at+i] = src[i];
+        i = i + 1i64;
+    }
+    dst[at+i] = 0i32;
+    pass dst;
+};
+pub func:c_wcscat = wild int32->(wild int32->:dst, wild int32->:src) never fails {
+    pass raw c_wcsncat(dst,src,~0u64);
+};
+pub func:c_wcsncmp = int32(wild int32->:a, wild int32->:b, uint64:n) never fails {
+    int64:i = 0i64;
+    while ((i =>! uint64) < n) unbounded {
+        if (a[i] != b[i]) { pass is (a[i] < b[i]) : -1i32 : 1i32; }
+        if (a[i] == 0i32) { break; }
+        i = i + 1i64;
+    }
+    pass 0i32;
+};
+pub func:c_wcscmp = int32(wild int32->:a, wild int32->:b) never fails {
+    pass raw c_wcsncmp(a,b,~0u64);
+};
+pub func:c_wcscoll = int32(wild int32->:a, wild int32->:b) never fails {
+    pass raw c_wcscmp(a,b);
+};
+pub func:c_wcsxfrm = int64(wild int32->:dst, wild int32->:src, uint64:n) never fails {
+    int64:len = raw c_wcslen(src);
+    if (n > 0u64) {
+        int64:k = is (n > (len =>! uint64)) : len+1i64 : (n =>! int64);
+        discard(raw c_wmemcpy(dst,src,k));
+    }
+    pass len;
+};
+pub func:c_wcschrnul = wild int32->(wild int32->:s, int32:c) never fails {
+    int64:i = 0i64;
+    while (s[i] != 0i32 && s[i] != c) unbounded { i = i + 1i64; }
+    pass @s[i];
+};
+pub func:c_wcschr = wild int32->(wild int32->:s, int32:c) never fails {
+    wild int32->:p = raw c_wcschrnul(s,c);
+    if (p[0i64] == c) { pass p; }
+    pass NULL;
+};
+pub func:c_wcsrchr = wild int32->(wild int32->:s, int32:c) never fails {
+    wild int32->:last = NULL;
+    int64:i = 0i64;
+    while (true) unbounded {
+        if (s[i] == c) { last = @s[i]; }
+        if (s[i] == 0i32) { pass last; }
+        i = i + 1i64;
+    }
+};
+
+func:span = int64(wild int32->:s, wild int32->:group, bool:accept) never fails {
+    int64:i = 0i64;
+    while (s[i] != 0i32) unbounded {
+        if (((raw c_wcschr(group,s[i])) != NULL) != accept) { break; }
+        i = i + 1i64;
+    }
+    pass i;
+};
+pub func:c_wcsspn = int64(wild int32->:s, wild int32->:group) never fails {
+    pass raw span(s,group,true);
+};
+pub func:c_wcscspn = int64(wild int32->:s, wild int32->:group) never fails {
+    pass raw span(s,group,false);
+};
+pub func:c_wcspbrk = wild int32->(wild int32->:s, wild int32->:group) never fails {
+    int64:i = raw span(s,group,false);
+    if (s[i] != 0i32) { pass @s[i]; }
+    pass NULL;
+};
+pub func:c_wcstok = int64(int64:input, wild int32->:sep, int64->:saved) never fails {
+    int64:at = is (input != 0i64) : input : (<-saved);
+    if (at == 0i64) { pass 0i64; }
+    at = at + 4i64*(raw span(#wild_ptr<int32>(at),sep,true));
+    wild int32->:s = #wild_ptr<int32>(at);
+    if (s[0i64] == 0i32) { (<-saved) = 0i64; pass 0i64; }
+    int64:i = raw span(s,sep,false);
+    if (s[i] == 0i32) { (<-saved) = 0i64; }
+    else { s[i] = 0i32; (<-saved) = at + 4i64*(i+1i64); }
+    pass at;
+};
+pub func:c_wcsstr = wild int32->(wild int32->:s, wild int32->:word) never fails {
+    if (word[0i64] == 0i32) { pass s; }
+    if (word[1i64] == 0i32) { pass raw c_wcschr(s,word[0i64]); }
+    int64:m = raw c_wcslen(word);
+    int64:n = raw c_wcslen(s);
+    if (m > n) { pass NULL; }
+    pass raw two_way::<int32>(s,word,n,m,NULL,word);
+};
+pub func:c_wcswcs = wild int32->(wild int32->:s, wild int32->:word) never fails {
+    pass raw c_wcsstr(s,word);
+};

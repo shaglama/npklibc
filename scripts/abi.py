@@ -31,6 +31,18 @@ SIGNATURES = {
     "ctype": dict.fromkeys(
         "isalnum isalpha isblank iscntrl isdigit isgraph islower isprint "
         "ispunct isspace isupper isxdigit tolower toupper".split(), "i32 i32"),
+    "wstrings": {
+        "wmemcpy": "ptr ptr ptr i64", "wmempcpy": "ptr ptr ptr i64", "wmemmove": "ptr ptr ptr i64",
+        "wmemset": "ptr ptr i32 i64", "wmemchr": "ptr ptr i32 i64", "wmemcmp": "i32 ptr ptr i64",
+        "wcsnlen": "i64 ptr i64", "wcslen": "i64 ptr", "wcsdup": "addr ptr:heap errno",
+        "wcpcpy": "ptr ptr ptr", "wcscpy": "ptr ptr ptr", "wcpncpy": "ptr ptr ptr i64",
+        "wcsncpy": "ptr ptr ptr i64", "wcsncat": "ptr ptr ptr i64", "wcscat": "ptr ptr ptr",
+        "wcsncmp": "i32 ptr ptr i64", "wcscmp": "i32 ptr ptr", "wcscoll": "i32 ptr ptr",
+        "wcsxfrm": "i64 ptr ptr i64", "wcschrnul": "ptr ptr i32", "wcschr": "ptr ptr i32",
+        "wcsrchr": "ptr ptr i32", "wcsspn": "i64 ptr ptr", "wcscspn": "i64 ptr ptr",
+        "wcspbrk": "ptr ptr ptr", "wcstok": "addr addr ptr ptr",
+        "wcsstr": "ptr ptr ptr", "wcswcs": "ptr ptr ptr",
+    },
     "wide": wide_abi.SIGNATURES,
     "multibyte": {
         "btowc": "i32 i32", "wctob": "i32 i32", "mbsinit": "i32 ptr",
@@ -343,7 +355,7 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
     n_args = [native.get(t, t) for t in args]
     result = f"{{ {n_ret}, i32 }}"
     symbol = f"npk.{module}.c_{name.removeprefix('__npk_').removeprefix('__')}"
-    if name == "memmove":
+    if name in ("memmove", "wmemmove"):
         n_args.append("i8")
     n_args.extend("i64" if arg == "work" or arg.startswith("&") else "ptr" for arg in context.split())
     expected = f'define {result} @"{symbol}"({params(n_args)}) "split-stack" null_pointer_is_valid {{'
@@ -376,7 +388,7 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
             values.append(f"i64 %addr{i}")
         else:
             values.append(f"{t} %a{i}")
-    if name == "memmove":
+    if name in ("memmove", "wmemmove"):
         print("  %above = icmp ugt ptr %a0, %a1")
         print("  %back = zext i1 %above to i8")
         values.append("i8 %back")
@@ -508,7 +520,7 @@ def emit(unit, ir):
     if unit == "advanced":
         modules.append("ordinary")
     if unit == "core":
-        modules = ["heap", "env", "locales", "multibyte", "wide", "text", "files", "stdio", "extended", "render", "scan",
+        modules = ["heap", "env", "locales", "multibyte", "wide", "wstrings", "text", "files", "stdio", "extended", "render", "scan",
                    "diagnostics", "directory", "match", "expand", "clocks", "calendar",
                    "dates", "signals", "execute", "spawn", "resources"]
         for struct, shape in {
