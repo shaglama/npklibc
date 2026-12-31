@@ -1,0 +1,85 @@
+// LP64 gives long, long long and intmax_t the same range and call ABI.
+mod:numbers;
+
+func:digit = uint64(uint8:c) never fails {
+    if (c >= 48u8 && c <= 57u8) { pass (c - 48u8) => uint64; }
+    uint8:d = c | 32u8;
+    if (d >= 97u8 && d <= 122u8) { pass (d - 87u8) => uint64; }
+    pass 36u64;
+};
+
+func:stop_at = NIL(int64:dest, int64:value) never fails {
+    if (dest != 0i64) {
+        wild int64->:out = #wild_ptr<int64>(dest);
+        out[0i64] = value;
+    }
+    pass NIL;
+};
+
+func:parse = uint64(int64:input, int64:dest, int32:radix, bool:signed_mode,
+                    bool:binary, int32->:err) never fails {
+    if (radix != 0i32 && (radix < 2i32 || radix > 36i32)) {
+        (<-err) = 22i32;
+        pass 0u64;
+    }
+    wild uint8->:s = #wild_ptr<uint8>(input);
+    int64:i = 0i64;
+    while (s[i] == 32u8 || (s[i] >= 9u8 && s[i] <= 13u8)) unbounded { i = i + 1i64; }
+    bool:minus = s[i] == 45u8;
+    if (minus || s[i] == 43u8) { i = i + 1i64; }
+    uint64:base = radix =>! uint64;
+    if (s[i] == 48u8) {
+        uint8:prefix = s[i + 1i64] | 32u8;
+        if ((base == 0u64 || base == 16u64) && prefix == 120u8 && (raw digit(s[i + 2i64])) < 16u64) {
+            base = 16u64;
+            i = i + 2i64;
+        } else if (binary && (base == 0u64 || base == 2u64) && prefix == 98u8 && (raw digit(s[i + 2i64])) < 2u64) {
+            base = 2u64;
+            i = i + 2i64;
+        } else if (base == 0u64) { base = 8u64; }
+    }
+    if (base == 0u64) { base = 10u64; }
+    uint64:limit_value = ~0u64;
+    if (signed_mode) {
+        limit_value = (1u64 << 63u64);
+        if (!minus) { limit_value = limit_value - 1u64; }
+    }
+    uint64:cut = limit_value / base;
+    uint64:last = limit_value % base;
+    uint64:value = 0u64;
+    bool:overflow = false;
+    int64:first = i;
+    while (true) unbounded {
+        uint64:d = raw digit(s[i]);
+        if (d >= base) { break; }
+        if (value > cut || (value == cut && d > last)) { overflow = true; }
+        if (!overflow) { value = value * base + d; }
+        i = i + 1i64;
+    }
+    drop stop_at(dest, is (first == i) : input : input + i);
+    if (overflow) {
+        (<-err) = 34i32;
+        pass limit_value;
+    }
+    // Negative unsigned conversions are defined modulo 2^64.
+    pass is (minus) : 0u64 -% value : value;
+};
+
+pub func:c_strtol = uint64(int64:s, int64:dest, int32:base, int32->:err) never fails {
+    pass raw parse(s, dest, base, true, false, err);
+};
+pub func:c_strtoul = uint64(int64:s, int64:dest, int32:base, int32->:err) never fails {
+    pass raw parse(s, dest, base, false, false, err);
+};
+pub func:c_binary_long = uint64(int64:s, int64:dest, int32:base, int32->:err) never fails {
+    pass raw parse(s, dest, base, true, true, err);
+};
+pub func:c_binary_ulong = uint64(int64:s, int64:dest, int32:base, int32->:err) never fails {
+    pass raw parse(s, dest, base, false, true, err);
+};
+pub func:c_atol = uint64(int64:s, int32->:err) never fails {
+    pass raw parse(s, 0i64, 10i32, true, false, err);
+};
+pub func:c_atoi = int32(int64:s, int32->:err) never fails {
+    pass (raw c_atol(s, err)) =>! int32;
+};

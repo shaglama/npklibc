@@ -15,6 +15,20 @@ char *strchr(const char *, int);
 char *strrchr(const char *, int);
 char *strcpy(char *restrict, const char *restrict);
 char *strncpy(char *restrict, const char *restrict, size_t);
+char *strcat(char *restrict, const char *restrict);
+char *strncat(char *restrict, const char *restrict, size_t);
+size_t strspn(const char *, const char *);
+size_t strcspn(const char *, const char *);
+char *strpbrk(const char *, const char *);
+char *strstr(const char *, const char *);
+char *strtok(char *restrict, const char *restrict);
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE)
+char *strtok_r(char *restrict, const char *restrict, char **restrict);
+#endif
+#if __STDC_VERSION__ >= 202311L || defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L)
+char *strdup(const char *);
+char *strndup(const char *, size_t);
+#endif
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L)
 size_t strnlen(const char *, size_t);
 #endif

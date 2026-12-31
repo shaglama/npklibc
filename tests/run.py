@@ -9,6 +9,11 @@ from cc import compile_c, LOCAL, WARNINGS
 PUBLIC = """
 memcpy memmove memset memchr memcmp strlen strnlen strcmp strncmp strchr strrchr strcpy strncpy
 isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit
+atoi atol atoll strtol strtoul strtoll strtoull strtoimax strtoumax
+__npk_binary_long __npk_binary_ulong __npk_binary_strtoll __npk_binary_strtoull
+__npk_binary_strtoimax __npk_binary_strtoumax
+getenv setenv putenv unsetenv clearenv
+strdup strndup strcat strncat strspn strcspn strpbrk strtok strtok_r strstr
 malloc calloc realloc free aligned_alloc posix_memalign
 tolower toupper read write close mmap mprotect munmap _exit _Exit __errno_location
 """.split()
@@ -34,9 +39,9 @@ def artifacts(root):
     require(sorted(exported) == sorted(PUBLIC + FLOOR), f"{root} unexpected exports {exported}")
     require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["_start", "environ", "getpagesize"],
             "unexpected startup symbols")
-    for unit in ("bytes", "ctype", "io", "strings", "core"):
+    for unit in ("bytes", "ctype", "io", "strings", "core", "numbers"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
-        require(set(refs) <= set(FLOOR + ["__errno_location"]), f"{unit} unexpected calls {refs}")
+        require(set(refs) <= set(FLOOR + ["__errno_location", "environ"]), f"{unit} unexpected calls {refs}")
     # LLVM can lower a loop back to the very libc routine being defined.
     for unit in ("bytes", "strings"):
         relocs = output("readelf", "-rW", root / (unit + ".o"))
@@ -102,26 +107,41 @@ def allocation(root):
             run(path, "burst", limited=True)
 
 
+def services(root):
+    for standard in ("c17", "c2x"):
+        path = root / ("binary-" + standard)
+        compile_c("tests/binary.c", path, "npklibc", root.name, standard=standard)
+        run(path)
+    compile_c("tests/pressure.c", root / "pressure", "npklibc", root.name)
+    run(root / "pressure", limited=True)
+    for name, length in (("text", 0), ("numbers", 29376)):
+        compare(root, name, length)
+
+
 def differential(root):
+    compare(root, "compare", 12997)
+
+
+def compare(root, name, length):
     traces = []
     for lib in ("glibc", "musl", "npklibc"):
-        path = root / ("compare-" + lib)
-        compile_c("tests/compare.c", path, lib, root.name)
+        path = root / (name + "-" + lib)
+        compile_c(f"tests/{name}.c", path, lib, root.name)
         if lib == "npklibc":
             executable(path)
         data = run(path)
-        (root / (lib + ".trace")).write_bytes(data)
-        require(len(data) == 12997, f"{path} incomplete transcript")
+        (root / (name + "-" + lib + ".trace")).write_bytes(data)
+        require(len(data) == length, f"{path} incomplete transcript")
         if traces and traces[0] != data:
             offset = next(i for i, (a, b) in enumerate(zip(traces[0], data)) if a != b)
             sys.exit(f"{path} differs from glibc at byte {offset}, see {root}/*.trace")
         traces.append(data)
-    print(f"{root} matched all {len(traces[0])} bytes across glibc, musl and npklibc")
+    print(f"{root} {name} matched all {len(traces[0])} bytes across glibc, musl and npklibc")
 
 
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, smoke, allocation, differential):
+        for test in (artifacts, smoke, allocation, services, differential):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

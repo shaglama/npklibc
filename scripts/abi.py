@@ -19,6 +19,25 @@ SIGNATURES = {
     "ctype": dict.fromkeys(
         "isalnum isalpha isblank iscntrl isdigit isgraph islower isprint "
         "ispunct isspace isupper isxdigit tolower toupper".split(), "i32 i32"),
+    "env": {
+        "getenv": "addr addr:environ",
+        "setenv": "i32 addr addr i32:environ envstate heap errno",
+        "putenv": "i32 addr:environ envstate heap errno",
+        "unsetenv": "i32 addr:environ envstate heap errno",
+        "clearenv": "i32:environ envstate heap",
+    },
+    "text": {
+        "strdup": "addr ptr:heap errno", "strndup": "addr ptr i64:heap errno",
+        "strcat": "ptr ptr ptr", "strncat": "ptr ptr ptr i64",
+        "strspn": "i64 ptr ptr", "strcspn": "i64 ptr ptr", "strpbrk": "ptr ptr ptr",
+        "strtok": "addr addr ptr:token", "strtok_r": "addr addr ptr ptr",
+        "strstr": "ptr ptr ptr",
+    },
+    "numbers": {
+        "strtol": "i64 addr addr i32:errno", "strtoul": "i64 addr addr i32:errno",
+        "__npk_binary_long": "i64 addr addr i32:errno", "__npk_binary_ulong": "i64 addr addr i32:errno",
+        "atol": "i64 addr:errno", "atoi": "i32 addr:errno",
+    },
     "heap": {
         "malloc": "addr i64:heap errno", "free": "void addr:heap",
         "calloc": "addr i64 i64:heap errno", "realloc": "addr addr i64:heap errno",
@@ -48,7 +67,7 @@ def wrapper(module, name, sig, ir):
     c_args = [ctype.get(t, t) for t in args]
     n_args = [native.get(t, t) for t in args]
     result = f"{{ {n_ret}, i32 }}"
-    symbol = f"npk.{module}.c_{name}"
+    symbol = f"npk.{module}.c_{name.removeprefix('__npk_')}"
     if name == "memmove":
         n_args.append("i8")
     n_args.extend(["ptr"] * len(context.split()))
@@ -105,13 +124,22 @@ def emit(unit, ir):
     print('declare ptr @__errno_location()')
     modules = [unit]
     if unit == "core":
-        modules = ["heap"]
+        modules = ["heap", "env", "text"]
+        print("@environ = external global ptr")
+        print("@token = internal global i64 0")
+        print("@envstate = internal global { i64, i64 } zeroinitializer")
         for struct, shape in {"Heap": "{ [14 x i64], i64 }",
                               "Block": "{ i64, i64, i64, i64 }",
                               "Links": "{ i64, i64 }"}.items():
             if f'%"npk.heap.{struct}" = type {shape}' not in ir:
                 sys.exit(f"unexpected heap layout for {struct}")
         print("@heap = internal global { [14 x i64], i64 } zeroinitializer")
+    if unit == "numbers":
+        for prefix in ("", "__npk_binary_"):
+            a, b = ("long", "ulong") if prefix else ("strtol", "strtoul")
+            for alias, target in (("strtoll", a), ("strtoimax", a), ("strtoull", b), ("strtoumax", b)):
+                print(f"@{prefix}{alias} = alias i64 (ptr, ptr, i32), ptr @{prefix}{target}")
+        print("@atoll = alias i64 (ptr), ptr @atol")
     for module in modules:
         for name, sig in SIGNATURES[module].items():
             wrapper(module, name, sig, ir)

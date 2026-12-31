@@ -2,6 +2,14 @@
 #define NPKLIBC_INTTYPES_H
 #include <stdint.h>
 
+#if __STDC_VERSION__ > 201710L
+#define strtoimax __npk_binary_strtoimax
+#define strtoumax __npk_binary_strtoumax
+#endif
+intmax_t strtoimax(const char *restrict, char **restrict, int);
+uintmax_t strtoumax(const char *restrict, char **restrict, int);
+
+
 #define PRId8 "d"
 #define PRIi8 "i"
 #define PRIo8 "o"

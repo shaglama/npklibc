@@ -7,8 +7,8 @@ WARNINGS = ["-std=c17", "-Wall", "-Wextra", "-Werror"]
 LOCAL = ["-ffreestanding", "-fno-stack-protector", "-nostdinc", "-Iinclude"]
 
 
-def compile_c(source, out, library, level="O2", cc="gcc"):
-    args = [cc, *WARNINGS, "-fno-builtin", "-U_FORTIFY_SOURCE", "-" + level]
+def compile_c(source, out, library, level="O2", cc="gcc", standard="c17"):
+    args = [cc, "-std=" + standard, *WARNINGS[1:], "-fno-builtin", "-U_FORTIFY_SOURCE", "-" + level]
     if library == "glibc":
         subprocess.run([*args, "-static", source, "-o", out], check=True)
     elif library == "musl":
