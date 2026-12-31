@@ -3,8 +3,8 @@
 mod:strings;
 use "./bytes.npk".*;
 
-// Check the end index once per group. The inner loops still stop at
-// the first terminator or mismatch, including at a page boundary.
+// Check the end index once per group. The inner loop still stops at
+// the first terminator, including at a page boundary.
 pub func:c_strlen = int64(wild uint8->:s) never fails {
     int64:i = 0i64;
     while (true) unbounded {
@@ -34,17 +34,7 @@ pub func:c_strncmp = int32(wild uint8->:a, wild uint8->:b, uint64:n) never fails
 };
 
 pub func:c_strcmp = int32(wild uint8->:a, wild uint8->:b) never fails {
-    int64:i = 0i64;
-    while (true) unbounded {
-        int64:stop_at = i + 2i64;
-        for (int64:j in i...stop_at) {
-            uint8:x = a[j];
-            uint8:y = b[j];
-            if (x == 0u8 || x != y) { pass (x => int32) - (y => int32); }
-        }
-        i = stop_at;
-    }
-    pass 0i32;
+    pass raw c_strncmp(a, b, ~0u64);
 };
 
 pub func:c_strchr = wild uint8->(wild uint8->:s, int32:c) never fails {
