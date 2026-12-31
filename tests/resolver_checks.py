@@ -1,5 +1,6 @@
 """Private name databases and a loopback-only DNS server, without system configuration changes."""
 from contextlib import contextmanager
+from errno import EADDRINUSE
 from ipaddress import ip_address
 from pathlib import Path
 from random import Random
@@ -111,13 +112,27 @@ def read_exact(sock,n):
 
 
 @contextmanager
+def listeners(family,host):
+    # A kernel-assigned TCP port may already be in use by a UDP socket.
+    for attempt in range(16):
+        with socket(family,SOCK_STREAM) as tcp,socket(family,SOCK_DGRAM) as udp:
+            tcp.bind((host,0))
+            port=tcp.getsockname()[1]
+            try:
+                udp.bind((host,port))
+            except OSError as exc:
+                if exc.errno!=EADDRINUSE or attempt==15:
+                    raise
+                continue
+            tcp.listen()
+            yield tcp,udp,port
+            return
+
+
+@contextmanager
 def server(family=AF_INET):
     host="127.0.0.1" if family==AF_INET else "::1"
-    with socket(family,SOCK_STREAM) as tcp,socket(family,SOCK_DGRAM) as udp:
-        tcp.bind((host,0))
-        port=tcp.getsockname()[1]
-        udp.bind((host,port))
-        tcp.listen()
+    with listeners(family,host) as (tcp,udp,port):
         stop=Event()
         events=[]
         failures=[]

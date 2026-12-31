@@ -109,12 +109,39 @@ int main(void)
     CHECK(*hstrerror(h_errno));
     for (int i=0;i<2;i++) CHECK(!pthread_join(t[i],NULL));
     CHECK(!strcmp(s->s_name,"web") && h_errno==HOST_NOT_FOUND);
+    for (int i=0;i<3;i++) {
+        const char *key=i==0?"web":i==1?"www":"http";
+        s=getservbyname(key,"tcp");
+        CHECK(s && !strcmp(s->s_name,"web") && s->s_aliases[0] && s->s_aliases[1]);
+        CHECK(!strcmp(s->s_aliases[0],"www") && !strcmp(s->s_aliases[1],"http"));
+        CHECK(!s->s_aliases[2] && s->s_port==htons(8000));
+    }
+    // Hold every free slot in the result size class, then leave just
+    // one. A two-node request must roll its first allocation back.
+    static struct addrinfo *held[4096];
+    struct addrinfo one={.ai_family=AF_INET,.ai_socktype=SOCK_STREAM},*result=NULL;
+    struct addrinfo two={.ai_family=AF_INET};
+    struct rlimit prior;
+    CHECK(!getrlimit(RLIMIT_AS,&prior));
+    struct rlimit low={1,prior.rlim_max};
+    CHECK(!setrlimit(RLIMIT_AS,&low));
+    int n=0,rc=0;
+    while (n<4096 && !(rc=getaddrinfo("192.0.2.8","80",&one,held+n))) n++;
+    CHECK(n>0 && n<4096 && rc==EAI_MEMORY && !held[n]);
+    freeaddrinfo(held[--n]);
+    CHECK(getaddrinfo("192.0.2.8","80",&two,&result)==EAI_MEMORY && !result);
+    CHECK(!getaddrinfo("192.0.2.8","80",&one,&result) && result);
+    freeaddrinfo(result);
+    while (n) freeaddrinfo(held[--n]);
+    CHECK(!setrlimit(RLIMIT_AS,&prior));
     struct rlimit lim;
     CHECK(!getrlimit(RLIMIT_NOFILE,&lim));
     lim.rlim_cur=0;
     CHECK(!setrlimit(RLIMIT_NOFILE,&lim));
     struct addrinfo h={.ai_family=AF_INET,.ai_socktype=SOCK_STREAM},*list=NULL;
     CHECK(getaddrinfo("alias.test","80",&h,&list)==EAI_SYSTEM && errno==EMFILE);
+    errno=0;
+    CHECK(getaddrinfo("192.0.2.8","www",&h,&list)==EAI_SYSTEM && errno==EMFILE);
     CHECK(!list && !getaddrinfo("192.0.2.8","80",&h,&list));
     freeaddrinfo(list);
     return 0;
