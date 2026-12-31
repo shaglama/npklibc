@@ -1,4 +1,5 @@
-"""Public pthread lifecycle, key generations, resource ownership and a file counter."""
+"""Public pthread lifecycle, synchronization, resource ownership and examples."""
+from collections import Counter
 from pathlib import Path
 import signal
 import subprocess
@@ -43,7 +44,7 @@ def synchronization(root, executable, run, suite=False):
         flags = [] if target else ["-pthread"]
         if lib != "musl":
             flags.append("-DEXPLICIT_CLOCK")
-        cases = ["sync", "sync_retry", "sync_time", "sync_exit", "sync_queue"]
+        cases = ["sync", "sync_retry", "sync_time", "sync_exit", "sync_queue", "sync_mixed"]
         if target:
             cases.append("sync_np")
         for name in cases:
@@ -52,7 +53,14 @@ def synchronization(root, executable, run, suite=False):
             if target:
                 executable(path)
             check(run(path) == b"", f"{path} synchronization")
-        print(f"{root} {lib} {cc} mutexes, once and conditions passed", flush=True)
+        path = root / f"histogram-{lib}-{cc}"
+        compile_c("examples/histogram.c", path, lib, level, cc, flags=flags)
+        if target:
+            executable(path)
+        for data in (b"", b"aba\0\xff", bytes(range(256)) * 4097 + b"x" * 2049):
+            expected = "".join(f"{i:02x} {n}\n" for i, n in sorted(Counter(data).items()))
+            check(run(path, data=data) == expected.encode(), f"{path} byte histogram")
+        print(f"{root} {lib} {cc} mutexes, once, conditions and histogram passed", flush=True)
 
 
 def exercise(root, executable, run, suite=False):
