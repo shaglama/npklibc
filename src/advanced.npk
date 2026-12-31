@@ -7,6 +7,7 @@ use "./special.npk".*;
 use "./fused.npk".*;
 use "./plane.npk".*;
 use "./plane_limits.npk".*;
+use "./ordinary.npk".*;
 
 func:is_nan = bool(Real:x) never fails { pass x.e == SPECIAL && x.m != ONE; };
 func:signals = bool(Real:x) never fails {

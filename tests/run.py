@@ -105,6 +105,8 @@ def artifacts(root):
         allowed = set(FLOOR + ["__errno_location"])
         if unit in ("math", "real_input", "core", "trans", "advanced"):
             allowed.update(["fegetround", "feraiseexcept"])
+        if unit == "advanced":
+            allowed.update(name+s for name in ("hypot","atan2") for s in ("f","","l"))
         if unit == "io":
             allowed.add("__npk_vdso")
         if unit == "core":

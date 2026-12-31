@@ -5,6 +5,8 @@ import sys
 
 # Literal IR types keep the public signatures independent of compiler output.
 SIGNATURES = {
+    "ordinary": {"__npk_ordinary": "i32 addr i32:&ordinary",
+                 "__npk_fast_plane": "i32 addr i32:&ordinary"},
     "advanced": {"__npk_special": "i32 addr addr addr i64 i32:&constants &coeff fp errno",
                  "__npk_plane": "i32 addr addr i64 i32:&constants &digits fp errno"},
     "quick": {"__npk_quick": "i32 addr addr i32:&fast"},
@@ -316,12 +318,12 @@ def wrapper(module, name, sig, ir):
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
     print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
+    internal = {"__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
     scope = "internal " if name.startswith("vexec") or name in internal else ""
     # Specialize the shared rounding body for the constant format and
     # operation of each C entry point, retaining the Nitpick checks.
-    inline = " alwaysinline" if name in ("__npk_whole", "__npk_quick") else ""
+    inline = " alwaysinline" if name in ("__npk_whole", "__npk_quick", "__npk_ordinary", "__npk_fast_plane") else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid{inline} {{')
     values = []
     for i, t in enumerate(args):
@@ -459,6 +461,8 @@ def emit(unit, ir):
     modules = ["io", "vdso"] if unit == "io" else [unit]
     if unit == "trans":
         modules.append("quick")
+    if unit == "advanced":
+        modules.append("ordinary")
     if unit == "core":
         modules = ["heap", "env", "text", "files", "stdio", "extended", "render", "scan",
                    "diagnostics", "directory", "match", "expand", "clocks", "calendar",

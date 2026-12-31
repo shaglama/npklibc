@@ -86,15 +86,13 @@ pub func:limit_plane = Pair(Real:x, Real:y, Real:u, Real:v, int32:op, int64:digi
     bool:b = y.e == SPECIAL && y.m == ONE;
     bool:nx = x.e == SPECIAL && !a;
     bool:ny = y.e == SPECIAL && !b;
-    if (op == 0i32) { pass raw pair(is (a || b) : inf : n,z); }
-    if (op == 1i32 || op == 8i32) {
+    if (op == 8i32) {
         W:h = n;
         if (!nx && !ny) {
             W:dx = raw signed(is (a) : raw one() : z,x.minus);
             W:dy = raw signed(is (b) : raw one() : z,y.minus);
             h = raw argument(dy,dx,c);
         }
-        if (op == 1i32) { pass raw pair(h,z); }
         pass raw pair(is (a || b) : inf : n,h);
     }
     if (op == 6i32) {

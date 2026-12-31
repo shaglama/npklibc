@@ -142,6 +142,14 @@ func:power_pair = Pair(W:x, W:y, W:u, W:v, int64:digits, wild int128->:c,
         if (u.neg) { drop pole(fp,err); pass raw pair(raw inf_part(false),raw nan_part()); }
         pass raw pair(z,z);
     }
+    if (v.m == 0i128 && u.e == -1i64 && u.m == unity.m) {
+        // The phase on the negative axis is exactly +/-pi/2.
+        // Going through exp(log(z)/2) leaves a spurious real part.
+        Pair:r = raw principal_root(x,y);
+        if (!u.neg) { pass r; }
+        W:d = raw norm(x,y);
+        pass raw pair(raw quot(r.r,d),raw flip(raw quot(r.i,d)));
+    }
     if (v.m == 0i128 && u.e >= 0i64 && u.e < 16i64) {
         int128:k = raw mag(raw small_q(u));
         if ((k & (unity.m-1i128)) == 0i128) {
@@ -171,8 +179,6 @@ pub func:finite_plane = Pair(Real->:a, Real->:b, Real->:u, Real->:v, int32:op,
     W:x = raw from_real(a);
     W:y = raw from_real(b);
     W:z = raw zero(false);
-    if (op == 0i32) { pass raw pair(raw norm(x,y),z); }
-    if (op == 1i32) { pass raw pair(raw argument(y,x,c),z); }
     if (op == 6i32) { pass raw principal_root(x,y); }
     if (op == 7i32) {
         W:h = raw ex(x,c);

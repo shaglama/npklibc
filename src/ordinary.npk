@@ -1,0 +1,102 @@
+mod:ordinary;
+struct:Terms = { flt64:hi; flt64:lo; };
+
+func:terms = Terms(flt64:x, int32:op, wild flt64->:tab) never fails {
+    int32:k = (16.0f64*x+0.5f64) =>! int32;
+    flt64:r = x-(k => flt64)/16.0f64;
+    int64:i = ((16i32*op+k-1i32)*22i32) => int64;
+    flt64:t = r*r;
+    flt64:a = tab[i+12i64];
+    flt64:d = tab[i+13i64];
+    if (op == 4i32 || op == 5i32 || op == 8i32 || op == 9i32) {
+        a = a+t*(tab[i+14i64]+t*(tab[i+16i64]+t*(tab[i+18i64]+t*tab[i+20i64])));
+        d = d+t*(tab[i+15i64]+t*(tab[i+17i64]+t*(tab[i+19i64]+t*tab[i+21i64])));
+    }
+    a = tab[i+2i64]+t*(tab[i+4i64]+t*(tab[i+6i64]+t*(tab[i+8i64]+t*(tab[i+10i64]+t*a))));
+    d = tab[i+3i64]+t*(tab[i+5i64]+t*(tab[i+7i64]+t*(tab[i+9i64]+t*(tab[i+11i64]+t*d))));
+    flt64:h = tab[i];
+    flt64:l = tab[i+1i64]+r*(a+r*d);
+    flt64:y = h+l;
+    pass Terms{hi: y,lo: l-(y-h)};
+};
+
+// Nearest binary64 only. The closest 1/16 grid point is exact, so
+// |r| <= 1/32. Stay at least 1/4 from any pole or branch point.
+// Keep the low part of the center value until the last addition.
+pub func:c_ordinary = int32(int64:p, int32:op, int64:lut) never fails {
+    wild uint64->:bits = #wild_ptr<uint64>(p);
+    wild flt64->:v = #wild_ptr<flt64>(p);
+    wild flt64->:tab = #wild_ptr<flt64>(lut);
+    uint64:b = bits[0i64];
+    uint64:m = b & 9223372036854775807u64;
+    if (m < (1019u64 << 52u64) || m > (1024u64 << 52u64)) { pass 0i32; }
+    bool:neg = b != m;
+    flt64:x = is (neg) : -v[0i64] : v[0i64];
+    if (op == 4i32) {
+        if (neg || x < 1.25f64) { pass 0i32; }
+        x = x-1.0f64;
+    } else if (x > 1.0f64 || (op == 5i32 && x > 0.75f64) ||
+               (op >= 8i32 && (neg || x < 0.25f64))) { pass 0i32; }
+    // At the zero of log Gamma, the leading term itself vanishes.
+    // Use the factored extended calculation throughout that cell.
+    if (op == 9i32 && x >= 0.96875f64) { pass 0i32; }
+    Terms:t = raw terms(x,op,tab);
+    flt64:y = t.hi;
+    if (neg && op == 7i32) { y = 2.0f64-y; }
+    else if (neg && op != 1i32) { y = -y; }
+    v[0i64] = y;
+    pass 1i32;
+};
+
+// Keep the two polynomial residuals and the product rounding error.
+// The guarded inputs make the Dekker split safe from range exceptions.
+func:combine = flt64(Terms:a, Terms:b, bool:neg) never fails {
+    flt64:x = a.hi*134217729.0f64;
+    flt64:y = b.hi*134217729.0f64;
+    flt64:h = x-(x-a.hi);
+    flt64:k = y-(y-b.hi);
+    flt64:u = a.hi-h;
+    flt64:v = b.hi-k;
+    flt64:p = a.hi*b.hi;
+    flt64:d = ((h*k-p)+(h*v+k*u)) + u*v;
+    flt64:r = p+(d+(a.lo*b.hi+b.lo*a.hi));
+    pass is (neg) : -r : r;
+};
+
+pub func:c_fast_plane = int32(int64:p, int32:op, int64:lut) never fails {
+    wild uint64->:bits = #wild_ptr<uint64>(p);
+    wild flt64->:v = #wild_ptr<flt64>(p);
+    wild flt64->:tab = #wild_ptr<flt64>(lut);
+    uint64:m = bits[0i64] & 9223372036854775807u64;
+    uint64:n = bits[1i64] & 9223372036854775807u64;
+    if (m < (1020u64 << 52u64) || m > (1023u64 << 52u64) ||
+        n < (1020u64 << 52u64) || n > (1023u64 << 52u64)) { pass 0i32; }
+    bool:sx = m != bits[0i64];
+    bool:sy = n != bits[1i64];
+    flt64:x = is (sx) : -v[0i64] : v[0i64];
+    flt64:y = is (sy) : -v[1i64] : v[1i64];
+    if (op == 7i32) {
+        Terms:a = raw terms(x,is (sx) : 13i32 : 12i32,tab);
+        v[0i64] = raw combine(a,raw terms(y,11i32,tab),false);
+        v[1i64] = raw combine(a,raw terms(y,10i32,tab),sy);
+        pass 1i32;
+    }
+    bool:hyperbolic = op >= 13i32;
+    flt64:t = is (hyperbolic) : y : x;
+    flt64:b = is (hyperbolic) : x : y;
+    Terms:s = raw terms(t,10i32,tab);
+    Terms:h = raw terms(t,11i32,tab);
+    Terms:sh = raw terms(b,0i32,tab);
+    Terms:ch = raw terms(b,1i32,tab);
+    if (op == 10i32) {
+        v[0i64] = raw combine(s,ch,sx);
+        v[1i64] = raw combine(h,sh,sy);
+    } else if (op == 13i32) {
+        v[0i64] = raw combine(h,sh,sx);
+        v[1i64] = raw combine(s,ch,sy);
+    } else {
+        v[0i64] = raw combine(h,ch,false);
+        v[1i64] = raw combine(s,sh,(sx != sy) != (op == 11i32));
+    }
+    pass 1i32;
+};

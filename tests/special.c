@@ -5,7 +5,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define CHECK(e) do { if (!(e)) return __LINE__; } while (0)
+#define CHECK(e) do { if (!(e)) { fprintf(stderr,"%s failed\n",#e); return __LINE__; } } while (0)
 #define F(n) n##f
 #define D(n) n
 #define L(n) n##l
@@ -57,6 +57,21 @@ int main(void) {
     CHECK(isinf(cosh(1000)) && fetestexcept(FE_OVERFLOW));
     CHECK(!feclearexcept(FE_ALL_EXCEPT));
     CHECK(fma(DBL_MAX,2,-DBL_MAX)==DBL_MAX && !fetestexcept(FE_OVERFLOW));
+#ifdef CHECK_NPK
+    int q;
+    CHECK(!feclearexcept(FE_ALL_EXCEPT));
+    CHECK(isnan(fma(INFINITY,0,1)) && fetestexcept(FE_INVALID));
+    CHECK(!feclearexcept(FE_ALL_EXCEPT));
+    CHECK(isnan(remquo(1,0,&q)) && fetestexcept(FE_INVALID));
+    CHECK(!feclearexcept(FE_ALL_EXCEPT));
+    CHECK(isnan(tgamma(-3)) && fetestexcept(FE_INVALID));
+    CHECK(!feclearexcept(FE_ALL_EXCEPT));
+    CHECK(isinf(lgamma(-3)) && fetestexcept(FE_DIVBYZERO));
+    CHECK(!feclearexcept(FE_ALL_EXCEPT));
+    CHECK(erfc(32)==0 && fetestexcept(FE_UNDERFLOW));
+    CHECK(!feclearexcept(FE_ALL_EXCEPT));
+    CHECK(fma(DBL_TRUE_MIN,1,0)==DBL_TRUE_MIN && !fetestexcept(FE_INEXACT|FE_UNDERFLOW));
+#endif
     CHECK(!fesetround(FE_DOWNWARD) && signbit(fmal(1,2,-2)));
     unsigned char a[33];
     int modes[]={FE_TONEAREST,FE_TOWARDZERO,FE_UPWARD,FE_DOWNWARD};

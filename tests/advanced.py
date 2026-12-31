@@ -58,6 +58,19 @@ def points(p,bias,count):
         for x in (0.125,0.375,0.875,1.25,1.5,2,2.5,3,4,6,8,10,12,16,20,27,
                   32,64,88,100,106,171,172,709,710,711,1755,1756,11356,11357):
             values.update(num(x)+i for i in (-1,0,1))
+        if p==53 and name=="lgamma":
+            # A two-step error in the last cell before the zero at 1.
+            values.add(num(float.fromhex("0x1ff2b6590d7db3p-53")))
+        if p==53:
+            # Endpoints and adjacent doubles on either side of each
+            # 1/16 table cell, including interval guards.
+            for i in range(2,33):
+                t = num(i/32 + int(name=="acosh"))
+                values.update([t-1,t,t+1])
+            if count>40:
+                for _ in range(count):
+                    values.add(rng.randint(num(1.25),num(2)) if name=="acosh"
+                               else rng.randint(num(0.0625),num(1)))
         for j in range(count):
             values.add(rng.randint(1,end) if j%3==0 else rng.randint(one-8*unit,one+6*unit))
         for k in sorted(values):
@@ -71,7 +84,13 @@ def points(p,bias,count):
     for name in COMPLEX:
         for a,b in [(3,4),(-1,0.5),(-3,-4),(0.25,-0.125),(2,1),(-1,-1)]:
             yield name,(num(a),num(b),num(0.75),num(-0.5))
-        if name!="cpow":
+        if name=="cpow":
+            for side in (0,"-0"):
+                yield name,(-one-unit,side,one-unit,0)
+                yield name,(-one-unit,side,-(one-unit),0)
+            for a,b,u,v in [(2,1,2,0), (2,-1,-3,0), (-2,1,5,0), (3,4,0.5,0)]:
+                yield name,tuple(num(t) for t in (a,b,u,v))
+        else:
             for a in [one-unit,one-1,one,one+1,one+unit,-one,-one-unit]:
                 for b in (0,"-0"):
                     for xy in [(a,b),(b,a)]:
@@ -82,6 +101,17 @@ def points(p,bias,count):
             if name in ("csqrt","clog","cabs","carg","casinh","cacosh","casin","cacos"):
                 for a,b in [(end,end),(1,1),(-end,1),(one,1),(1,-one)]:
                     yield name,(a,b,0,0)
+        if name in ("cexp","csin","ccos","csinh","ccosh","ctan","ctanh"):
+            for sign in (-1,1):
+                xy = (sign*end,num(0.5))
+                if name in ("cexp","csinh","ccosh","ctanh"):
+                    xy = xy[::-1]
+                yield name,(*xy,0,0)
+            if p==53:
+                for i in range(4,33):
+                    yield name,(num(i/32),-num((36-i)/32),0,0)
+                for _ in range(count):
+                    yield name,tuple(rng.choice((-1,1))*rng.randint(num(0.125),one) for _ in range(4))
         for _ in range(count):
             yield name,tuple(num(rng.randint(-8192,8192)/1024 or 0.5) for _ in range(4))
 
@@ -206,3 +236,24 @@ def exercise(root,suite=False):
             if name=="generic":
                 subprocess.run([path],timeout=10,check=True)
             else: check(path,name,library)
+        demo = root / f"roots-{library}-{cc}"
+        compile_c("examples/roots.c",demo,library,"O2" if suite else root.name,cc=cc)
+        for args,status,out,err in [
+            (("3","4"),0,b"2+1i\n-2-1i\n",b""),
+            (("-4","0"),0,b"0+2i\n-0-2i\n",b""),
+            (("-4","-0"),0,b"0-2i\n-0+2i\n",b""),
+            (("1e300","0"),0,b"1e+150+0i\n-1e+150-0i\n",b""),
+            (("1","NaN"),1,b"",b"expected finite coordinates\n"),
+            ((),2,b"",b"usage: roots x y\n"),
+        ]:
+            p = subprocess.run([demo,*args],capture_output=True,timeout=10)
+            if (p.returncode,p.stdout,p.stderr)!=(status,out,err):
+                raise SystemExit(f"{demo} wrong complex roots for {args}: {p!r}")
+
+
+if __name__ == "__main__":
+    import sys
+    if len(sys.argv)<2:
+        raise SystemExit("usage: advanced.py build/O2/special-npklibc-gcc build/O2/complex-npklibc-gcc [...]")
+    for path in map(Path,sys.argv[1:]):
+        check(path,path.name.split("-")[0],"npklibc",1200)

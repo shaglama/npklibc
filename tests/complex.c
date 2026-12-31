@@ -5,7 +5,7 @@
 #include <fenv.h>
 #include <stdio.h>
 #include <string.h>
-#define CHECK(e) do { if (!(e)) return __LINE__; } while (0)
+#define CHECK(e) do { if (!(e)) { fprintf(stderr,"%s failed\n",#e); return __LINE__; } } while (0)
 #define F(n) n##f
 #define D(n) n
 #define L(n) n##l
@@ -75,6 +75,20 @@ int main(void) {
     EDGES(D,double,CMPLX,DBL_MAX,DBL_TRUE_MIN);
     EDGES(L,long double,CMPLXL,LDBL_MAX,LDBL_TRUE_MIN);
 #ifdef CHECK_NPK
+    double complex v=cproj(CMPLX(-1,-INFINITY));
+    CHECK(creal(v)==INFINITY && cimag(v)==0 && signbit(cimag(v)));
+    v=cexp(CMPLX(INFINITY,-0.0));
+    CHECK(creal(v)==INFINITY && cimag(v)==0 && signbit(cimag(v)));
+    v=ccos(CMPLX(0,INFINITY));
+    CHECK(creal(v)==INFINITY && cimag(v)==0 && signbit(cimag(v)));
+    v=casin(CMPLX(INFINITY,-INFINITY));
+    CHECK(creal(v)>0.78 && creal(v)<0.79 && cimag(v)==-INFINITY);
+    v=cacosh(CMPLX(-INFINITY,-0.0));
+    CHECK(creal(v)==INFINITY && cimag(v)<-3);
+    v=csqrt(CMPLX(-INFINITY,NAN));
+    CHECK(isnan(creal(v)) && isinf(cimag(v)));
+    v=cpow(CMPLX(2,1),CMPLX(2,0));
+    CHECK(creal(v)==3 && cimag(v)==4);
     CHECK(!feclearexcept(FE_ALL_EXCEPT));
     CHECK(creal(clog(CMPLX(0,-0.0)))==-INFINITY && fetestexcept(FE_DIVBYZERO));
     CHECK(!feclearexcept(FE_ALL_EXCEPT));

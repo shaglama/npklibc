@@ -4,7 +4,8 @@ from fractions import Fraction
 from math import comb
 
 from math_abi import FORMATS
-from trans_abi import tables
+from trans_abi import table, tables
+import series
 
 REAL = "sinh cosh tanh asinh acosh atanh erf erfc tgamma lgamma fma remquo".split()
 COMPLEX = ("cabs carg creal cimag conj cproj csqrt cexp clog cpow csin ccos "
@@ -28,8 +29,14 @@ def coefficients(pi):
     return g + [Decimal(1)/(2*i+1) for i in range(1,73)]
 
 
+def extra_tables(pi):
+    g = coefficients(pi)
+    table("coeff",128,[round(v*(1<<108)) for v in g])
+    series.emit(g)
+
+
 def emit():
-    tables(advanced=True)
+    tables(extra_tables)
     for t, _, suffix, width in FORMATS:
         for op,name in enumerate(REAL):
             args = "xyz" if name == "fma" else "xy" if name == "remquo" else "x"
@@ -40,6 +47,18 @@ def emit():
             for a in args:
                 print(f"  %{a}p = alloca {t}, align 16")
                 print(f"  store {t} %{a}, ptr %{a}p")
+            if width==8 and op<10:
+                print(f"""  %mode = call i32 @fegetround()
+  %nearest = icmp eq i32 %mode, 0
+  br i1 %nearest, label %try, label %full
+try:
+  %taken = call i32 @__npk_ordinary(ptr %xp, i32 {op}) alwaysinline
+  %ok = icmp ne i32 %taken, 0
+  br i1 %ok, label %finish, label %full
+finish:
+  %short = load double, ptr %xp
+  ret double %short
+full:""")
             b = "%yp" if len(args)>1 else "null"
             z = {"fma":"%zp", "remquo":"%q"}.get(name,"null")
             print(f"  call i32 @__npk_special(ptr %xp, ptr {b}, ptr {z}, i64 {width}, i32 {op})")
@@ -58,6 +77,9 @@ def plane(t,suffix,width,op,name):
     forms = {4:"<2 x float> %{0}v", 8:"double %{0}x, double %{0}y",
              16:"ptr byval({ x86_fp80, x86_fp80 }) align 16 %"}
     args = [forms[16]+s if width==16 else forms[width].format(s) for s in slots]
+    if op<2:
+        scalar = ("hypot" if op==0 else "atan2")+suffix
+        print(f"declare {t} @{scalar}({t}, {t})")
     print(f'define {ret} @{name}{suffix}({", ".join(args)}) "split-stack" {{')
     for s in slots:
         if width==16:
@@ -69,6 +91,25 @@ def plane(t,suffix,width,op,name):
             print(f"  store double %{s}x, ptr %{s}")
             print(f"  %{s}i = getelementptr double, ptr %{s}, i64 1")
             print(f"  store double %{s}y, ptr %{s}i")
+    if op<2:
+        print(f"  %second = getelementptr {t}, ptr %a, i64 1")
+        print(f"  %x = load {t}, ptr %a")
+        print(f"  %y = load {t}, ptr %second")
+        print(f"  %r = call {t} @{scalar}({t} %y, {t} %x)")
+        print(f"  ret {t} %r\n}}")
+        return
+    if width==8 and name in ("cexp","csin","ccos","csinh","ccosh"):
+        print(f"""  %mode = call i32 @fegetround()
+  %nearest = icmp eq i32 %mode, 0
+  br i1 %nearest, label %try, label %full
+try:
+  %taken = call i32 @__npk_fast_plane(ptr %a, i32 {op}) alwaysinline
+  %ok = icmp ne i32 %taken, 0
+  br i1 %ok, label %finish, label %full
+finish:
+  %short = load {pair}, ptr %a
+  ret {pair} %short
+full:""")
     b = "%b" if name=="cpow" else "null"
     print(f"  call i32 @__npk_plane(ptr %a, ptr {b}, i64 {width}, i32 {op})")
     print(f"  %r = load {ret}, ptr %a")
