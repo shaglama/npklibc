@@ -101,6 +101,18 @@ def malformed(path, packed):
         table = file_offset(tags[36][1])
         reject("leading bitmap", (table, 3))
         reject("RELR target", (table, 0))
+        end = max(p[3]+p[6] for _, p in ph if p[0] == 1 and p[1] == 6) & ~7
+        reject("bitmap past load", (table, end-8), (table+8, 3))
+        # Corrupt an implicit addend in a run of 63 occupied slots.
+        cursor = None
+        for off in range(table, table+tags[35][1], 8):
+            word, = struct.unpack_from("<Q", data, off)
+            if word == (1 << 64)-1:
+                reject("dense addend", (file_offset(cursor+496), (1 << 63)-1))
+                break
+            cursor = cursor+504 if word & 1 else word+8
+        else:
+            raise SystemExit("no full RELR bitmap")
         reject("RELR width", (tags[37][0]+8, 16))
         reject("RELR size", (tags[35][0]+8, 7))
         reject("RELR extent", (tags[36][0]+8, 1 << 55))
@@ -111,10 +123,13 @@ def malformed(path, packed):
     reject("symbol reference", (rela+8, (1 << 32)+8))
     reject("read-only destination", (rela, 64))
     reject("dynamic destination", (rela, dyn[3]))
+    reject("straddling dynamic table", (last, dyn[3]-4))
     reject("destination overflow", (rela, (1 << 63)-1))
     reject("addend overflow", (rela+16, (1 << 63)-1))
     reject("RELA width", (tags[9][0]+8, 8))
     reject("RELA size", (tags[8][0]+8, tags[8][1]-1))
+    if 0x6ffffff9 in tags:
+        reject("RELA count", (tags[0x6ffffff9][0]+8, tags[8][1]//24+1))
     reject("RELA extent", (tags[7][0]+8, 1 << 55))
     reject("duplicate RELA", (tags[5][0], 7))
     reject("unterminated dynamic table", (pos+32, off-dyn[2]))
