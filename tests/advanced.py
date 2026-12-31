@@ -49,6 +49,13 @@ def points(p,bias,count):
                 yield name,(a,b,-e if j%2 else e)
             continue
         if name=="remquo":
+            # Guarantee each low-bit pattern, signs, both parities of
+            # a halfway quotient and wraparound at the retained bits.
+            for q in (*range(1,9),127,128,129):
+                for offset in (-0.5,0,0.25,0.5):
+                    a = num(2*(q+offset))
+                    for sa,sb in ((1,1),(-1,1),(1,-1),(-1,-1)):
+                        yield name,(sa*a,sb*(one+unit))
             for j in range(count+12):
                 a,b = rng.randint(1,end),rng.randint(1,end)
                 yield name,(-a if j%2 else a, -b if j%3 else b)
