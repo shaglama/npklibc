@@ -38,7 +38,7 @@ build/O2/sqlite3-npklibc-gcc -batch -bail -init /dev/null :memory: < examples/in
 # total|25|$31.00
 ```
 
-For the npkcee build, run `scripts/suite.sh` and substitute `build/suite/sqlite3-npklibc-npkcee`. Both shells have extension loading disabled. The [database tests](docs/testing.md#static-sqlite) also run two processes against a locked file, recover an interrupted transaction and check four simultaneous readers during eight commits.
+For the npkcee build, run `scripts/suite.sh` and substitute `build/suite/sqlite3-npklibc-npkcee`. Both shells have extension loading disabled. After both builds, `python3 research/sqlite_exchange.py` passes one database between all nine shell configurations. The [database tests](docs/testing.md#static-sqlite) also run two processes against a locked file, recover an interrupted transaction and check four simultaneous readers during eight commits.
 
 ### Count files in parallel
 
