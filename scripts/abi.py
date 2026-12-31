@@ -94,6 +94,13 @@ SIGNATURES = {
         "__npk_sort_step": "i32 ptr addr i64 i64 i32",
         "__npk_find_step": "i32 ptr addr addr i64 i64 i32",
     },
+    "tls": {
+        "__npk_tls_init": "addr ptr:current tls_image",
+        "__npk_tls_create": "addr addr:tls_image",
+        "__npk_tls_release": "i32 addr:current",
+        "__cxa_thread_atexit_impl": "i32 addr addr addr:current",
+        "__npk_tls_pop": "addr ptr:current",
+    },
     "finish": {
         "atexit": "i32 addr:normal", "at_quick_exit": "i32 addr:quick",
         "__npk_pop": "addr ptr", "abort": "void", "__npk_assert_fail": "void ptr ptr i32 ptr",
@@ -391,7 +398,7 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
         name += "_l"
     else:
         print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
+    internal = {"__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
     scope = "internal " if name.startswith("vexec") or name in internal else ""
     # Specialize the shared rounding body for the constant format and
@@ -429,6 +436,9 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
   store i32 %mode, ptr %fp
   store i32 0, ptr %flags""")
             values.append("ptr %fp")
+        elif arg == "current":
+            print("  %thread = call ptr @llvm.thread.pointer()")
+            values.append("ptr %thread")
         elif arg == "errno":
             print("  %slot = call ptr @__errno_location()")
             values.append("ptr %slot")
@@ -639,6 +649,16 @@ def emit(unit, ir):
         if '%"npk.order.Order" = type { i64, i64, i64, i64, i64, i64, i64 }' not in ir:
             sys.exit("unexpected comparison state layout")
         print("@seed = internal global i32 1")
+    if unit == "tls":
+        for struct, shape in {
+            "Image": "i64, i64, i64, i64, i64",
+            "Thread": "i64, i32, i32, i32, i32, i64, i64, i64, i64, [7 x i64], i64, i64",
+            "Page": "i64, i64, [510 x i64]",
+        }.items():
+            if f'%"npk.tls.{struct}" = type {{ {shape} }}' not in ir:
+                sys.exit(f"unexpected TLS layout for {struct}")
+        print("@tls_image = internal global [5 x i64] zeroinitializer")
+        print("declare ptr @llvm.thread.pointer()")
     if unit == "finish":
         if '%"npk.finish.Handlers" = type { i64, [64 x i64] }' not in ir:
             sys.exit("unexpected exit list layout")
@@ -686,7 +706,7 @@ def emit(unit, ir):
     if unit in ("real_input", "language"):
         import math_abi
         math_abi.conversions(wide=unit == "language")
-    if unit in {"util", "finish", "io", "core"}:
+    if unit in {"util", "finish", "io", "core", "tls"}:
         print(Path(f"src/x86_64/{unit}.ll").read_text())
 
 

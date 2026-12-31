@@ -1,0 +1,164 @@
+// Static x86-64 TLS, variant II. Positive offsets from FS are private.
+// Initializers live at negative offsets fixed by the static linker.
+mod:tls;
+
+pub struct:Image = {
+    int64:source; int64:bytes; int64:distance; int64:alignment; uint64:canary;
+};
+
+pub struct:Thread = {
+    int64:address;                         // FS+0
+    int32:code; int32:kernel;              // FS+8 and +12 (files.Errors)
+    int32:site; int32:reserved;
+    int64:base; int64:length;
+    uint64:canary;                         // FS+40, GCC and Clang
+    int64:callbacks;
+    int64[7]:padding;
+    int64:stack_low;                       // FS+112, LLVM split stack
+    int64:unused;
+};
+
+// No source bytes for an all-.tbss program. The rest of PT_TLS can
+// overlap another segment in the ELF file and must never be copied.
+func:loaded = bool(int64:table, int64:count, int64:source, int64:offset, int64:n) never fails {
+    for (int64:i in 0i64...count) {
+        wild int64->:p = #wild_ptr<int64>(table + 56i64 * i);
+        if ((p[0i64] & 4294967295i64) != 1i64 || (p[0i64] & 17179869184i64) == 0i64) { continue; }
+        if (p[2i64] < 0i64 || p[2i64] > source || p[1i64] < 0i64 || p[1i64] > offset) { continue; }
+        int64:d = source - p[2i64];
+        if (offset - p[1i64] == d && p[4i64] >= n && p[4i64] <= p[5i64] && d <= p[4i64] - n) {
+            pass true;
+        }
+    }
+    pass false;
+};
+
+func:layout = bool(wild int64->:aux, Image->:image) never fails {
+    int64:table = 0i64;
+    int64:count = 0i64;
+    int64:stride = 0i64;
+    int64:random_bytes = 0i64;
+    for (int64:i in 0i64...64i64) {
+        int64:key = aux[2i64 * i];
+        if (key == 0i64) { break; }
+        int64:v = aux[2i64 * i + 1i64];
+        if (key == 3i64) { table = v; }        // AT_PHDR
+        if (key == 4i64) { stride = v; }       // AT_PHENT
+        if (key == 5i64) { count = v; }        // AT_PHNUM
+        if (key == 25i64) { random_bytes = v; } // AT_RANDOM
+    }
+    if (table <= 0i64 || count <= 0i64 || count > 65535i64 || stride != 56i64 || random_bytes <= 0i64) {
+        pass false;
+    }
+    wild uint8->:seed = #wild_ptr<uint8>(random_bytes);
+    uint64:guard = 0u64;
+    for (int64:i in 1i64...8i64) { guard = guard | ((seed[i] => uint64) << ((8i64 * i) =>! uint64)); }
+    image.canary = guard;
+    image.alignment = 16i64;
+    image.source = 0i64;
+    image.bytes = 0i64;
+    image.distance = 0i64;
+    bool:found = false;
+    for (int64:i in 0i64...count) {
+        wild int64->:p = #wild_ptr<int64>(table + stride * i);
+        if ((p[0i64] & 4294967295i64) != 7i64) { continue; }  // PT_TLS
+        if (found) { pass false; }
+        found = true;
+        int64:v = p[2i64];
+        int64:n = p[4i64];
+        int64:space = p[5i64];
+        int64:a = p[6i64];
+        if (v < 0i64 || v >= 140737488355328i64 || n < 0i64 || n > space ||
+            space > 140737488355328i64 || a < 0i64 || a > 140737488355328i64) { pass false; }
+        if (a == 0i64) { a = 1i64; }
+        if ((a & (a - 1i64)) != 0i64) { pass false; }
+        if (n != 0i64 && !(raw loaded(table, count, v, p[1i64], n))) { pass false; }
+        image.source = v;
+        image.bytes = n;
+        // The first byte must have the same residue modulo p_align as
+        // p_vaddr. A larger alignment of the TCB must not change offsets.
+        int64:pad = (0i64 - (v + space)) & (a - 1i64);
+        image.distance = space + pad;
+        if (a > 16i64) { image.alignment = a; }
+    }
+    pass true;
+};
+
+pub func:c_tls_create = int64(int64:stack_low, Image->:image) never fails {
+    int64:mask = image.alignment - 1i64;
+    int64:length = 4096i64 + image.distance + mask + #size_of<Thread>();
+    int64:base = sys(9i64, 0i64, length, 3i64, 34i64, 0i64 - 1i64, 0i64) ?| 0i64;
+    if (base == 0i64) { pass 0i64; }
+    if ((sys(10i64, base, 4096i64, 0i64) ?| -1i64) != 0i64) {
+        discard(sys(11i64, base, length) ?| 0i64);
+        pass 0i64;
+    }
+    int64:tp = (base + 4096i64 + image.distance + mask) & (~mask);
+    // A fresh anonymous mapping already supplies the zero-filled tail.
+    if (image.bytes != 0i64) {
+        uint8[]:src = #wild_slice<uint8>(#wild_ptr<uint8>(image.source), image.bytes);
+        uint8[]:dst = #wild_slice<uint8>(#wild_ptr<uint8>(tp - image.distance), image.bytes);
+        for (int64:i in 0i64...src.len) { dst[i] = src[i]; }
+    }
+    wild Thread->:t = #wild_ptr<Thread>(tp);
+    t.address = tp;
+    t.base = base;
+    t.length = length;
+    t.canary = image.canary;
+    t.stack_low = stack_low;
+    pass tp;
+};
+
+// crt1 has installed the zeroed bootstrap record and a checked stack.
+// The template is read-only after startup. No heap or libc calls here.
+pub func:c_tls_init = int64(wild int64->:aux, wild Thread->:boot, Image->:image) never fails {
+    if (!(raw layout(aux, image))) { pass 0i64; }
+    if (image.distance == 0i64) {
+        boot.canary = image.canary;
+        pass boot.address;
+    }
+    pass raw c_tls_create(boot.stack_low, image);
+};
+
+// Only the creator may reclaim a never-started or joined thread.
+pub func:c_tls_release = int32(int64:tp, wild Thread->:owner) never fails {
+    if (tp == 0i64 || tp == owner.address) { pass 1i32; }
+    wild Thread->:t = #wild_ptr<Thread>(tp);
+    if (t.address != tp || t.base == 0i64 || t.callbacks != 0i64) { pass 1i32; }
+    pass (sys(11i64, t.base, t.length) ?| 1i64) =>! int32;
+};
+
+// Private pages keep registration independent of the single-thread heap.
+// Every entry pairs a destructor with its object. DSOs cannot unload here.
+struct:Page = { int64:prev; int64:count; int64[510]:items; };
+
+pub func:c_cxa_thread_atexit_impl = int32(int64:fn, int64:obj, int64:dso, wild Thread->:t) never fails {
+    if (fn == 0i64) { pass -1i32; }
+    int64:p = t.callbacks;
+    if (p == 0i64 || (#wild_ptr<Page>(p)).count == 255i64) {
+        p = sys(9i64, 0i64, #size_of<Page>(), 3i64, 34i64, 0i64 - 1i64, 0i64) ?| 0i64;
+        if (p == 0i64) { pass -1i32; }
+        wild Page->:fresh = #wild_ptr<Page>(p);
+        fresh.prev = t.callbacks;
+        t.callbacks = p;
+    }
+    wild Page->:page = #wild_ptr<Page>(p);
+    page.items[2i64 * page.count] = fn;
+    page.items[2i64 * page.count + 1i64] = obj;
+    page.count = page.count + 1i64;
+    pass 0i32;
+};
+
+pub func:c_tls_pop = int64(int64->:arg, wild Thread->:t) never fails {
+    int64:p = t.callbacks;
+    if (p == 0i64) { pass 0i64; }
+    wild Page->:page = #wild_ptr<Page>(p);
+    page.count = page.count - 1i64;
+    int64:fn = page.items[2i64 * page.count];
+    (<-arg) = page.items[2i64 * page.count + 1i64];
+    if (page.count == 0i64) {
+        t.callbacks = page.prev;
+        discard(sys(11i64, p, #size_of<Page>()) ?| 0i64);
+    }
+    pass fn;
+};

@@ -600,3 +600,22 @@ There is a cost. The mixed median increased 8.2%, from a range of 57.92–60.63 
 ### Optimization reproducer
 
 [span.npk](span.npk) checks both calculations against independent thresholds for all 16,382 aligned spans from 48 through 262,144 at O0 and O2. Inspect the two `select_*` entry points. Both helpers count shifts with a checked `decreases` clause. When the small case returns early, the optimized wrapper still shifts in a loop and checks progress. Selecting it after the loop lets LLVM emit `llvm.ctlz.i64` and x86-64 `bsrq` after inlining. The small case executes zero loop iterations either way. The heap keeps both the termination check and a minimum-size check. Recheck the two wrappers and rerun the mixed trace on compiler upgrades. Prefer the clearer early return if code generation and timings converge.
+
+## N24 — static TLS
+
+[Package 601](../docs/abi.md#static-thread-local-storage) introduces a checked setup path and a short access path. The original startup left static TLS uninitialized even with a valid segment from LLD or npkld. [This fixture](../tests/tls.c) now observes the same fresh values and zero tail on the original thread and each worker. See the [linker note](../docs/testing.md#static-thread-local-storage) for the large-alignment glibc control.
+
+Run `python3 research/tls.py` after `scripts/test.sh` with LLVM 20 on PATH, or run `scripts/bench.sh`. The [driver](tls.py) rotates the programs, discards one warm-up and records [seven trials](2026-12-31-tls.csv) on CPU 0 of the same KVM guest as N01. This run used Linux 7.0.0-56, Xeon Gold 6146, GCC 15.2 at O2, LLVM 20.1.8, Nitpick 2ab8d2c4, glibc 2.43 and musl 1.2.5. Every caller uses freestanding mode with builtins and stack protection disabled. The separate compiler canary probes in CI enable protection.
+
+| Median thread CPU time in ns per operation | npklibc | glibc | musl |
+| --- | ---: | ---: | ---: |
+| Increment a volatile TLS int | 1.446 | 1.438 | 1.438 |
+| Look up errno and increment it | 1.599 | 1.599 | 1.576 |
+
+The [caller](tls.c) verifies the final counts after ten million increments per loop. The first loop uses direct FS-relative loads and stores. The second calls through a volatile function pointer so GCC cannot move the lookup out of the loop. Inspect `objdump -d --disassemble=main build/bench/tls/glibc` and the other two executables to check for one indirect call per iteration. Both measurements were within 1.5% of the faster reference. The trial ranges overlap.
+
+The private create/release measurement includes mapping, guard protection, image initialization, endpoint checks and unmapping. It excludes stack allocation and scheduling a worker. It takes 3,000 samples per trial through 4 KiB and 500 at 64 KiB. Empty records took 10.23 µs per pair. The medians for 2,047, 2,048 and 2,049 initialized bytes were 10.74, 10.67 and 10.55 µs. This path copies bytes without constructing a Nitpick string. The 4 KiB and 64 KiB cases took 12.96 and 48.92 µs. Measure stack and record ownership together when adding pthreads.
+
+For the [shout example](../examples/shout.c), link the same GCC O2 freestanding object with the matching startup and archive at `6871cc5` and after 601, using `ld.lld -static --gc-sections`. GNU `size` reports text growing from 3,783 to 5,949 bytes, data unchanged at 12,984 and BSS from 1,724 to 1,768. With `strace -e mmap,mprotect,arch_prctl,munmap`, both versions make one call each to mmap, mprotect and arch_prctl. The [C++ example](../examples/tls.cpp) adds one of each for the guarded TLS mapping and a separate mmap/munmap pair for destructor entries.
+
+The [standalone string control](2026-12-31-tls-rt.csv) still shows the [N01 boundary](#n01--the-string-construction-boundary) at this pin. Elapsed time per concatenation was 2.46, 2.81 and 13.70 µs for 2,047, 2,048 and 2,049 output bytes on CPU 0. All seven 2,049-byte samples exceeded every 2,048-byte sample. Compare within this control when the string builder is available. Its clock and workload differ from the TLS test.

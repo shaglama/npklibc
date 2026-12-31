@@ -3,11 +3,11 @@
 bits 64
 default rel
 global _start:function, environ:data, getpagesize:function, __npk_vdso:data
-extern main, _Exit, exit
+extern main, _Exit, exit, __npk_tls_init
 
 section .bss
 align 16
-tcb: resb 120                   ; self at +0, LLVM split-stack limit at +112
+tcb: resb 128                   ; tls.Thread, also used before reading PT_TLS
 environ: resq 1
 __npk_vdso: resq 1
 page_size: resd 1
@@ -24,6 +24,7 @@ _start:
     cmp qword [rdx], 0
     lea rdx, [rdx + 8]
     jne .env
+    mov r13, rdx                ; first auxiliary vector entry
 .aux:
     mov rcx, [rdx]
     test rcx, rcx
@@ -71,6 +72,22 @@ _start:
     syscall
     test rax, rax
     js .failed
+    ; Nitpick can now use checked frames. A program without a static
+    ; TLS image keeps this bootstrap record for the life of main.
+    mov rdi, r13
+    call __npk_tls_init
+    test rax, rax
+    jz .failed
+    lea rsi, [tcb]
+    cmp rax, rsi
+    je .enter
+    mov rsi, rax
+    mov edi, 0x1002
+    mov eax, 158
+    syscall
+    test rax, rax
+    js .failed
+.enter:
     mov rdi, [r12]
     lea rsi, [r12 + 8]
     mov rdx, [environ]

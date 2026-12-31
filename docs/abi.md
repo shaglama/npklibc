@@ -14,9 +14,31 @@ Never link the compiler's own `npkrt.o` into a C executable. That object brings 
 
 ## Entry and failure
 
-[crt1.asm](../src/x86_64/crt1.asm) keeps the original argument and environment vectors on the kernel stack. It verifies a 4 KiB page size from `AT_PAGESZ` in the auxiliary vector and maps a separate 8 MiB read/write stack with an additional protected page below it. It installs a single initial thread record with `arch_prctl`. LLVM's split-stack checks use the word at FS+112, one page above the guard. The aligned call passes argc, argv and envp. Returning calls `exit`. [finish.npk](../src/finish.npk) maintains separate lists of 64 normal and 64 quick handlers. Registration fails when full. [finish.ll](../src/x86_64/finish.ll) calls each popped function, flushes pending output on normal exit, then calls `_Exit`. Popping first avoids replay on nested exit, a local policy outside the portable C guarantees. Quick and immediate exits skip flushing. Assertions write directly to fd 2. Abort unblocks SIGABRT, signals the process and retries with the default disposition if needed.
+[crt1.asm](../src/x86_64/crt1.asm) keeps the original argument and environment vectors on the kernel stack. It verifies a 4 KiB page size from `AT_PAGESZ` in the auxiliary vector and maps a separate 8 MiB read/write stack with an additional protected page below it. It installs a bootstrap thread record with `arch_prctl` before calling checked Nitpick code. LLVM's split-stack checks use the word at FS+112, one page above the guard. The aligned call passes argc, argv and envp. Returning calls `exit`, which drains this thread’s TLS destructors first. [finish.npk](../src/finish.npk) maintains separate lists of 64 normal and 64 quick handlers. Registration fails when full. [finish.ll](../src/x86_64/finish.ll) calls each popped function, flushes pending output on normal exit, then calls `_Exit`. Popping first avoids replay on nested exit, a local policy outside the portable C guarantees. Quick and immediate exits skip flushing. Assertions write directly to fd 2. Abort unblocks SIGABRT, signals the process and retries with the default disposition if needed.
 
-[floor.asm](../src/x86_64/floor.asm) holds the syscall register shuffle, errno slot, most recent Nitpick site, exit and trap paths. The leaf routines fit within the stack reserve and carry the split-stack compatibility notes. Startup failure exits 126. A Nitpick trap or exhausted checked frame exits 125 without trying to allocate or write. These codes may also be returned by the application. A debugger can stop on `npk_trap`. Ordinary C stack frames have no Nitpick limit checks. A hardware fault still receives the kernel's normal signal handling.
+[floor.asm](../src/x86_64/floor.asm) uses FS for errno and the most recent Nitpick site, shuffles syscall registers and implements immediate exit and traps. The leaf routines fit within the stack reserve and carry the split-stack compatibility notes. Startup failure exits 126. A Nitpick trap, stack canary mismatch or exhausted checked frame exits 125 without trying to allocate or write. These codes may also be returned by the application. A debugger can stop on `npk_trap`. Ordinary C stack frames have no Nitpick limit checks. A hardware fault still receives the kernel's normal signal handling.
+
+## Static thread-local storage
+
+C17 §6.2.4 and §6.7.1 give each thread its own instance of a `_Thread_local` object. For the current static, fixed-address target, the linker assigns offsets from the x86-64 thread pointer. The [ELF TLS program header](https://gabi.xinuos.com/elf/07-pheader.html) describes one template for all the objects across translation units. No new C header is required. The [implementation](../src/tls.npk) reads the program header table and the randomness supplied by Linux in the [auxiliary vector](https://man7.org/linux/man-pages/man3/getauxval.3.html).
+
+1. With the bootstrap record installed, validate the header count, entry size, TLS lengths and power-of-two alignment. The initial bytes must lie in a readable file-backed part of a load segment at the corresponding offset. A zero-length initializer needs no such mapping. The kernel supplies the program headers. This code assumes a valid kernel-loaded static executable.
+2. Align the thread pointer to at least 16 and to the requested TLS alignment. With `a = max(1, p_align)`, the [variant II layout](https://maskray.me/blog/all-about-thread-local-storage) places the first byte at a distance of `p_memsz + ((-p_vaddr - p_memsz) & (a - 1))` below the pointer. Copy exactly `p_filesz` bytes into a fresh anonymous mapping. The zero tail, alignment slack and thread record start clear. Protect the lowest page. A main program without an image keeps its bootstrap record.
+3. Install the final FS base before calling C. Each worker needs a fresh record and its own stack limit. In the [test entry](../tests/tls_clone.asm), Linux [clone](https://man7.org/linux/man-pages/man2/clone.2.html) installs the worker's FS base before executing its first instruction in user space. The template stays unchanged when the initial thread writes its own TLS.
+4. The compiler hooks `__cxa_thread_atexit` and `__cxa_thread_atexit_impl` register a callback and object on a private list. There is only one static image, so the DSO token is unused. Each mapped page holds 255 pairs. Registration returns −1 on allocation failure. [The drain loop](../src/x86_64/tls.ll) pops before calling, releases empty pages and handles new registrations in reverse order. Normal exit runs these callbacks before process-wide `atexit` handlers. Quick and immediate exits skip them.
+5. The creator owns a worker record until kernel exit is confirmed. It can release an unstarted or joined record with no pending callbacks. The current record cannot release itself. The kernel reclaims the last mapping at process exit. None of these steps needs malloc or stdio.
+
+The 128-byte record is private to the matching startup object and archive. The build checks all three Nitpick layouts. The [layout tests](../tests/tls_layout.c) verify the offsets used by C, assembly and LLVM.
+
+| FS byte offset | Contents |
+| ---: | --- |
+| 0 | Self pointer |
+| 8, 12 | Public `errno` and private kernel error, each 32 bits |
+| 16 | Last Nitpick error site, 32 bits |
+| 24, 32 | Mapping base and length, both zero for the bootstrap record |
+| 40 | GCC and Clang stack guard from the first eight bytes of `AT_RANDOM`, with the low byte cleared |
+| 48 | Most recent destructor page |
+| 112 | LLVM split-stack lower limit for the active stack |
 
 ## Allocation and ownership
 
@@ -25,7 +47,7 @@ The wrappers pass private zero-initialized state and an errno pointer to the fun
 - Requests through 64 KiB with alignment at most 16 use 256 KiB arenas. Five exact classes hold free spans of 48 through 112 bytes in 16-byte steps, including the 32-byte header. Eleven logarithmic classes cover larger spans. Adjacent free spans coalesce immediately. One completely empty arena stays mapped for reuse. Larger and over-aligned allocations use dedicated mappings. A failed growth preserves the old allocation. Shrinking keeps the storage until a later resize or free.
 - A zero request is served as a minimal allocation when possible. `realloc(p, 0)` for non-null p frees and returns null in this implementation. Avoid it in portable code. `aligned_alloc` checks power-of-two alignment and a size multiple. `posix_memalign` also requires a pointer-size multiple for alignment and leaves errno and the output pointer untouched on failure.
 - [env.npk](../src/env.npk) borrows inherited strings and `putenv` buffers. The caller keeps those buffers live while installed. `setenv` owns a copy and publishes it only after allocations succeed. Replacing a string checks for aliases in the remaining vector before freeing it. Copy a `getenv` result before mutating the environment if it must survive the mutation.
-- `strtok`, `rand`, handlers, errno, the heap and the environment have process-wide state. Use `strtok_r` to interleave token streams. The repeatable generator is unsuitable for secrets.
+- `strtok`, `rand`, handlers, the heap and the environment have process-wide state. Use `strtok_r` to interleave token streams. The repeatable generator is unsuitable for secrets.
 
 ## Locales
 
@@ -68,7 +90,7 @@ Wide strings and memory operations count 32-bit elements. `wcsstr` and `strstr` 
 
 [The assembly adapter](../src/x86_64/floor.asm) forwards only integer and pointer arguments for `open`, `openat` and `fcntl`. It clears the optional mode unless creation needs one and supplies zero for the supported no-argument getters. [io.npk](../src/io.npk) uses Linux syscalls and propagates their error identity to the C wrapper. [sys/stat.h](../include/sys/stat.h) uses the 144-byte LP64 layout, including three nanosecond timestamps. Other targets need their own layouts.
 
-A library call may need to return a partial item count and also set errno. Nitpick treats Error as a nominal type. The syscall adapter saves the positive kernel error in a private 32-bit slot immediately after the public errno slot. [files.npk](../src/files.npk) reads that field only on a failed syscall. An internal terminal probe or successful cleanup can leave the public errno untouched. The adapter verifies the two-field layout. Both slots need per-thread storage before supporting threads.
+A library call may need to return a partial item count and also set errno. Nitpick treats Error as a nominal type. The syscall adapter saves the positive kernel error in a private 32-bit slot immediately after the public errno slot. [files.npk](../src/files.npk) reads that field only on a failed syscall. An internal terminal probe or successful cleanup can leave the public errno untouched. The adapter verifies the two-field layout. Both slots belong to the calling thread.
 
 ### Stream state
 
@@ -160,5 +182,5 @@ The checked entry frames reserve 12 KiB of stack for parsing or scanning and 18 
 ## Limits of checking
 
 - A C pointer carries no object size. C callers remain responsible for validity, lifetime, overlap and termination. A wild pointer crossing cannot prove these facts. The bounded memory operations use checked Nitpick slices over caller-supplied lengths. The pin limits a manufactured slice to 2^47 elements. Search operations that can terminate early inspect only the requested prefix.
-- This is a single-thread static runtime. It owns FS and does not initialize ELF TLS, stack canaries, constructors or a dynamic linker. Use the documented freestanding caller flags and keep the startup object paired with its archive. Do not preload the objects into another libc process.
+- The public runtime supports one thread. It owns FS. General constructors, dynamic TLS, the dynamic linker and a public thread API are still open. Use the documented freestanding caller flags and keep the startup object paired with its archive. Do not preload the objects into another libc process.
 - Runtime checks in the emitted Nitpick IR stay enabled. Compiler checks do not establish safety of the assembly, the C caller or arbitrary C strings. The tests include a trap in an isolated process, page boundaries and the compiler's unoptimized path.

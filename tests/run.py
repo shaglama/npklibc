@@ -17,9 +17,12 @@ import advanced
 import locale_checks
 import wide_checks
 import lua_checks
+import tls_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+__stack_chk_fail __stack_chk_fail_local __cxa_thread_atexit __cxa_thread_atexit_impl
+__npk_tls_init __npk_tls_create __npk_tls_release __npk_tls_dtors
 flockfile ftrylockfile funlockfile getc_unlocked getchar_unlocked putc_unlocked putchar_unlocked
 wprintf fwprintf swprintf vwprintf vfwprintf vswprintf
 wscanf fwscanf swscanf vwscanf vfwscanf vswscanf
@@ -128,7 +131,7 @@ def artifacts(root):
     require(sorted(exported) == sorted(PUBLIC + FLOOR), f"{root} unexpected exports {exported}")
     require(sorted(symbols(root / "crt1.o", "--defined-only")) == ["__npk_vdso", "_start", "environ", "getpagesize"],
             "unexpected startup symbols")
-    for unit in ("bytes", "ctype", "io", "strings", "core", "language", "numbers", "util", "finish", "math", "real_input", "trans", "advanced"):
+    for unit in ("bytes", "ctype", "io", "strings", "core", "language", "numbers", "util", "finish", "tls", "math", "real_input", "trans", "advanced"):
         refs = symbols(root / (unit + ".o"), "--undefined-only")
         allowed = set(FLOOR + ["__errno_location"])
         if unit in ("math", "real_input", "core", "language", "trans", "advanced"):
@@ -142,7 +145,7 @@ def artifacts(root):
         if unit in ("core", "language"):
             allowed.add("environ")
         if unit == "finish":
-            allowed.update(["_Exit", "fflush"])
+            allowed.update(["_Exit", "fflush", "__npk_tls_dtors"])
         require(set(refs) <= allowed, f"{unit} unexpected calls {refs}")
     # LLVM can lower a loop back to the very libc routine being defined.
     for unit in ("bytes", "strings"):
@@ -396,6 +399,10 @@ def compare(root, name, length):
     print(f"{root} {name} {result} across glibc, musl and npklibc")
 
 
+def tls(root):
+    tls_checks.exercise(root, executable, run)
+
+
 def lua(root):
     lua_checks.exercise(root, executable)
 
@@ -408,6 +415,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)
