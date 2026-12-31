@@ -1,0 +1,8 @@
+mod:spin_unlock;
+
+// Isolate the store in pthread_spin_unlock from the C ABI, the lock
+// acquisition loop and libc. Inspect the emitted ordering and instruction.
+pub func:clear_word = int32(wild int32->:p) never fails {
+    atomic_from_ptr::<int32>(p).store(0i32);
+    pass 0i32;
+};

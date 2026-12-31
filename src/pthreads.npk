@@ -6,6 +6,11 @@ use "./thread_keys.npk".*;
 use "./thread_once.npk".*;
 use "./thread_mutex.npk".*;
 use "./thread_cond.npk".*;
+use "./thread_rw.npk".*;
+use "./thread_barrier.npk".*;
+use "./thread_sem.npk".*;
+use "./thread_c.npk".*;
+use "./thread_atomic.npk".*;
 
 // A handle names a registry entry, never an address or a recycled Linux
 // TID. Only the owner of a join claim can remove an exited joinable entry.
@@ -236,6 +241,17 @@ pub func:c_pthread_join = int32(int64:id, wild int64->:out, wild Registry->:r, w
 
 pub func:c_pthread_detach = int32(int64:id, wild Registry->:r, wild Thread->:self) never fails {
     pass raw collect(id, NULL, true, r, self);
+};
+
+pub func:c_thrd_join = int32(int64:id, wild int32->:out, wild Registry->:r, wild Thread->:t) never fails {
+    int64:value = 0i64;
+    if ((raw collect(id, (@value) =>! wild int64->, false, r, t)) != 0i32) { pass 2i32; }
+    if (out != NULL) { (<-out) = value =>! int32; }
+    pass 0i32;
+};
+
+pub func:c_thrd_detach = int32(int64:id, wild Registry->:r, wild Thread->:t) never fails {
+    pass raw status(raw c_pthread_detach(id, r, t));
 };
 
 // Return 0 for kernel exit, 1 for stackless self-reclamation, 2 for

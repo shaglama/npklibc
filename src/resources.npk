@@ -50,6 +50,7 @@ pub func:c_sysconf = int64(int32:key, Errors->:err) never fails {
         if (limits[0i64] < 0i64 || limits[0i64] > 25165824i64) { pass 6291456i64; }
         pass is (limits[0i64] < 524288i64) : 131072i64 : limits[0i64] / 4i64;
     }
+    if (key == 33i32) { pass 2147483647i64; }
     if (key == 73i32) { pass 4i64; }
     if (key == 74i32) { pass 1024i64; }
     if (key == 75i32) { pass 16384i64; }

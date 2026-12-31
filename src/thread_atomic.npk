@@ -1,0 +1,78 @@
+mod:thread_atomic;
+use "./thread_lock.npk".*;
+
+// Taking the address of a flag function bypasses its C macro. These
+// entry points keep the same lock-free byte representation.
+pub func:c_flag_take = int32(wild uint8->:p) never fails {
+    pass atomic_from_ptr::<uint8>(p).swap(1u8) => int32;
+};
+pub func:c_atomic_flag_clear = int32(wild uint8->:p) never fails {
+    atomic_from_ptr::<uint8>(p).store(0u8);
+    pass 0i32;
+};
+
+// Out-of-line operations on aggregates. A private lock serializes each
+// address. The 16-byte SysV entries and generic entries share the table.
+// Native aligned scalars use the compiler's instructions directly.
+func:stripe = wild int32->(int64:p, int64:locks) never fails {
+    pass #wild_ptr<int32>(locks + ((p >> 4i64) & 63i64) * 64i64);
+};
+
+func:copy_value = NIL(int64:n, wild uint8->:out, wild uint8->:src) never fails {
+    for (int64:i in 0i64...n) { out[i] = src[i]; }
+    pass NIL;
+};
+
+pub func:c_atomic_load = int32(int64:n, int64:p, wild uint8->:out, int32:order, int64:locks) never fails {
+    wild int32->:gate = raw stripe(p, locks);
+    drop lock(gate);
+    drop copy_value(n, out, #wild_ptr<uint8>(p));
+    drop unlock(gate);
+    pass 0i32;
+};
+
+pub func:c_atomic_store = int32(int64:n, int64:p, wild uint8->:v, int32:order, int64:locks) never fails {
+    wild int32->:gate = raw stripe(p, locks);
+    drop lock(gate);
+    drop copy_value(n, #wild_ptr<uint8>(p), v);
+    drop unlock(gate);
+    pass 0i32;
+};
+
+pub func:c_atomic_exchange = int32(int64:n, int64:p, wild uint8->:v, wild uint8->:out,
+                                   int32:order, int64:locks) never fails {
+    wild int32->:gate = raw stripe(p, locks);
+    wild uint8->:obj = #wild_ptr<uint8>(p);
+    drop lock(gate);
+    // The caller can use one buffer for the input and output.
+    for (int64:i in 0i64...n) {
+        uint8:previous = obj[i];
+        obj[i] = v[i];
+        out[i] = previous;
+    }
+    drop unlock(gate);
+    pass 0i32;
+};
+
+pub func:c_atomic_compare = int32(int64:n, int64:p, wild uint8->:expected, wild uint8->:v,
+                                  int64:locks) never fails {
+    wild int32->:gate = raw stripe(p, locks);
+    wild uint8->:obj = #wild_ptr<uint8>(p);
+    drop lock(gate);
+    for (int64:i in 0i64...n) {
+        if (expected[i] != obj[i]) {
+            drop copy_value(n, expected, obj);
+            drop unlock(gate);
+            pass 0i32;
+        }
+    }
+    drop copy_value(n, obj, v);
+    drop unlock(gate);
+    pass 1i32;
+};
+
+pub func:c_atomic_native = int32(int64:n, int64:p) never fails {
+    if (n != 1i64 && n != 2i64 && n != 4i64 && n != 8i64) { pass 0i32; }
+    if ((p & (n - 1i64)) != 0i64) { pass 0i32; }
+    pass 1i32;
+};

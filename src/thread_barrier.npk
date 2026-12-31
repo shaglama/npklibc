@@ -1,0 +1,112 @@
+mod:thread_barrier;
+use "./thread_rw.npk".*;
+
+// Keep a round closed until every member has observed its completion.
+// There is no generation number that can wrap around a sleeping caller.
+struct:BarrierState = { int32:state; int32:shared; int32:count; int32:skip; };
+
+pub func:c_pthread_barrier_init = int32(wild BarrierState->:b, wild int32->:a, int32:n) never fails {
+    if (n <= 0i32 || n > 1073741824i32) { pass 22i32; }
+    b.state = 0i32;
+    b.shared = 0i32;
+    if (a != NULL) { b.shared = <-a; }
+    b.count = n;
+    b.skip = 0i32;
+    pass 0i32;
+};
+
+func:rest = NIL(wild BarrierState->:b, int32:v) never fails {
+    wild int32->:word = @b.state;
+    // Count in steps of two. The low bit requests a wake when this
+    // phase ends. Recheck in the kernel after publishing that request.
+    if (raw probe_now(@b.skip)) {
+        for (int32:i in 0i32...4096i32) {
+            if (atomic_from_ptr::<int32>(word).load() != v) { pass NIL; }
+        }
+        atomic_from_ptr::<int32>(@b.skip).store(7i32);
+    }
+    if ((v & 1i32) == 0i32 && atomic_from_ptr::<int32>(word).compare_exchange(v, v | 1i32) != v) {
+        pass NIL;
+    }
+    int64:op = is (b.shared == 0i32) : 128i64 : 0i64;
+    discard(sys(202i64, word, op, v | 1i32, 0i64) ?| 0i64);
+    pass NIL;
+};
+
+pub func:c_pthread_barrier_destroy = int32(wild BarrierState->:b) never fails {
+    while (true) unbounded {
+        int32:v = atomic_from_ptr::<int32>(@b.state).load();
+        if (v > 0i32) { pass 16i32; }
+        if (v == 0i32) { break; }
+        drop rest(b, v);
+    }
+    pass 0i32;
+};
+
+pub func:c_pthread_barrier_wait = int32(wild BarrierState->:b) never fails {
+    int32:shared = b.shared;
+    int32:n = b.count;
+    if (n == 1i32) { pass -1i32; }
+    while (true) unbounded {
+        int32:v = atomic_from_ptr::<int32>(@b.state).load();
+        if (v < 0i32) {
+            drop rest(b, v);
+            continue;
+        }
+        bool:last = (v >> 1i32) == n - 1i32;
+        int32:next = is (last) : -(v & -2i32) : v + 2i32;
+        if (atomic_from_ptr::<int32>(@b.state).compare_exchange(v, next) != v) { continue; }
+        if (last) {
+            if ((v & 1i32) != 0i32) { drop wake(@b.state, shared, 2147483647i32); }
+            pass -1i32;
+        }
+        break;
+    }
+    // A negative word counts the remaining departures. The last one
+    // opens the next round and releases a possible destroyer.
+    while (true) unbounded {
+        int32:v = atomic_from_ptr::<int32>(@b.state).load();
+        if (v >= 0i32) {
+            drop rest(b, v);
+            continue;
+        }
+        int32:next = is (v >= -2i32) : 0i32 : v + 2i32;
+        if (atomic_from_ptr::<int32>(@b.state).compare_exchange(v, next) != v) { continue; }
+        if (v == -1i32) { drop wake(@b.state, shared, 2147483647i32); }
+        break;
+    }
+    pass 0i32;
+};
+
+pub func:c_pthread_spin_init = int32(wild int32->:p, int32:shared) never fails {
+    if (shared != 0i32 && shared != 1i32) { pass 22i32; }
+    (<-p) = 0i32;
+    pass 0i32;
+};
+pub func:c_pthread_spin_destroy = int32(wild int32->:p) never fails {
+    if (atomic_from_ptr::<int32>(p).load() != 0i32) { pass 16i32; }
+    pass 0i32;
+};
+pub func:c_pthread_spin_trylock = int32(wild int32->:p) never fails {
+    if (atomic_from_ptr::<int32>(p).compare_exchange(0i32, 1i32) != 0i32) { pass 16i32; }
+    pass 0i32;
+};
+pub func:c_pthread_spin_lock = int32(wild int32->:p) never fails {
+    while (atomic_from_ptr::<int32>(p).compare_exchange(0i32, 1i32) != 0i32) unbounded {
+        // Poll read-only before attempting another exchange. Periodically
+        // let a preempted owner run even with a single allowed CPU.
+        int32:left = 256i32;
+        while (atomic_from_ptr::<int32>(p).load() != 0i32) unbounded {
+            left = left - 1i32;
+            if (left == 0i32) {
+                discard(sys(24i64) ?| 0i64);
+                left = 256i32;
+            }
+        }
+    }
+    pass 0i32;
+};
+pub func:c_pthread_spin_unlock = int32(wild int32->:p) never fails {
+    atomic_from_ptr::<int32>(p).store(0i32);
+    pass 0i32;
+};

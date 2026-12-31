@@ -37,6 +37,50 @@ def callers(suite):
         ("npklibc", "gcc"), ("npklibc", "clang"), ("glibc", "gcc"), ("musl", "gcc")]
 
 
+def primitives(root, executable, run, suite=False):
+    level = "O2" if suite else root.name
+    for lib, cc in callers(suite):
+        target = lib == "npklibc"
+        flags = ["-DNPK"] if target else ["-pthread"]
+        if lib != "musl":
+            flags.append("-DEXPLICIT_CLOCK")
+        cases = ["rwlock", "barrier", "sem", "sem_race", "shared_sync", "c_threads", "atomics"]
+        if target:
+            cases += ["primitives_np", "atomic_calls", "atomic_wide"]
+        else:
+            # Record the reference contract before adding cancellation in 605.
+            cases.append("sem_cancel")
+        for name in cases:
+            extra = []
+            if lib == "musl" and name == "atomics":
+                # The musl sysroot leaves stdatomic.h to the compiler.
+                extra = ["-idirafter", subprocess.check_output(
+                    [cc, "-print-file-name=include"], text=True).strip()]
+            if cc == "clang" and name == "atomic_wide":
+                # Deliberately exercise Clang's out-of-line aggregate calls.
+                extra = ["-Wno-atomic-alignment"]
+            path = root / f"{name}-{lib}-{cc}"
+            compile_c(f"tests/{name}.c", path, lib, level, cc, flags=flags + extra)
+            if target:
+                executable(path)
+            if target and name in ("atomics", "atomic_wide"):
+                symbols = subprocess.check_output(["nm", "-a", path], text=True)
+                check((" atomic_locks\n" in symbols) == (name == "atomic_wide"),
+                      f"{path} fallback lock table retention")
+            check(run(path) == b"", f"{path} synchronization or atomics")
+        path = root / f"psort-{lib}-{cc}"
+        compile_c("examples/psort.c", path, lib, level, cc, flags=flags)
+        if target:
+            executable(path)
+        for seq in ([], [7], [2, -1], [2, 3, 1], [2**63-1, 0, -2**63, -7, -7],
+                    [(i*503 % 1021)-512 for i in range(4097)]):
+            expected = " ".join(map(str, sorted(seq))) + ("\n" if seq else "")
+            check(run(path, *map(str, seq)) == expected.encode(), f"{path} parallel merge sort")
+        for bad in ("", "3x", str(2**63)):
+            check(run(path, "1", bad, status=1) == b"", f"{path} invalid input")
+        print(f"{root} {lib} {cc} locks, barriers, semaphores, C threads, atomics and sort passed", flush=True)
+
+
 def synchronization(root, executable, run, suite=False):
     level = "O2" if suite else root.name
     for lib, cc in callers(suite):

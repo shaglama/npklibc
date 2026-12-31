@@ -91,8 +91,8 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 | 601 | 405 104 | done | [Static TLS image, guards, per-thread errno and teardown](../docs/testing.md#static-thread-local-storage) | Independent aligned initializers, zero fill, stack trap and destructor order |
 | 602 | 601 | done | [pthread lifecycle, attributes, join, detach, self and keys](../docs/testing.md#pthread-lifecycle) | Race startup and exit, reuse IDs, bound mappings and count destructors |
 | 603 | 602 | done | [Futex locks, mutex attributes, once and condition variables](../docs/testing.md#pthread-synchronization) | Contention, timeout clocks, spurious wakeups and lost wakeup stress |
-| 604 | 603 | open | rwlocks, barriers, spin locks, semaphores, C threads and atomics | Litmus tests with bounded timeouts, try paths, alignments and cancellation points |
-| 605 | 603 407 204 105 506 | open | Cancellation, cleanup, atfork and shared-state audit | Concurrent alloc, locale, environment, streams, fork and signal delivery under pressure |
+| 604 | 603 | done | [Read-write locks, barriers, spin locks, unnamed semaphores, C threads and atomics](../docs/testing.md#locks-barriers-and-semaphores) | Bounded litmus tests, try paths, alignments, shared mappings and reference cancellation points |
+| 605 | 604 407 204 105 506 | open | Cancellation, cleanup, atfork and shared-state audit | Target cancellation points including [semaphore waits](../tests/sem_cancel.c), concurrent alloc, locale, environment, streams, fork and signal delivery under pressure |
 | 606 | 201 403 | open | poll, select, epoll, socket lifecycle and address conversion | Loopback IPv4, IPv6 and Unix sockets, nonblocking connect, deadlines and half close |
 | 607 | 606 104 | open | sendmsg, recvmsg, ancillary data, vectored and positioned I/O | Descriptor transfer, truncation, scatter boundaries and preserved offsets |
 | 608 | 606 605 | open | hosts, services, getaddrinfo, getnameinfo and DNS | Offline fixture server with timeouts, aliases, malformed replies, TCP fallback and cleanup |
@@ -107,7 +107,7 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 | 703 | 702 605 | open | Symbol lookup, versions, dynamic TLS, constructors and destructors | Interposition order, late thread access, teardown and invalid ELF fixtures |
 | 704 | 703 | open | dlopen, dlsym, dlclose, dlerror and module integration | Reload shared modules in Lua and SQLite, reference counts and per-thread errors |
 | 705 | 605 408 | open | passwd, group, locale data, iconv, regex and word expansion | Hermetic databases, conversion state, matching corpus and disabled command substitution |
-| 706 | 607 605 | open | POSIX IPC, shared memory, queues, AIO and scheduling | Cross-process visibility, unlink lifetime, timeouts and resource refusal |
+| 706 | 607 605 | open | POSIX IPC, named semaphores, shared memory, queues, AIO and scheduling | Cross-process visibility, unlink lifetime, timeouts and resource refusal |
 | 707 | 705 706 608 | open | Remaining POSIX utilities used by shell and build tools | Run a small shell and a configure script in a scratch sysroot, classify each missing interface |
 
 ## 8. Completeness and performance review

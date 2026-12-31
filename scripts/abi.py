@@ -95,6 +95,7 @@ SIGNATURES = {
         "__npk_find_step": "i32 ptr addr addr i64 i64 i32",
     },
     "pthreads": {
+        "thrd_join": "i32 i64 ptr:registry current", "thrd_detach": "i32 i64:registry current",
         "pthread_self": "i64:current", "pthread_equal": "i32 i64 i64",
         "pthread_join": "i32 i64 ptr:registry current",
         "pthread_detach": "i32 i64:registry current",
@@ -127,6 +128,46 @@ SIGNATURES = {
         "pthread_cond_wait": "i32 ptr addr:waiter current",
         "pthread_cond_timedwait": "i32 ptr addr ptr:waiter current",
         "pthread_cond_clockwait": "i32 ptr addr i32 ptr:waiter current",
+    },
+    "thread_atomic": {
+        "__npk_flag_take": "i32 ptr", "atomic_flag_clear": "void ptr",
+        "__atomic_load": "void i64 addr ptr i32:&atomic_locks",
+        "__atomic_store": "void i64 addr ptr i32:&atomic_locks",
+        "__atomic_exchange": "void i64 addr ptr ptr i32:&atomic_locks",
+        "__npk_atomic_compare": "i32 i64 addr ptr ptr:&atomic_locks",
+        "__npk_atomic_native": "i32 i64 addr",
+    },
+    "thread_rw": {
+        "pthread_rwlockattr_init": "i32 ptr", "pthread_rwlockattr_destroy": "i32 ptr",
+        "pthread_rwlockattr_setpshared": "i32 ptr i32", "pthread_rwlockattr_getpshared": "i32 ptr ptr",
+        "pthread_rwlock_init": "i32 ptr ptr", "pthread_rwlock_destroy": "i32 ptr",
+        **{f"pthread_rwlock_{prefix}{mode}lock": f"i32 ptr{args}:current"
+           for prefix, args in (("", ""), ("try", ""), ("timed", " ptr"), ("clock", " i32 ptr"))
+           for mode in ("rd", "wr")},
+        "pthread_rwlock_unlock": "i32 ptr",
+    },
+    "thread_barrier": {
+        "pthread_barrier_init": "i32 ptr ptr i32", "pthread_barrier_destroy": "i32 ptr",
+        "pthread_barrier_wait": "i32 ptr", "pthread_spin_init": "i32 ptr i32",
+        "pthread_spin_destroy": "i32 ptr", "pthread_spin_lock": "i32 ptr",
+        "pthread_spin_trylock": "i32 ptr", "pthread_spin_unlock": "i32 ptr",
+    },
+    "thread_sem": {
+        "sem_init": "i32 ptr i32 i32:current", "sem_destroy": "i32 ptr",
+        "sem_getvalue": "i32 ptr ptr", "sem_post": "i32 addr:current",
+        "sem_wait": "i32 addr:current", "sem_trywait": "i32 addr:current",
+        "sem_timedwait": "i32 addr ptr:current", "sem_clockwait": "i32 addr i32 ptr:current",
+    },
+    "thread_c": {
+        "__npk_create_result": "i32 i32 i32 i64",
+        "thrd_sleep": "i32 ptr ptr:current", "thrd_yield": "void", "sched_yield": "i32:current",
+        "tss_create": "i32 ptr addr:keys", "tss_set": "i32 i32 addr:keys current",
+        "tss_delete": "void i32:keys", "mtx_init": "i32 ptr i32", "mtx_destroy": "void ptr",
+        "mtx_lock": "i32 addr:current", "mtx_trylock": "i32 addr:current",
+        "mtx_timedlock": "i32 addr ptr:current", "mtx_unlock": "i32 addr:current",
+        "cnd_init": "i32 ptr", "cnd_destroy": "void ptr", "cnd_wait": "i32 ptr addr:waiter current",
+        "cnd_timedwait": "i32 ptr addr ptr:waiter current",
+        "cnd_signal": "i32 ptr", "cnd_broadcast": "i32 ptr",
     },
     "thread_attr": {
         "pthread_attr_init": "i32 ptr", "pthread_attr_destroy": "i32 ptr",
@@ -448,7 +489,8 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
         name += "_l"
     else:
         print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_once_abandon",
+    internal = {"__npk_flag_take", "__npk_create_result", "__npk_atomic_compare", "__npk_atomic_native",
+                "__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_once_abandon",
                 "__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
                 "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
@@ -706,7 +748,11 @@ def emit(unit, ir):
             sys.exit("unexpected comparison state layout")
         print("@seed = internal global i32 1")
     if unit == "pthreads":
-        modules = ["tls", "thread_attr", "thread_keys", "thread_once", "thread_mutex", "thread_cond", "pthreads"]
+        modules = ["tls", "thread_attr", "thread_keys", "thread_once", "thread_mutex", "thread_cond",
+                   "thread_rw", "thread_barrier", "thread_sem", "thread_c", "thread_atomic", "pthreads"]
+        for suffix, sig in (("init", "ptr"), ("destroy", "ptr"),
+                            ("setpshared", "ptr, i32"), ("getpshared", "ptr, ptr")):
+            print(f"@pthread_barrierattr_{suffix} = alias i32 ({sig}), ptr @pthread_rwlockattr_{suffix}")
         for struct, shape in {
             "pthreads.Registry": "i32, i32, i64, i64, i64, i64",
             "thread_attr.Attr": "i64, i64, i64, i32, i32, i32, i32",
@@ -717,6 +763,9 @@ def emit(unit, ir):
             "thread_mutex.MutexState": "i64, i32, i32, i64, i64, i32",
             "thread_mutex.Deadline": "i64, i64",
             "thread_cond.Condition": "i32, i32, i64, i64, i32, i32",
+            "thread_rw.RW": "i32, i32",
+            "thread_barrier.BarrierState": "i32, i32, i32, i32",
+            "thread_sem.Semaphore": "i64, i32, i32",
             "thread_cond.Waiter": "i64, i64, i32",
         }.items():
             if f'%"npk.{struct}" = type {{ {shape} }}' not in ir:
@@ -781,6 +830,7 @@ def emit(unit, ir):
         math_abi.conversions(wide=unit == "language")
     if unit == "pthreads":
         print(Path("src/x86_64/tls.ll").read_text())
+        print(Path("src/x86_64/atomic.ll").read_text())
     if unit in {"util", "finish", "io", "core", "pthreads"}:
         print(Path(f"src/x86_64/{unit}.ll").read_text())
 

@@ -41,6 +41,8 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 
 [Package 603](../docs/abi.md#pthread-synchronization) adds 32 functions in `pthread.h`. They cover private mutexes, their attributes and owner recovery, one-time initialization, condition variables and their attributes. The [byte histogram](../examples/histogram.c) passes buffers through a bounded queue. POSIX 2024, X/Open 800 and GNU profiles expose `pthread_mutex_clocklock` and `pthread_cond_clockwait`. The two GNU static mutex initializers require `_GNU_SOURCE`. Process sharing and priority protocols other than `PTHREAD_PRIO_NONE` return `ENOTSUP`.
 
+[Package 604](../docs/testing.md#locks-barriers-and-semaphores) adds 27 pthread calls for read-write locks, spin locks, barriers and attributes. These locks, barriers and the eight [unnamed semaphore calls](../include/semaphore.h) can operate across processes using shared mappings. The package also adds `sched_yield`, all 25 C thread functions in [threads.h](../include/threads.h), the [atomic header](../include/stdatomic.h), six addressable flag and fence functions and nine out-of-line compiler helpers. The [parallel sort](../examples/psort.c) combines C threads with a reusable pthread barrier.
+
 ## Remaining work
 
 | Area | First package | Remaining work and profiles |
@@ -56,7 +58,7 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 | time.h, sys/time.h, signal.h, setjmp.h | 403–406, 506 | TZif rule tails, thread behavior and POSIX variants in 602–605, 804 |
 | math.h, fenv.h, complex.h, tgmath.h | 501, 504, 505 | 802 for the C17 audit and 803 for C23 |
 | wchar.h, wctype.h, uchar.h | 507, 508 | 705 for external data, 803 for C23 qualifiers |
-| pthread.h, sched.h, threads.h, semaphore.h | 602, 603 | Read-write locks, barriers, spin locks, semaphores, C threads and cancellation in 604–605. Scheduling APIs, priority protocols, process sharing and profile audit in 804 |
+| pthread.h, sched.h, threads.h, semaphore.h | 602–604 | Cancellation in 605, named semaphores and scheduling in 706. Priority protocols, shared mutexes and conditions and profile audit in 804 |
 | sys/socket.h, netdb.h, arpa/inet.h, poll.h, sys/select.h | 606–608 | Socket options, protocols and Linux-specific APIs in 804 |
 | dlfcn.h, pwd.h, grp.h, iconv.h, regex.h, aio.h, mqueue.h | 704–706 | POSIX and GNU matrix in 804 |
 | stdbit.h, stdckdint.h | 803 | Compiler coordination and C23 conformance |

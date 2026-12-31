@@ -1,0 +1,89 @@
+mod:thread_c;
+use "./tls.npk".*;
+use "./thread_mutex.npk".*;
+use "./thread_cond.npk".*;
+use "./thread_keys.npk".*;
+
+// C17 7.26 uses its own result space. No error writes public errno.
+pub func:status = int32(int32:rc) never fails {
+    if (rc == 0i32) { pass 0i32; }
+    if (rc == 16i32) { pass 1i32; }
+    if (rc == 12i32) { pass 3i32; }
+    if (rc == 110i32) { pass 4i32; }
+    pass 2i32;
+};
+
+// Pthread creation reports EAGAIN on allocation failure. Preserve that
+// result for pthread callers but distinguish thrd_nomem for C callers.
+pub func:c_create_result = int32(int32:c11, int32:rc, int64:child) never fails {
+    if (c11 == 0i32 || rc == 0i32) { pass rc; }
+    if (child == -12i64) { pass 3i32; }
+    pass 2i32;
+};
+
+pub func:c_thrd_sleep = int32(wild Deadline->:d, wild Deadline->:left, wild Thread->:t) never fails {
+    if ((sys(35i64, d, left) ?| -1i64) == 0i64) { pass 0i32; }
+    if (t.kernel == 4i32) { pass -1i32; }
+    pass -2i32;
+};
+pub func:c_thrd_yield = int32() never fails {
+    discard(sys(24i64) ?| 0i64);
+    pass 0i32;
+};
+pub func:c_sched_yield = int32(wild Thread->:t) never fails {
+    if ((sys(24i64) ?| -1i64) == 0i64) { pass 0i32; }
+    t.code = t.kernel;
+    pass -1i32;
+};
+
+pub func:c_tss_create = int32(int32->:out, int64:fn, wild KeyTable->:keys) never fails {
+    pass raw status(raw c_pthread_key_create(out, fn, keys));
+};
+pub func:c_tss_set = int32(int32:k, int64:v, wild KeyTable->:keys, wild Thread->:t) never fails {
+    if ((raw c_pthread_setspecific(k, v, keys, t)) != 0i32) { pass 2i32; }
+    pass 0i32;
+};
+pub func:c_tss_delete = int32(int32:k, wild KeyTable->:keys) never fails {
+    pass raw c_pthread_key_delete(k, keys);
+};
+
+pub func:c_mtx_init = int32(wild MutexState->:p, int32:kind) never fails {
+    if (kind < 0i32 || kind > 3i32) { pass 2i32; }
+    int32:attr = kind & 1i32;
+    pass raw status(raw c_pthread_mutex_init(p, (@attr) =>! wild int32->));
+};
+pub func:c_mtx_destroy = int32(wild MutexState->:p) never fails {
+    pass raw c_pthread_mutex_destroy(p);
+};
+pub func:c_mtx_lock = int32(int64:p, wild Thread->:t) never fails {
+    pass raw status(raw c_pthread_mutex_lock(p, t));
+};
+pub func:c_mtx_timedlock = int32(int64:p, wild Deadline->:d, wild Thread->:t) never fails {
+    pass raw status(raw c_pthread_mutex_timedlock(p, d, t));
+};
+pub func:c_mtx_trylock = int32(int64:p, wild Thread->:t) never fails {
+    pass raw status(raw c_pthread_mutex_trylock(p, t));
+};
+pub func:c_mtx_unlock = int32(int64:p, wild Thread->:t) never fails {
+    pass raw status(raw c_pthread_mutex_unlock(p, t));
+};
+
+pub func:c_cnd_init = int32(wild Condition->:c) never fails {
+    pass raw status(raw c_pthread_cond_init(c, NULL));
+};
+pub func:c_cnd_destroy = int32(wild Condition->:c) never fails {
+    pass raw c_pthread_cond_destroy(c);
+};
+pub func:c_cnd_wait = int32(wild Condition->:c, int64:m, int64:node, wild Thread->:t) never fails {
+    pass raw status(raw c_pthread_cond_wait(c, m, node, t));
+};
+pub func:c_cnd_timedwait = int32(wild Condition->:c, int64:m, wild Deadline->:d,
+                                int64:node, wild Thread->:t) never fails {
+    pass raw status(raw c_pthread_cond_timedwait(c, m, d, node, t));
+};
+pub func:c_cnd_signal = int32(wild Condition->:c) never fails {
+    pass raw status(raw c_pthread_cond_signal(c));
+};
+pub func:c_cnd_broadcast = int32(wild Condition->:c) never fails {
+    pass raw status(raw c_pthread_cond_broadcast(c));
+};

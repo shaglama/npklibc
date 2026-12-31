@@ -17,6 +17,8 @@
 #error pthread limits leaked
 #endif
 #include <pthread.h>
+#include <semaphore.h>
+#include <threads.h>
 #include <sys/mman.h>
 #include <unistd.h>
 
@@ -27,10 +29,18 @@ _Static_assert(sizeof(pthread_mutex_t)==40 && _Alignof(pthread_mutex_t)==8 &&
                offsetof(pthread_mutex_t,__error)==32,
                "mutex layout");
 _Static_assert(sizeof(pthread_cond_t)==32 && _Alignof(pthread_cond_t)==8, "condition layout");
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE)
+_Static_assert(SEM_VALUE_MAX==INT_MAX, "semaphore limit");
+#elif defined(SEM_VALUE_MAX)
+#error SEM_VALUE_MAX leaked
+#endif
 #if defined(_GNU_SOURCE) || _POSIX_C_SOURCE >= 202405L || _XOPEN_SOURCE >= 800
+_Static_assert(sizeof(&pthread_rwlock_clockrdlock) && sizeof(&pthread_rwlock_clockwrlock) &&
+               sizeof(&sem_clockwait), "explicit lock and semaphore clocks");
 _Static_assert(sizeof(&pthread_mutex_clocklock) && sizeof(&pthread_cond_clockwait), "explicit clocks");
 #else
 int pthread_mutex_clocklock, pthread_cond_clockwait;
+int pthread_rwlock_clockrdlock, pthread_rwlock_clockwrlock, sem_clockwait;
 #endif
 #if !defined(_GNU_SOURCE) && !defined(_POSIX_C_SOURCE) && !defined(_XOPEN_SOURCE)
 int pthread_condattr_getclock, pthread_condattr_setclock;
