@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Measure pthread lifecycle and steady-state access under one affinity mask."""
+"""Measure pthread lifecycle or synchronization with a fixed CPU affinity mask."""
 import argparse
 import csv
 import os
@@ -13,15 +13,21 @@ sys.path.insert(0, str(Path("tests").resolve()))
 from cc import compile_c
 
 parser = argparse.ArgumentParser(description=__doc__)
-parser.add_argument("--base", type=Path, help="directory with the first pthread archive and matching crt1.o")
+parser.add_argument("--base", type=Path, help="directory with an earlier archive and matching crt1.o")
+parser.add_argument("--sync", action="store_true", help="measure mutexes, once and condition variables")
+parser.add_argument("--cpus", type=int, default=1, help="use the first N allowed logical CPUs")
 args = parser.parse_args()
-out = Path("build/bench/pthreads")
+allowed = sorted(os.sched_getaffinity(0))
+if not 1 <= args.cpus <= len(allowed):
+    parser.error(f"--cpus must be between 1 and {len(allowed)}")
+cpus = allowed[:args.cpus]
+os.sched_setaffinity(0, cpus)
+program = "sync" if args.sync else "pthreads"
+out = Path("build/bench") / (program if args.cpus == 1 else f"{program}-{args.cpus}cpu")
 out.mkdir(parents=True, exist_ok=True)
-cpu = min(os.sched_getaffinity(0))
-os.sched_setaffinity(0, {cpu})
 libraries = ["npklibc", "musl", "glibc"]
 for lib in libraries:
-    compile_c("research/pthreads.c", out / lib, lib,
+    compile_c(f"research/{program}.c", out / lib, lib,
               flags=["-pthread", "-ffreestanding", "-fno-stack-protector"])
 
 if args.base:
@@ -30,14 +36,17 @@ if args.base:
     libraries.append("base")
 
 samples = {}
-names = ["create-join", "self", "getspecific", "set-get"]
+if args.sync:
+    names = ["lock-unlock", "busy-try", "once", "empty-signal", "recursive", "nested", "round-trip", "shared-counter"]
+else:
+    names = ["create-join", "self", "getspecific", "set-get"]
 for trial in range(8):
     for lib in libraries:
         data = subprocess.check_output([out / lib], timeout=30)
-        creates, calls, *times = struct.unpack("<6Q", data)
+        iterations, calls, *times = struct.unpack(f"<{len(names)+2}Q", data)
         if trial:
-            for i, name in enumerate(names):
-                ns = times[i] / (creates if i == 0 else calls)
+            for name, elapsed in zip(names, times):
+                ns = elapsed / (iterations if name in ("create-join", "round-trip") else calls)
                 samples.setdefault((name, lib), []).append(ns)
     libraries = libraries[1:] + libraries[:1]
 with (out / "samples.csv").open("w") as f:
@@ -45,4 +54,4 @@ with (out / "samples.csv").open("w") as f:
     writer.writerow(["operation", "library", "median_ns", *[f"trial{i}_ns" for i in range(1, 8)]])
     for key, values in sorted(samples.items()):
         writer.writerow([*key, round(statistics.median(values), 3), *[round(v, 3) for v in values]])
-print(f"pthread timings on CPU {cpu} in", out / "samples.csv")
+print(f"{program} timings on CPUs {cpus} in", out / "samples.csv")
