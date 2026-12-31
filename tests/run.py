@@ -22,6 +22,14 @@ import thread_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+pthread_mutexattr_init pthread_mutexattr_destroy pthread_mutexattr_gettype pthread_mutexattr_settype
+pthread_mutexattr_getrobust pthread_mutexattr_setrobust pthread_mutexattr_getprotocol pthread_mutexattr_setprotocol
+pthread_mutexattr_getpshared pthread_mutexattr_setpshared pthread_once
+pthread_mutex_init pthread_mutex_destroy pthread_mutex_lock pthread_mutex_trylock pthread_mutex_timedlock
+pthread_mutex_clocklock pthread_mutex_consistent pthread_mutex_unlock
+pthread_condattr_init pthread_condattr_destroy pthread_condattr_getclock pthread_condattr_setclock
+pthread_condattr_getpshared pthread_condattr_setpshared pthread_cond_init pthread_cond_destroy
+pthread_cond_wait pthread_cond_timedwait pthread_cond_clockwait pthread_cond_signal pthread_cond_broadcast
 pthread_create pthread_join pthread_detach pthread_exit pthread_self pthread_equal pthread_getattr_np
 pthread_key_create pthread_key_delete pthread_getspecific pthread_setspecific
 pthread_attr_init pthread_attr_destroy pthread_attr_getstack pthread_attr_setstack
@@ -171,7 +179,7 @@ def artifacts(root):
         subprocess.run(["gcc", *WARNINGS, *LOCAL, "-fsyntax-only", "-xc", "-"],
                        input=f"#include <{path.relative_to('include')}>\n#include <{path.relative_to('include')}>\n", text=True, check=True)
     subprocess.run(["gcc", *WARNINGS, *LOCAL, "-fsyntax-only", "tests/layout.c"], check=True)
-    for flags in ([], ["-D_POSIX_C_SOURCE=200809L"], ["-D_GNU_SOURCE"]):
+    for flags in ([], ["-D_POSIX_C_SOURCE=200809L"], ["-D_POSIX_C_SOURCE=202405L"], ["-D_GNU_SOURCE"]):
         subprocess.run(["gcc", *WARNINGS, *LOCAL, *flags, "-fsyntax-only", "tests/profiles.c"], check=True)
 
 
@@ -412,6 +420,10 @@ def compare(root, name, length):
     print(f"{root} {name} {result} across glibc, musl and npklibc")
 
 
+def synchronization(root):
+    thread_checks.synchronization(root, executable, run)
+
+
 def threads(root):
     thread_checks.exercise(root, executable, run)
 
@@ -432,6 +444,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

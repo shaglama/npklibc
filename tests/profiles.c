@@ -20,10 +20,28 @@
 #include <sys/mman.h>
 #include <unistd.h>
 
+_Static_assert(sizeof(pthread_once_t)==4 && sizeof(pthread_mutexattr_t)==4 &&
+               sizeof(pthread_condattr_t)==4, "synchronization attributes");
+_Static_assert(sizeof(pthread_mutex_t)==40 && _Alignof(pthread_mutex_t)==8 &&
+               offsetof(pthread_mutex_t,__owner)==8 && offsetof(pthread_mutex_t,__prev)==24,
+               "mutex layout");
+_Static_assert(sizeof(pthread_cond_t)==32 && _Alignof(pthread_cond_t)==8, "condition layout");
+#if defined(_GNU_SOURCE) || _POSIX_C_SOURCE >= 202405L || _XOPEN_SOURCE >= 800
+_Static_assert(sizeof(&pthread_mutex_clocklock) && sizeof(&pthread_cond_clockwait), "explicit clocks");
+#else
+int pthread_mutex_clocklock, pthread_cond_clockwait;
+#endif
+#if !defined(_GNU_SOURCE) && !defined(_POSIX_C_SOURCE) && !defined(_XOPEN_SOURCE)
+int pthread_condattr_getclock, pthread_condattr_setclock;
+#endif
+
 /* These incompatible declarations should only compile when names are hidden. */
 #ifndef _GNU_SOURCE
 int pthread_getattr_np;
-int asprintf, vasprintf, timegm, strptime, execvpe;
+#ifdef PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP
+#error GNU mutex initializer leaked
+#endif
+int timegm, strptime, execvpe;
 int wcstol_l, wcstoll_l, wcstoul_l, wcstoull_l, wcstof_l, wcstod_l, wcstold_l;
 int wmempcpy, wcschrnul, wcswcs;
 #if __STDC_VERSION__ < 202311L
@@ -33,9 +51,16 @@ int strptime_l, strtol_l, strtoul_l, strtoll_l, strtoull_l, strtof_l, strtod_l, 
 #ifdef NL_LOCALE_NAME
 #error GNU locale names leaked
 #endif
-int clearenv, getpagesize, putenv, pipe2, dup3, mkostemp;
+int clearenv, getpagesize, putenv, mkostemp;
+#if _POSIX_C_SOURCE >= 202405L
+_Static_assert(sizeof(&asprintf) && sizeof(&vasprintf) && sizeof(&pipe2) && sizeof(&dup3),
+               "POSIX 2024 extensions");
+_Static_assert(MAP_ANONYMOUS == 32, "POSIX 2024 anonymous mappings");
+#else
+int asprintf, vasprintf, pipe2, dup3;
 #ifdef MAP_ANONYMOUS
 #error anonymous mapping leaked
+#endif
 #endif
 #else
 _Static_assert(sizeof(&pthread_getattr_np) && sizeof(pthread_attr_t)==40, "thread attributes");

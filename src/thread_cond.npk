@@ -1,0 +1,159 @@
+mod:thread_cond;
+use "./tls.npk".*;
+use "./thread_lock.npk".*;
+use "./thread_mutex.npk".*;
+
+// Each waiting call lends the queue one node from its own stack. The
+// queue lock covers membership and every signaler's last use of a node.
+struct:Condition = {
+    int32:gate; int32:clock; int64:head; int64:tail;
+    int32:active; int32:draining;
+};
+struct:Waiter = { int64:prev; int64:next; int32:ready; };
+
+pub func:c_pthread_condattr_init = int32(int32->:a) never fails {
+    (<-a) = 0i32;
+    pass 0i32;
+};
+
+pub func:c_pthread_condattr_destroy = int32(int32->:a) never fails {
+    pass raw c_pthread_condattr_init(a);
+};
+
+pub func:c_pthread_condattr_setclock = int32(int32->:a, int32:v) never fails {
+    if (!(raw valid_clock(v))) { pass 22i32; }
+    (<-a) = v;
+    pass 0i32;
+};
+
+pub func:c_pthread_condattr_getclock = int32(int32->:a, int32->:v) never fails {
+    (<-v) = <-a;
+    pass 0i32;
+};
+
+pub func:c_pthread_condattr_setpshared = int32(int32->:a, int32:v) never fails {
+    pass raw c_pthread_mutexattr_setpshared(a, v);
+};
+
+pub func:c_pthread_condattr_getpshared = int32(int32->:a, int32->:v) never fails {
+    pass raw c_pthread_mutexattr_getpshared(a, v);
+};
+
+pub func:c_pthread_cond_init = int32(wild Condition->:c, wild int32->:a) never fails {
+    c.gate = 0i32;
+    c.clock = 0i32;
+    if (a != NULL) { c.clock = <-a; }
+    c.head = 0i64;
+    c.tail = 0i64;
+    c.active = 0i32;
+    c.draining = 0i32;
+    pass 0i32;
+};
+
+pub func:c_pthread_cond_destroy = int32(wild Condition->:c) never fails {
+    drop lock(@c.gate);
+    if (c.head != 0i64) { drop unlock(@c.gate); pass 16i32; }
+    // A broadcast can be followed immediately by destruction, even while
+    // the broadcaster holds the application mutex. Drain before relock.
+    while (c.active != 0i32) unbounded {
+        c.draining = 1i32;
+        int32:n = c.active;
+        drop unlock(@c.gate);
+        discard(sys(202i64, @c.active, 128i64, n, 0i64) ?| 0i64);
+        drop lock(@c.gate);
+    }
+    drop unlock(@c.gate);
+    pass 0i32;
+};
+
+func:remove_waiter = NIL(wild Condition->:c, wild Waiter->:w) never fails {
+    if (w.prev == 0i64) { c.head = w.next; }
+    else {
+        wild Waiter->:prev = #wild_ptr<Waiter>(w.prev);
+        prev.next = w.next;
+    }
+    if (w.next == 0i64) { c.tail = w.prev; }
+    else {
+        wild Waiter->:next = #wild_ptr<Waiter>(w.next);
+        next.prev = w.prev;
+    }
+    pass NIL;
+};
+
+func:notify = int32(wild Condition->:c, bool:all) never fails {
+    drop lock(@c.gate);
+    while (c.head != 0i64) unbounded {
+        wild Waiter->:w = #wild_ptr<Waiter>(c.head);
+        drop remove_waiter(c, w);
+        atomic_from_ptr::<int32>(@w.ready).store(1i32);
+        discard(sys(202i64, @w.ready, 129i64, 1i64) ?| 0i64);
+        if (!all) { break; }
+    }
+    drop unlock(@c.gate);
+    pass 0i32;
+};
+
+pub func:c_pthread_cond_signal = int32(wild Condition->:c) never fails {
+    pass raw notify(c, false);
+};
+
+pub func:c_pthread_cond_broadcast = int32(wild Condition->:c) never fails {
+    pass raw notify(c, true);
+};
+
+func:suspend_waiter = int32(wild Condition->:c, int64:m, int32:clock, wild Deadline->:d,
+                            int64:node, wild Thread->:t) never fails {
+    if (d != NULL && !(raw valid_time(d))) { pass 22i32; }
+    wild Waiter->:w = #wild_ptr<Waiter>(node);
+    w.ready = 0i32;
+    w.next = 0i64;
+    drop lock(@c.gate);
+    w.prev = c.tail;
+    if (c.tail == 0i64) { c.head = node; }
+    else {
+        wild Waiter->:tail = #wild_ptr<Waiter>(c.tail);
+        tail.next = node;
+    }
+    c.tail = node;
+    int32:rc = raw c_pthread_mutex_unlock(m, t);
+    if (rc != 0i32) {
+        drop remove_waiter(c, w);
+        drop unlock(@c.gate);
+        pass rc;
+    }
+    c.active = c.active + 1i32;
+    drop unlock(@c.gate);
+
+    while (atomic_from_ptr::<int32>(@w.ready).load() == 0i32) unbounded {
+        rc = raw park(@w.ready, 0i32, clock, d, t);
+        if (rc != 0i32) { break; }
+    }
+    // A signal that already claimed this node wins a timeout race. An
+    // unselected timeout unlinks itself without consuming a future signal.
+    drop lock(@c.gate);
+    if (atomic_from_ptr::<int32>(@w.ready).load() == 0i32) { drop remove_waiter(c, w); }
+    else { rc = 0i32; }
+    c.active = c.active - 1i32;
+    if (c.active == 0i32 && c.draining != 0i32) {
+        discard(sys(202i64, @c.active, 129i64, 1i64) ?| 0i64);
+    }
+    drop unlock(@c.gate);
+    int32:held = raw c_pthread_mutex_lock(m, t);
+    if (held != 0i32) { pass held; }
+    pass rc;
+};
+
+pub func:c_pthread_cond_wait = int32(wild Condition->:c, int64:m, int64:node, wild Thread->:t) never fails {
+    pass raw suspend_waiter(c, m, 0i32, NULL, node, t);
+};
+
+pub func:c_pthread_cond_timedwait = int32(wild Condition->:c, int64:m, wild Deadline->:d,
+                                         int64:node, wild Thread->:t) never fails {
+    pass raw suspend_waiter(c, m, c.clock, d, node, t);
+};
+
+pub func:c_pthread_cond_clockwait = int32(wild Condition->:c, int64:m, int32:clock, wild Deadline->:d,
+                                         int64:node, wild Thread->:t) never fails {
+    if (!(raw valid_clock(clock))) { pass 22i32; }
+    pass raw suspend_waiter(c, m, clock, d, node, t);
+};

@@ -21,6 +21,7 @@ pub struct:Thread = {
     int64:stack_low;                       // FS+112, LLVM split stack
     int64:guard;                           // -1 for caller-supplied stacks
     int64:mask; int64:joining;
+    int64:robust; int64:once;              // heads of the owner's cleanup lists
 };
 
 // No source bytes for an all-.tbss program. The rest of PT_TLS can

@@ -31,11 +31,33 @@ def counts(path, run):
               f"{path} failed open or partial output")
 
 
+def callers(suite):
+    return [("npklibc", "npkcee")] if suite else [
+        ("npklibc", "gcc"), ("npklibc", "clang"), ("glibc", "gcc"), ("musl", "gcc")]
+
+
+def synchronization(root, executable, run, suite=False):
+    level = "O2" if suite else root.name
+    for lib, cc in callers(suite):
+        target = lib == "npklibc"
+        flags = [] if target else ["-pthread"]
+        if lib != "musl":
+            flags.append("-DEXPLICIT_CLOCK")
+        cases = ["sync", "sync_retry", "sync_time", "sync_exit", "sync_queue"]
+        if target:
+            cases.append("sync_np")
+        for name in cases:
+            path = root / f"{name}-{lib}-{cc}"
+            compile_c(f"tests/{name}.c", path, lib, level, cc, flags=flags)
+            if target:
+                executable(path)
+            check(run(path) == b"", f"{path} synchronization")
+        print(f"{root} {lib} {cc} mutexes, once and conditions passed", flush=True)
+
+
 def exercise(root, executable, run, suite=False):
     level = "O2" if suite else root.name
-    pairs = [("npklibc", "npkcee")] if suite else [
-        ("npklibc", "gcc"), ("npklibc", "clang"), ("glibc", "gcc"), ("musl", "gcc")]
-    for lib, cc in pairs:
+    for lib, cc in callers(suite):
         target = lib == "npklibc"
         flags = ["-DNPK"] if target else ["-pthread"]
         for name in ["threads", "thread_keys", "thread_exit", "pcount", "thread_limits"]:

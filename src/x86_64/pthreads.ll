@@ -31,11 +31,27 @@ run:
   unreachable
 }
 
+; The frame links nested pending initializers until the callback returns.
+define i32 @pthread_once(ptr %control, ptr %fn) "split-stack" {
+entry:
+  %frame = alloca { ptr, ptr }, align 8
+  %start = call i32 @__npk_once_enter(ptr %control, ptr %frame)
+  %winner = icmp ne i32 %start, 0
+  br i1 %winner, label %init, label %done
+init:
+  call void %fn()
+  call void @__npk_once_complete()
+  br label %done
+done:
+  ret i32 0
+}
+
 define void @pthread_exit(ptr %value) noreturn "split-stack" {
 entry:
   %cursor = alloca { i64, i64, ptr }, align 8
   store { i64, i64, ptr } zeroinitializer, ptr %cursor
   %argp = getelementptr { i64, i64, ptr }, ptr %cursor, i32 0, i32 2
+  call void @__npk_once_abandon()
   call void @__npk_tls_dtors()
   br label %next
 next:
