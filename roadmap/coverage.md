@@ -51,24 +51,37 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 
 [Package 608](../docs/testing.md#name-resolution) adds [netdb.h](../include/netdb.h), numeric and local name lookup, DNS over UDP and TCP, and legacy host and service results in thread-local storage. See the [resolver limits](../docs/abi.md#name-resolution) and [resolve](../examples/resolve.c).
 
+[Package 609](../docs/testing.md#static-sqlite) runs the [inventory transaction](../examples/inventory.sql) in a static SQLite shell, then exercises locking, recovery and WAL snapshots through the C API. The [host interfaces](../docs/abi.md#sqlite-host-interfaces) include local user lookup, descriptor controls, mapping changes and file timestamps. See [measurements and compiler feedback](../research/findings.md#n32--static-sqlite).
+
+### Stage 6 inventory
+
+| Status | Evidence and remaining boundary |
+| --- | --- |
+| Verified in these builds | Static TLS, private pthread synchronization, thread lifecycle and cancellation, C threads, loopback sockets, descriptor passing, the resolver corpus and [SQLite](../tests/sqlite_checks.py) |
+| Compiler and ABI support | The compiler supplies TLS relocations and atomic builtins. The library supplies the initial image, thread pointer, worker storage and [C thread adapters](../docs/abi.md#c-threads-and-atomics). The supported executable uses static TLS with fixed offsets. |
+| Partial | Local passwd lookup, host and service databases, DNS, process-shared synchronization, scheduling, socket options and Linux device requests. See the rows below for follow-up packages. |
+| Missing | Dynamic TLS and shared-object initialization (702–703), database enumeration and group interfaces (705), named semaphores and asynchronous I/O (706). Dynamic SQLite extensions depend on 704. |
+
 ## Remaining work
 
 | Area | First package | Remaining work and profiles |
 | --- | --- | --- |
 | Process startup, exit handlers, errno | 003, 006, 110, 204, 305, 405, 601, 602, 605 | 701 for PIE, 703 for dynamic TLS |
-| string.h, strings.h | 004, 005, 108, 305, 506 | 705, 803, 804 for additional collation data and extensions |
+| string.h, strings.h, memory.h | 004, 005, 108, 305, 506, 609 | 705, 803, 804 for additional collation data and extensions |
 | ctype.h, locale.h, langinfo.h | 007, 506, 507, 605 | 705 for external locale data |
 | stddef.h, stdint.h, limits.h, inttypes.h, assert.h, stdbool.h, stdlib.h | 101–110, 407, 409, 502, 507, 508 | 803 for remaining C23 changes |
 | float.h, stdarg.h, stdalign.h, stdnoreturn.h, iso646.h, stdatomic.h | 301, 501, 604, 802 | Check compiler ownership and implement remaining macros |
-| unistd.h, fcntl.h, sys/types.h, sys/stat.h, sys/mman.h, sys/uio.h | 006, 102, 201, 202, 401, 407, 408, 607 | 705, 707, 804 for remaining POSIX I/O, VM, metadata and process options |
+| unistd.h, fcntl.h, sys/types.h, sys/stat.h, sys/mman.h, sys/uio.h | 006, 102, 201, 202, 401, 407, 408, 607, 609 | 705, 707, 804 for remaining POSIX I/O, VM, metadata and process options |
 | stdio.h | 203–207, 302–305, 407, 503, 508, 509, 605 | 803, 804 for C23 and positional arguments |
 | dirent.h, libgen.h, glob.h, fnmatch.h, sys/wait.h, spawn.h, sys/resource.h, termios.h | 401–408 | 705, 707 and 804 for Unix options |
-| time.h, sys/time.h, signal.h, setjmp.h | 403–406, 506, 605 | TZif rule tails and remaining POSIX variants in 804 |
+| time.h, sys/time.h, utime.h, signal.h, setjmp.h | 403–406, 506, 605, 609 | TZif rule tails and remaining POSIX variants in 804 |
 | math.h, fenv.h, complex.h, tgmath.h | 501, 504, 505 | 802 for the C17 audit and 803 for C23 |
 | wchar.h, wctype.h, uchar.h | 507, 508 | 705 for external data, 803 for C23 qualifiers |
 | pthread.h, sched.h, threads.h, semaphore.h | 602–605 | Named semaphores and scheduling in 706. Priority protocols, shared mutexes and conditions and profile audit in 804 |
 | sys/socket.h, sys/un.h, netinet/in.h, netinet/tcp.h, arpa/inet.h | 606, 607 | More options and protocols in 804 |
 | poll.h, sys/poll.h, sys/select.h, sys/epoll.h | 606 | Additional Linux flags and profile audit in 804 |
 | netdb.h | 608 | Database enumeration, reentrant extensions and protocol and network databases remain open |
-| dlfcn.h, pwd.h, grp.h, iconv.h, regex.h, aio.h, mqueue.h | 704–706 | POSIX and GNU matrix in 804 |
+| sys/ioctl.h | 609 | Selected Linux descriptor and window requests. More device constants and Unix options in 707 and 804 |
+| pwd.h | 609 | Local name and UID lookups including reentrant forms. Enumeration, group membership and database policy in 705 |
+| dlfcn.h, grp.h, iconv.h, regex.h, aio.h, mqueue.h | 704–706 | POSIX and GNU matrix in 804 |
 | stdbit.h, stdckdint.h | 803 | Compiler coordination and C23 conformance |

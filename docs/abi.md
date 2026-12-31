@@ -277,6 +277,23 @@ With `_GNU_SOURCE`, [sendmmsg](https://man7.org/linux/man-pages/man2/sendmmsg.2.
 
 [Host and service calls](../src/legacy_db.npk) return borrowed pointers. Each thread has separate storage for host results, service results and `h_errno`. Copy any needed data before another lookup of the same kind or thread exit. The host calls, `hstrerror`, `NI_MAXHOST` and `NI_MAXSERV` use the GNU, default or BSD feature profile. `gethostbyname` uses IPv4 and `gethostbyname2` selects a family. The alias list records the requested name if it differs from the canonical name. `getservbyport` accepts a port in network byte order, as stored in `s_port`. Service results retain up to 16 aliases within 592 bytes including their terminators. Enumeration and caller-buffer variants remain open.
 
+## SQLite host interfaces
+
+The [static SQLite integration](testing.md#static-sqlite) uses ordinary public calls. On x86-64 Linux the [entry adapters](../src/x86_64/floor.asm) and [checked signatures](../scripts/abi.py) forward the following operations to [io.npk](../src/io.npk). They preserve kernel error numbers in the calling thread's `errno` and add no cancellation points.
+
+- [`mremap`](https://man7.org/linux/man-pages/man2/mremap.2.html) is visible with `_GNU_SOURCE`. The fifth argument supplies a destination only for `MREMAP_FIXED`. Otherwise the adapter clears that register. Failure returns `MAP_FAILED`. The kernel decides whether it supports `MREMAP_DONTUNMAP`. After a move, derive pointers from the returned base.
+- [`ioctl`](https://man7.org/linux/man-pages/man2/ioctl.2.html) accepts an unsigned long request. The adapter clears the third argument for `FIOCLEX` and `FIONCLEX`, and forwards the integer or pointer register otherwise. [sys/ioctl.h](../include/sys/ioctl.h) covers bytes available, nonblocking mode, close-on-exec and the eight-byte window size. The kernel owns request-specific validation. Supply a suitable argument and buffer lifetime for the device.
+- [`utime` and `utimes`](https://man7.org/linux/man-pages/man2/utime.2.html) take access and modification times in that order. The former uses two signed 64-bit seconds, the latter two LP64 `timeval` values with microseconds in 0–999,999. Passing a null time pointer selects the current time. Both return zero on success and −1 on error.
+- [memory.h](../include/memory.h) re-exports [string.h](../include/string.h). The byte operations use their C17 §7.24 interfaces. The copy and fill loops keep the caller's exact slice lengths. See the [generated code and short-copy cutoff](../research/findings.md#n32--static-sqlite).
+
+### Local account lookup
+
+[The passwd interface](../include/pwd.h) provides [lookup by UID or name](https://man7.org/linux/man-pages/man3/getpwuid.3.html). The reentrant declarations require POSIX 199506, X/Open 500, default or GNU extensions. The 48-byte record holds two pointers, two unsigned 32-bit IDs and three more pointers. [accounts.npk](../src/accounts.npk) reads a private snapshot of [`/etc/passwd`](https://man7.org/linux/man-pages/man5/passwd.5.html) per call. A weak hidden path lets a statically linked test select a private file. There is no runtime environment override.
+
+Lookups take the first match in file order. Names are case-sensitive. Skip comments, empty names, records with other than seven fields and nondecimal or out-of-range IDs. Preserve empty string fields and spaces or `#` in the description. The [snapshot reader](../src/netdb.npk) requires fewer than 4 MiB of file data and reports `EFBIG` at the limit. It allocates on the heap, retries interrupted reads and closes before parsing. These functions are outside the async-signal-safe set. They do not load NSS modules, enumerate users or consult group and shadow databases.
+
+`getpwnam` and `getpwuid` borrow one thread-local record and 4,096 bytes of string storage until the next lookup in that thread or thread exit. They return null on a miss, preserve `errno` on a miss and set it on failure. Set `errno` to zero first to distinguish the two. `sysconf(_SC_GETPW_R_SIZE_MAX)` returns 4,096 as a starting size. The `_r` forms use the caller's record and buffer, return the error number directly, preserve `errno` and clear the result pointer unless a record was found. A miss returns zero. A short buffer returns `ERANGE` before copying any fields. Retry with more space for a long record.
+
 ## Files and streams
 
 ### Linux calls
