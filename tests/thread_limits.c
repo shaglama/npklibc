@@ -82,6 +82,9 @@ static void *reused(void *arg)
     CHECK(!pthread_attr_getstack(&a,&base,&n) && n==8388608);
     CHECK(!pthread_attr_destroy(&a));
     if (slot) CHECK(slot==(unsigned long)&marker && stack_low==(unsigned long)base);
+    volatile unsigned char *middle=(volatile unsigned char *)base+n/2;
+    CHECK(*middle==0);
+    *middle=0x75;
     slot=(unsigned long)&marker;
     stack_low=(unsigned long)base;
     CHECK(marker==37 && !errno && !pthread_getspecific(keys[0]));
@@ -101,8 +104,17 @@ static void reuse(void)
         CHECK(!pthread_create(&t,NULL,reused,&token));
         CHECK(!pthread_equal(t,old));
         if (old) CHECK(pthread_detach(old)==ESRCH);
-        void *out=NULL;
-        CHECK(!pthread_join(t,&out) && out==&token);
+        if (i&1) {
+            /* The record stays joinable after kernel exit. Confirm exit
+               so this takes the late-detach path on every scheduler. */
+            pthread_attr_t a;
+            int rc;
+            while (!(rc=pthread_getattr_np(t,&a))) CHECK(!pthread_attr_destroy(&a));
+            CHECK(rc==ESRCH && !pthread_detach(t));
+        } else {
+            void *out=NULL;
+            CHECK(!pthread_join(t,&out) && out==&token);
+        }
         CHECK(destroyed==i+1);
         old=t;
     }
