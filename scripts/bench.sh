@@ -30,3 +30,4 @@ python3 research/pthreads.py --primitives
 env -i PATH="$PATH" LC_ALL=C TZ=UTC NPK_MEASURE=K python3 research/pthreads.py --shared
 python3 research/pthreads.py --network
 python3 research/pthreads.py --vectors
+python3 research/pthreads.py --vector-sizes
