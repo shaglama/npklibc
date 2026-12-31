@@ -68,7 +68,8 @@ def interfaces(root, lib, cc, executable):
             tmp = Path(temp)
             (tmp/"accounts").write_text(
                 "# comment\nbad:x:12z:34::/bad:/bin/sh\nbad:x:4294967296:0::/:/bin/sh\n"
-                "bad:x:1234:0:truncated\nalice:x:1234:5678:Alice #1:/demo:/bin/false\n"
+                "bad:x:1234:0:truncated\nbad:x:1:-1::/:/bin/sh\nbad:x:1:4294967296::/:/bin/sh\n"
+                "bad:x:1234:0::/:/bin/sh:extra\nalice:x:1234:5678:Alice #1:/demo:/bin/false\n"
                 "bob::4000000000:42::/home/bob:/bin/sh")
             if invoke(path,tmp):
                 raise SystemExit(f"{path.name} unexpected output")

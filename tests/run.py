@@ -509,6 +509,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

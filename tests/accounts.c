@@ -49,6 +49,10 @@ int main(void)
     CHECK(!getpwnam_r("alice",&out,buf,exact,&answer) && answer==&out);
     CHECK(buf[exact]=='!' && !strcmp(out.pw_shell,"/bin/false"));
     CHECK(!getpwnam("bad") && !getpwnam("ALICE"));
+    CHECK(!unlink(__npk_passwd_path));
+    errno=EDOM;
+    CHECK(getpwnam_r("alice",&out,buf,sizeof buf,&answer)==ENOENT && !answer && errno==EDOM);
+    CHECK(!getpwuid(1234) && errno==ENOENT);
     struct rlimit lim;
     CHECK(!getrlimit(RLIMIT_NOFILE,&lim));
     lim.rlim_cur=0;

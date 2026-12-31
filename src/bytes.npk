@@ -10,6 +10,11 @@ fixed int64:SLICE_LIMIT = 140737488355328i64;
 pub func:c_memcpy = wild uint8->(wild uint8->:dst, wild uint8->:src, int64:n) never fails {
     uint8[]:out = #wild_slice<uint8>(dst, n);
     uint8[]:input = #wild_slice<uint8>(src, n);
+    // Avoid the vector loop's setup and tail for short copies.
+    if (n <= 64i64) {
+        for (int64:j in 0i64...n) { out[j] = input[j]; }
+        pass dst;
+    }
     int64:i = 0i64;
     while (i < n) decreases SLICE_LIMIT - i {
         out[i] = input[i];
