@@ -1,6 +1,7 @@
 // Linux x86-64. Only blocking interfaces enter the guarded syscall
 // sequence in floor.asm. The adapter publishes errno on kernel failure.
 mod:net;
+use "./tls.npk".*;
 use "./inet.npk".*;
 fixed int64:GUARDED = 4096i64;
 
@@ -129,15 +130,15 @@ pub func:c_epoll_wait = int32(int32:ep, wild uint8->:events, int32:count, int32:
 struct:Interval = { int64:sec; int64:nsec; };
 struct:MaskArg = { wild int64->:bits; int64:length; };
 
-pub func:c_poll = int32(wild uint8->:fds, uint64:count, int32:timeout, int32->:err) {
-    if (count > 4294967295u64) { (<-err) = 22i32; pass -1i32; }
+pub func:c_poll = int32(wild uint8->:fds, uint64:count, int32:timeout, Thread->:self) {
+    if (count > 4294967295u64) { self.code = 22i32; pass -1i32; }
     Result<int64>:r = sys(GUARDED + 7i64, fds, count, timeout);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
 
-pub func:c_ppoll = int32(wild uint8->:fds, uint64:count, wild Interval->:timeout, wild int64->:mask, int32->:err) {
-    if (count > 4294967295u64) { (<-err) = 22i32; pass -1i32; }
+pub func:c_ppoll = int32(wild uint8->:fds, uint64:count, wild Interval->:timeout, wild int64->:mask, Thread->:self) {
+    if (count > 4294967295u64) { self.code = 22i32; pass -1i32; }
     Interval:copy = Interval{sec:0i64,nsec:0i64};
     wild Interval->:duration = NULL;
     if (timeout != NULL) { copy = <-timeout; duration = (@copy) =>! wild Interval->; }
@@ -150,16 +151,16 @@ pub func:c_ppoll = int32(wild uint8->:fds, uint64:count, wild Interval->:timeout
 };
 
 pub func:c_select = int32(int32:n, wild uint8->:reads, wild uint8->:writes, wild uint8->:excepts,
-                          wild uint8->:timeout, int32->:err) {
-    if (n > 1024i32) { (<-err) = 22i32; pass -1i32; }
+                          wild uint8->:timeout, Thread->:self) {
+    if (n > 1024i32) { self.code = 22i32; pass -1i32; }
     Result<int64>:r = sys(GUARDED + 23i64, n, reads, writes, excepts, timeout);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
 
 pub func:c_pselect = int32(int32:n, wild uint8->:reads, wild uint8->:writes, wild uint8->:excepts,
-                           wild Interval->:timeout, wild int64->:mask, int32->:err) {
-    if (n > 1024i32) { (<-err) = 22i32; pass -1i32; }
+                           wild Interval->:timeout, wild int64->:mask, Thread->:self) {
+    if (n > 1024i32) { self.code = 22i32; pass -1i32; }
     Interval:copy = Interval{sec:0i64,nsec:0i64};
     wild Interval->:duration = NULL;
     if (timeout != NULL) { copy = <-timeout; duration = (@copy) =>! wild Interval->; }

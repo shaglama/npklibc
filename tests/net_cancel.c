@@ -36,7 +36,7 @@ static void *waiter(void *p)
 #endif
     CHECK(!pthread_sigmask(SIG_SETMASK,&all,NULL));
     pthread_cleanup_push(cleanup,NULL);
-    if (mode==14) CHECK(!pthread_cancel(pthread_self()));
+    if (mode>=13) CHECK(!pthread_cancel(pthread_self()));
     CHECK(!sem_post(&ready));
     switch (mode) {
     case 0: poll(&fd,1,-1); break;
@@ -55,7 +55,7 @@ static void *waiter(void *p)
     case 12: epoll_pwait2(ep,&event,1,NULL,&all); break;
 #endif
 #ifdef NPK
-    case 13: ppoll(NULL,0,NULL,&all); break;
+    case 13: poll(NULL,0,0); break;
     case 14: connect(-1,NULL,0); break;
 #endif
     }
@@ -86,7 +86,7 @@ int main(void)
         void *v;
         CHECK(!pthread_create(&t,NULL,waiter,NULL));
         CHECK(!sem_wait(&ready));
-        if (mode!=14) {
+        if (mode<13) {
             struct timespec delay={0,3000000};
             CHECK(!nanosleep(&delay,NULL));
             CHECK(!pthread_cancel(t));

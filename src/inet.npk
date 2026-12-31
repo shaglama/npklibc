@@ -1,6 +1,7 @@
 // Numeric network addresses. The public buffers can be unaligned and
 // end on a page boundary. Use byte accesses even on x86-64.
 mod:inet;
+use "./tls.npk".*;
 
 pub func:c_htons = uint16(uint16:n) never fails {
     pass ((n & 255u16) << 8u16) | (n >> 8u16);
@@ -94,8 +95,8 @@ func:ipv6 = bool(wild uint8->:s, wild uint8->:out) never fails {
     pass true;
 };
 
-pub func:c_inet_pton = int32(int32:family, wild uint8->:s, wild uint8->:dst, int32->:err) never fails {
-    if (family != 2i32 && family != 10i32) { (<-err) = 97i32; pass -1i32; }
+pub func:c_inet_pton = int32(int32:family, wild uint8->:s, wild uint8->:dst, Thread->:self) never fails {
+    if (family != 2i32 && family != 10i32) { self.code = 97i32; pass -1i32; }
     uint8[16]:bytes = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
     wild uint8->:out = (@bytes[0i64]) =>! wild uint8->;
     if (family == 2i32) {
@@ -108,15 +109,24 @@ pub func:c_inet_pton = int32(int32:family, wild uint8->:s, wild uint8->:dst, int
     pass 1i32;
 };
 
-func:dotted = int64(wild uint8->:src, wild uint8->:out, int64:start) never fails {
-    int64:n = start;
+func:dotted = int64(wild uint8->:src, wild uint8->:out) never fails {
+    // One pair per remainder modulo 100. Preserve both digits after
+    // a hundreds digit, including zeroes in addresses like 100.0.0.1.
+    wild uint8->:pairs = "00010203040506070809101112131415161718192021222324252627282930313233343536373839404142434445464748495051525354555657585960616263646566676869707172737475767778798081828384858687888990919293949596979899".ptr =>! wild uint8->;
+    int64:n = 0i64;
     for (int64:i in 0i64...4i64) {
         if (i != 0i64) { out[n] = 46u8; n = n + 1i64; }
         uint8:v = src[i];
-        if (v >= 100u8) { out[n] = 48u8 + v / 100u8; n = n + 1i64; }
-        if (v >= 10u8) { out[n] = 48u8 + (v / 10u8) % 10u8; n = n + 1i64; }
-        out[n] = 48u8 + v % 10u8;
-        n = n + 1i64;
+        if (v < 10u8) {
+            out[n] = 48u8 + v;
+            n = n + 1i64;
+        } else {
+            if (v >= 100u8) { out[n] = 48u8 + v / 100u8; n = n + 1i64; }
+            int64:k = ((v % 100u8) => int64) * 2i64;
+            out[n] = pairs[k];
+            out[n+1i64] = pairs[k+1i64];
+            n = n + 2i64;
+        }
     }
     pass n;
 };
@@ -147,7 +157,7 @@ func:compressed = int64(wild uint8->:src, wild uint8->:out) never fails {
         }
         if (i == 6i64 && best == 0i64 && (length == 6i64 ||
             (length == 5i64 && src[10i64] == 255u8 && src[11i64] == 255u8))) {
-            pass raw dotted(@src[12i64],out,n);
+            pass n + (raw dotted(@src[12i64],@out[n]));
         }
         uint32:v = ((src[i*2i64] => uint32) << 8u32) | (src[i*2i64+1i64] => uint32);
         bool:started = false;
@@ -166,17 +176,29 @@ func:compressed = int64(wild uint8->:src, wild uint8->:out) never fails {
 };
 
 pub func:c_inet_ntop = wild uint8->(int32:family, wild uint8->:src, wild uint8->:dst,
-                                     uint32:capacity, int32->:err) never fails {
-    if (family != 2i32 && family != 10i32) { (<-err) = 97i32; pass NULL; }
-    // The longest result is eight four-digit words and seven colons.
+                                     uint32:capacity, Thread->:self) never fails {
+    if (family != 2i32 && family != 10i32) { self.code = 97i32; pass NULL; }
+    // Full-size buffers can take every spelling directly. The longest
+    // result is eight four-digit words and seven colons. Stage shorter
+    // buffers so ENOSPC never leaves a partial address in the caller.
+    if (family == 2i32 && capacity >= 16u32) {
+        int64:len = raw dotted(src,dst);
+        dst[len] = 0u8;
+        pass dst;
+    }
+    if (family == 10i32 && capacity >= 40u32) {
+        int64:len = raw compressed(src,dst);
+        dst[len] = 0u8;
+        pass dst;
+    }
     uint8[40]:text = [
         0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
         0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
         0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
         0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
     wild uint8->:out = (@text[0i64]) =>! wild uint8->;
-    int64:n = is (family == 2i32) : raw dotted(src,out,0i64) : raw compressed(src,out);
-    if (n >= (capacity => int64)) { (<-err) = 28i32; pass NULL; }
+    int64:n = is (family == 2i32) : raw dotted(src,out) : raw compressed(src,out);
+    if (n >= (capacity => int64)) { self.code = 28i32; pass NULL; }
     for (int64:i in 0i64...n) { dst[i] = text[i]; }
     dst[n] = 0u8;
     pass dst;
@@ -239,7 +261,7 @@ pub func:c_inet_network = uint32(wild uint8->:s) never fails {
 };
 
 pub func:c_inet_ntoa = wild uint8->(uint32:value, wild uint8->:out) never fails {
-    int64:n = raw dotted((@value) =>! wild uint8->,out,0i64);
+    int64:n = raw dotted((@value) =>! wild uint8->,out);
     out[n] = 0u8;
     pass out;
 };

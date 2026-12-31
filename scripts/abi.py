@@ -14,7 +14,7 @@ SIGNATURES = {
         "inet_addr": "i32 ptr", "inet_aton": "i32 ptr ptr", "inet_ntoa": "ptr i32:ntoa",
         "inet_network": "i32 ptr", "inet_makeaddr": "i32 i32 i32",
         "inet_netof": "i32 i32", "inet_lnaof": "i32 i32",
-        "inet_pton": "i32 i32 ptr ptr:errno", "inet_ntop": "ptr i32 ptr ptr i32:errno",
+        "inet_pton": "i32 i32 ptr ptr:current", "inet_ntop": "ptr i32 ptr ptr i32:current",
     },
     "net": {
         "socket": "i32 i32 i32 i32", "socketpair": "i32 i32 i32 i32 ptr",
@@ -26,9 +26,9 @@ SIGNATURES = {
         "recv": "i64 i32 ptr i64 i32", "sendto": "i64 i32 ptr i64 i32 ptr i32",
         "recvfrom": "i64 i32 ptr i64 i32 ptr ptr", "epoll_create": "i32 i32",
         "epoll_create1": "i32 i32", "epoll_ctl": "i32 i32 i32 i32 ptr",
-        "epoll_wait": "i32 i32 ptr i32 i32", "poll": "i32 ptr i64 i32:errno",
-        "ppoll": "i32 ptr i64 ptr ptr:errno", "select": "i32 i32 ptr ptr ptr ptr:errno",
-        "pselect": "i32 i32 ptr ptr ptr ptr ptr:errno", "epoll_pwait": "i32 i32 ptr i32 i32 ptr",
+        "epoll_wait": "i32 i32 ptr i32 i32", "poll": "i32 ptr i64 i32:current",
+        "ppoll": "i32 ptr i64 ptr ptr:current", "select": "i32 i32 ptr ptr ptr ptr:current",
+        "pselect": "i32 i32 ptr ptr ptr ptr ptr:current", "epoll_pwait": "i32 i32 ptr i32 i32 ptr",
         "epoll_pwait2": "i32 i32 ptr i32 ptr ptr",
     },
     "ordinary": {"__npk_ordinary": "i32 addr i32:&ordinary",
@@ -639,8 +639,8 @@ check_cancel:
 publish:""")
         invalid = "ptr inttoptr (i64 -1 to ptr)" if ret == "addr" else f"{ret} -1"
         print(f"""  %errno = sub i32 0, %err
-  %failure_slot = call ptr @__errno_location()
-  store i32 %errno, ptr %failure_slot
+  %slot = call ptr @__errno_location()
+  store i32 %errno, ptr %slot
   ret {invalid}""")
     else:
         print("  call void @npk_trap(i32 %err)\n  unreachable")
@@ -735,6 +735,7 @@ def emit(unit, ir):
     modules = ["io", "vdso"] if unit == "io" else [unit]
     if unit == "net":
         modules.append("inet")
+        print("declare ptr @llvm.thread.pointer()")
         print("@ntoa = internal thread_local(localexec) global [16 x i8] zeroinitializer")
         print("@in6addr_any = constant [16 x i8] zeroinitializer, align 4")
         print("@in6addr_loopback = constant [16 x i8] [" + "i8 0, " * 15 + "i8 1], align 4")
