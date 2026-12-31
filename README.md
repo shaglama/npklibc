@@ -3,9 +3,9 @@
 [![CI](https://github.com/shaglama/npklibc/actions/workflows/ci.yml/badge.svg?branch=main)](https://github.com/shaglama/npklibc/actions/workflows/ci.yml)
 [![License](https://img.shields.io/badge/license-Apache--2.0-blue)](LICENSE)
 
-**npklibc is an experimental C standard library written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick) for x86-64 Linux.** Its [QOI image filter](examples/pixels.c) can already encode and decode RGBA pixels without a host C library.
+**npklibc is an experimental C standard library written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick) for x86-64 Linux.** It can [copy files and pipes](examples/copy.c) and run [QOI](tests/qoi_file.c) image I/O without linking the host C library.
 
-The first two [milestones](roadmap/work.md) provide a static `libc.a`, `crt1.o` and a set of small headers. We test the same C source against glibc and musl, and keep [reproducers](research/findings.md) for things we learn about Nitpick along the way.
+The first three [milestones](roadmap/work.md) provide a static `libc.a`, `crt1.o` and a set of small headers. We test the same C source against glibc and musl, and keep [reproducers](research/findings.md) for things we learn about Nitpick along the way.
 
 ## Try it
 
@@ -36,6 +36,16 @@ build/O2/pixels-npklibc encode 1 1 <build/pixel.rgba >build/pixel.qoi
 build/O2/pixels-npklibc decode <build/pixel.qoi | cmp - build/pixel.rgba
 ```
 
+### Copy a file
+
+After `scripts/test.sh`, run the [copy example](examples/copy.c). It accepts a path or `-` for standard input or output and refuses to overwrite an existing file.
+
+```sh
+build/O2/copy-npklibc README.md - | cmp - README.md
+```
+
+The [QOI file test](tests/qoi_file.c) also builds the upstream codec with stdio enabled. It reads `input.qoi`, writes `output.qoi` and emits the decoded RGBA bytes on stdout. The tests run it in a fresh directory and check the image on disk after close.
+
 ## What works
 
 | Area | Available today |
@@ -47,15 +57,16 @@ build/O2/pixels-npklibc decode <build/pixel.qoi | cmp - build/pixel.rgba
 | Utilities | Integer conversions, division, absolute values, `rand`, `srand`, `qsort` and `bsearch` |
 | Environment | `getenv`, `setenv`, `unsetenv`, `putenv`, `clearenv` |
 | Characters | All 14 C locale classification and case conversion functions in [ctype.h](include/ctype.h) |
-| Descriptors | `read`, `write`, `close`, single-threaded `errno` and a [subset of error constants](include/errno.h) |
+| Files | `open`, `openat`, `fcntl`, descriptor duplication, pipes, 64-bit offsets, metadata, temporary files and a [subset of error constants](include/errno.h) |
+| Streams | Standard streams, buffered byte and block I/O, positioning, pushback, dynamic lines and memory streams in [stdio.h](include/stdio.h) |
 
-Use this with small test programs. Headers are partial. See the [feature profiles and supported interfaces](roadmap/coverage.md). The next milestone is file descriptors and stdio. General TLS, threading, constructors, shared libraries and binary compatibility with existing system libraries are still ahead. The [startup and ABI notes](docs/abi.md) describe the safety limits. Keep these headers and objects in a private build directory.
+Use this with small test programs. Headers are partial. See the [feature profiles and supported interfaces](roadmap/coverage.md). Formatted output and input, including `printf` and `scanf`, are the next milestone. General TLS, threading, constructors, shared libraries and binary compatibility with existing system libraries are still ahead. The [startup and ABI notes](docs/abi.md) describe the safety limits. Keep these headers and objects in a private build directory.
 
 ## Test it
 
 - `scripts/test.sh` runs the same checks as hosted CI. It also needs curl, dpkg-deb and glibc development files with the static archive. It verifies downloads of musl and the upstream QOI header, then unpacks musl under `build/`.
 - `scripts/suite.sh` builds and debugs the example with the six sister tools when their binaries are available in adjacent checkouts or on PATH. It also needs Clang, the test dependencies above and permission to trace child processes. It compares npkcee and GCC builds of the same tests and image filter.
-- `scripts/bench.sh` measures byte operations, allocation and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
+- `scripts/bench.sh` measures byte operations, allocation, file streams and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
 
 ## Where it fits
 

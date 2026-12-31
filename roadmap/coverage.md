@@ -4,27 +4,29 @@ Count a function only when its declaration, definition and observable behavior a
 
 ## Current scope
 
-Stages 0 and 1 cover the static, single-threaded Linux x86-64 target. The [export check](../tests/run.py) lists the exact symbols, including private ABI support. [Runtime notes](../docs/abi.md) describe storage, error handling and exit policies. The C17 areas exercised include 7.2, 7.4, 7.8, 7.18–7.20, 7.22 and 7.24. All remain subject to a full profile audit.
+Stages 0 through 2 cover the static, single-threaded Linux x86-64 target. The [export check](../tests/run.py) lists the exact symbols, including private ABI support. [Runtime notes](../docs/abi.md) describe storage, error handling and exit policies. The C17 areas exercised include 7.2, 7.4, 7.8, 7.18–7.22 and 7.24. All remain subject to a full profile audit.
 
 | Caller profile | What the headers expose |
 | --- | --- |
 | Strict C17 | Standard names from the available headers. Integer conversion uses the traditional prefixes. LP64 fast integer typedefs use the same widths as the exact types. |
 | C2x and C23 | Binary prefixes on integer conversion in base 0 or 2. C23 also declares `strdup` and `strndup`. Full C23 qualifiers, types and macros remain open. |
-| `_POSIX_C_SOURCE=200809L` | Adds `setenv`, `unsetenv`, `posix_memalign`, `strtok_r`, `strnlen`, `strdup`, `strndup` and `SSIZE_MAX`. |
-| `_GNU_SOURCE` | Also exposes `putenv`, `clearenv`, `getpagesize` and anonymous mapping flags. Other profiles have only partial support. |
+| `_POSIX_C_SOURCE=200809L` | Adds `setenv`, `unsetenv`, `posix_memalign`, `strtok_r`, `strnlen`, `strdup`, `strndup`, `SSIZE_MAX`, `mkstemp`, `mkdtemp`, `fdopen`, `fileno`, `fseeko`, `ftello`, `renameat`, `getline`, `getdelim`, `fmemopen` and `open_memstream`. |
+| `_GNU_SOURCE` | Also exposes `putenv`, `clearenv`, `getpagesize`, `mkostemp`, `pipe2`, `dup3`, pipe sizing commands and anonymous mapping flags. Other profiles have only partial support. |
 
 Define feature macros before any include. The compiler supplies fundamental type macros and `__builtin_offsetof`. The library supplies the headers. Neither a complete hosted profile nor a drop-in replacement for a system sysroot is available yet.
+
+The [file control header](../include/fcntl.h) covers opening, access and status flags, descriptor duplication, advisory record locks and pipe sizing. The [stat header](../include/sys/stat.h) follows the Linux x86-64 kernel layout. [stdio](../include/stdio.h) is byte-oriented. These streams have one byte of pushback and no wide conversion state or synchronization. The [stream contract](../docs/abi.md#files-and-streams) describes supported modes, buffering and ownership.
 
 ## Remaining work
 
 | Area | First package | Remaining work and profiles |
 | --- | --- | --- |
-| Process startup, exit handlers, errno | 003, 006, 110 | 204, 305, 405, 601, 701 for flushing, full errno, signals, TLS and PIE |
+| Process startup, exit handlers, errno | 003, 006, 110, 204 | 305, 405, 601, 701 for full errno, signals, TLS and PIE |
 | string.h, strings.h | 004, 005, 108 | 305, 506, 803, 804 for errors, collation and extensions |
 | ctype.h, locale.h | 007 | 506, 507 for other locales and wide characters |
 | stddef.h, stdint.h, limits.h, inttypes.h, assert.h, stdbool.h, stdlib.h | 101–110 | 407, 502, 507, 803 for system, floating and multibyte conversion and C23 changes |
 | float.h, stdarg.h, stdalign.h, stdnoreturn.h, iso646.h, stdatomic.h | 301, 501, 604, 802 | Check compiler ownership and implement remaining macros |
-| unistd.h, fcntl.h, sys/types.h, sys/stat.h, sys/mman.h | 006, 102 | 201, 202, 401, 407, 408 for POSIX I/O, VM, metadata and processes |
+| unistd.h, fcntl.h, sys/types.h, sys/stat.h, sys/mman.h | 006, 102, 201, 202 | 401, 407, 408 for POSIX I/O, VM, metadata and processes |
 | stdio.h | 203–207 | 301–305, 503, 508, 605 for formatting, scanning, wide and locked streams |
 | dirent.h, glob.h, fnmatch.h, sys/wait.h, spawn.h, termios.h | 401–408 | 705, 707 and 804 for Unix options |
 | time.h, signal.h, setjmp.h | 403–406 | Thread behavior and POSIX variants in 601–605, 804 |

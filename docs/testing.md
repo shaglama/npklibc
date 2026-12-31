@@ -36,6 +36,16 @@ Run `scripts/test.sh` from the checkout. The hosted [workflow](../.github/workfl
 - [util.c](../tests/util.c) tests aggregate returns, random seed replay and nested sort callbacks. [finish.c](../tests/finish.c) checks handler order, registration inside a handler, status, assertion output and SIGABRT. Capacity, recursive exit and the inherited blocked and ignored signal are tested as local policies.
 - [pixels.py](../tests/pixels.py) has an independent one-pixel QOI answer and four round trips. Compare every decoded byte to the original RGBA input and every encoded byte across libraries. The [failure harness](../tests/pixel_fail.c) counts live allocations after injecting failures in input allocation, growth and the codec. The normal executable also runs under a memory limit. The [local suite run](../tests/suite.py) rebuilds the demo with npkcee and compares the encoded stream to GCC with glibc.
 
+## Stage 2 evidence
+
+[The file runner](../tests/run.py) starts each file test in a fresh directory under the build tree. It checks child status and reports any names left behind. The test host needs Linux pipes, symlinks, sparse files, a writable temporary directory and `/dev/full`. The memory failure cases limit the child address space to 24 MiB.
+
+- [descriptors.c](../tests/descriptors.c) checks optional mode arguments, flag getters, a lock pointer, duplicated descriptors, a full nonblocking pipe, sparse 5 GiB offsets, metadata through symlinks and exclusive temporary creation.
+- [streams.c](../tests/streams.c) compares block counts, offsets, pushback, read-ahead, append writes, error indicators and reopen behavior across all three libraries. [standard.c](../tests/standard.c) checks binary stdin, stderr and the order of normal termination. [buffering.c](../tests/buffering.c) also checks local retry behavior after partial output, prompts, delayed close errors, descriptor ownership and reuse.
+- [memory.c](../tests/memory.c) checks anonymous files, embedded zeros, 2,047 through 2,049 bytes, a 131,071-byte line, growing output with a hole, and fixed buffers. [memlimits.c](../tests/memlimits.c) forces exhaustion for both dynamic APIs. [guards.c](../tests/guards.c) checks every delimiter value at eight alignments with the buffer ending at a protected page, with a match and without one.
+- [file_programs.py](../tests/file_programs.py) compares the [copy example](../examples/copy.c) across files and pipes and checks the actual output of the upstream QOI file helpers after close. The QOI inputs include short headers, a bad signature and decoded pixels from the independently linked glibc encoder. A link to `/dev/full` tests reporting of output errors. Repeat locally with `scripts/suite.sh` for the npkcee build.
+- [The stream benchmark](../research/streams.c) runs locally as part of `scripts/bench.sh`. See the [results and library differences](../research/findings.md). It is outside hosted CI.
+
 ## Proving failure paths
 
 When adding a gate, change one input on a disposable branch and verify failure in the intended step. Check the log for the expected diagnostic. A download outage or compiler crash cannot prove a result comparison worked. Keep planted faults out of main, close the test PR, delete its branch and record the results on the real PR.
