@@ -10,6 +10,7 @@ use "./thread_rw.npk".*;
 use "./thread_barrier.npk".*;
 use "./thread_sem.npk".*;
 use "./thread_c.npk".*;
+use "./thread_atomic.npk".*;
 
 // A handle names a registry entry, never an address or a recycled Linux
 // TID. Only the owner of a join claim can remove an exited joinable entry.

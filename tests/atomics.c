@@ -46,6 +46,11 @@ int main(void)
     _Atomic(int *) p;
     atomic_init(&p,data);
     CHECK(atomic_exchange(&p,data+1)==data && atomic_load(&p)==data+1);
+#ifdef NPK
+    /* Check element-sized increments independently of the host header. */
+    CHECK(atomic_fetch_sub(&p,1)==data+1 && atomic_load(&p)==data);
+    CHECK(atomic_fetch_add(&p,1)==data && atomic_load(&p)==data+1);
+#endif
     atomic_uint_least16_t word;
     atomic_init(&word,UINT16_MAX);
     CHECK(atomic_fetch_add(&word,1)==UINT16_MAX && atomic_load(&word)==0);

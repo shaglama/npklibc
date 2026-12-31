@@ -129,6 +129,13 @@ SIGNATURES = {
         "pthread_cond_timedwait": "i32 ptr addr ptr:waiter current",
         "pthread_cond_clockwait": "i32 ptr addr i32 ptr:waiter current",
     },
+    "thread_atomic": {
+        "__atomic_load": "void i64 addr ptr i32:&atomic_locks",
+        "__atomic_store": "void i64 addr ptr i32:&atomic_locks",
+        "__atomic_exchange": "void i64 addr ptr ptr i32:&atomic_locks",
+        "__npk_atomic_compare": "i32 i64 addr ptr ptr:&atomic_locks",
+        "__npk_atomic_native": "i32 i64 addr",
+    },
     "thread_rw": {
         "pthread_rwlockattr_init": "i32 ptr", "pthread_rwlockattr_destroy": "i32 ptr",
         "pthread_rwlockattr_setpshared": "i32 ptr i32", "pthread_rwlockattr_getpshared": "i32 ptr ptr",
@@ -480,7 +487,8 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
         name += "_l"
     else:
         print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_once_abandon",
+    internal = {"__npk_atomic_compare", "__npk_atomic_native",
+                "__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_once_abandon",
                 "__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
                 "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
@@ -739,7 +747,7 @@ def emit(unit, ir):
         print("@seed = internal global i32 1")
     if unit == "pthreads":
         modules = ["tls", "thread_attr", "thread_keys", "thread_once", "thread_mutex", "thread_cond",
-                   "thread_rw", "thread_barrier", "thread_sem", "thread_c", "pthreads"]
+                   "thread_rw", "thread_barrier", "thread_sem", "thread_c", "thread_atomic", "pthreads"]
         for suffix, sig in (("init", "ptr"), ("destroy", "ptr"),
                             ("setpshared", "ptr, i32"), ("getpshared", "ptr, ptr")):
             print(f"@pthread_barrierattr_{suffix} = alias i32 ({sig}), ptr @pthread_rwlockattr_{suffix}")
@@ -820,6 +828,7 @@ def emit(unit, ir):
         math_abi.conversions(wide=unit == "language")
     if unit == "pthreads":
         print(Path("src/x86_64/tls.ll").read_text())
+        print(Path("src/x86_64/atomic.ll").read_text())
     if unit in {"util", "finish", "io", "core", "pthreads"}:
         print(Path(f"src/x86_64/{unit}.ll").read_text())
 
