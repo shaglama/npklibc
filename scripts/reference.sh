@@ -3,8 +3,13 @@
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/common.sh
-mkdir -p .tools/debs .tools/qoi build
+mkdir -p .tools/debs .tools/qoi .tools/programs build
 fetch "$QOI_URL" .tools/qoi/qoi.h "$QOI_SHA256"
+fetch "$XXHASH_URL" .tools/programs/xxhash.h "$XXHASH_SHA256"
+fetch "$ZLIB_URL" .tools/programs/zlib.tar.gz "$ZLIB_SHA256"
+rm -rf build/zlib
+mkdir -p build/zlib
+tar -xzf .tools/programs/zlib.tar.gz --strip-components=1 -C build/zlib
 fetch "$MUSL_URL" .tools/debs/musl-dev.deb "$MUSL_SHA256"
 rm -rf build/musl
 dpkg-deb -x .tools/debs/musl-dev.deb build/musl

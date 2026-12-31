@@ -7,7 +7,7 @@ for name in npkmake npkasm npkcee npkar npkld npkdebug; do
     export PATH="$PWD/../$name/build:$PATH"
     command -v "$name" || die "missing $name"
 done
-scripts/build.sh -O2
+BUILD_VA_PROBE=1 scripts/build.sh -O2
 scripts/reference.sh
 ulimit -c 0
 for cc in clang npkcee; do
@@ -18,7 +18,7 @@ npkmake -B -f tests/suite.mk build/suite/shout
 printf 'NITPICK SUITE\n' >build/suite/expected
 build/suite/shout Nitpick suite >build/suite/actual
 cmp build/suite/expected build/suite/actual
-for src in tests/{compare,numbers,descriptors,streams,memory,text,util,heap,finish,qoi_file}.c examples/{pixels,copy}.c; do
+for src in tests/{compare,numbers,render,scan,diagnostics,descriptors,streams,memory,text,util,heap,finish,qoi_file}.c examples/{pixels,copy}.c; do
     name=$(basename "$src" .c)
     npkcee -std=c17 -O2 -ffreestanding -fno-builtin -fno-stack-protector -nostdinc -Iinclude \
         -I.tools/qoi -c "$src" -o "build/suite/$name.o"

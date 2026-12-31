@@ -1,7 +1,7 @@
 // LP64 gives long, long long and intmax_t the same range and call ABI.
 mod:numbers;
 
-func:digit = uint64(uint8:c) never fails {
+pub func:digit = uint64(uint8:c) never fails {
     if (c >= 48u8 && c <= 57u8) { pass (c - 48u8) => uint64; }
     uint8:d = c | 32u8;
     if (d >= 97u8 && d <= 122u8) { pass (d - 87u8) => uint64; }

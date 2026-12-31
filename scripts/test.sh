@@ -6,8 +6,8 @@ export LC_ALL=C TZ=UTC
 ulimit -c 0  # isolated guard-page probes intentionally receive SIGSEGV
 python3 scripts/check-plan.py
 scripts/reference.sh
-scripts/build.sh -O0
-scripts/build.sh -O2
+BUILD_VA_PROBE=1 scripts/build.sh -O0
+BUILD_VA_PROBE=1 scripts/build.sh -O2
 cp build/O2/libc.a build/O2/first.a
 cp build/O2/crt1.o build/O2/first.o
 scripts/build.sh -O2

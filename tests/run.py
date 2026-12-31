@@ -1,5 +1,6 @@
 #!/usr/bin/env python3
 """Check the static artifacts, entry path and observable C behavior."""
+from itertools import product
 from pathlib import Path
 import resource
 import signal
@@ -7,6 +8,7 @@ import subprocess
 import sys
 import tempfile
 import pixels
+import programs
 import file_programs
 from cc import compile_c, LOCAL, WARNINGS
 
@@ -21,6 +23,9 @@ __npk_binary_strtoimax __npk_binary_strtoumax
 getenv setenv putenv unsetenv clearenv
 strdup strndup strcat strncat strspn strcspn strpbrk strtok strtok_r strstr
 malloc calloc realloc free aligned_alloc posix_memalign
+perror strerror strerror_r __xpg_strerror_r
+scanf fscanf sscanf vscanf vfscanf vsscanf
+printf fprintf snprintf sprintf dprintf asprintf vprintf vfprintf vsnprintf vsprintf vdprintf vasprintf
 tmpfile getline getdelim open_memstream fmemopen
 stdin stdout stderr fopen fdopen freopen fileno fclose fflush setbuf setvbuf fread fwrite
 fgetc getc getchar ungetc fgets fputc putc putchar fputs puts feof ferror clearerr ftell ftello
@@ -91,6 +96,19 @@ def executable(path):
     require("INTERP" not in ph and "DYNAMIC" not in ph and "RWE" not in ph and "GNU_STACK" in ph,
             f"{path} unexpected program headers")
     require(not output("nm", "-u", path).strip(), f"{path} has unresolved symbols")
+
+
+def variadic(root, compilers=("gcc", "clang"), lib=None, newer="c2x"):
+    lib = lib or root
+    for cc, standard in product(compilers, ("c17", newer)):
+        path = lib / ("variadic-" + cc + ("-" + standard if standard != "c17" else ""))
+        obj = path.with_suffix(".o")
+        subprocess.run([cc, "-std=" + standard, "-" + root.name, *LOCAL, "-fno-builtin",
+                        "-c", "tests/variadic.c", "-o", obj], check=True)
+        linker = "npkld" if cc == "npkcee" else "ld.lld"
+        subprocess.run([linker, "-static", "--gc-sections", "-o", path, lib / "crt1.o",
+                        obj, root / "va_probe.o", lib / "libc.a"], check=True)
+        run(path)
 
 
 def smoke(root):
@@ -226,6 +244,19 @@ def filesystem(root):
             require((p.returncode, p.stdout, p.stderr) == (code, expected, b"!"), f"standard streams {p}")
 
 
+def utilities(root):
+    reference = None
+    for lib in ("glibc", "musl", "npklibc"):
+        paths = programs.build(root, lib)
+        if lib == "npklibc":
+            for path in paths:
+                executable(path)
+        traces = programs.exercise(run, *paths)
+        if reference is None:
+            reference = traces
+        require(traces == reference, f"{lib} XXH64 or gzip bytes differ from glibc")
+
+
 def applications(root):
     for lib in ("glibc", "musl", "npklibc"):
         copy = root / ("copy-" + lib)
@@ -236,6 +267,31 @@ def applications(root):
             executable(copy)
             executable(image)
         file_programs.exercise(run, copy, image, root / "pixels-glibc")
+
+
+def check_diagnostics(path):
+    p = subprocess.run([path], capture_output=True, timeout=5, env={"LC_ALL": "C"})
+    expected = b"input: No such file or directory\nInvalid argument\nNo such file or directory\n"
+    require((p.returncode, p.stdout, p.stderr) == (0, b"", expected), f"diagnostics mismatch {p}")
+
+
+def diagnostics(root):
+    for lib in ("glibc", "musl", "npklibc"):
+        path = root / ("diagnostics-" + lib)
+        compile_c("tests/diagnostics.c", path, lib, root.name)
+        check_diagnostics(path)
+        if lib != "musl":
+            gnu = root / ("diagnostics-gnu-" + lib)
+            compile_c("tests/diagnostics.c", gnu, lib, root.name, flags=["-D_GNU_SOURCE"])
+            check_diagnostics(gnu)
+
+
+def formatting(root):
+    compare(root, "render", 12430)
+    compare(root, "scan", 0)
+    limits = root / "render_limits"
+    compile_c("tests/render_limits.c", limits, "npklibc", root.name)
+    run(limits, limited=True)
 
 
 def differential(root):
@@ -263,6 +319,6 @@ def compare(root, name, length):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, smoke, allocation, services, termination, differential, qoi, filesystem, applications):
+        for test in (artifacts, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

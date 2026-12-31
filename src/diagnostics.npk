@@ -1,0 +1,88 @@
+// C locale diagnostics. Known messages live in read-only storage.
+// Reentrant calls build the unknown case using only the caller's buffer.
+mod:diagnostics;
+use "./bytes.npk".*;
+use "./strings.npk".*;
+use "./heap.npk".*;
+use "./stream.npk".*;
+use "./files.npk".*;
+
+func:lookup = wild uint8->(int32:code, wild int64->:messages) never fails {
+    if (code < 0i32 || code > 133i32) { pass NULL; }
+    int64:p = messages[code => int64];
+    if (p == 0i64) { pass NULL; }
+    pass #wild_ptr<uint8>(p);
+};
+
+func:unknown = NIL(int32:code, wild uint8->:buf, uint64:n) never fails {
+    if (n == 0u64) { pass NIL; }
+    wild uint8->:text = "Unknown error ".ptr =>! wild uint8->;
+    int64:i = 0i64;
+    while (i < "Unknown error ".len && ((i + 1i64) =>! uint64) < n) unbounded {
+        buf[i] = text[i];
+        i = i + 1i64;
+    }
+    int64:v = code => int64;
+    if (v < 0i64) {
+        if (((i + 1i64) =>! uint64) < n) { buf[i] = 45u8; i = i + 1i64; }
+        v = 0i64 - v;
+    }
+    int64:scale = 1i64;
+    while (v / scale >= 10i64) unbounded { scale = scale * 10i64; }
+    while (scale > 0i64 && ((i + 1i64) =>! uint64) < n) decreases scale {
+        buf[i] = 48u8 + ((v / scale) =>! uint8);
+        i = i + 1i64;
+        v = v % scale;
+        scale = scale / 10i64;
+    }
+    buf[i] = 0u8;
+    pass NIL;
+};
+
+pub func:c_strerror_r = wild uint8->(int32:code, wild uint8->:buf, uint64:n, wild int64->:messages) never fails {
+    wild uint8->:s = raw lookup(code, messages);
+    if (s != NULL) { pass s; }
+    drop unknown(code, buf, n);
+    pass buf;
+};
+
+pub func:c_strerror = wild uint8->(int32:code, wild int64->:messages, wild uint8->:scratch) never fails {
+    pass raw c_strerror_r(code, scratch, 32u64, messages);
+};
+
+pub func:c_xpg_strerror_r = int32(int32:code, wild uint8->:buf, uint64:n, wild int64->:messages) never fails {
+    wild uint8->:s = raw lookup(code, messages);
+    if (s == NULL) { drop unknown(code, buf, n); pass 22i32; }
+    if (n == 0u64) { pass 34i32; }
+    int64:len = raw c_strlen(s);
+    bool:short_buf = (len =>! uint64) >= n;
+    int64:count = is (short_buf) : (n =>! int64) - 1i64 : len;
+    discard(raw c_memcpy(buf, s, count));
+    buf[count] = 0u8;
+    pass is (short_buf) : 34i32 : 0i32;
+};
+
+pub func:c_perror = int32(wild uint8->:label, int64->:output, wild int64->:messages,
+                           Heap->:h, Errors->:err) never fails {
+    int32:saved = err.code;
+    wild Stream->:f = raw stream(<-output);
+    bool:ok = true;
+    if (label != NULL && label[0i64] != 0u8) {
+        int64:len = raw c_strlen(label);
+        ok = (raw send(f, label, len, h, err)) == len
+             && (raw send(f, ": ".ptr =>! wild uint8->, 2i64, h, err)) == 2i64;
+    }
+    if (ok) {
+        uint8[32]:temp = [
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+        wild uint8->:s = raw c_strerror_r(saved, (@temp[0i64]) =>! wild uint8->, 32u64, messages);
+        int64:len = raw c_strlen(s);
+        uint8:nl = 10u8;
+        if ((raw send(f, s, len, h, err)) == len) {
+            discard(raw send(f, (@nl) =>! wild uint8->, 1i64, h, err));
+        }
+    }
+    err.code = saved;
+    pass 0i32;
+};

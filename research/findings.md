@@ -143,3 +143,45 @@ done
 The first loop called fgetc for every byte. [The revised loop](../src/stream.npk) scans the readable part of a buffer in aligned eight-byte words and checks a possible match bytewise. It copies the resulting chunk through the checked Nitpick byte routine. Refills and pushback still use the ordinary single-character path. We kept the simple loop after a four-word variant gave mixed results. The [page boundary tests](../tests/guards.c) exercise all 256 delimiter values. At 2,048 bytes this took about 1/24 of the original time. It still took 1.69 times as long as glibc. The separate stock Nitpick concatenation test remains in place.
 
 These results measure cached sequential transfers on one VM. They leave substantial work on small records and do not predict cold storage, terminal or multithreaded performance. Recheck with the same script on another machine before generalizing.
+
+## N09 — local strings introduce a runtime dependency at O0
+
+Run [literal.sh](literal.sh) against the pinned tools from N01. [literal.npk](literal.npk) contains two ways to read the same literal. The script links each separately with only reachable code, compiles with LLVM 20.1.8, then lists undefined symbols. Only `named -O0` references `npk_dalloc`. The compiler emits a drop routine for a local string binding. LLVM eliminates the dependency at O2. Merely linking that call at O0 would require more of the language runtime than the libc startup provides.
+
+[The diagnostic code](../src/diagnostics.npk) and the formatters take a pointer directly from each literal and use an explicit length. This works at both levels. The [artifact gate](../tests/run.py) rejects unexpected allocator calls. Retest on a new compiler pin and revisit the spelling when a named literal no longer needs a deallocation routine. This is a link dependency observation. It does not establish a free of static memory at run time.
+
+## N10 — variadic functions and split stacks
+
+With the pinned LLVM 20.1.8, giving the variable-argument entry point a split-stack attribute fails in `llc` during prologue generation with “Segmented stacks do not support vararg functions.” This can be reproduced from a successful optimized build without modifying the library sources.
+
+```sh
+source scripts/common.sh
+ulimit -c 0
+llvm-dis build/O2/core.opt.bc -o - | sed '/^define i32 @snprintf(/s/ #/ "split-stack" #/' >build/O2/vararg-stack.ll
+llc -O2 -filetype=obj build/O2/vararg-stack.ll -o /dev/null
+```
+
+Keep the ordinary C capture frame and the non-inlined, checked `v` call in [abi.py](../scripts/abi.py). On a new backend, rerun the reproducer and [mixed callback](../tests/variadic.c) before changing that boundary.
+
+## N11 — lookahead after a width-limited field
+
+The pipe in [scan.c](../tests/scan.c) contains just `87` with its writer still open. Local glibc 2.43 blocked on `fscanf(f, "%2u", &b)` with a blocking pipe, hitting the 30 second test timeout. With `O_NONBLOCK` all three libraries return one assignment and the value 87. On this machine glibc sets the stream error indicator, musl 1.2.5 and npklibc leave it clear. This observation is specific to the tested versions. For npklibc the test requires no error. The scanner defers refills until it needs another byte.
+
+## N12 — integer and string format costs
+
+[format.c](format.c) prints two fixed integers and a byte string, then scans the produced text. The prefix is 17 bytes. The table gives string lengths alone and median nanoseconds per call. [Raw samples](2026-12-31-format.csv) include the initial O2 implementation at `a1ba3f7` linked with the same harness and the full `scripts/bench.sh` run at `587c5fb`. The hardware and software are listed in N01. Each run includes a warm-up and seven rotated trials on CPU 0. The initial link was suitable only at O2 because of N09.
+
+| Operation and string bytes | npklibc | musl | glibc | Initial npklibc |
+| --- | ---: | ---: | ---: | ---: |
+| snprintf 16 | 242 | 441 | 109 | 235 |
+| snprintf 2,047 | 1,136 | 710 | 131 | 2,016 |
+| snprintf 2,048 | 1,125 | 693 | 131 | 1,959 |
+| snprintf 2,049 | 1,123 | 688 | 133 | 2,105 |
+| snprintf 16,384 | 7,496 | 2,805 | 471 | 14,318 |
+| sscanf 16 | 111 | 209 | 220 | 120 |
+| sscanf 2,047 | 787 | 3,739 | 6,010 | 4,484 |
+| sscanf 2,048 | 783 | 3,759 | 5,264 | 4,411 |
+| sscanf 2,049 | 779 | 4,243 | 6,283 | 4,453 |
+| sscanf 16,384 | 5,517 | 28,886 | 40,391 | 35,646 |
+
+For `sscanf` an in-memory string field now scans directly to the first delimiter or width limit, copies one span and advances the cursor once. Keep the stream path for actual streams. For `snprintf`, use `strlen` when precision is absent and retain the bounded scan for explicit precisions. The [protected page test](../tests/render_limits.c) checks the distinction. Long output still misses the performance goal. Investigate the scalar string scan in N02 and small-field formatting overhead separately. Both paths avoid repeated Nitpick concatenation. The standalone runtime in the same run went from 1,795 ns at 2,048 bytes to 11,176 ns at 2,049. Neither C routine showed that step. Recheck after a compiler, runtime or string builder change.

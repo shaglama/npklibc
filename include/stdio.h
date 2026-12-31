@@ -1,6 +1,7 @@
 #ifndef NPKLIBC_STDIO_H
 #define NPKLIBC_STDIO_H
 #include <stddef.h>
+#include <stdarg.h>
 #include <bits/seek.h>
 
 #define EOF (-1)
@@ -18,6 +19,26 @@ extern FILE *stdin, *stdout, *stderr;
 #define stdin stdin
 #define stdout stdout
 #define stderr stderr
+
+void perror(const char *);
+int scanf(const char *restrict, ...);
+int fscanf(FILE *restrict, const char *restrict, ...);
+int sscanf(const char *restrict, const char *restrict, ...);
+int vscanf(const char *restrict, va_list);
+int vfscanf(FILE *restrict, const char *restrict, va_list);
+int vsscanf(const char *restrict, const char *restrict, va_list);
+int printf(const char *restrict, ...);
+int fprintf(FILE *restrict, const char *restrict, ...);
+int sprintf(char *restrict, const char *restrict, ...);
+int snprintf(char *restrict, size_t, const char *restrict, ...);
+int vprintf(const char *restrict, va_list);
+int vfprintf(FILE *restrict, const char *restrict, va_list);
+int vsprintf(char *restrict, const char *restrict, va_list);
+int vsnprintf(char *restrict, size_t, const char *restrict, va_list);
+#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 202405L)
+int asprintf(char **restrict, const char *restrict, ...);
+int vasprintf(char **restrict, const char *restrict, va_list);
+#endif
 
 FILE *tmpfile(void);
 int remove(const char *);
@@ -58,6 +79,8 @@ int fseeko(FILE *, off_t, int);
 off_t ftello(FILE *);
 #endif
 #if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 700)
+int dprintf(int, const char *restrict, ...);
+int vdprintf(int, const char *restrict, va_list);
 ssize_t getline(char **restrict, size_t *restrict, FILE *restrict);
 ssize_t getdelim(char **restrict, size_t *restrict, int, FILE *restrict);
 FILE *fmemopen(void *restrict, size_t, const char *restrict);

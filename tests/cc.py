@@ -9,18 +9,26 @@ LOCAL = ["-ffreestanding", "-fno-stack-protector", "-nostdinc", "-Iinclude"]
 
 def compile_c(source, out, library, level="O2", cc="gcc", standard="c17", flags=()):
     args = [cc, "-std=" + standard, *WARNINGS[1:], "-fno-builtin", "-U_FORTIFY_SOURCE", "-" + level, *flags]
+    sources = source if isinstance(source, list) else [source]
     if library == "glibc":
-        subprocess.run([*args, "-static", source, "-o", out], check=True)
+        subprocess.run([*args, "-static", *sources, "-o", out], check=True)
     elif library == "musl":
         lib = MUSL / "lib/x86_64-linux-musl"
         subprocess.run([*args, "-nostdinc", "-isystem", MUSL / "include/x86_64-linux-musl",
                         "-static", "-nostdlib", "-no-pie", lib / "crt1.o", lib / "crti.o",
-                        source, lib / "libc.a", "-lgcc", lib / "crtn.o", "-o", out], check=True)
+                        *sources, lib / "libc.a", "-lgcc", lib / "crtn.o", "-o", out], check=True)
     elif library == "npklibc":
-        root = Path("build") / level
-        obj = str(out) + ".o"
-        subprocess.run([*args, *LOCAL, "-c", source, "-o", obj], check=True)
-        subprocess.run(["ld.lld", "-static", "--gc-sections", "-o", out,
-                        root / "crt1.o", obj, root / "libc.a"], check=True)
+        suite = cc == "npkcee"
+        root = Path("build") / ("suite" if suite else level)
+        linker = "npkld" if suite else "ld.lld"
+        if suite:
+            args = [cc, "-std=" + standard, "-fno-builtin", "-" + level, *flags]
+        objects = []
+        for src in sources:
+            obj = str(out) + (f"-{Path(src).stem}" if len(sources) > 1 else "") + ".o"
+            subprocess.run([*args, *LOCAL, "-c", src, "-o", obj], check=True)
+            objects.append(obj)
+        subprocess.run([linker, "-static", "--gc-sections", "-o", out,
+                        root / "crt1.o", *objects, root / "libc.a"], check=True)
     else:
         raise ValueError(library)

@@ -8,6 +8,13 @@ void *memset(void *, int, size_t);
 int memcmp(const void *, const void *, size_t);
 void *memchr(const void *, int, size_t);
 
+char *strerror(int);
+#if defined(_GNU_SOURCE)
+char *strerror_r(int, char *, size_t);
+#elif defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+#define strerror_r __xpg_strerror_r
+int strerror_r(int, char *, size_t);
+#endif
 size_t strlen(const char *);
 int strcmp(const char *, const char *);
 int strncmp(const char *, const char *, size_t);
