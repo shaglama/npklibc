@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import pixels
+import programs
 import file_programs
 from cc import compile_c, LOCAL, WARNINGS
 
@@ -242,6 +243,19 @@ def filesystem(root):
             require((p.returncode, p.stdout, p.stderr) == (code, expected, b"!"), f"standard streams {p}")
 
 
+def utilities(root):
+    reference = None
+    for lib in ("glibc", "musl", "npklibc"):
+        paths = programs.build(root, lib)
+        if lib == "npklibc":
+            for path in paths:
+                executable(path)
+        traces = programs.exercise(run, *paths)
+        if reference is None:
+            reference = traces
+        require(traces == reference, f"{lib} XXH64 or gzip bytes differ from glibc")
+
+
 def applications(root):
     for lib in ("glibc", "musl", "npklibc"):
         copy = root / ("copy-" + lib)
@@ -304,6 +318,6 @@ def compare(root, name, length):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications):
+        for test in (artifacts, variadic, smoke, allocation, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)
