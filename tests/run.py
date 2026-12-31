@@ -7,6 +7,7 @@ import subprocess
 import sys
 import tempfile
 import pixels
+import file_programs
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
@@ -225,6 +226,18 @@ def filesystem(root):
             require((p.returncode, p.stdout, p.stderr) == (code, expected, b"!"), f"standard streams {p}")
 
 
+def applications(root):
+    for lib in ("glibc", "musl", "npklibc"):
+        copy = root / ("copy-" + lib)
+        image = root / ("qoi_file-" + lib)
+        compile_c("examples/copy.c", copy, lib, root.name)
+        compile_c("tests/qoi_file.c", image, lib, root.name, flags=["-I.tools/qoi"])
+        if lib == "npklibc":
+            executable(copy)
+            executable(image)
+        file_programs.exercise(run, copy, image, root / "pixels-glibc")
+
+
 def differential(root):
     compare(root, "compare", 12997)
 
@@ -250,6 +263,6 @@ def compare(root, name, length):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, smoke, allocation, services, termination, differential, qoi, filesystem):
+        for test in (artifacts, smoke, allocation, services, termination, differential, qoi, filesystem, applications):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

@@ -43,7 +43,7 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 | 205 | 204 | done | getc, putc families, fgets, fputs, puts, ungetc and status flags | Distinguish EOF from 0xff, pushback, clearerr, bounded input and unterminated final line |
 | 206 | 205 | done | ftell, fseek, fgetpos, fsetpos, rewind, freopen and fileno | Logical offsets after read-ahead and pushback, append seeks, failed reopen and ESPIPE |
 | 207 | 206 | done | getline, getdelim, tmpfile, fmemopen and open_memstream | Embedded zeros, growth, borrowed buffers, final NUL and exhaustion |
-| 208 | 202 207 111 | open | Copy program and QOI file round trip | Compare file bytes, outputs after close and truncated-input behavior against both libraries |
+| 208 | 202 207 111 | done | Copy program and QOI file round trip | Compare file bytes, outputs after close and truncated-input behavior against both libraries |
 
 ## 3. Common formatting and diagnostics
 
