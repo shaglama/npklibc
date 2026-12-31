@@ -1,5 +1,6 @@
 ; Call registered C functions only after removing them from the list.
 declare i32 @fflush(ptr)
+declare void @__npk_tls_dtors()
 declare void @_Exit(i32) noreturn
 
 define internal void @drain(ptr %list, i32 %code) noreturn "split-stack" {
@@ -24,6 +25,7 @@ immediate:
 }
 
 define void @exit(i32 %code) noreturn "split-stack" {
+  call void @__npk_tls_dtors()
   call void @drain(ptr @normal, i32 %code)
   unreachable
 }

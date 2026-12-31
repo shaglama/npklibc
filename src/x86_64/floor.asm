@@ -4,17 +4,21 @@ default rel
 global npk_raise:function, npk_sys6:function, npk_chain_reset:function, npk_trap:function
 global __morestack:function, __morestack_non_split:function
 global _exit:function, _Exit:function, __errno_location:function
+global __stack_chk_fail:function, __stack_chk_fail_local:function
+
+; tls.Thread. The signal dispositions themselves remain process-wide.
+%define ERROR_NUMBER 8
+%define KERNEL_ERROR 12
+%define LAST_SITE 16
 
 section .bss
 global npk_handlers:data
 npk_handlers: resq 65
-last_site: resd 1
-error_number: resd 1
-kernel_error: resd 1           ; private, see files.Errors
 
 section .text
 __errno_location:
-    lea rax, [error_number]
+    mov rax, [fs:0]
+    add rax, ERROR_NUMBER
     ret
 
 npk_sys6:
@@ -30,16 +34,18 @@ npk_sys6:
     jb .done
     mov ecx, eax
     neg ecx
-    mov [kernel_error], ecx
+    mov [fs:KERNEL_ERROR], ecx
 .done:
     ret
 
 npk_chain_reset:
-    mov [last_site], edi
+    mov [fs:LAST_SITE], edi
     ret
 
 ; No allocation or stack use on the trap path. The fault code is in edi
-; and last_site is available to a debugger at npk_trap.
+; and the current thread's last site is at FS+16.
+__stack_chk_fail:
+__stack_chk_fail_local:
 __morestack:
 __morestack_non_split:
 npk_raise:
@@ -94,7 +100,7 @@ npk_deliver:
     mov [rsp + 24], rdi
     mov [rsp + 32], rsi
     mov [rsp + 40], rdx
-    mov eax, [kernel_error]
+    mov eax, [fs:KERNEL_ERROR]
     mov [rsp + 48], eax
     mov rax, [fs:112]
     mov [rsp + 56], rax
@@ -118,7 +124,7 @@ npk_deliver:
     mov rax, [rsp + 56]
     mov [fs:112], rax
     mov eax, [rsp + 48]
-    mov [kernel_error], eax
+    mov [fs:KERNEL_ERROR], eax
     add rsp, 72
     ret
 npk_restore:

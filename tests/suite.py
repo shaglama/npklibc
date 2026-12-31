@@ -9,11 +9,13 @@ import advanced
 import locale_checks
 import wide_checks
 import lua_checks
+import tls_checks
 import programs
 import system_programs
 from run import executable, file_case, require, run, variadic, check_diagnostics
 
 root = Path("build/suite")
+tls_checks.exercise(root, executable, run, suite=True)
 lua_checks.exercise(root, executable, suite=True)
 locale_checks.exercise(root, suite=True)
 wide_checks.exercise(root, suite=True)
