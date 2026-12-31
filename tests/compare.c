@@ -88,6 +88,18 @@ static int memory(void)
             CHECK(memcpy(dst+off,src+from,n)==dst+off);
             for (size_t j=0;j<sizeof dst;j++)
                 CHECK(dst[j]==(j>=off && j<off+n ? src[from+j-off] : 0x59));
+            unsigned char *x=src+from, *y=dst+off;
+            CHECK(memcmp(x,y,n)==0);
+            /* A later byte says the opposite. The first mismatch wins. */
+            for (size_t i=0;i<n;i++) {
+                if (i==16 && n>64) i=n-16;
+                unsigned char a0=x[i],a1=x[n-1];
+                x[n-1]=0; y[n-1]=255;
+                x[i]=255; y[i]=0;
+                CHECK(memcmp(x,y,n)>0 && memcmp(y,x,n)<0);
+                x[i]=y[i]=a0;
+                x[n-1]=y[n-1]=a1;
+            }
         }
     }
     CHECK(memcmp("\377", "\001", 1) > 0);
