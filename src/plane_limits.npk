@@ -1,0 +1,133 @@
+// Limits on the extended axes. A zero component retains its sign
+// even when the other component is infinite or indeterminate.
+mod:plane_limits;
+use "./binary.npk".*;
+use "./scaled.npk".*;
+use "./plane.npk".*;
+
+func:invalid = NIL(FP->:fp, int32->:err) never fails {
+    fp.raised = fp.raised | 1i32;
+    (<-err) = 33i32;
+    pass NIL;
+};
+
+func:axis = W(W:t, bool:growing) never fails {
+    if (t.m == 0i128 || !growing) { pass raw zero(t.neg); }
+    pass raw inf_part(t.neg);
+};
+
+func:trig_limit = Pair(Real:a, Real:b, int32:op, int64:digits, wild int128->:c,
+        FP->:fp, int32->:err) never fails {
+    W:n = raw nan_part();
+    W:s = raw zero(a.minus);
+    W:h = raw one();
+    bool:inf = b.e == SPECIAL && b.m == ONE;
+    if (a.e == SPECIAL) {
+        if (a.m == ONE && !(inf && op == 12i32)) { drop invalid(fp,err); }
+        if (inf) {
+            if (op == 12i32) { pass raw pair(s,raw signed(h,b.minus)); }
+            if (op == 11i32 || op == 14i32) { pass raw pair(raw inf_part(false),n); }
+            pass raw pair(n,raw inf_part(b.minus));
+        }
+        if (b.m == 0u64) { pass raw pair(n,raw zero(b.minus)); }
+        pass raw pair(n,n);
+    }
+    if (!inf) {
+        if (a.m == 0u64) {
+            if (op == 11i32 || op == 14i32) { pass raw pair(n,s); }
+            pass raw pair(s,n);
+        }
+        pass raw pair(n,n);
+    }
+    Real:t = a;
+    drop circular(@t,@s,@h,digits,c);
+    if (op == 12i32) { pass raw pair(raw zero(s.neg != h.neg),raw signed(raw one(),b.minus)); }
+    if (op == 11i32 || op == 14i32) {
+        pass raw pair(raw axis(h,true),raw axis(raw signed(s,(s.neg != b.minus) != (op == 11i32)),true));
+    }
+    pass raw pair(raw axis(s,true),raw axis(raw signed(h,h.neg != b.minus),true));
+};
+
+func:inverse_limit = Pair(Real:x, Real:y, int32:op, wild int128->:c) never fails {
+    W:n = raw nan_part();
+    W:z = raw zero(false);
+    W:half = raw number(c[3i64]);
+    bool:a = x.e == SPECIAL && x.m == ONE;
+    bool:b = y.e == SPECIAL && y.m == ONE;
+    bool:nx = x.e == SPECIAL && !a;
+    bool:ny = y.e == SPECIAL && !b;
+    if (op == 21i32) {
+        if (b || (a && !ny)) { pass raw pair(raw zero(x.minus),raw signed(half,y.minus)); }
+        if (a || x.m == 0u64) { pass raw pair(raw zero(x.minus),n); }
+        pass raw pair(n,n);
+    }
+    if (nx || ny) {
+        if (op == 20i32 && (a || b)) { pass raw pair(raw inf_part(false),n); }
+        if (a || b) { pass raw pair(n,raw inf_part(y.minus != (op == 17i32))); }
+        if (x.m == 0u64 && op == 16i32) { pass raw pair(raw zero(x.minus),n); }
+        if (x.m == 0u64 && op == 17i32) { pass raw pair(half,n); }
+        pass raw pair(n,n);
+    }
+    W:t = is (a) : half : z;
+    if (a && b) { t = raw number(c[4i64]); }
+    t = raw signed(t,x.minus);
+    if (op == 16i32) { pass raw pair(t,raw inf_part(y.minus)); }
+    W:angle = raw diff(half,t);
+    if (op == 17i32) { pass raw pair(angle,raw inf_part(!y.minus)); }
+    pass raw pair(raw inf_part(false),raw signed(angle,y.minus));
+};
+
+pub func:limit_plane = Pair(Real:x, Real:y, Real:u, Real:v, int32:op, int64:digits,
+        wild int128->:c, FP->:fp, int32->:err) never fails {
+    W:n = raw nan_part();
+    W:inf = raw inf_part(false);
+    W:z = raw zero(false);
+    bool:a = x.e == SPECIAL && x.m == ONE;
+    bool:b = y.e == SPECIAL && y.m == ONE;
+    bool:nx = x.e == SPECIAL && !a;
+    bool:ny = y.e == SPECIAL && !b;
+    if (op == 0i32) { pass raw pair(is (a || b) : inf : n,z); }
+    if (op == 1i32 || op == 8i32) {
+        W:h = n;
+        if (!nx && !ny) {
+            W:dx = raw signed(is (a) : raw one() : z,x.minus);
+            W:dy = raw signed(is (b) : raw one() : z,y.minus);
+            h = raw argument(dy,dx,c);
+        }
+        if (op == 1i32) { pass raw pair(h,z); }
+        pass raw pair(is (a || b) : inf : n,h);
+    }
+    if (op == 6i32) {
+        if (b) { pass raw pair(inf,raw inf_part(y.minus)); }
+        if (!a) { pass raw pair(n,n); }
+        if (x.minus) { pass raw pair(is (ny) : n : z,raw inf_part(y.minus)); }
+        pass raw pair(inf,is (ny) : n : raw zero(y.minus));
+    }
+    if (op == 7i32) {
+        if (b && !nx && !(a && x.minus)) { drop invalid(fp,err); }
+        if (nx && y.m == 0u64) { pass raw pair(n,raw zero(y.minus)); }
+        if (!a) { pass raw pair(n,n); }
+        if (b || ny) {
+            if (x.minus) { pass raw pair(z,raw zero(y.minus)); }
+            pass raw pair(inf,n);
+        }
+        W:s = z;
+        W:h = z;
+        Real:t = y;
+        drop circular(@t,@s,@h,digits,c);
+        pass raw pair(raw axis(h,!x.minus),raw axis(s,!x.minus));
+    }
+    if (op == 9i32) {
+        if (u.m == 0u64 && v.m == 0u64) { pass raw pair(raw one(),z); }
+        if ((a || b) && u.e != SPECIAL && u.m != 0u64) {
+            pass is (u.minus) : raw pair(z,z) : raw pair(inf,n);
+        }
+        pass raw pair(n,n);
+    }
+    if (op <= 12i32) { pass raw trig_limit(x,y,op,digits,c,fp,err); }
+    if (op == 14i32) { pass raw trig_limit(y,x,op,digits,c,fp,err); }
+    if (op <= 15i32) { pass raw swap(raw trig_limit(y,x,op-3i32,digits,c,fp,err)); }
+    if (op == 19i32) { pass raw swap(raw inverse_limit(y,x,16i32,c)); }
+    if (op == 18i32) { pass raw swap(raw inverse_limit(y,x,21i32,c)); }
+    pass raw inverse_limit(x,y,op,c);
+};

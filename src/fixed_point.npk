@@ -81,3 +81,24 @@ pub func:finish_real = NIL(int64:p, int64:w, bool:negative, int128:value, int64:
     drop rounded(p,w,negative,e,m,cmp,fp,err);
     pass NIL;
 };
+
+pub func:infinity = NIL(int64:p, int64:w, bool:minus) never fails {
+    drop encode(p,w,minus,2i64*(raw bias(w))+1i64,1u64 << (((raw precision(w))-1i64) =>! uint64));
+    pass NIL;
+};
+pub func:domain = NIL(int64:p, int64:w, FP->:fp, int32->:err) never fails {
+    fp.raised = fp.raised | 1i32;
+    (<-err) = 33i32;
+    Real:nan = Real{m: ONE | (ONE >> 1u64), e: SPECIAL, minus: false};
+    drop exact(p,w,@nan);
+    pass NIL;
+};
+
+// 0 nonintegral, 1 odd, 2 even. The sign does not affect parity.
+pub func:parity = int32(Real->:y) never fails {
+    if (y.e < 0i64) { pass 0i32; }
+    if (y.e > 63i64) { pass 2i32; }
+    uint64:bit = 1u64 << ((63i64-y.e) =>! uint64);
+    if ((y.m & (bit-1u64)) != 0u64) { pass 0i32; }
+    pass is ((y.m & bit) != 0u64) : 1i32 : 2i32;
+};

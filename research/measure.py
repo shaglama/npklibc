@@ -23,6 +23,7 @@ print(subprocess.check_output(["gcc", "--version"], text=True).splitlines()[0])
 for lib in libs:
     compile_c("research/bytes.c", root / lib, lib)
     compile_c("research/format.c", root / ("format-" + lib), lib)
+    compile_c("research/advanced.c", root / ("advanced-" + lib), lib)
     compile_c("research/trans.c", root / ("trans-" + lib), lib)
     compile_c("research/floating.c", root / ("floating-" + lib), lib)
     compile_c("research/system.c", root / ("system-" + lib), lib)
@@ -32,6 +33,13 @@ for lib in libs:
 samples = {}
 for trial in range(8):  # first round warms everything up
     for lib in libs[trial % 3:] + libs[:trial % 3]:
+        data = subprocess.check_output([root / ("advanced-" + lib)], timeout=30)
+        reps, *timings = struct.unpack("<21Q", data)
+        if trial:
+            operations = ("sinh cosh tanh asinh acosh atanh erf erfc tgamma lgamma fma remquo "
+                          "cabs carg csqrt cexp clog cpow csin casinh").split()
+            for operation, elapsed in zip(operations, timings):
+                samples.setdefault((operation, 0, 0, lib), []).append(elapsed / reps)
         data = subprocess.check_output([root / ("trans-" + lib)], timeout=30)
         reps, *timings = struct.unpack("<12Q", data)
         if trial:

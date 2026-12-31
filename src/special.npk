@@ -1,0 +1,163 @@
+// Real special functions. All intermediates use a separate binary
+// exponent so a finite result can survive large products or ratios.
+mod:special;
+use "./binary.npk".*;
+use "./fixed_point.npk".*;
+use "./scaled.npk".*;
+use "./angles.npk".*;
+
+pub func:hyperbolic = W(W:a, int32:op, wild int128->:c) never fails {
+    W:x = raw signed(a,false);
+    W:u = raw one();
+    if (x.m == 0i128 || x.e < -34i64) {
+        int128:delta = is (x.m == 0i128) : 0i128 : 1i128;
+        if (op == 1i32) { pass raw number(u.m+delta); }
+        if (op == 2i32 || op == 3i32) { delta = 0i128-delta; }
+        pass raw wide(x.m+delta,x.e,a.neg);
+    }
+    if (op == 3i32) { pass raw signed(raw inv_sinh(x,c),a.neg); }
+    if (op == 4i32) { pass raw acosh1(raw diff(x,u),c); }
+    if (op == 5i32) {
+        W:t = raw quot(raw shift(x,1i64),raw diff(u,x));
+        pass raw signed(raw shift(raw ln1(t,c),-1i64),a.neg);
+    }
+    if (op == 2i32 && x.e >= 5i64) {
+        if (x.e > 5i64 || x.m >= 3i128*(u.m >> 1i128)) { pass raw wide(u.m-1i128,0i64,a.neg); }
+    }
+    W:s = u;
+    W:h = u;
+    drop hyper(a,@s,@h,c);
+    if (op == 0i32) { pass s; }
+    if (op == 1i32) { pass h; }
+    W:t = raw quot(s,h);
+    if (t.e >= 0i64) { pass raw wide(u.m-1i128,0i64,a.neg); }
+    pass t;
+};
+
+// Below three, sum the positive series for exp(x*x)*erf(x). Above
+// three, evaluate the continued fraction for the complementary tail
+// directly. Forming 1-erf(x) there would discard nearly every bit.
+pub func:gaussian = W(W:a, bool:tail, wild int128->:c, wild int128->:g) never fails {
+    W:x = raw signed(a,false);
+    W:u = raw one();
+    if (x.m == 0i128) { pass is (tail) : u : a; }
+    W:r = u;
+    if (x.e < 1i64 || (x.e == 1i64 && x.m < 3i128*(u.m >> 1i128))) {
+        W:t = raw square(x);
+        int128:z = 2i128*(raw small_q(t));
+        int128:v = u.m;
+        int64:i = 72i64;
+        while (i > 0i64) decreases i {
+            v = u.m + (raw mul(v,raw mul(z,g[32i64+i])));
+            i = i-1i64;
+        }
+        r = raw product(raw product(raw number(raw mul(v,g[0i64])),x),raw ex(raw flip(t),c));
+        if (!tail) { pass raw signed(r,a.neg); }
+        if (x.e < -90i64) { pass raw number(is (a.neg) : u.m+1i128 : u.m-1i128); }
+        pass raw diff(u,raw signed(r,a.neg));
+    }
+    if (x.e >= 7i64) { r = raw shift(u,-20000i64); }
+    else {
+        int128:d = raw small_q(x);
+        int128:v = d;
+        int64:i = 112i64;
+        while (i > 0i64) decreases i {
+            v = d + (raw ratio((i => int128)*(u.m >> 1i128),v));
+            i = i-1i64;
+        }
+        r = raw product(raw number(raw ratio(g[0i64] >> 1i128,v)),raw ex(raw flip(raw square(x)),c));
+    }
+    if (tail && !a.neg) { pass r; }
+    int64:k = is (tail) : 1i64 : 0i64;
+    if (r.e < -100i64) { pass raw wide(u.m-1i128,k,!tail && a.neg); }
+    pass raw signed(raw diff(raw shift(u,k),r),!tail && a.neg);
+};
+
+// Near either exact zero of log Gamma on the positive axis, factor
+// out the displacement before evaluating the local series.
+func:log_positive = W(W:x, wild int128->:c, wild int128->:g) never fails {
+    W:u = raw one();
+    if (x.e >= -1i64 && x.e <= 1i64) {
+        int128:t = raw small_q(x);
+        bool:two = t > u.m+(u.m >> 1i128);
+        int128:d = t - (is (two) : 2i128*u.m : u.m);
+        if ((raw mag(d)) < (u.m >> 17i128)) {
+            int128:v = g[31i64];
+            int64:i = 7i64;
+            while (i > 1i64) decreases i {
+                i = i-1i64;
+                v = g[24i64+i] + (raw mul(d,v));
+            }
+            W:r = raw product(raw number(d),raw number(v));
+            if (two) { r = raw sum(r,raw ln1(raw number(d),c)); }
+            if (d == 0i128) { pass raw zero(false); }
+            pass r;
+        }
+    }
+    // Translate to x >= 16, then use Stirling's expansion through
+    // B26. The recurrence product stays normalized at every step.
+    W:y = x;
+    W:factor = u;
+    while (y.e < 4i64) unbounded {
+        factor = raw product(factor,y);
+        y = raw sum(y,u);
+    }
+    W:t = raw product(raw diff(y,raw shift(u,-1i64)),raw ln(y,c));
+    W:r = raw sum(raw diff(t,y),raw number(g[1i64]));
+    if (y.e < 90i64) {
+        W:inv = raw quot(u,y);
+        int128:z = raw small_q(raw square(inv));
+        int128:v = g[16i64];
+        int64:i = 16i64;
+        while (i > 4i64) decreases i {
+            i = i-1i64;
+            v = g[i] + (raw mul(z,v));
+        }
+        r = raw sum(r,raw product(inv,raw number(v)));
+    }
+    pass raw diff(r,raw ln(factor,c));
+};
+
+// Reflection uses the distance to the closest integer. Its exact
+// fractional part is available even next to a large negative pole.
+pub func:gamma = W(W:a, bool:logarithm, wild int128->:c, wild int128->:g) never fails {
+    W:u = raw one();
+    W:x = raw signed(a,false);
+    if (!logarithm && x.e < -108i64) {
+        // Gamma(x) = 1/x - Euler + O(x). Preserve the direction
+        // of the correction when the reciprocal itself is exact.
+        W:v = raw quot(u,a);
+        if (x.m == u.m) { v.m = v.m + (is (a.neg) : 1i128 : -1i128); }
+        pass v;
+    }
+    if (!logarithm && !a.neg && x.e >= 0i64 && x.e < 6i64) {
+        int128:t = raw small_q(x);
+        if ((t & (u.m-1i128)) == 0i128) {
+            W:v = u;
+            int128:j = u.m;
+            while (j < t) unbounded { v = raw product(v,raw number(j)); j = j+u.m; }
+            pass v;
+        }
+    }
+    W:r = raw log_positive(x,c,g);
+    bool:negative = false;
+    if (a.neg) {
+        W:f = x;
+        negative = true;
+        if (x.e >= 0i64) {
+            int128:k = 108i128-(x.e => int128);
+            negative = ((x.m >> k) & 1i128) == 0i128;
+            f = raw number((x.m & ((1i128 << k)-1i128)) << (x.e =>! int128));
+        }
+        if (raw greater(f,raw shift(u,-1i64))) { f = raw diff(u,f); }
+        bool:cosine = raw greater(f,raw shift(u,-2i64));
+        if (cosine) { f = raw diff(raw shift(u,-1i64),f); }
+        W:theta = raw product(f,raw number(c[7i64]));
+        int128:z = raw small_q(raw square(theta));
+        W:s = raw number(raw series(z,is (cosine) : 0i64 : 1i64,c));
+        if (!cosine) { s = raw product(s,theta); }
+        r = raw diff(raw diff(raw number(g[2i64]),raw ln(raw product(x,s),c)),r);
+    }
+    if (logarithm) { pass r; }
+    pass raw signed(raw ex(r,c),negative);
+};

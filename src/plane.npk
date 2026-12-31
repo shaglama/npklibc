@@ -1,0 +1,201 @@
+// Principal branches of the complex functions. Keep both components
+// scaled until the final conversion, even when their exponents differ
+// by more than the entire input format's range.
+mod:plane;
+use "./binary.npk".*;
+use "./fixed_point.npk".*;
+use "./scaled.npk".*;
+use "./angles.npk".*;
+
+pub struct:Pair = { W:r; W:i; };
+pub func:pair = Pair(W:x, W:y) never fails { pass Pair{r: x,i: y}; };
+pub func:swap = Pair(Pair:z) never fails { pass raw pair(z.i,z.r); };
+// Mark exceptional outputs only after all finite arithmetic.
+pub func:inf_part = W(bool:s) never fails { pass W{m: -1i128,e: 0i64,neg: s}; };
+pub func:nan_part = W() never fails { pass W{m: -2i128,e: 0i64,neg: false}; };
+pub func:pole = NIL(FP->:fp, int32->:err) never fails {
+    fp.raised = fp.raised | 4i32;
+    (<-err) = 34i32;
+    pass NIL;
+};
+
+func:principal_root = Pair(W:x, W:y) never fails {
+    W:h = raw sum(raw norm(x,y),raw signed(x,false));
+    W:t = raw radical(raw shift(h,-1i64));
+    W:s = raw zero(false);
+    if (y.m != 0i128) { s = raw quot(raw signed(y,false),raw shift(t,1i64)); }
+    if (x.neg) { pass raw pair(s,raw signed(t,y.neg)); }
+    pass raw pair(t,raw signed(s,y.neg));
+};
+
+func:log_radius = W(W:x, W:y, wild int128->:c) never fails {
+    W:a = raw signed(x,false);
+    W:b = raw signed(y,false);
+    if (raw greater(b,a)) { W:t = a; a = b; b = t; }
+    W:u = raw one();
+    if (a.e == -1i64 || a.e == 0i64) {
+        // log1p((a-1)(a+1)+b*b) preserves tiny radial changes near 1.
+        W:d = raw sum(raw product(raw diff(a,u),raw sum(a,u)),raw square(b));
+        if (d.m == 0i128) { pass raw zero(false); }
+        pass raw shift(raw ln1(d,c),-1i64);
+    }
+    pass raw shift(raw ln(raw sum(raw square(a),raw square(b)),c),-1i64);
+};
+
+// Distance to the foci +/-1. With A=(R+S)/2, compute both A-1 and
+// A-|x| by rationalizing the small differences before addition.
+func:inverse_sine = Pair(W:x, W:y, int32:op, wild int128->:c) never fails {
+    W:a = raw signed(x,false);
+    W:u = raw one();
+    W:v = raw sum(a,u);
+    W:t = raw signed(raw diff(a,u),false);
+    W:d = raw zero(false);
+    if (y.m != 0i128) {
+        W:r = raw sum(raw norm(v,y),v);
+        W:s = raw sum(raw norm(t,y),t);
+        W:yy = raw square(y);
+        d = raw shift(raw sum(raw quot(yy,r),raw quot(yy,s)),-1i64);
+    }
+    W:am1 = d;
+    W:ama = d;
+    if (raw greater(a,u)) { am1 = raw sum(t,d); }
+    else { ama = raw sum(t,d); }
+    W:h = raw radical(raw product(ama,raw sum(am1,v)));
+    W:k = raw acosh1(am1,c);
+    if (op == 16i32) { pass raw pair(raw argument(x,h,c),raw signed(k,y.neg)); }
+    W:angle = raw argument(h,x,c);
+    if (op == 17i32) { pass raw pair(angle,raw signed(k,!y.neg)); }
+    pass raw pair(k,raw signed(angle,y.neg));
+};
+
+// atanh(x+i*y). Rationalize the log ratio and use atan2 for the
+// angle so the sign of y chooses the correct side when |x|>1.
+func:inverse_tanh = Pair(W:x, W:y, wild int128->:c, FP->:fp, int32->:err) never fails {
+    W:a = raw signed(x,false);
+    W:u = raw one();
+    W:d = raw diff(u,a);
+    W:b = raw square(y);
+    W:q = raw sum(raw square(d),b);
+    if (q.m == 0i128) {
+        drop pole(fp,err);
+        pass raw pair(raw inf_part(x.neg),y);
+    }
+    W:t = raw quot(raw shift(a,2i64),q);
+    W:r = raw shift(raw ln1(t,c),-2i64);
+    W:k = raw diff(raw product(d,raw sum(u,a)),b);
+    pass raw pair(raw signed(r,x.neg),raw shift(raw argument(raw shift(y,1i64),k,c),-1i64));
+};
+
+// Evaluate the circular and hyperbolic families with the same two
+// products. Interchange the inputs for sinh, cosh and tanh.
+func:trigonometric = Pair(Real->:theta, W:y, int32:op, int64:digits, wild int128->:c) never fails {
+    W:s = raw zero(false);
+    W:h = s;
+    W:a = s;
+    W:b = s;
+    drop circular(theta,@s,@h,digits,c);
+    drop hyper(y,@a,@b,c);
+    if (op == 10i32 || op == 13i32) {
+        Pair:p = raw pair(raw product(s,b),raw product(h,a));
+        pass is (op == 10i32) : p : raw swap(p);
+    }
+    if (op == 11i32 || op == 14i32) {
+        W:i = raw product(s,a);
+        pass raw pair(raw product(h,b),is (op == 11i32) : raw flip(i) : i);
+    }
+    W:d = raw sum(raw square(h),raw square(a));
+    Pair:p = raw pair(raw quot(raw product(s,h),d),raw quot(raw product(a,b),d));
+    pass is (op == 12i32) : p : raw swap(p);
+};
+
+// Reduce moderate phases before narrowing the extended intermediates.
+// Larger phases use the same full-range 2/pi table as the real functions.
+func:phase = Pair(W:t, int64:digits, wild int128->:c) never fails {
+    if (t.m == 0i128 || t.e < -40i64) { pass raw pair(raw one(),t); }
+    W:s = raw zero(false);
+    W:h = s;
+    if (t.e < 16i64) {
+        int128:z = raw mag(raw small_q(t));
+        int128:n = ((raw ratio(z,c[3i64])) + (1i128 << 107i128)) >> 108i128;
+        int128:r = z-n*c[3i64];
+        drop reconstruct(raw mag(r),0i64,(n & 3i128) =>! int32,r < 0i128,t.neg,@s,@h,c);
+    } else {
+        Real:a = Real{m: (t.m >> 45i128) =>! uint64,e: t.e,minus: t.neg};
+        drop circular(@a,@s,@h,digits,c);
+    }
+    pass raw pair(h,s);
+};
+
+func:multiply = Pair(Pair:a, Pair:b) never fails {
+    W:r = raw diff(raw product(a.r,b.r),raw product(a.i,b.i));
+    W:i = raw sum(raw product(a.r,b.i),raw product(a.i,b.r));
+    pass raw pair(r,i);
+};
+
+func:power_pair = Pair(W:x, W:y, W:u, W:v, int64:digits, wild int128->:c,
+        FP->:fp, int32->:err) never fails {
+    W:unity = raw one();
+    W:z = raw zero(false);
+    if (u.m == 0i128 && v.m == 0i128) { pass raw pair(unity,z); }
+    if (x.m == 0i128 && y.m == 0i128) {
+        if (u.m == 0i128) { pass raw pair(raw nan_part(),raw nan_part()); }
+        if (u.neg) { drop pole(fp,err); pass raw pair(raw inf_part(false),raw nan_part()); }
+        pass raw pair(z,z);
+    }
+    if (v.m == 0i128 && u.e >= 0i64 && u.e < 16i64) {
+        int128:k = raw mag(raw small_q(u));
+        if ((k & (unity.m-1i128)) == 0i128) {
+            // Integral powers avoid trig cancellation on the axes.
+            Pair:b = raw pair(x,y);
+            Pair:r = raw pair(unity,z);
+            int128:n = k >> 108i128;
+            while (n > 0i128) decreases n {
+                if ((n & 1i128) != 0i128) { r = raw multiply(r,b); }
+                n = n >> 1i128;
+                if (n != 0i128) { b = raw multiply(b,b); }
+            }
+            if (!u.neg) { pass r; }
+            W:d = raw sum(raw square(r.r),raw square(r.i));
+            pass raw pair(raw quot(r.r,d),raw flip(raw quot(r.i,d)));
+        }
+    }
+    Pair:log = raw pair(raw log_radius(x,y,c),raw argument(y,x,c));
+    Pair:t = raw multiply(log,raw pair(u,v));
+    Pair:angle = raw phase(t.i,digits,c);
+    W:h = raw ex(t.r,c);
+    pass raw pair(raw product(h,angle.r),raw product(h,angle.i));
+};
+
+pub func:finite_plane = Pair(Real->:a, Real->:b, Real->:u, Real->:v, int32:op,
+        int64:digits, wild int128->:c, FP->:fp, int32->:err) never fails {
+    W:x = raw from_real(a);
+    W:y = raw from_real(b);
+    W:z = raw zero(false);
+    if (op == 0i32) { pass raw pair(raw norm(x,y),z); }
+    if (op == 1i32) { pass raw pair(raw argument(y,x,c),z); }
+    if (op == 6i32) { pass raw principal_root(x,y); }
+    if (op == 7i32) {
+        W:h = raw ex(x,c);
+        W:s = z;
+        W:t = z;
+        drop circular(b,@s,@t,digits,c);
+        pass raw pair(raw product(h,t),raw product(h,s));
+    }
+    if (op == 8i32) {
+        W:arg = raw argument(y,x,c);
+        if (x.m == 0i128 && y.m == 0i128) {
+            drop pole(fp,err);
+            pass raw pair(raw inf_part(true),arg);
+        }
+        pass raw pair(raw log_radius(x,y,c),arg);
+    }
+    if (op == 9i32) {
+        pass raw power_pair(x,y,raw from_real(u),raw from_real(v),digits,c,fp,err);
+    }
+    if (op <= 12i32) { pass raw trigonometric(a,y,op,digits,c); }
+    if (op <= 15i32) { pass raw trigonometric(b,x,op,digits,c); }
+    if (op == 18i32) { pass raw swap(raw inverse_tanh(y,x,c,fp,err)); }
+    if (op == 21i32) { pass raw inverse_tanh(x,y,c,fp,err); }
+    if (op == 19i32) { pass raw swap(raw inverse_sine(y,x,16i32,c)); }
+    pass raw inverse_sine(x,y,op,c);
+};

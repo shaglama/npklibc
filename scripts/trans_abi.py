@@ -18,7 +18,7 @@ def atan_ratio(n, d, scale):
     return total
 
 
-def tables():
+def tables(advanced=False):
     # Machin's identity. Retain enough 2/pi limbs for exponent 16383,
     # a full 64-bit significand and the 244-bit reduction window.
     scale = 1 << (16768+192)
@@ -43,6 +43,11 @@ def tables():
             else:
                 vals.append(circle/4 - Decimal(atan_ratio(16-i,16+i,s))/s)
         table("constants",128,[round(v*(1<<108)) for v in vals])
+
+        if advanced:
+            from advanced_abi import coefficients
+            table("coeff",128,[round(v*(1<<108)) for v in coefficients(circle)])
+            return
 
         # Split log coefficients into a multiple of 2^-36 and the
         # residual. Index 128 contains ln(2)/128.

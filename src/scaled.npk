@@ -1,0 +1,166 @@
+// A normalized Q108 magnitude and an independent binary exponent.
+// Keeping the sign separate preserves the side of a cut even at zero.
+mod:scaled;
+use "./binary.npk".*;
+use "./fixed_point.npk".*;
+use "./exponential.npk".*;
+use "./angles.npk".*;
+pub struct:W = { int128:m; int64:e; bool:neg; };
+pub func:wide = W(int128:m, int64:e, bool:neg) never fails {
+    int128:a = m;
+    int64:k = 0i64;
+    if (m != 0i128) { k = e + (raw split(@a)); }
+    pass W{m: a,e: k,neg: neg};
+};
+pub func:number = W(int128:m) never fails {
+    pass raw wide(raw mag(m),0i64,m < 0i128);
+};
+pub func:from_real = W(Real->:x) never fails {
+    pass W{m: raw mant(x),e: x.e,neg: x.minus};
+};
+pub func:one = W() never fails { pass W{m: raw qone(),e: 0i64,neg: false}; };
+pub func:zero = W(bool:s) never fails { pass W{m: 0i128,e: 0i64,neg: s}; };
+pub func:signed = W(W:a, bool:s) never fails { pass W{m: a.m,e: a.e,neg: s}; };
+pub func:flip = W(W:a) never fails { pass raw signed(a,!a.neg); };
+pub func:shift = W(W:a, int64:e) never fails { pass W{m: a.m,e: a.e+e,neg: a.neg}; };
+pub func:greater = bool(W:a, W:b) never fails {
+    pass a.m != 0i128 && (b.m == 0i128 || a.e > b.e || (a.e == b.e && a.m > b.m));
+};
+pub func:sum = W(W:x, W:y) never fails {
+    if (x.m == 0i128) { pass y; }
+    if (y.m == 0i128) { pass x; }
+    W:a = x;
+    W:b = y;
+    if (raw greater(y,x)) { a = y; b = x; }
+    int64:n = a.e-b.e;
+    if (n > 108i64) { pass a; }
+    int128:d = b.m >> (n =>! int128);
+    pass raw wide(is (a.neg == b.neg) : a.m+d : a.m-d,a.e,a.neg);
+};
+pub func:diff = W(W:a, W:b) never fails { pass raw sum(a,raw flip(b)); };
+pub func:product = W(W:a, W:b) never fails {
+    pass raw wide(raw mul(a.m,b.m),a.e+b.e,a.neg != b.neg);
+};
+pub func:quot = W(W:a, W:b) never fails {
+    pass raw wide(raw mul(a.m,raw reciprocal(b.m)),a.e-b.e,a.neg != b.neg);
+};
+pub func:square = W(W:a) never fails { pass raw product(a,a); };
+pub func:radical = W(W:a) never fails {
+    int64:k = a.e & 1i64;
+    pass raw wide(raw root(a.m << (k =>! int128)),(a.e-k)/2i64,false);
+};
+pub func:norm = W(W:a, W:b) never fails {
+    pass raw radical(raw sum(raw square(a),raw square(b)));
+};
+pub func:store = NIL(int64:p, int64:w, W:a, FP->:fp, int32->:err) never fails {
+    drop finish_real(p,w,a.neg,a.m,a.e,fp,err);
+    pass NIL;
+};
+pub func:small_q = int128(W:a) never fails {
+    if (a.e < -108i64 || a.m == 0i128) { pass 0i128; }
+    int128:v = a.m;
+    if (a.e < 0i64) { v = v >> ((0i64-a.e) =>! int128); }
+    else { v = v << (a.e =>! int128); }
+    pass is (a.neg) : 0i128-v : v;
+};
+pub func:ln = W(W:a, wild int128->:c) never fails {
+    int64:e = 0i64;
+    int128:v = raw natural(a.m,a.e,@e,c);
+    pass raw wide(raw mag(v),e,v < 0i128);
+};
+pub func:ln1 = W(W:a, wild int128->:c) never fails {
+    if (a.m == 0i128 || a.e < -80i64) { pass a; }
+    if (a.e < -2i64) {
+        pass raw wide(raw mul(a.m,raw slope(raw small_q(a),c)),a.e,a.neg);
+    }
+    pass raw ln(raw sum(raw one(),a),c);
+};
+pub func:ex = W(W:a, wild int128->:c) never fails {
+    if (a.e >= 16i64 && a.m != 0i128) {
+        pass raw shift(raw one(),is (a.neg) : -100000i64 : 100000i64);
+    }
+    int128:t = raw small_q(a);
+    int128:k = ((raw mul(t,c[1i64])) + (1i128 << 107i128)) >> 108i128;
+    int128:r = t-k*c[0i64];
+    pass raw wide((raw qone())+(raw minus_one(r,c)),k =>! int64,false);
+};
+pub func:argument = W(W:y, W:x, wild int128->:c) never fails {
+    W:a = raw zero(false);
+    if (y.m != 0i128) {
+        if (x.m == 0i128) { a = raw number(c[3i64]); }
+        else {
+            bool:swap = raw greater(y,x);
+            W:z = is (swap) : raw quot(x,y) : raw quot(y,x);
+            z.neg = false;
+            if (z.e >= -36i64) { z = raw number(raw octant(raw small_q(z),c)); }
+            a = is (swap) : raw diff(raw number(c[3i64]),z) : z;
+        }
+    }
+    if (x.neg) { a = raw diff(raw number(c[7i64]),a); }
+    pass raw signed(a,y.neg);
+};
+
+// For small inputs the odd series avoids cancellation between exp(x)
+// and exp(-x). For large inputs keep the scale outside both terms.
+pub func:hyper = NIL(W:x, W->:sh, W->:ch, wild int128->:c) never fails {
+    if (x.m == 0i128 || x.e < -35i64) { (<-sh) = x; (<-ch) = raw one(); pass NIL; }
+    if (x.e < -1i64) {
+        int128:t = raw small_q(x);
+        int128:z = raw mul(t,t);
+        int128:a = c[33i64];
+        int128:b = c[32i64];
+        int64:i = 24i64;
+        while (i > 0i64) decreases i {
+            i = i-2i64;
+            a = c[9i64+i] + (raw mul(a,z));
+            b = c[8i64+i] + (raw mul(b,z));
+        }
+        (<-sh) = raw wide(raw mul(x.m,a),x.e,x.neg);
+        (<-ch) = raw number(b);
+        pass NIL;
+    }
+    W:h = raw ex(raw signed(x,false),c);
+    W:l = raw quot(raw one(),h);
+    (<-sh) = raw signed(raw shift(raw diff(h,l),-1i64),x.neg);
+    (<-ch) = raw shift(raw sum(h,l),-1i64);
+    pass NIL;
+};
+
+// acosh(1+d) also appears in the complex inverse functions.
+pub func:acosh1 = W(W:d, wild int128->:c) never fails {
+    W:k = raw sum(raw shift(raw one(),1i64),d);
+    pass raw ln1(raw sum(d,raw radical(raw product(d,k))),c);
+};
+pub func:inv_sinh = W(W:x, wild int128->:c) never fails {
+    W:r = raw norm(x,raw one());
+    W:d = raw quot(raw square(x),raw sum(raw one(),r));
+    pass raw ln1(raw sum(x,d),c);
+};
+
+// Reduce the original C significand, before applying any other scaling.
+pub func:circular = NIL(Real->:x, W->:s, W->:h, int64:digits, wild int128->:c) never fails {
+    if (x.m == 0u64 || x.e < -40i64) {
+        (<-s) = raw from_real(x);
+        (<-h) = raw one();
+        pass NIL;
+    }
+    int32:q = 0i32;
+    int64:k = 0i64;
+    bool:neg = false;
+    int128:r = raw reduce(x,digits,c,@q,@k,@neg);
+    drop reconstruct(r,k,q,neg,x.minus,s,h,c);
+    pass NIL;
+};
+
+pub func:reconstruct = NIL(int128:r, int64:k, int32:q, bool:neg, bool:minus,
+        W->:s, W->:h, wild int128->:c) never fails {
+    int128:t = raw mul(r,r);
+    if (k < -48i64) { t = 0i128; }
+    else { t = t >> ((0i64-2i64*k) =>! int128); }
+    W:a = raw wide(raw mul(r,raw series(t,1i64,c)),k,neg);
+    W:b = raw number(raw series(t,0i64,c));
+    if ((q & 1i32) != 0i32) { W:temp = a; a = b; b = raw flip(temp); }
+    (<-s) = raw signed(a,(a.neg != minus) != (q >= 2i32));
+    (<-h) = raw signed(b,b.neg != (q >= 2i32));
+    pass NIL;
+};
