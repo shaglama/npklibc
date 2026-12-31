@@ -6,7 +6,7 @@ import struct
 import subprocess
 
 from cc import LOCAL, MUSL, WARNINGS
-from tls_checks import check, headers
+from elf import check, headers
 
 PIE = ["-static", "-pie", "--no-dynamic-linker", "-z", "text", "-z", "now", "-z", "relro"]
 PACK = ["-z", "pack-relative-relocs"]

@@ -4,6 +4,7 @@ bits 64
 default rel
 global _start:function, environ:data, getpagesize:function, __npk_vdso:data
 global __npk_fini:function
+global __dso_handle:data weak hidden
 extern main, _Exit, exit, __npk_tls_init, __ehdr_start
 extern __preinit_array_start, __preinit_array_end, __init_array_start, __init_array_end
 extern __fini_array_start, __fini_array_end
@@ -17,6 +18,7 @@ tcb: resb 432                   ; tls.Thread, also used before reading PT_TLS
 environ: resq 1
 __npk_vdso: resq 1
 fini_cursor: resq 1
+__dso_handle: resq 1            ; static image token for __cxa_thread_atexit
 page_size: resd 1
 
 section .text

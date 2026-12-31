@@ -1,25 +1,12 @@
 """Static ELF TLS, private thread records, stack checks and destructor lifetime."""
 import signal
-import struct
 import subprocess
 
 from cc import compile_c, LOCAL
+from elf import PHDR, check, headers
+from pie_checks import link, PACK
 
-PHDR = struct.Struct("<II6Q")
 WORKER = ["tests/tls.c", "tests/tls_image.c"]
-
-
-def check(ok, message):
-    if not ok:
-        raise SystemExit(message)
-
-
-def headers(path):
-    data = path.read_bytes()
-    start, = struct.unpack_from("<Q", data, 32)
-    size, count = struct.unpack_from("<HH", data, 54)
-    check(size == PHDR.size, f"{path} unexpected ELF64 program headers")
-    return [(pos, PHDR.unpack_from(data, pos)) for pos in range(start, start+size*count, size)]
 
 
 def image(path):
@@ -96,13 +83,17 @@ def exercise(root, executable, run, suite=False):
     linker = "npkld" if suite else "ld.lld"
     for cc in ("gcc", "clang"):
         path = root / ("tls-cpp-" + cc)
-        subprocess.run([cc, "-std=c++17", "-"+level, *LOCAL, "-fno-builtin", "-fno-rtti",
+        subprocess.run([cc, "-std=c++17", "-fPIE", "-"+level, *LOCAL, "-fno-builtin", "-fno-rtti",
                         "-fno-exceptions", "-c", "examples/tls.cpp", "-o", path.with_suffix(".o")],
                        check=True)
         subprocess.run([linker, "-static", "--gc-sections", "-o", path, root / "crt1.o",
                         path.with_suffix(".o"), root / "libc.a"], check=True)
         executable(path)
         check(run(path) == b"OK\n", f"{path} C++ thread_local destructors")
+        for ld in ([linker] if suite else [linker, "ld.bfd"]):
+            pie = root / f"tls-cpp-{cc}-pie-{ld}"
+            link(root, path.with_suffix(".o"), pie, ld, PACK)
+            check(run(pie) == b"OK\n", f"{pie} C++ thread_local destructors")
     if not suite:
         for lib in ("glibc", "musl"):
             path = root / ("tls-workers-" + lib)

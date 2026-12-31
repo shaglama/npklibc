@@ -176,7 +176,7 @@ def symbols(path, flag):
 
 
 def artifacts(root):
-    startup = ["__npk_fini", "__npk_vdso", "_start", "environ", "getpagesize"]
+    startup = ["__dso_handle", "__npk_fini", "__npk_vdso", "_start", "environ", "getpagesize"]
     for archive, entry, extra in (("libc.a", "crt1.o", []), ("libc-pie.a", "rcrt1.o", ["__npk_relocate"])):
         exported = symbols(root / archive, "--defined-only")
         require(sorted(exported) == sorted(PUBLIC + FLOOR + extra), f"{root / archive} unexpected exports")
