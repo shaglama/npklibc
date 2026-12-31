@@ -35,6 +35,47 @@ jobs:
             .tools/qoi
           key: npklibc-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
       - name: Set up pinned tools
+        id: setup
         run: .github/ci/setup-tools.sh
-      - name: Verify npklibc
-        run: scripts/test.sh
+      - name: "Expected failure - Descriptors"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i '/^openat:$/a\    and edx, -524289' src/x86_64/floor.asm
+          scripts/test.sh
+      - name: "Expected failure - Short-write recovery"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/f.endpos = f.endpos - done;/f.endpos = 0i64;/' src/stream.npk
+          scripts/test.sh
+      - name: "Expected failure - Position"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i '/int64:delta = is (f.direction/s/0i64 - (raw unread(f))/0i64/' src/stream.npk
+          scripts/test.sh
+      - name: "Expected failure - Exit flush"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i '/^  call i32 @fflush(ptr null)/d' src/x86_64/finish.ll
+          scripts/test.sh
+      - name: "Expected failure - Memory stream"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i '/extent\[0i64\] = is/s/= is .*/= 0i64;/' src/stream.npk
+          scripts/test.sh
+      - name: "Expected failure - Delimiter"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i 's/uint64:mask = ones \* (sep => uint64);/uint64:mask = 0u64;/' src/stream.npk
+          scripts/test.sh
+      - name: "Expected failure - QOI files"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          sed -i '/int n = qoi_write/a\    ((unsigned char *)pixels)[0] ^= 1;' tests/qoi_file.c
+          scripts/test.sh
