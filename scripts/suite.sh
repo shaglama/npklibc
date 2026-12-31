@@ -18,7 +18,7 @@ npkmake -B -f tests/suite.mk build/suite/shout
 printf 'NITPICK SUITE\n' >build/suite/expected
 build/suite/shout Nitpick suite >build/suite/actual
 cmp build/suite/expected build/suite/actual
-for src in tests/{compare,numbers,text,util,heap,finish}.c examples/pixels.c; do
+for src in tests/{compare,numbers,descriptors,streams,memory,text,util,heap,finish,qoi_file}.c examples/{pixels,copy}.c; do
     name=$(basename "$src" .c)
     npkcee -std=c17 -O2 -ffreestanding -fno-builtin -fno-stack-protector -nostdinc -Iinclude \
         -I.tools/qoi -c "$src" -o "build/suite/$name.o"

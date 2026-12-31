@@ -106,3 +106,40 @@ For 10,000 consecutive allocations cycling through 2,047, 2,048 and 2,049 bytes,
 | 96 live slots, mixed sizes | 58.77 | 534.25 | 76.60 |
 
 On this VM npklibc was faster than both references in the mixed trace and near 2 KiB. Small requests still took nearly three times as long as glibc. These tests do not measure concurrent allocation, fragmentation over long runs or general program speed. In the same run the stock Nitpick string probe rose from 1,778 to 10,211 ns between 2,048 and 2,049 bytes. The separate C heap does not change that runtime behavior.
+
+## N07 — open_memstream length after seeking back to the end
+
+[The reduced program](memsize.c) writes six bytes, changes the second one and seeks to offset six. All three libraries report position six before close. With no more writes, glibc 2.43 and npklibc publish size six on close. The pinned musl 1.2.5 publishes two, the position following the edit. We follow the [POSIX open_memstream rule](https://man7.org/linux/man-pages/man3/open_memstream.3p.html) and report the smaller of the current position and the maximum written length. We keep that maximum across seeks. A subsequent write beyond the end fills the gap with zero bytes.
+
+`scripts/test.sh` records each result and requires six from npklibc at both optimization levels. The number returned by each executable is the published size. To reproduce after the test run, use
+
+```sh
+for lib in glibc musl npklibc; do
+    "build/O2/memsize-$lib"
+    echo "$lib size $?"
+done
+```
+
+[The shared test](../tests/memory.c) also writes one more byte after the seek. That case agrees across the three libraries. The fixed buffer tests exercise the separate [fmemopen rules](https://www.man7.org/linux/man-pages/man3/fmemopen.3p.html) for read, write and append modes.
+
+## N08 — the cost of reading a line one byte at a time
+
+[streams.c](streams.c) writes roughly 2 MiB of fixed-size newline-terminated records to a temporary file, flushes, reads the records with fread, rewinds and repeats with getline. It reuses the line allocation. Each phase checks the count and the read phases check the delimiter and final record. Writes include the final flush. Reads use the page cache. Record lengths include the newline.
+
+[The raw samples](2026-12-31-streams.csv) use the VM and compiler versions in N01, CPU 0, a warm-up and seven rotated runs per library. Median monotonic time in nanoseconds per record follows. The first three columns use the final code. The last column shows the original npklibc line reader from `3901e92` linked with the same harness.
+
+| Operation and bytes | npklibc | musl | glibc | Earlier npklibc getline |
+| --- | ---: | ---: | ---: | ---: |
+| fread 2,048 | 723 | 1,141 | 594 | |
+| fread 16,384 | 2,418 | 2,750 | 2,430 | |
+| fwrite 2,048 | 1,201 | 1,646 | 1,023 | |
+| fwrite 16,384 | 5,190 | 5,430 | 6,400 | |
+| getline 64 | 63 | 85 | 34 | 853 |
+| getline 2,047 | 1,150 | 2,271 | 617 | 27,040 |
+| getline 2,048 | 1,106 | 2,281 | 655 | 27,074 |
+| getline 2,049 | 1,143 | 2,311 | 625 | 26,907 |
+| getline 16,384 | 8,856 | 18,688 | 5,081 | 214,281 |
+
+The first loop called fgetc for every byte. [The revised loop](../src/stream.npk) scans the readable part of a buffer in aligned eight-byte words and checks a possible match bytewise. It copies the resulting chunk through the checked Nitpick byte routine. Refills and pushback still use the ordinary single-character path. We kept the simple loop after a four-word variant gave mixed results. The [page boundary tests](../tests/guards.c) exercise all 256 delimiter values. At 2,048 bytes this took about 1/24 of the original time. It still took 1.69 times as long as glibc. The separate stock Nitpick concatenation test remains in place.
+
+These results measure cached sequential transfers on one VM. They leave substantial work on small records and do not predict cold storage, terminal or multithreaded performance. Recheck with the same script on another machine before generalizing.

@@ -1,0 +1,249 @@
+// The public byte-stream API. Each active stream appears once in list,
+// including the three statically allocated standard streams.
+mod:stdio;
+use "./stream.npk".*;
+use "./heap.npk".*;
+use "./files.npk".*;
+use "./strings.npk".*;
+
+pub func:c_fopen = int64(int64:path, wild uint8->:mode, int64->:list, Heap->:h, Errors->:err) never fails {
+    int64:flags = raw parse_mode(mode);
+    if (flags == 0i64) { err.code = 22i32; pass 0i64; }
+    int64:p = raw reserve(h, err);
+    if (p == 0i64) { pass 0i64; }
+    int64:file = raw open_path(path, flags, err);
+    if (file < 0i64) { drop dispose(h, p); pass 0i64; }
+    pass raw attach(p, file, flags, list);
+};
+
+pub func:c_fdopen = int64(int32:file, wild uint8->:mode, int64->:list, Heap->:h, Errors->:err) never fails {
+    int64:flags = raw parse_mode(mode);
+    if (flags == 0i64) { err.code = 22i32; pass 0i64; }
+    int64:p = raw reserve(h, err);
+    if (p == 0i64) { pass 0i64; }
+    if ((raw adopt(file => int64, flags, err)) != 0i32) { drop dispose(h, p); pass 0i64; }
+    pass raw attach(p, file => int64, flags, list);
+};
+
+pub func:c_fileno = int32(wild Stream->:f, Errors->:err) never fails {
+    if (f.file < 0i64) { err.code = 9i32; pass 0i32 - 1i32; }
+    pass f.file =>! int32;
+};
+
+pub func:c_fflush = int32(int64:p, int64->:list, Errors->:err) never fails {
+    if (p != 0i64) { pass raw sync(raw stream(p), err); }
+    int64:cur = <-list;
+    int32:rc = 0i32;
+    while (cur != 0i64) unbounded {
+        wild Stream->:f = raw stream(cur);
+        if ((f.direction == 2i64 || f.kind == 2i64) && (raw sync(f, err)) != 0i32) { rc = 0i32 - 1i32; }
+        cur = f.next;
+    }
+    pass rc;
+};
+
+pub func:c_fclose = int32(int64:p, int64->:list, Heap->:h, Errors->:err) never fails {
+    wild Stream->:f = raw stream(p);
+    int32:rc = 0i32;
+    if (f.direction == 2i64 || f.kind == 2i64) { rc = raw sync(f, err); }
+    if (f.kind == 0i64) {
+        // A duplicated descriptor can outlive the stream. Return any
+        // read-ahead to seekable files before releasing our descriptor.
+        int64:back = raw unread(f);
+        if (back > 0i64) { discard(sys(8i64, f.file, 0i64 - back, 1i64) ?| 0i64); }
+        Result<int64>:r = sys(3i64, f.file);
+        if (r.is_error && rc == 0i32) { rc = raw failed(err); }
+    }
+    if ((<-list) == p) { (<-list) = f.next; }
+    else {
+        int64:cur = <-list;
+        while (cur != 0i64) unbounded {
+            wild Stream->:prev = raw stream(cur);
+            if (prev.next == p) { prev.next = f.next; break; }
+            cur = prev.next;
+        }
+    }
+    drop dispose(h, f.owned);
+    if (f.internal != 0i64) { drop dispose(h, f.base); }
+    if (f.dynamic != 0i64) { drop dispose(h, p); }
+    else { f.file = 0i64 - 1i64; f.access = 0i64; }
+    pass rc;
+};
+
+pub func:c_freopen = int64(int64:path, wild uint8->:mode, int64:p, int64->:list, Heap->:h, Errors->:err) never fails {
+    wild Stream->:f = raw stream(p);
+    int64:flags = raw parse_mode(mode);
+    discard(raw sync(f, err));
+    bool:ok = false;
+    if (flags == 0i64 || f.kind != 0i64) { err.code = 22i32; }
+    else if (path == 0i64) {
+        if ((flags & 16i64) != 0i64) { err.code = 22i32; }
+        else if ((raw adopt(f.file, flags, err)) == 0i32) {
+            ok = true;
+            if ((flags & 4i64) == 0i64) {
+                int64:previous = sys(72i64, f.file, 3i64) ?| 0i64;
+                if ((previous & 1024i64) != 0i64) {
+                    Result<int64>:a = sys(72i64, f.file, 4i64, previous & (~1024i64));
+                    if (a.is_error) { discard(raw failed(err)); ok = false; }
+                }
+            }
+            int64:origin = is ((flags & 7i64) == 6i64) : 2i64 : 0i64;
+            discard(sys(8i64, f.file, 0i64, origin) ?| 0i64);
+            if ((flags & 8i64) != 0i64) {
+                Result<int64>:t = sys(77i64, f.file, 0i64);
+                if (t.is_error) { discard(raw failed(err)); ok = false; }
+            }
+        }
+    } else {
+        int64:fresh = raw open_path(path, flags, err);
+        if (fresh >= 0i64) {
+            int64:opts = is ((flags & 32i64) != 0i64) : 524288i64 : 0i64;
+            Result<int64>:r = sys(292i64, fresh, f.file, opts);
+            if (r.is_error) { discard(raw failed(err)); }
+            else { ok = true; }
+            discard(sys(3i64, fresh) ?| 0i64);
+        }
+    }
+    if (!ok) {
+        int32:why = err.code;
+        discard(raw c_fclose(p, list, h, err));
+        err.code = why;
+        pass 0i64;
+    }
+    drop dispose(h, f.owned);
+    drop initialize(p, f.file, flags);
+    pass p;
+};
+
+pub func:c_setvbuf = int32(int64:p, int64:buf, int32:mode, int64:size, Heap->:h, Errors->:err) never fails {
+    wild Stream->:f = raw stream(p);
+    if (mode < 0i32 || mode > 2i32 || f.direction != 0i64 || (mode != 2i32 && size < 0i64)) {
+        err.code = 22i32;
+        pass 0i32 - 1i32;
+    }
+    int64:address = p + 176i64;
+    int64:n = 4096i64;
+    int64:owned = 0i64;
+    if (mode != 2i32 && size != 0i64) {
+        n = size;
+        if (buf != 0i64) { address = buf; }
+        else if (n > 4096i64) {
+            owned = raw c_malloc(n, h, @err.code);
+            if (owned == 0i64) { pass 0i32 - 1i32; }
+            address = owned;
+        }
+    }
+    drop dispose(h, f.owned);
+    f.owned = owned;
+    f.buf = address;
+    f.capacity = n;
+    f.policy = mode => int64;
+    pass 0i32;
+};
+
+pub func:c_setbuf = int32(int64:p, int64:buf, Heap->:h, Errors->:err) never fails {
+    pass raw c_setvbuf(p, buf, is (buf == 0i64) : 2i32 : 0i32, 4096i64, h, err);
+};
+
+func:extent = int64(wild Stream->:f, int64:width, int64:count, Errors->:err) never fails {
+    if (width == 0i64 || count == 0i64) { pass 0i64; }
+    if (width < 0i64 || count < 0i64 || count > 140737488355328i64 / width) {
+        discard(raw bad(f, err, 75i32));
+        pass 0i64;
+    }
+    pass width * count;
+};
+
+pub func:c_fread = int64(wild uint8->:dest, int64:width, int64:count, wild Stream->:f, int64->:list, Errors->:err) never fails {
+    int64:n = raw extent(f, width, count, err);
+    if (n == 0i64) { pass 0i64; }
+    pass (raw receive(f, dest, n, list, err)) / width;
+};
+
+pub func:c_fwrite = int64(wild uint8->:src, int64:width, int64:count, wild Stream->:f, Heap->:h, Errors->:err) never fails {
+    int64:n = raw extent(f, width, count, err);
+    if (n == 0i64) { pass 0i64; }
+    pass (raw send(f, src, n, h, err)) / width;
+};
+
+pub func:c_fgetc = int32(wild Stream->:f, int64->:list, Errors->:err) never fails {
+    uint8:c = 0u8;
+    if ((raw receive(f, (@c) =>! wild uint8->, 1i64, list, err)) != 1i64) { pass 0i32 - 1i32; }
+    pass c => int32;
+};
+
+pub func:c_getchar = int32(int64->:input, int64->:list, Errors->:err) never fails {
+    pass raw c_fgetc(raw stream(<-input), list, err);
+};
+pub func:c_ungetc = int32(int32:c, wild Stream->:f, Errors->:err) never fails {
+    pass raw push_back(f, c, err);
+};
+
+pub func:c_fgets = wild uint8->(wild uint8->:dest, int32:n, wild Stream->:f, int64->:list, Errors->:err) never fails {
+    if (n <= 0i32) { pass NULL; }
+    int64:i = 0i64;
+    while (i < (n => int64) - 1i64) unbounded {
+        int64:chunk = raw line_chunk(f, (@dest[i]) =>! wild uint8->, (n => int64) - 1i64 - i, 10u8);
+        if (chunk > 0i64) {
+            i = i + chunk;
+            if (dest[i - 1i64] == 10u8) { break; }
+            continue;
+        }
+        int32:c = raw c_fgetc(f, list, err);
+        if (c < 0i32) {
+            if (i == 0i64 || f.eof == 0i64) { pass NULL; }
+            break;
+        }
+        dest[i] = c =>! uint8;
+        i = i + 1i64;
+        if (c == 10i32) { break; }
+    }
+    dest[i] = 0u8;
+    pass dest;
+};
+
+pub func:c_fputc = int32(int32:c, wild Stream->:f, Heap->:h, Errors->:err) never fails {
+    uint8:b = (c & 255i32) =>! uint8;
+    if ((raw send(f, (@b) =>! wild uint8->, 1i64, h, err)) != 1i64) { pass 0i32 - 1i32; }
+    pass b => int32;
+};
+pub func:c_putchar = int32(int32:c, int64->:output, Heap->:h, Errors->:err) never fails {
+    pass raw c_fputc(c, raw stream(<-output), h, err);
+};
+
+pub func:c_fputs = int32(wild uint8->:src, wild Stream->:f, Heap->:h, Errors->:err) never fails {
+    int64:n = raw c_strlen(src);
+    if ((raw send(f, src, n, h, err)) != n) { pass 0i32 - 1i32; }
+    pass 0i32;
+};
+
+pub func:c_puts = int32(wild uint8->:src, int64->:output, Heap->:h, Errors->:err) never fails {
+    wild Stream->:f = raw stream(<-output);
+    if ((raw c_fputs(src, f, h, err)) < 0i32) { pass 0i32 - 1i32; }
+    pass raw c_fputc(10i32, f, h, err);
+};
+
+pub func:c_feof = int32(wild Stream->:f) never fails { pass f.eof =>! int32; };
+pub func:c_ferror = int32(wild Stream->:f) never fails { pass f.problem =>! int32; };
+pub func:c_clearerr = int32(wild Stream->:f) never fails {
+    f.problem = 0i64;
+    f.eof = 0i64;
+    pass 0i32;
+};
+pub func:c_ftell = int64(wild Stream->:f, Errors->:err) never fails { pass raw tell(f, err); };
+pub func:c_fseek = int32(wild Stream->:f, int64:n, int32:how, Errors->:err) never fails {
+    pass raw seek(f, n, how, err);
+};
+pub func:c_fgetpos = int32(wild Stream->:f, int64->:out, Errors->:err) never fails {
+    int64:n = raw tell(f, err);
+    if (n < 0i64) { pass 0i32 - 1i32; }
+    (<-out) = n;
+    pass 0i32;
+};
+pub func:c_fsetpos = int32(wild Stream->:f, int64->:pos, Errors->:err) never fails {
+    pass raw seek(f, <-pos, 0i32, err);
+};
+pub func:c_rewind = int32(wild Stream->:f, Errors->:err) never fails {
+    discard(raw seek(f, 0i64, 0i32, err));
+    pass raw c_clearerr(f);
+};

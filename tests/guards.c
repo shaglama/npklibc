@@ -1,7 +1,9 @@
-/* Test-only Linux fixture. Protect pages on both sides of the data, even
-   before npklibc has mprotect. Each input can end on the last readable byte. */
+/* Test-only Linux fixture. Protect pages on both sides of the data, independently
+   of the public mprotect implementation. Each input can end on the last readable byte. */
 #define _POSIX_C_SOURCE 200809L
 #include <string.h>
+#include <stdio.h>
+#include <stdlib.h>
 
 static char pages[5 * 4096] __attribute__((aligned(4096)));
 
@@ -34,5 +36,27 @@ int main(void)
         if (memmove(dst, src, size) != dst || memmove(src, dst, size) != src)
             return 7;
     }
+    /* Delimiters at every alignment and at the final readable byte.
+       A second pass without the delimiter must stop at the same page. */
+    char *line = NULL;
+    size_t cap = 0;
+    for (int sep = 0; sep <= 255; ++sep) {
+        for (int offset = 0; offset < 8; ++offset) {
+            size_t n = 65 + offset + (sep % 32);
+            char *src = pages + 8192 - n;
+            memset(src, sep ^ 1, n);
+            size_t at = n - 1 - (sep % 32);
+            src[at] = (char)sep;
+            FILE *f = fmemopen(src, n, "r");
+            if (!f || getdelim(&line, &cap, sep, f) != (ssize_t)(at + 1) ||
+                memcmp(src, line, at + 1) || line[at + 1]) return 8;
+            if (fclose(f)) return 10;
+            src[at] = (char)(sep ^ 1);
+            f = fmemopen(src, n, "r");
+            if (!f || getdelim(&line, &cap, sep, f) != (ssize_t)n ||
+                memcmp(src, line, n) || line[n] || !feof(f) || fclose(f)) return 9;
+        }
+    }
+    free(line);
     return 0;
 }

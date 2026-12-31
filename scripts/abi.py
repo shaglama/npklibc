@@ -56,7 +56,54 @@ SIGNATURES = {
         "aligned_alloc": "addr i64 i64:heap errno",
         "posix_memalign": "i32 ptr i64 i64:heap",
     },
+    "extended": {
+        "tmpfile": "addr:streams heap errno",
+        "fmemopen": "addr addr i64 ptr:streams heap errno",
+        "open_memstream": "addr addr addr:streams heap errno",
+        "getline": "i64 addr addr ptr:streams heap errno", "getdelim": "i64 addr addr i32 ptr:streams heap errno",
+    },
+    "stdio": {
+        "fopen": "addr addr ptr:streams heap errno", "fdopen": "addr i32 ptr:streams heap errno",
+        "freopen": "addr addr ptr addr:streams heap errno", "fileno": "i32 ptr:errno",
+        "fclose": "i32 addr:streams heap errno", "fflush": "i32 addr:streams errno",
+        "setvbuf": "i32 addr addr i32 i64:heap errno", "setbuf": "void addr addr:heap errno",
+        "fread": "i64 ptr i64 i64 ptr:streams errno", "fwrite": "i64 ptr i64 i64 ptr:heap errno",
+        "fgetc": "i32 ptr:streams errno", "getchar": "i32:stdin streams errno", "ungetc": "i32 i32 ptr:errno",
+        "fgets": "ptr ptr i32 ptr:streams errno", "fputc": "i32 i32 ptr:heap errno",
+        "putchar": "i32 i32:stdout heap errno", "fputs": "i32 ptr ptr:heap errno",
+        "puts": "i32 ptr:stdout heap errno", "feof": "i32 ptr", "ferror": "i32 ptr",
+        "clearerr": "void ptr", "ftell": "i64 ptr:errno", "fseek": "i32 ptr i64 i32:errno",
+        "fgetpos": "i32 ptr ptr:errno", "fsetpos": "i32 ptr ptr:errno", "rewind": "void ptr:errno",
+    },
+    "files": {
+        "remove": "i32 ptr:errno", "mkstemp": "i32 ptr:errno",
+        "mkostemp": "i32 ptr i32:errno", "mkdtemp": "ptr ptr:errno",
+    },
     "io": {
+        "__npk_openat": "i32 i32 ptr i32 i32",
+        "creat": "i32 ptr i32",
+        "__npk_fcntl": "i32 i32 i32 i64",
+        "lseek": "i64 i32 i64 i32",
+        "dup": "i32 i32",
+        "dup2": "i32 i32 i32",
+        "dup3": "i32 i32 i32 i32",
+        "pipe": "i32 ptr",
+        "pipe2": "i32 ptr i32",
+        "access": "i32 ptr i32",
+        "stat": "i32 ptr ptr",
+        "lstat": "i32 ptr ptr",
+        "fstat": "i32 i32 ptr",
+        "fstatat": "i32 i32 ptr ptr i32",
+        "umask": "i32 i32",
+        "mkdir": "i32 ptr i32",
+        "rmdir": "i32 ptr",
+        "symlink": "i32 ptr ptr",
+        "truncate": "i32 ptr i64",
+        "ftruncate": "i32 i32 i64",
+        "unlink": "i32 ptr",
+        "unlinkat": "i32 i32 ptr i32",
+        "rename": "i32 ptr ptr",
+        "renameat": "i32 i32 ptr i32 ptr",
         "read": "i64 i32 ptr i64", "write": "i64 i32 ptr i64", "close": "i32 i32",
         "mmap": "addr addr i64 i32 i32 i32 i64", "mprotect": "i32 addr i64 i32",
         "munmap": "i32 addr i64",
@@ -131,13 +178,41 @@ success:""")
     print("}")
 
 
+def standard_streams(ir):
+    # Keep the C globals ready even before the first call into the library.
+    # stream.initialize() uses this same header and inline buffer for fopen.
+    shape = "{ " + ", ".join(["i64"] * 22) + " }"
+    if f'%"npk.stream.Stream" = type {shape}' not in ir:
+        sys.exit("unexpected FILE layout")
+    print("@streams = internal global ptr @file0")
+    for fd, name in enumerate(("stdin", "stdout", "stderr")):
+        header = ["i64 0"] * 22
+        header[0] = f"i64 {fd}"
+        header[1] = "i64 1" if not fd else "i64 2"
+        if fd < 2:
+            header[2] = f"i64 ptrtoint (ptr @file{fd + 1} to i64)"
+        header[4] = f"i64 ptrtoint (ptr getelementptr (i8, ptr @file{fd}, i64 176) to i64)"
+        header[5] = "i64 4096"
+        header[6] = ("i64 -1", "i64 -1", "i64 2")[fd]
+        print(f"@file{fd} = internal global {{ [22 x i64], [4096 x i8] }} "
+              f"{{ [22 x i64] [{', '.join(header)}], [4096 x i8] zeroinitializer }}")
+        print(f"@{name} = global ptr @file{fd}")
+    print("@getc = alias i32 (ptr), ptr @fgetc")
+    print("@putc = alias i32 (i32, ptr), ptr @fputc")
+    print("@ftello = alias i64 (ptr), ptr @ftell")
+    print("@fseeko = alias i32 (ptr, i64, i32), ptr @fseek")
+
+
 def emit(unit, ir):
     print('target triple = "x86_64-unknown-linux-gnu"')
     print('declare void @npk_trap(i32) noreturn')
     print('declare ptr @__errno_location()')
     modules = [unit]
     if unit == "core":
-        modules = ["heap", "env", "text"]
+        modules = ["heap", "env", "text", "files", "stdio", "extended"]
+        standard_streams(ir)
+        if '%"npk.files.Errors" = type { i32, i32 }' not in ir:
+            sys.exit("unexpected errno layout")
         print("@environ = external global ptr")
         print("@token = internal global i64 0")
         for struct in ("Owned", "Environment"):

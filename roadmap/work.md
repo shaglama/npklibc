@@ -36,14 +36,14 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 
 | ID | Needs | State | Deliver | Exit test |
 | --- | --- | --- | --- | --- |
-| 201 | 101 | open | open, openat, creat, lseek, fcntl, dup family and pipe | Probe variadic mode, close-on-exec, offsets beyond 4 GiB, short writes and nonblocking pipes |
-| 202 | 201 | open | stat family, access, umask, truncate, unlink, rename and temporary files | Compare layouts and metadata, symlinks, sparse files and exclusive creation |
-| 203 | 104 201 | open | Opaque FILE, stdin, stdout, stderr, fopen, fdopen, fclose | Check mode grammar, append, ownership on failure, descriptor reuse and leak counts |
-| 204 | 203 110 | open | fread, fwrite, fflush, setvbuf and exit flushing | Force split items, full pipe, delayed errors, line buffering and update-stream switches |
-| 205 | 204 | open | getc, putc families, fgets, fputs, puts, ungetc and status flags | Distinguish EOF from 0xff, pushback, clearerr, bounded input and unterminated final line |
-| 206 | 205 | open | ftell, fseek, fgetpos, fsetpos, rewind, freopen and fileno | Logical offsets after read-ahead and pushback, append seeks, failed reopen and ESPIPE |
-| 207 | 206 | open | getline, getdelim, tmpfile, fmemopen and open_memstream | Embedded zeros, growth, borrowed buffers, final NUL and exhaustion |
-| 208 | 202 207 111 | open | Copy program and QOI file round trip | Compare file bytes, outputs after close and truncated-input behavior against both libraries |
+| 201 | 101 | done | open, openat, creat, lseek, fcntl, dup family and pipe | Probe variadic mode, close-on-exec, offsets beyond 4 GiB, short writes and nonblocking pipes |
+| 202 | 201 | done | stat family, access, umask, truncate, unlink, rename and temporary files | Compare layouts and metadata, symlinks, sparse files and exclusive creation |
+| 203 | 104 201 | done | Opaque FILE, stdin, stdout, stderr, fopen, fdopen, fclose | Check mode grammar, append, ownership on failure, descriptor reuse and leak counts |
+| 204 | 203 110 | done | fread, fwrite, fflush, setvbuf and exit flushing | Force split items, full pipe, delayed errors, line buffering and update-stream switches |
+| 205 | 204 | done | getc, putc families, fgets, fputs, puts, ungetc and status flags | Distinguish EOF from 0xff, pushback, clearerr, bounded input and unterminated final line |
+| 206 | 205 | done | ftell, fseek, fgetpos, fsetpos, rewind, freopen and fileno | Logical offsets after read-ahead and pushback, append seeks, failed reopen and ESPIPE |
+| 207 | 206 | done | getline, getdelim, tmpfile, fmemopen and open_memstream | Embedded zeros, growth, borrowed buffers, final NUL and exhaustion |
+| 208 | 202 207 111 | done | Copy program and QOI file round trip | Compare file bytes, outputs after close and truncated-input behavior against both libraries |
 
 ## 3. Common formatting and diagnostics
 

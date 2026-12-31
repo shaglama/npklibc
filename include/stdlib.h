@@ -61,4 +61,11 @@ _Noreturn void quick_exit(int);
 _Noreturn void abort(void);
 _Noreturn void _Exit(int);
 
+#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+int mkstemp(char *);
+char *mkdtemp(char *);
+#endif
+#ifdef _GNU_SOURCE
+int mkostemp(char *, int);
+#endif
 #endif

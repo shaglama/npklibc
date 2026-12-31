@@ -5,7 +5,9 @@ import resource
 import signal
 import subprocess
 import sys
+import tempfile
 import pixels
+import file_programs
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
@@ -19,6 +21,12 @@ __npk_binary_strtoimax __npk_binary_strtoumax
 getenv setenv putenv unsetenv clearenv
 strdup strndup strcat strncat strspn strcspn strpbrk strtok strtok_r strstr
 malloc calloc realloc free aligned_alloc posix_memalign
+tmpfile getline getdelim open_memstream fmemopen
+stdin stdout stderr fopen fdopen freopen fileno fclose fflush setbuf setvbuf fread fwrite
+fgetc getc getchar ungetc fgets fputc putc putchar fputs puts feof ferror clearerr ftell ftello
+fseek fseeko fgetpos fsetpos rewind
+mkstemp mkostemp mkdtemp remove
+open openat fcntl __npk_openat creat __npk_fcntl lseek dup dup2 dup3 pipe pipe2 access stat lstat fstat fstatat umask mkdir rmdir symlink truncate ftruncate unlink unlinkat rename renameat
 tolower toupper read write close mmap mprotect munmap _exit _Exit __errno_location
 """.split()
 FLOOR = "npk_raise __morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
@@ -49,7 +57,7 @@ def artifacts(root):
         if unit == "core":
             allowed.add("environ")
         if unit == "finish":
-            allowed.add("_Exit")
+            allowed.update(["_Exit", "fflush"])
         require(set(refs) <= allowed, f"{unit} unexpected calls {refs}")
     # LLVM can lower a loop back to the very libc routine being defined.
     for unit in ("bytes", "strings"):
@@ -70,8 +78,8 @@ def limit_memory():
     resource.setrlimit(resource.RLIMIT_AS, (24 << 20, 24 << 20))
 
 
-def run(path, *args, status=0, data=b"", limited=False):
-    p = subprocess.run([path, *args], env={"PROBE": "ok"}, input=data,
+def run(path, *args, status=0, data=b"", limited=False, cwd=None):
+    p = subprocess.run([Path(path).absolute(), *args], cwd=cwd, env={"PROBE": "ok"}, input=data,
                        capture_output=True, timeout=30, preexec_fn=limit_memory if limited else None)
     require(p.returncode == status and not p.stderr,
             f"{path} exited {p.returncode}, expected {status}. stderr {p.stderr!r}")
@@ -180,6 +188,56 @@ def qoi(root):
     print(f"{root} QOI matched {len(references[0])} encoded bytes and every decoded pixel")
 
 
+def file_case(path, *args, status=0, data=b"", limited=False):
+    with tempfile.TemporaryDirectory(dir=path.parent) as directory:
+        result = run(path, *args, cwd=directory, status=status, data=data, limited=limited)
+        leftovers = list(Path(directory).iterdir())
+        require(not leftovers, f"{path} leftover files {leftovers}")
+        return result
+
+
+def filesystem(root):
+    compile_c("tests/buffering.c", root / "buffering", "npklibc", root.name)
+    file_case(root / "buffering", limited=True)
+    compile_c("tests/memlimits.c", root / "memlimits", "npklibc", root.name)
+    file_case(root / "memlimits", limited=True)
+    for name in ("descriptors", "streams", "memory"):
+        for lib in ("glibc", "musl", "npklibc"):
+            path = root / (name + "-" + lib)
+            compile_c(f"tests/{name}.c", path, lib, root.name)
+            if lib == "npklibc":
+                executable(path)
+            require(not file_case(path), f"{path} unexpected output")
+        print(f"{root} {name} passed across all three libraries")
+
+    for lib in ("glibc", "musl", "npklibc"):
+        size = root / ("memsize-" + lib)
+        compile_c("research/memsize.c", size, lib, root.name)
+        if lib == "npklibc":
+            run(size, status=6)
+        else:
+            result = subprocess.run([size], timeout=5)
+            require(result.returncode in (2, 6), f"{lib} unexpected memory stream result")
+            print(f"{lib} size after seek and close {result.returncode}")
+        path = root / ("standard-" + lib)
+        compile_c("tests/standard.c", path, lib, root.name)
+        for mode, code, expected in (("normal", 21, b"ABlast\n"), ("quick", 22, b""), ("immediate", 23, b"")):
+            p = subprocess.run([path, mode], input=b"\xff", capture_output=True, timeout=5)
+            require((p.returncode, p.stdout, p.stderr) == (code, expected, b"!"), f"standard streams {p}")
+
+
+def applications(root):
+    for lib in ("glibc", "musl", "npklibc"):
+        copy = root / ("copy-" + lib)
+        image = root / ("qoi_file-" + lib)
+        compile_c("examples/copy.c", copy, lib, root.name)
+        compile_c("tests/qoi_file.c", image, lib, root.name, flags=["-I.tools/qoi"])
+        if lib == "npklibc":
+            executable(copy)
+            executable(image)
+        file_programs.exercise(run, copy, image, root / "pixels-glibc")
+
+
 def differential(root):
     compare(root, "compare", 12997)
 
@@ -205,6 +263,6 @@ def compare(root, name, length):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, smoke, allocation, services, termination, differential, qoi):
+        for test in (artifacts, smoke, allocation, services, termination, differential, qoi, filesystem, applications):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

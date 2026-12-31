@@ -2,7 +2,8 @@
 from pathlib import Path
 from cc import compile_c
 from pixels import exercise
-from run import require, run
+import file_programs
+from run import file_case, require, run
 
 root = Path("build/suite")
 for name in ("compare", "numbers", "pixels"):
@@ -21,4 +22,9 @@ for name in ("compare", "numbers", "pixels"):
 for name in ("text", "util", "heap"):
     run(root / name)
 run(root / "heap", "limits", limited=True)
+file_case(root / "descriptors")
+file_case(root / "streams")
+file_case(root / "memory")
 require(run(root / "finish", "m", status=44) == b"CBA", "npkcee handler order")
+
+file_programs.exercise(run, root / "copy", root / "qoi_file", root / "pixels-host")

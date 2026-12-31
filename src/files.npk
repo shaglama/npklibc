@@ -1,0 +1,65 @@
+mod:files;
+use "./strings.npk".*;
+
+// Adjacent slots in the x86-64 adapter. A failed sys records its Linux
+// errno privately, so cleanup and probes need not change the public one.
+pub struct:Errors = { int32:code; int32:kernel; };
+
+pub func:failed = int32(Errors->:err) never fails {
+    err.code = err.kernel;
+    pass 0i32 - 1i32;
+};
+
+pub func:c_remove = int32(wild uint8->:path, Errors->:err) never fails {
+    Result<int64>:r = sys(87i64, path);
+    if (!r.is_error) { pass 0i32; }
+    if (err.kernel != 21i32) { pass raw failed(err); }
+    Result<int64>:d = sys(84i64, path);
+    if (d.is_error) { pass raw failed(err); }
+    pass 0i32;
+};
+
+// The suffix is chosen afresh for each attempt. Only the exclusive
+// creation syscall decides whether a name was available.
+pub func:temporary = int32(wild uint8->:path, int32:flags, bool:directory, Errors->:err) never fails {
+    int64:n = raw c_strlen(path);
+    if (n < 6i64) { err.code = 22i32; pass 0i32 - 1i32; }
+    int64:at = n - 6i64;
+    for (int64:i in at...n) {
+        if (path[i] != 88u8) { err.code = 22i32; pass 0i32 - 1i32; }
+    }
+    uint8[6]:bits = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+    for (int64:attempt in 0i64...128i64) {
+        Result<int64>:r = sys(318i64, @bits[0i64], 6i64, 0i64);
+        if (r.is_error) {
+            if (err.kernel == 4i32) { continue; }
+            pass raw failed(err);
+        }
+        if (r.value != 6i64) { continue; }
+        for (int64:i in 0i64...6i64) {
+            uint8:d = bits[i] & 31u8;
+            path[at + i] = is (d < 10u8) : d + 48u8 : d + 87u8;
+        }
+        if (directory) {
+            Result<int64>:dir = sys(83i64, path, 448i64);
+            if (!dir.is_error) { pass 0i32; }
+        } else {
+            Result<int64>:file = sys(257i64, 0i64 - 100i64, path, (flags & 525312i32) | 194i32, 384i64);
+            if (!file.is_error) { pass file.value =>! int32; }
+        }
+        if (err.kernel != 17i32) { pass raw failed(err); }
+    }
+    err.code = 17i32;
+    pass 0i32 - 1i32;
+};
+
+pub func:c_mkstemp = int32(wild uint8->:path, Errors->:err) never fails {
+    pass raw temporary(path, 0i32, false, err);
+};
+pub func:c_mkostemp = int32(wild uint8->:path, int32:flags, Errors->:err) never fails {
+    pass raw temporary(path, flags, false, err);
+};
+pub func:c_mkdtemp = wild uint8->(wild uint8->:path, Errors->:err) never fails {
+    if ((raw temporary(path, 0i32, true, err)) < 0i32) { pass NULL; }
+    pass path;
+};
