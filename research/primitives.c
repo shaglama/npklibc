@@ -11,9 +11,29 @@ enum { CALLS=500000, PASSES=4000 };
 static pthread_barrier_t bar;
 static sem_t request, reply;
 
+/* Use the same Linux affinity operation for all four builds. Keep setup
+   outside the timed loops and wait for the peer before timing anything. */
+static void setup(int worker)
+{
+#ifdef PEER_CPU
+    unsigned long mask[PEER_CPU/64+1]={0};
+    unsigned cpu=worker ? PEER_CPU : MAIN_CPU;
+    mask[cpu/64]=1UL<<(cpu%64);
+    long status;
+    __asm__ volatile ("syscall" : "=a"(status) : "a"(203L), "D"(0L), "S"(sizeof mask), "d"(mask)
+                      : "rcx", "r11", "memory");
+    CHECK(!status);
+#else
+    (void)worker;
+#endif
+    int rc=pthread_barrier_wait(&bar);
+    CHECK(!rc || rc==PTHREAD_BARRIER_SERIAL_THREAD);
+}
+
 static int peer(void *unused)
 {
     (void)unused;
+    setup(1);
     for (int i=0;i<PASSES;i++) {
         CHECK(!sem_wait(&request));
         CHECK(!sem_post(&reply));
@@ -39,6 +59,7 @@ int main(void)
     CHECK(mtx_init(&m,mtx_plain)==thrd_success);
     CHECK(!sem_init(&request,0,0) && !sem_init(&reply,0,0));
     CHECK(thrd_create(&t,peer,NULL)==thrd_success);
+    setup(0);
     start=now();
     for (int i=0;i<CALLS;i++) CHECK(!pthread_rwlock_rdlock(&rw) && !pthread_rwlock_unlock(&rw));
     row[2]=now()-start;
