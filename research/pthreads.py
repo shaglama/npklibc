@@ -14,7 +14,9 @@ from cc import compile_c
 
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--base", type=Path, help="directory with an earlier archive and matching crt1.o")
-parser.add_argument("--sync", action="store_true", help="measure mutexes, once and condition variables")
+mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--primitives", action="store_true", help="measure rwlocks, spin locks, semaphores and barriers")
+mode.add_argument("--sync", action="store_true", help="measure mutexes, once and condition variables")
 parser.add_argument("--cpus", type=int, default=1, help="use the first N allowed logical CPUs")
 args = parser.parse_args()
 allowed = sorted(os.sched_getaffinity(0))
@@ -22,7 +24,7 @@ if not 1 <= args.cpus <= len(allowed):
     parser.error(f"--cpus must be between 1 and {len(allowed)}")
 cpus = allowed[:args.cpus]
 os.sched_setaffinity(0, cpus)
-program = "sync" if args.sync else "pthreads"
+program = "primitives" if args.primitives else "sync" if args.sync else "pthreads"
 out = Path("build/bench") / (program if args.cpus == 1 else f"{program}-{args.cpus}cpu")
 out.mkdir(parents=True, exist_ok=True)
 libraries = ["npklibc", "musl", "glibc"]
@@ -36,7 +38,9 @@ if args.base:
     libraries.append("base")
 
 samples = {}
-if args.sync:
+if args.primitives:
+    names = ["read", "write", "busy-write", "spin", "sem", "mtx", "sem-round-trip", "barrier"]
+elif args.sync:
     names = ["lock-unlock", "busy-try", "once", "empty-signal", "recursive", "nested", "round-trip", "shared-counter"]
 else:
     names = ["create-join", "self", "getspecific", "set-get"]
@@ -46,7 +50,7 @@ for trial in range(8):
         iterations, calls, *times = struct.unpack(f"<{len(names)+2}Q", data)
         if trial:
             for name, elapsed in zip(names, times):
-                ns = elapsed / (iterations if name in ("create-join", "round-trip") else calls)
+                ns = elapsed / (iterations if name in ("create-join", "round-trip", "sem-round-trip", "barrier") else calls)
                 samples.setdefault((name, lib), []).append(ns)
     libraries = libraries[1:] + libraries[:1]
 with (out / "samples.csv").open("w") as f:
