@@ -25,6 +25,7 @@ int main(void) {
     CHECK(sscanf("x", "%lf",&d)==0 && sscanf("  ", "%f",&f)==EOF);
     CHECK(snprintf(text,sizeof text,"%+#012.2A",1.625)==12 && !strcmp(text,"+0X001.A0P+0"));
     CHECK(snprintf(text,sizeof text,"%.0a",1.5)>0 && strtod(text,NULL)==2);
+    CHECK(sscanf("12.345", "%4lf%n%c",&d,&n,&c)==2 && d==12.3 && n==4 && c=='4');
     int pipefd[2];
     CHECK(!pipe(pipefd));
     FILE *file=fdopen(pipefd[0],"r");
