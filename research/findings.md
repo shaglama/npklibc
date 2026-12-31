@@ -256,3 +256,40 @@ The short decimal now needs only one rounded hardware division after parsing. Th
 For these inputs, short decimal parsing, printing and square root came within 10% of the faster reference. Scanning was faster than both references. Floor and the larger exponent still cost about 2.2 and 3.5 times the glibc medians. Next vary exponents, digit counts, signs and rounding directions in the same batch before deciding where to specialize. Keep N15 as a check on any faster conversion. Timings for unchanged operations also moved between runs, so small differences need more samples.
 
 The separate N01 concatenation workload still took 1,557 ns at 2,048 bytes and 9,504 ns at 2,049 bytes. The floating formatter writes directly to the destination and [the tests](../tests/real_io.c) cross that boundary with three consecutive precisions. Repeat the standalone measurement when the string builder is available.
+
+## N17 — real math regression cases
+
+The [regular and larger reports](real-math.md) give per-function results for all three precisions. These local failures on 2026-12-31 influenced the [C checks](../tests/trans.c) and [MPFR corpus](../tests/trans_oracle.py).
+
+- **Small ratio in the left half-plane.** In the first larger run `atan2(0x1665c68bc7ddf7p-848, -0x1caa44ee6e02b7p-810)` differed by 6,401 binary64 steps. The smaller case `atan2(0x1p-36, -1)` differed by 32,768. Approximating arctangent by its argument is accurate here. Dropping that argument when subtracting from π loses significant bits. [angles.npk](../src/angles.npk) retains the linear term before rounding. The corpus checks both axes and both signs near the switch.
+- **Exponential table selection.** For `pow(0x1adf625cdb22a8p-52, 0x1a0f8594060ebcp-50)`, the first binary64 shortcut was off by 51 steps. It chose a table entry from the high part of the product alone, then evaluated a polynomial on a residual outside the intended interval. [quick.npk](../src/quick.npk) includes both parts when selecting the entry and retains their separate low bits in the subtraction.
+- **An underflow flag on a normal result.** `atan(0x1p-410)` rounded to its argument and raised underflow while evaluating a cubic correction. The binary64 shortcut now limits the exponent before doing arithmetic. Test the result and flags after clearing the environment, including at O2.
+- **Exact powers.** Upward rounding of `log10(10)` initially gave the next number above one. Downward rounding of `pow(10,2)` gave the number below 100. [exponential.npk](../src/exponential.npk) detects exactly representable integer powers of ten and uses exponentiation by squaring for small integral exponents. These cases now have exact assertions in addition to the distance checks.
+
+All four were library defects. The pinned compiler lowered the 128-bit and 256-bit arithmetic and the 512-bit window extraction without external arithmetic helpers at both optimization levels. [The archive check](../tests/run.py) enforces that boundary. Keep the wide integer implementation available for the extended format while Nitpick's native float arithmetic tops out at binary64.
+
+## N18 — common binary64 paths and large angles
+
+[trans.c](trans.c) cycles through 256 values starting at 0.25 in steps of 1/512, ending just below 0.75. Each batch accumulates 32,768 results and checks that the sum is finite and nonzero. The second argument is 1.75 for `pow` and 0.5 for `hypot` and `atan2`. The large sine workload multiplies each input by 2^900. All use the ordinary nearest mode. Run `scripts/bench.sh` to collect the current results.
+
+Local run on 2026-12-31, CPU 0, Xeon Gold 6146, Linux 7.0.0-56-generic, GCC 15.2, glibc 2.43, musl 1.2.5, the pinned Nitpick compiler and LLVM 20.1.8. Median wall time in ns per call over seven interleaved trials after one warm-up. Compare [the original wide routines](2026-12-31-trans-before.csv) with [the final run](2026-12-31-trans.csv). The first run timed the math executable in isolation and the final one included the other benchmark programs between trials. Reference columns are from the final run.
+
+| Operation | npklibc before | npklibc after | musl | glibc |
+| --- | ---: | ---: | ---: | ---: |
+| `sin` | 190.94 | 6.16 | 4.82 | 7.73 |
+| `cos` | 186.37 | 6.90 | 5.67 | 7.22 |
+| `tan` | 347.92 | 10.46 | 10.29 | 9.06 |
+| `exp` | 240.78 | 13.11 | 5.75 | 5.99 |
+| `log` | 343.35 | 15.18 | 6.60 | 5.54 |
+| `pow` | 503.49 | 39.71 | 24.11 | 18.60 |
+| `cbrt` | 831.85 | 16.62 | 9.30 | 20.04 |
+| `hypot` | 252.52 | 5.04 | 8.81 | 7.09 |
+| `atan2` | 343.76 | 22.71 | 18.02 | 17.63 |
+| `asin` | 487.95 | 15.85 | 9.62 | 7.30 |
+| `sin-large` | 199.91 | 237.51 | 123.72 | 64.47 |
+
+The short [binary64 routines](../src/quick.npk) reduced median time for all ten ordinary inputs. On these particular inputs, `hypot` beat both references. Sine, cosine and cube root beat glibc but trailed musl. Only `hypot` met the target of at most 110% of the faster reference time. These ranges favor the shortcuts. Time wider angles, varied exponents, argument distributions that cross the guards and non-default rounding modes separately before drawing conclusions about applications.
+
+The large sine case kept the wide path. Its apparent 19% slowdown coincided with changes in reference timing and machine load. To check it, link the same [benchmark](trans.c) with each archive, once with the math object from `91b1d36` and once with the version from `de532ad`. In a private copy of [timer.h](timer.h) select clock 3 for thread CPU time instead of clock 1. Alternate which executable runs first on CPU 0, discard the first pair and keep eleven pairs. The [paired samples](2026-12-31-trans-paired.csv) gave 202.82 ns before and 200.24 ns after. The earlier slowdown did not repeat. The final wall-clock comparison with glibc still leaves a large gap for full-range reduction.
+
+The separately linked math benchmark's text and read-only data grew from 30,837 to 57,593 bytes by GNU `size`. Much of that space goes to the tables. Next isolate the table cost for one-function programs, and try sharing the reduction with smaller kernels at large magnitudes. Recheck both [MPFR corpora](real-math.md) and the floating environment before accepting an optimization.
