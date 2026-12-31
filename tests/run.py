@@ -19,6 +19,7 @@ import wide_checks
 import lua_checks
 import tls_checks
 import thread_checks
+import network_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
@@ -441,6 +442,10 @@ def compare(root, name, length):
     print(f"{root} {name} {result} across glibc, musl and npklibc")
 
 
+def network(root):
+    network_checks.exercise(root, executable, run)
+
+
 def primitives(root):
     thread_checks.cancellation(root, executable, run)
     thread_checks.primitives(root, executable, run)
@@ -470,6 +475,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, differential, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)
