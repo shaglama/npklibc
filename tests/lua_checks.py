@@ -95,7 +95,19 @@ end
 """
     p = run(path, cwd, ["-e", setup, "all.lua"], timeout=240)
     log = path.with_suffix(".log")
-    log.write_bytes(p.stdout + b"\n--- stderr ---\n" + p.stderr)
+    omissions = [
+        "main.lua and host-specific cases: _port skips shell and platform assumptions",
+        "lib1.so lib11.so lib2.so lib21.so lib2-v2.so: no dynamic loader",
+        "heavy.lua: standalone resource exhaustion test outside all.lua",
+    ]
+    if not large:
+        omissions.append("big.lua and stress cases: _soft bounds memory and run time")
+    if not internal:
+        omissions.append("T (including code.lua and api.lua): separate ltests.h build")
+    if lib == "musl":
+        omissions.append("pt_BR and ptb: musl may accept names without comma decimals")
+    header = "\n".join("Skipped " + line for line in omissions) + "\n--- stdout ---\n"
+    log.write_bytes(header.encode() + p.stdout + b"\n--- stderr ---\n" + p.stderr)
     if p.returncode:
         raise SystemExit(f"{path} all.lua failed ({p.returncode}), see {log} {p.stderr[-400:]!r}")
     out = p.stdout.decode(errors="replace")
@@ -103,7 +115,7 @@ end
     if labels != [name for name in FILES if large or name != "big"]:
         raise SystemExit(f"{path} incomplete Lua file sequence in {log}")
     markers = ["testing strings and string library", "testing scanner", "testing require",
-               "testing UTF-8 library", "testing date/time", "64-bit integers, 64-bit floats",
+               "testing UTF-8 library", "testing i/o", "testing date/time", "64-bit integers, 64-bit floats",
                "final OK !!!", ">>> closing state <<<"]
     if large:
         markers += ["testing large tables", "testing large programs (>64k)", "testing large files (> BUFSIZ)"]
