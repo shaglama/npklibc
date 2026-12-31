@@ -1,10 +1,19 @@
 // C supplies a terminator, not a length. Stop at the first NUL even for
 // size_t limits larger than a signed index, and never fetch the next byte.
 mod:strings;
+use "./bytes.npk".*;
 
+// Check the end index once per group. The inner loops still stop at
+// the first terminator or mismatch, including at a page boundary.
 pub func:c_strlen = int64(wild uint8->:s) never fails {
     int64:i = 0i64;
-    while (s[i] != 0u8) unbounded { i = i + 1i64; }
+    while (true) unbounded {
+        int64:stop_at = i + 16i64;
+        for (int64:j in i...stop_at) {
+            if (s[j] == 0u8) { pass j; }
+        }
+        i = stop_at;
+    }
     pass i;
 };
 
@@ -25,7 +34,17 @@ pub func:c_strncmp = int32(wild uint8->:a, wild uint8->:b, uint64:n) never fails
 };
 
 pub func:c_strcmp = int32(wild uint8->:a, wild uint8->:b) never fails {
-    pass raw c_strncmp(a, b, ~0u64);
+    int64:i = 0i64;
+    while (true) unbounded {
+        int64:stop_at = i + 2i64;
+        for (int64:j in i...stop_at) {
+            uint8:x = a[j];
+            uint8:y = b[j];
+            if (x == 0u8 || x != y) { pass (x => int32) - (y => int32); }
+        }
+        i = stop_at;
+    }
+    pass 0i32;
 };
 
 pub func:c_strchr = wild uint8->(wild uint8->:s, int32:c) never fails {
@@ -78,12 +97,12 @@ pub func:c_strcoll = int32(wild uint8->:a, wild uint8->:b) never fails {
     pass raw c_strcmp(a, b);
 };
 pub func:c_strxfrm = int64(wild uint8->:dst, wild uint8->:src, uint64:n) never fails {
-    int64:i = 0i64;
-    while ((i =>! uint64) < n) unbounded {
-        uint8:b = src[i];
-        dst[i] = b;
-        if (b == 0u8) { pass i; }
-        i = i + 1i64;
+    // A short destination still needs the full length. Once known,
+    // the copy can use the checked slice path for the exact extent.
+    int64:len = raw c_strlen(src);
+    if (n > 0u64) {
+        int64:size = is (n > (len =>! uint64)) : len + 1i64 : n =>! int64;
+        discard(raw c_memcpy(dst, src, size));
     }
-    pass i + (raw c_strlen((@src[i]) =>! wild uint8->));
+    pass len;
 };
