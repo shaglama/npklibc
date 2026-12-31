@@ -1,0 +1,191 @@
+// RFC 1035 messages. Offsets refer to the first byte of the DNS header,
+// never the two-byte length prefix used by the stream transport.
+mod:dns_wire;
+use "./netdb.npk".*;
+use "./bytes.npk".*;
+use "./strings.npk".*;
+use "./tls.npk".*;
+
+pub fixed int32:IGNORE = 1i32;
+pub fixed int32:TRUNCATED = 2i32;
+pub fixed int32:FOLLOW = 3i32;
+
+pub struct:Question = {
+    int64:name; int32:kind; int64:query; int64:size; int64:reply; int64:scratch;
+};
+
+pub func:word16 = int64(int64:p) never fails {
+    wild uint8->:s = raw octets(p);
+    pass (s[0i64] => int64)*256i64+(s[1i64] => int64);
+};
+pub func:put16 = NIL(int64:p, int64:v) never fails {
+    wild uint8->:s = raw octets(p);
+    s[0i64] = (v/256i64) =>! uint8;
+    s[1i64] = (v & 255i64) =>! uint8;
+    pass NIL;
+};
+
+func:letter = bool(uint8:c) never fails {
+    pass (c >= 48u8 && c <= 57u8) || ((c | 32u8) >= 97u8 && (c | 32u8) <= 122u8) ||
+         c == 45u8 || c == 95u8;
+};
+
+pub func:encode = int32(Question->:q) never fails {
+    wild uint8->:name = raw octets(q.name);
+    wild uint8->:packet = raw octets(q.query);
+    drop clear8(q.query,12i64);
+    packet[2i64] = 1u8;
+    packet[5i64] = 1u8;
+    int64:start = 0i64;
+    int64:i = 0i64;
+    while (true) unbounded {
+        uint8:c = name[i];
+        if (c == 0u8 || c == 46u8) {
+            if (i == start || i-start > 63i64) { pass NONAME; }
+            packet[12i64+start] = (i-start) =>! uint8;
+            if (c == 0u8) { break; }
+            start = i+1i64;
+        } else {
+            if (i >= 253i64 || !(raw letter(c))) { pass NONAME; }
+            packet[13i64+i] = c;
+        }
+        i = i+1i64;
+    }
+    packet[13i64+i] = 0u8;
+    drop put16(q.query+14i64+i,q.kind => int64);
+    drop put16(q.query+16i64+i,1i64);
+    q.size = i+18i64;
+    pass 0i32;
+};
+
+// Return the end of the original representation. After a jump the
+// expansion must fit before the pointer. That bound strictly decreases.
+func:decode = int64(int64:msg, int64:n, int64:start, int64:out) never fails {
+    wild uint8->:s = raw octets(msg);
+    wild uint8->:dst = raw octets(out);
+    int64:i = start;
+    int64:stop = n;
+    int64:resume_at = 0i64;
+    int64:used = 0i64;
+    int64:jumps = 0i64;
+    while (i < stop) unbounded {
+        int64:k = s[i] => int64;
+        if (k == 0i64) {
+            dst[used] = 0u8;
+            pass is (resume_at == 0i64) : i+1i64 : resume_at;
+        }
+        if (k >= 192i64) {
+            if (i+2i64 > stop || jumps >= 64i64) { pass -1i64; }
+            int64:target = (k-192i64)*256i64+(s[i+1i64] => int64);
+            if (target < 12i64 || target >= i) { pass -1i64; }
+            if (resume_at == 0i64) { resume_at = i+2i64; }
+            stop = i;
+            i = target;
+            jumps = jumps+1i64;
+            continue;
+        }
+        i = i+1i64;
+        if (k > 63i64 || k > stop-i) { pass -1i64; }
+        if (used != 0i64) { dst[used] = 46u8; used = used+1i64; }
+        if (used+k > 253i64) { pass -1i64; }
+        for (int64:j in 0i64...k) {
+            uint8:c = s[i+j];
+            if (!(raw letter(c))) { pass -1i64; }
+            dst[used+j] = c;
+        }
+        used = used+k;
+        i = i+k;
+    }
+    pass -1i64;
+};
+
+// Check all record extents before publishing any address. In particular
+// a valid first answer cannot mask an incomplete second one.
+func:validate = bool(Question->:q, int64:n, int64:at, int64:count) never fails {
+    int64:i = at;
+    int64:msg = q.reply;
+    for (int64:r in 0i64...count) {
+        i = raw decode(msg,n,i,q.scratch);
+        if (i < 0i64 || i+10i64 > n) { pass false; }
+        int64:t = raw word16(msg+i);
+        int64:len = raw word16(msg+i+8i64);
+        i = i+10i64;
+        if (len > n-i) { pass false; }
+        if (t == 5i64 || t == 12i64) {
+            if ((raw decode(msg,n,i,q.scratch)) != i+len || (raw octets(q.scratch))[0i64] == 0u8) { pass false; }
+        }
+        if ((t == 1i64 && len != 4i64) || (t == 28i64 && len != 16i64)) { pass false; }
+        i = i+len;
+    }
+    pass i == n;
+};
+
+// Follow only names rooted at the exact question. A second pass handles
+// an address that appears before its CNAME, without trusting glue records.
+func:answers = int32(Question->:q, int64:n, int64:at, int64:count, Addresses->:set) never fails {
+    int64:msg = q.reply;
+    int64:owner = q.scratch;
+    int64:target = owner+256i64;
+    int64:canon = set.base+1536i64;
+    int64:initial = set.count;
+    for (int64:depth in 0i64...9i64) {
+        int64:i = at;
+        bool:alias = false;
+        bool:found = false;
+        for (int64:r in 0i64...count) {
+            i = raw decode(msg,n,i,owner);
+            if (i < 0i64 || i+10i64 > n) { pass BAD_REPLY; }
+            int64:t = raw word16(msg+i);
+            int64:cls = raw word16(msg+i+2i64);
+            int64:len = raw word16(msg+i+8i64);
+            i = i+10i64;
+            if (cls == 1i64 && (raw same_name(owner,q.name))) {
+                if (t == 5i64) {
+                    if (alias || found || depth == 8i64) { set.count = initial; pass BAD_REPLY; }
+                    discard(raw decode(msg,n,i,target));
+                    if (raw same_name(target,q.name)) { pass BAD_REPLY; }
+                    alias = true;
+                }
+                if (t == (q.kind => int64)) {
+                    if (alias) { pass BAD_REPLY; }
+                    if (t == 12i64) {
+                        if (!found) { discard(raw decode(msg,n,i,canon)); }
+                    } else {
+                        int32:family = is (t == 1i64) : 2i32 : 10i32;
+                        discard(raw add_address(set,family,msg+i,0u32));
+                    }
+                    found = true;
+                }
+            }
+            i = i+len;
+        }
+        if (found) {
+            if (q.kind != 12i32 && initial == 0i64) {
+                discard(raw c_strcpy(raw octets(canon),raw octets(q.name)));
+            }
+            pass 0i32;
+        }
+        if (!alias) { pass is (depth == 0i64) : NONAME : FOLLOW; }
+        discard(raw c_strcpy(raw octets(q.name),raw octets(target)));
+    }
+    pass BAD_REPLY;
+};
+
+pub func:parse_reply = int32(Question->:q, int64:n, Addresses->:set) never fails {
+    int64:msg = q.reply;
+    if (n < 12i64 || (raw word16(msg)) != (raw word16(q.query))) { pass IGNORE; }
+    int64:flags = raw word16(msg+2i64);
+    if ((flags & 63488i64) != 32768i64 || (raw word16(msg+4i64)) != 1i64) { pass IGNORE; }
+    int64:i = raw decode(msg,n,12i64,q.scratch);
+    if (i < 0i64 || i+4i64 > n || !(raw same_name(q.scratch,q.name)) ||
+        (raw word16(msg+i)) != (q.kind => int64) || (raw word16(msg+i+2i64)) != 1i64) { pass IGNORE; }
+    if ((flags & 512i64) != 0i64) { pass TRUNCATED; }
+    int64:status = flags & 15i64;
+    if (status == 3i64) { pass NONAME; }
+    if (status == 2i64) { pass AGAIN; }
+    if (status != 0i64) { pass BAD_REPLY; }
+    int64:count = raw word16(msg+6i64);
+    int64:total = count+(raw word16(msg+8i64))+(raw word16(msg+10i64));
+    if (!(raw validate(q,n,i+4i64,total))) { pass BAD_REPLY; }
+    pass raw answers(q,n,i+4i64,count,set);
+};

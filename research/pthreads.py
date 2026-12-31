@@ -15,6 +15,7 @@ from cc import compile_c
 parser = argparse.ArgumentParser(description=__doc__)
 parser.add_argument("--base", type=Path, help="directory with an earlier archive and matching crt1.o")
 mode = parser.add_mutually_exclusive_group()
+mode.add_argument("--resolver", action="store_true", help="measure numeric endpoints and local services")
 mode.add_argument("--vector-sizes", action="store_true", help="compare cached reads by byte and vector count")
 mode.add_argument("--vectors", action="store_true", help="measure file vectors, message batches and descriptor handoff")
 mode.add_argument("--network", action="store_true", help="measure numeric addresses, sockets and ready waits")
@@ -31,7 +32,7 @@ if not 1 <= args.cpus <= len(allowed):
     parser.error(f"--cpus must be between 1 and {len(allowed)}")
 cpus = allowed[:args.cpus]
 os.sched_setaffinity(0, cpus)
-programs = ("network", "vectors", "vector_sizes", "shared", "primitives", "sync")
+programs = ("resolver", "network", "vectors", "vector_sizes", "shared", "primitives", "sync")
 program = next((key for key in programs if getattr(args, key)), "pthreads")
 suffix = "" if args.cpus == 1 else f"-{args.cpus}cpu"
 flags = ["-pthread", "-ffreestanding", "-fno-stack-protector"]
@@ -54,7 +55,9 @@ if args.base:
     libraries.append("base")
 
 samples = {}
-if args.vector_sizes:
+if args.resolver:
+    names = ["lookup4", "lookup6", "mapped", "reverse4", "reverse6", "service", "port"]
+elif args.vector_sizes:
     sizes = (0, 1, 64, 2047, 2048, 2049, 4095, 4096, 4097, 16384, 65536, 1048576)
     names = [f"{op}/{size}" for size in sizes for op in ("pread", "preadv-8", "preadv-9")]
 elif args.vectors:
@@ -71,7 +74,11 @@ elif args.sync:
     names = ["lock-unlock", "busy-try", "once", "empty-signal", "recursive", "nested", "round-trip", "shared-counter"]
 else:
     names = ["create-join", "self", "getspecific", "set-get"]
-batch = names[:7] if args.network else ("create-join", "round-trip", "sem-round-trip", "barrier")
+batch = ("create-join", "round-trip", "sem-round-trip", "barrier")
+if args.network:
+    batch = names[:7]
+elif args.resolver:
+    batch = names[5:]
 for trial in range(8):
     for lib in libraries:
         data = subprocess.check_output([out / lib], timeout=30)

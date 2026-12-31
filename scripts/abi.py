@@ -8,6 +8,20 @@ import wide_abi
 
 # Literal IR types keep the public signatures independent of compiler output.
 SIGNATURES = {
+    "legacy_db": {
+        "gethostbyname": "addr addr:heap current &__npk_dbpaths work &dbhost db_herr",
+        "gethostbyname2": "addr addr i32:heap current &__npk_dbpaths work &dbhost db_herr",
+        "gethostbyaddr": "addr addr i32 i32:heap current &__npk_dbpaths work &dbhost db_herr",
+        "getservbyname": "addr addr addr:heap current &__npk_dbpaths &dbserv",
+        "getservbyport": "addr i32 addr:heap current &__npk_dbpaths &dbserv",
+        "hstrerror": "addr i32:&host_errors",
+    },
+    "resolver": {
+        "getaddrinfo": "i32 addr addr ptr ptr:heap current &__npk_dbpaths work",
+        "freeaddrinfo": "void addr:heap",
+        "getnameinfo": "i32 addr i32 addr i32 addr i32 i32:heap current &__npk_dbpaths work",
+        "gai_strerror": "addr i32:&gai_errors",
+    },
     "inet": {
         "htons": "i16 i16", "htonl": "i32 i32",
         # The SysV ABI passes and returns a single-field struct in_addr as i32.
@@ -544,7 +558,7 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None, unlock
     # at the C callback boundary, retaining the Nitpick checks.
     inline = " alwaysinline" if name in ("__npk_once_done", "__npk_whole", "__npk_quick", "__npk_ordinary", "__npk_fast_plane") else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid{inline} {{')
-    if name in ("close", "system"):
+    if name in ("close", "system", "getaddrinfo", "getnameinfo"):
         print("  call void @pthread_testcancel()")
     values = []
     for j, t in enumerate(args):
@@ -570,7 +584,7 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None, unlock
             print("  %encoding = call i64 @__npk_mb_cur_max()")
             values.append("i64 %encoding")
         elif arg == "work":
-            size = 18432 if module == "render" else 12288
+            size = {"render": 18432, "resolver": 3584, "legacy_db": 3584}.get(module, 12288)
             print(f"  %work = alloca [{size} x i8], align 16")
             print("  %addr = ptrtoint ptr %work to i64")
             values.append("i64 %addr")
@@ -602,7 +616,7 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None, unlock
   %ok = icmp eq i32 %err, 0
   br i1 %ok, label %success, label %failed
 success:""")
-    if name in ("clock_nanosleep", "sleep"):
+    if name in ("clock_nanosleep", "sleep", "gethostbyname", "gethostbyname2", "gethostbyaddr"):
         print("  call void @pthread_testcancel()")
     if "fp" in context.split():
         print("""  %exceptions = load i32, ptr %flags
@@ -612,7 +626,7 @@ raise:
   call i32 @feraiseexcept(i32 %exceptions)
   br label %finish
 finish:""")
-    if name in {"pthread_cancel", "pthread_setcancelstate", "pthread_setcanceltype", "pthread_testcancel",
+    if name in {"getaddrinfo", "getnameinfo", "pthread_cancel", "pthread_setcancelstate", "pthread_setcanceltype", "pthread_testcancel",
                 "pthread_join", "thrd_join", "sem_wait", "sem_timedwait", "sem_clockwait",
                 "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_clockwait",
                 "cnd_wait", "cnd_timedwait"}:
@@ -792,10 +806,11 @@ def emit(unit, ir):
         locale_abi.tables(words.split())
         wide_abi.tables()
     if unit == "core":
-        modules = ["core", "heap", "env", "wstrings", "text", "files", "stdio", "wio", "extended", "render", "scan",
+        modules = ["core", "resolver", "legacy_db", "heap", "env", "wstrings", "text", "files", "stdio", "wio", "extended", "render", "scan",
                    "diagnostics", "directory", "match", "expand", "clocks",
                    "signals", "execute", "spawn", "resources"]
         for struct, shape in {
+            "resolver.Info": "i32, i32, i32, i32, i32, i64, i64, i64",
             "spawn.Attributes": "i32, i32, i64, i64",
             "spawn.Actions": "i64, i64, i64",
             "spawn.Action": "i64, i64, i64, i64, i32, i32",
@@ -804,6 +819,25 @@ def emit(unit, ir):
         }.items():
             if f'%"npk.{struct}" = type {{ {shape} }}' not in ir:
                 sys.exit(f"unexpected layout for {struct}")
+        def db_table(name, rows, width=64, linkage="internal"):
+            data = b"".join(row.encode().ljust(width, b"\0") for row in rows)
+            assert all(len(row.encode()) < width for row in rows)
+            encoded = "".join(f"\\{b:02X}" for b in data)
+            print(f'@{name} = {linkage} constant [{len(data)} x i8] c"{encoded}"')
+        db_table("__npk_dbpaths", ["/etc/hosts", "/etc/services", "/etc/resolv.conf"], 32, "weak hidden")
+        db_table("gai_errors", ["Success", "Invalid flags", "Name or service not known",
+                 "Temporary failure in name resolution", "Non-recoverable failure in name resolution",
+                 "No address associated with hostname", "Address family not supported",
+                 "Socket type not supported", "Service not supported for socket type",
+                 "Address family not supported for hostname", "Memory allocation failure",
+                 "System error", "Argument buffer overflow", "Unknown error"])
+        db_table("host_errors", ["Unknown resolver error", "Unknown host", "Temporary lookup failure",
+                 "Non-recoverable lookup failure", "No address for host"])
+        print("@dbhost = internal thread_local(localexec) global [1792 x i8] zeroinitializer, align 8")
+        print("@dbserv = internal thread_local(localexec) global [1024 x i8] zeroinitializer, align 8")
+        print("@db_herr = internal thread_local(localexec) global i32 0")
+        print("define ptr @__h_errno_location() { ret ptr @db_herr }")
+        print("declare void @pthread_exit(ptr) noreturn")
         print("@dot = internal global [2 x i8] [i8 46, i8 0]")
         if '%"npk.directory.Directory" = type { i64, i64, i64, i64 }' not in ir:
             sys.exit("unexpected DIR layout")
