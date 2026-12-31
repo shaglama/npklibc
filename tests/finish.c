@@ -12,6 +12,11 @@ int main(int argc, char **argv)
     if (argc != 2 || atexit(a) || at_quick_exit(b) || at_quick_exit(a)) return 1;
     switch (argv[1][0]) {
         case 'a': abort();
+        case 'l':
+            for (int i = 1; i < 64; i++) if (atexit(a)) return 7;
+            for (int i = 2; i < 64; i++) if (at_quick_exit(b)) return 8;
+            if (!atexit(b) || !at_quick_exit(b)) return 9;
+            return 45;
         case 'f': assert(argc == 0); return 5;
         case 'q': quick_exit(40);
         case 'i': _Exit(41);

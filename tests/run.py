@@ -2,6 +2,7 @@
 """Check the static artifacts, entry path and observable C behavior."""
 from pathlib import Path
 import resource
+import signal
 import subprocess
 import sys
 import pixels
@@ -117,6 +118,11 @@ def allocation(root):
             run(path, "burst", limited=True)
 
 
+def inhibit_abort():
+    signal.signal(signal.SIGABRT, signal.SIG_IGN)
+    signal.pthread_sigmask(signal.SIG_BLOCK, {signal.SIGABRT})
+
+
 def termination(root):
     for lib in ("glibc", "musl", "npklibc"):
         path = root / ("finish-" + lib)
@@ -131,6 +137,9 @@ def termination(root):
                 f"wrong assertion outcome {p}")
         if lib == "npklibc":
             require(run(path, "r", status=42) == b"RA", "recursive exit")
+            require(run(path, "l", status=45) == b"A" * 64, "exit handler capacity")
+            p = subprocess.run([path, "a"], preexec_fn=inhibit_abort, capture_output=True, timeout=5)
+            require(p.returncode == -signal.SIGABRT and not p.stdout, "blocked or ignored abort")
     compile_c("tests/finish.c", root / "disabled", "npklibc", root.name, flags=["-DNDEBUG"])
     require(run(root / "disabled", "f", status=5) == b"A", "NDEBUG assertion evaluated")
 
