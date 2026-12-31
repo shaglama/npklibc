@@ -130,6 +130,7 @@ SIGNATURES = {
         "pthread_cond_clockwait": "i32 ptr addr i32 ptr:waiter current",
     },
     "thread_atomic": {
+        "__npk_flag_take": "i32 ptr", "atomic_flag_clear": "void ptr",
         "__atomic_load": "void i64 addr ptr i32:&atomic_locks",
         "__atomic_store": "void i64 addr ptr i32:&atomic_locks",
         "__atomic_exchange": "void i64 addr ptr ptr i32:&atomic_locks",
@@ -488,7 +489,7 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
         name += "_l"
     else:
         print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_create_result", "__npk_atomic_compare", "__npk_atomic_native",
+    internal = {"__npk_flag_take", "__npk_create_result", "__npk_atomic_compare", "__npk_atomic_native",
                 "__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_once_abandon",
                 "__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
                 "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",

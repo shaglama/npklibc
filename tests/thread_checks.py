@@ -46,7 +46,7 @@ def primitives(root, executable, run, suite=False):
             flags.append("-DEXPLICIT_CLOCK")
         cases = ["rwlock", "barrier", "sem", "sem_race", "shared_sync", "c_threads", "atomics"]
         if target:
-            cases += ["primitives_np", "atomic_wide"]
+            cases += ["primitives_np", "atomic_calls", "atomic_wide"]
         else:
             # Record the reference contract before adding cancellation in 605.
             cases.append("sem_cancel")

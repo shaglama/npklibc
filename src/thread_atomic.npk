@@ -1,6 +1,16 @@
 mod:thread_atomic;
 use "./thread_lock.npk".*;
 
+// Taking the address of a flag function bypasses its C macro. These
+// entry points keep the same lock-free byte representation.
+pub func:c_flag_take = int32(wild uint8->:p) never fails {
+    pass atomic_from_ptr::<uint8>(p).swap(1u8) => int32;
+};
+pub func:c_atomic_flag_clear = int32(wild uint8->:p) never fails {
+    atomic_from_ptr::<uint8>(p).store(0u8);
+    pass 0i32;
+};
+
 // Out-of-line operations on aggregates. A private lock serializes each
 // address. The 16-byte SysV entries and generic entries share the table.
 // Native aligned scalars use the compiler's instructions directly.

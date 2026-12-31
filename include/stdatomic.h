@@ -61,6 +61,14 @@ typedef _Atomic(ptrdiff_t) atomic_ptrdiff_t;
 typedef _Atomic(intmax_t) atomic_intmax_t;
 typedef _Atomic(uintmax_t) atomic_uintmax_t;
 typedef struct { atomic_bool __set; } atomic_flag;
+/* These six functions may also be called through their addresses. */
+void atomic_thread_fence(memory_order);
+void atomic_signal_fence(memory_order);
+_Bool atomic_flag_test_and_set(volatile atomic_flag *);
+_Bool atomic_flag_test_and_set_explicit(volatile atomic_flag *, memory_order);
+void atomic_flag_clear(volatile atomic_flag *);
+void atomic_flag_clear_explicit(volatile atomic_flag *, memory_order);
+
 #define ATOMIC_FLAG_INIT {0}
 #define ATOMIC_VAR_INIT(v) (v)
 #define kill_dependency(v) (v)

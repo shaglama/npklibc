@@ -4,6 +4,34 @@
 ; Let --gc-sections drop the table for callers using only native atomics.
 @atomic_locks = internal global [4096 x i8] zeroinitializer, section ".bss.npk.atomic_locks", align 64
 
+; The C macros preserve constant memory orders for inline code. The
+; addressable versions conservatively handle any order with seq_cst.
+define void @atomic_thread_fence(i32 %order) "split-stack" {
+  fence seq_cst
+  ret void
+}
+
+define void @atomic_signal_fence(i32 %order) "split-stack" {
+  fence syncscope("singlethread") seq_cst
+  ret void
+}
+
+define zeroext i1 @atomic_flag_test_and_set(ptr %p) "split-stack" {
+  %old = call i32 @__npk_flag_take(ptr %p)
+  %set = icmp ne i32 %old, 0
+  ret i1 %set
+}
+
+define zeroext i1 @atomic_flag_test_and_set_explicit(ptr %p, i32 %order) "split-stack" {
+  %set = call i1 @atomic_flag_test_and_set(ptr %p)
+  ret i1 %set
+}
+
+define void @atomic_flag_clear_explicit(ptr %p, i32 %order) "split-stack" {
+  call void @atomic_flag_clear(ptr %p)
+  ret void
+}
+
 define zeroext i1 @__atomic_is_lock_free(i64 %n, ptr %p) "split-stack" {
   %native = call i32 @__npk_atomic_native(i64 %n, ptr %p)
   %ok = icmp ne i32 %native, 0
