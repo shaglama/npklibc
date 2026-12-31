@@ -51,17 +51,23 @@ func:interface = int64(int64:work, int64:name, uint32:index) never fails {
 };
 
 func:literal = int32(int64:key, Addresses->:set, Thread->:self) never fails {
-    int64:tmp = set.base+2048i64;
+    // The first slot is empty on entry. Parse into it directly. A zone
+    // suffix is the only case that needs a temporary terminated prefix.
+    int64:tmp = set.base+8i64;
     wild uint8->:s = raw octets(key);
     int64:i = 0i64;
     bool:v6 = false;
-    while (s[i] != 0u8 && s[i] != 37u8) unbounded {
+    while (i < 255i64 && s[i] != 0u8 && s[i] != 37u8) unbounded {
         if (s[i] == 58u8) { v6 = true; }
         i = i+1i64;
     }
+    if (i == 0i64 || i == 255i64) { pass NONAME; }
     uint32:scope = 0u32;
     if (s[i] == 37u8) {
         if (!v6) { pass NONAME; }
+        if ((raw c_strnlen(s,255u64)) == 255i64) { pass NONAME; }
+        drop copy8(set.base+1792i64,key,i);
+        s = raw octets(set.base+1792i64);
         s[i] = 0u8;
         int64:zone = raw decimal(key+i+1i64,4294967295i64);
         if (zone == -1i64) { zone = raw interface(set.base,key+i+1i64,0u32); }
@@ -77,7 +83,12 @@ func:literal = int32(int64:key, Addresses->:set, Thread->:self) never fails {
         wild uint32->:word = #wild_ptr<uint32>(tmp);
         word[0i64] = a;
     }
-    if (!(raw add_address(set,family,tmp,scope))) { pass -9i32; }
+    int32:bit = is (v6) : 2i32 : 1i32;
+    if ((set.mask & bit) == 0i32) { pass -9i32; }
+    wild uint32->:slot = #wild_ptr<uint32>(set.base);
+    slot[0i64] = family =>! uint32;
+    slot[1i64] = scope;
+    set.count = 1i64;
     pass 1i32;
 };
 
@@ -95,16 +106,15 @@ pub func:forward = int32(int64:node, int32:flags, int64:paths, Addresses->:set,
         discard(raw add_address(set,2i32,tmp,0u32));
         pass 0i32;
     }
-    int64:n = raw c_strnlen(raw octets(node),255u64);
-    if (n == 0i64 || n == 255i64) { pass NONAME; }
-    drop copy8(key,node,n+1i64);
-    int32:parsed = raw literal(key,set,self);
+    int32:parsed = raw literal(node,set,self);
     if (parsed < 0i32) { pass parsed; }
     if (parsed == 1i32) {
-        if ((flags & 2i32) != 0i32) { drop copy8(canon,node,n+1i64); }
+        if ((flags & 2i32) != 0i32) { discard(raw c_strcpy(raw octets(canon),raw octets(node))); }
         pass 0i32;
     }
     if ((flags & 4i32) != 0i32) { pass NONAME; }
+    int64:n = raw len8(node);
+    drop copy8(key,node,n+1i64);
     wild uint8->:s = raw octets(key);
     bool:absolute = s[n-1i64] == 46u8;
     if (absolute) { n = n-1i64; s[n] = 0u8; }
@@ -149,11 +159,15 @@ func:publish = int32(Addresses->:set, Info->:hint, Ports->:ports, int64->:output
             for (int32:kind in 1i32...3i32) {
                 int32:port = is (kind == 1i32) : ports.tcp : ports.udp;
                 if (port < 0i32) { continue; }
-                int64:p = raw c_calloc(1i64,80i64+extra,h,@self.code);
+                int64:p = raw c_malloc(80i64+extra,h,@self.code);
                 if (p == 0i64) {
                     discard(raw c_freeaddrinfo(head,h));
                     pass NO_MEMORY_DB;
                 }
+                // Clear the padding, optional pointers and sockaddr by
+                // aligned words. The first four fields are all set below.
+                int64[]:record = #wild_slice<int64>(#wild_ptr<int64>(p),10i64);
+                for (int64:j in 2i64...10i64) { record[j] = 0i64; }
                 wild Info->:a = #wild_ptr<Info>(p);
                 a.flags = hint.flags;
                 a.family = is (mapped) : 10i32 : family;
