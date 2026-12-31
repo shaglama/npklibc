@@ -43,7 +43,7 @@ def cancellation(root, executable, run, suite=False):
         target = lib == "npklibc"
         cases = ["sem_cancel", "cancel", "cancel_wait", "stream_lock", "shared_libc", "thread_fork"]
         if target:
-            cases += ["cancel_np", "thread_state"]
+            cases += ["cancel_np", "thread_state", "cancel_relay"]
         for name in cases:
             path = root / f"{name}-{lib}-{cc}"
             compile_c(f"tests/{name}.c", path, lib, level, cc, flags=["-DNPK"] if target else ["-pthread"])
