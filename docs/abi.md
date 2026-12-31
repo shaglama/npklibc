@@ -90,6 +90,19 @@ The target uses IEEE binary32, binary64 and the x87 extended format. The last oc
 
 The public error policy is `MATH_ERREXCEPT`. A negative real logarithm argument or an infinite sine argument raises invalid, and a logarithm pole raises division by zero. Range handling uses the common overflow and underflow flags. Domain and range paths also write errno. The tests give partial coverage of `FE_INEXACT`, signaling NaN precedence and payload choice. The [error tables](../research/real-math.md) describe measured distances, with no universal correct-rounding guarantee.
 
+### Special and complex functions
+
+[advanced_abi.py](../scripts/advanced_abi.py) converts SysV arguments into contiguous pairs. Two floats share one XMM register, two doubles use separate XMM registers and two long doubles travel in memory. Complex long double results return through the x87 register stack. Each pair occupies twice the storage of its component type, including x87 padding. Real and imaginary components retain separate signs, even when zero. The wrappers for `cabs` and `carg` call the matching precision of `hypot` and `atan2` in this archive.
+
+- [fused.npk](../src/fused.npk) forms the full product, aligns it with the addend in a 256-bit accumulator and rounds only after addition. A discarded nonzero suffix sets a sticky bit. Cancellation to zero observes the rounding mode. Binary long division for `remquo` keeps seven low quotient bits and resolves halfway cases toward the even quotient in every mode.
+- [scaled.npk](../src/scaled.npk) carries a sign, normalized Q108 magnitude and independent exponent. [special.npk](../src/special.npk) uses hyperbolic series near zero and scaled exponentials elsewhere. It computes the small complementary error function directly by a continued fraction. Gamma uses recurrence, Stirling terms and reflection, with local series near the two positive zeros of log gamma.
+- [plane.npk](../src/plane.npk) computes the larger component of the principal square root first. For inverse functions it rationalizes differences of distances to the two branch points. The argument of a logarithm retains the side of the cut even if the magnitude calculation loses a small component. [plane_limits.npk](../src/plane_limits.npk) separates infinities and NaNs from finite arithmetic.
+- [ordinary.npk](../src/ordinary.npk) handles nearest-mode doubles on guarded intervals. [series.py](../scripts/series.py) generates coefficients on a 1/16 grid using decimal arithmetic. Complex exponential, sine, cosine and their hyperbolic counterparts carry residuals through each product. Outside these intervals the implementation uses the scaled functions.
+
+[tgmath.h](../include/tgmath.h) uses unevaluated C11 generic selections. It treats integer generic arguments as double before combining ranks, keeps the real return type of a complex magnitude and evaluates each call argument once. Pointer outputs, integral scale factors and the long double direction argument of `nexttoward` do not determine the rank. The constructors in [complex.h](../include/complex.h) require compiler support for `__builtin_complex`.
+
+See [the measurements](../research/advanced-math.md) for tested inputs and limits. Complex powers with large phases, cancellation in very small components, signaling NaNs, directed rounding of complex results and exception flags beyond the tested cases still need an audit.
+
 ### Reading numbers
 
 [real_input.npk](../src/real_input.npk) tracks the end of the last complete number separately from the number of bytes consumed. `strto*` returns the former through the end pointer. It recognizes decimal and hex floats, signed zero, infinities and NaNs. Decimal inputs with up to 7 digits and powers through ±10 for float, or 15 digits and powers through ±22 for double, can use one final hardware operation. Both operands are exactly representable. Apply the sign before that operation so directed rounding works for negative numbers.

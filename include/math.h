@@ -170,4 +170,43 @@ long double asinl(long double);
 long double acosl(long double);
 long double atanl(long double);
 long double atan2l(long double, long double);
+
+float sinhf(float);
+float coshf(float);
+float tanhf(float);
+float asinhf(float);
+float acoshf(float);
+float atanhf(float);
+float erff(float);
+float erfcf(float);
+float tgammaf(float);
+float lgammaf(float);
+float fmaf(float, float, float);
+float remquof(float, float, int *);
+
+double sinh(double);
+double cosh(double);
+double tanh(double);
+double asinh(double);
+double acosh(double);
+double atanh(double);
+double erf(double);
+double erfc(double);
+double tgamma(double);
+double lgamma(double);
+double fma(double, double, double);
+double remquo(double, double, int *);
+
+long double sinhl(long double);
+long double coshl(long double);
+long double tanhl(long double);
+long double asinhl(long double);
+long double acoshl(long double);
+long double atanhl(long double);
+long double erfl(long double);
+long double erfcl(long double);
+long double tgammal(long double);
+long double lgammal(long double);
+long double fmal(long double, long double, long double);
+long double remquol(long double, long double, int *);
 #endif

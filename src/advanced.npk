@@ -1,0 +1,110 @@
+// Special cases and C argument slots for the remaining real functions.
+mod:advanced;
+use "./binary.npk".*;
+use "./fixed_point.npk".*;
+use "./scaled.npk".*;
+use "./special.npk".*;
+use "./fused.npk".*;
+use "./plane.npk".*;
+use "./plane_limits.npk".*;
+use "./ordinary.npk".*;
+
+func:is_nan = bool(Real:x) never fails { pass x.e == SPECIAL && x.m != ONE; };
+func:signals = bool(Real:x) never fails {
+    pass (raw is_nan(x)) && (x.m & (ONE >> 1u64)) == 0u64;
+};
+
+pub func:c_special = int32(int64:p, int64:b, int64:zslot, int64:w, int32:op,
+        int64:table, int64:coeff, FP->:fp, int32->:err) never fails {
+    Real:x = Real{m: 0u64,e: 0i64,minus: false};
+    Real:y = x;
+    Real:z = x;
+    drop unpack(p,w,@x);
+    if (b != 0i64) { drop unpack(b,w,@y); }
+    if (op == 10i32) { drop unpack(zslot,w,@z); }
+    wild int128->:c = #wild_ptr<int128>(table);
+    wild int128->:g = #wild_ptr<int128>(coeff);
+    if ((raw signals(x)) || (raw signals(y)) || (raw signals(z))) { fp.raised = fp.raised | 1i32; }
+    if (op == 10i32 && ((x.m == 0u64 && y.e == SPECIAL && y.m == ONE) ||
+                         (y.m == 0u64 && x.e == SPECIAL && x.m == ONE))) {
+        drop domain(p,w,fp,err);
+    } else if ((raw is_nan(x)) || (raw is_nan(y)) || (raw is_nan(z))) {
+        if (!(raw is_nan(x))) { x = is (raw is_nan(y)) : y : z; }
+        x.m = x.m | (ONE >> 1u64);
+        drop exact(p,w,@x);
+    } else if (op == 10i32) {
+        bool:s = x.minus != y.minus;
+        if (x.e == SPECIAL || y.e == SPECIAL) {
+            if (z.e == SPECIAL && s != z.minus) { drop domain(p,w,fp,err); }
+            else { drop infinity(p,w,s); }
+        } else if (z.e == SPECIAL) { drop exact(p,w,@z); }
+        else { drop fused(p,w,@x,@y,@z,fp,err); }
+    } else if (op == 11i32) {
+        if (x.e == SPECIAL || y.m == 0u64) { drop domain(p,w,fp,err); }
+        else if (y.e == SPECIAL) { wild int32->:out = #wild_ptr<int32>(zslot); out[0i64] = 0i32; }
+        else { drop remainder_bits(p,w,@x,@y,zslot); }
+    } else if ((op == 4i32 && (x.minus || x.e < 0i64 || x.m == 0u64)) ||
+               (op == 5i32 && (x.e > 0i64 || (x.e == 0i64 && x.m > ONE))) ||
+               (op == 8i32 && x.minus && x.m != 0u64 && (raw parity(@x)) != 0i32)) {
+        drop domain(p,w,fp,err);
+    } else if (x.e == SPECIAL) {
+        if (op == 2i32 || op == 6i32) { drop store(p,w,raw signed(raw one(),x.minus),fp,err); }
+        else if (op == 7i32) {
+            if (x.minus) { drop store(p,w,raw shift(raw one(),1i64),fp,err); }
+            else { drop encode(p,w,false,0i64,0u64); }
+        } else if (op == 1i32 || op == 9i32) { drop infinity(p,w,false); }
+    } else if ((op == 5i32 && x.e == 0i64 && x.m == ONE) || (op >= 8i32 && x.m == 0u64) ||
+               (op == 9i32 && x.minus && (raw parity(@x)) != 0i32)) {
+        fp.raised = fp.raised | 4i32;
+        (<-err) = 34i32;
+        drop infinity(p,w,op != 9i32 && x.minus);
+    } else {
+        W:a = raw from_real(@x);
+        W:r = a;
+        if (op < 6i32) { r = raw hyperbolic(a,op,c); }
+        else if (op < 8i32) { r = raw gaussian(a,op == 7i32,c,g); }
+        else { r = raw gamma(a,op == 9i32,c,g); }
+        drop store(p,w,r,fp,err);
+    }
+    pass 0i32;
+};
+
+func:component = NIL(int64:p, int64:w, W:a, FP->:fp, int32->:err) never fails {
+    if (a.m == -1i128) { drop infinity(p,w,a.neg); }
+    else if (a.m == -2i128) {
+        Real:n = Real{m: ONE | (ONE >> 1u64),e: SPECIAL,minus: false};
+        drop exact(p,w,@n);
+    } else { drop store(p,w,a,fp,err); }
+    pass NIL;
+};
+
+pub func:c_plane = int32(int64:p, int64:b, int64:w, int32:op,
+        int64:table, int64:digits, FP->:fp, int32->:err) never fails {
+    Real:x = Real{m: 0u64,e: 0i64,minus: false};
+    Real:y = x;
+    Real:u = x;
+    Real:v = x;
+    drop unpack(p,w,@x);
+    drop unpack(p+w,w,@y);
+    if (op >= 2i32 && op <= 5i32) {
+        if (op == 3i32) { drop exact(p,w,@y); }
+        if (op == 4i32) { y.minus = !y.minus; drop exact(p+w,w,@y); }
+        if (op == 5i32 && ((x.e == SPECIAL && x.m == ONE) || (y.e == SPECIAL && y.m == ONE))) {
+            drop infinity(p,w,false);
+            drop encode(p+w,w,y.minus,0i64,0u64);
+        }
+        pass 0i32;
+    }
+    if (b != 0i64) { drop unpack(b,w,@u); drop unpack(b+w,w,@v); }
+    if ((raw signals(x)) || (raw signals(y)) || (raw signals(u)) || (raw signals(v))) {
+        fp.raised = fp.raised | 1i32;
+    }
+    wild int128->:c = #wild_ptr<int128>(table);
+    Pair:r = raw pair(raw zero(false),raw zero(false));
+    if (x.e == SPECIAL || y.e == SPECIAL || u.e == SPECIAL || v.e == SPECIAL) {
+        r = raw limit_plane(x,y,u,v,op,digits,c,fp,err);
+    } else { r = raw finite_plane(@x,@y,@u,@v,op,digits,c,fp,err); }
+    drop component(p,w,r.r,fp,err);
+    if (op >= 4i32) { drop component(p+w,w,r.i,fp,err); }
+    pass 0i32;
+};

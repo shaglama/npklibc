@@ -7,7 +7,7 @@ use "./fixed_point.npk".*;
 // 244 fractional bits of x * 2/pi. Slide a five-word window over
 // floor(2/pi * 2^16768) before multiplying by the significand.
 // Discarding low table bits contributes less than 2^-180 to x * 2/pi.
-func:reduce = int128(Real->:x, int64:digits, wild int128->:c, int32->:quadrant,
+pub func:reduce = int128(Real->:x, int64:digits, wild int128->:c, int32->:quadrant,
                       int64->:scale, bool->:minus) never fails {
     if (x.e < -1i64) { pass (raw mant(x)) >> ((0i64-x.e) =>! int128); }
     int64:index = 16768i64 - x.e - 181i64;
@@ -37,7 +37,7 @@ func:reduce = int128(Real->:x, int64:digits, wild int128->:c, int32->:quadrant,
 };
 
 // sin(r)/r and cos(r) as even polynomials on [-pi/4,pi/4].
-func:series = int128(int128:square, int64:odd, wild int128->:c) never fails {
+pub func:series = int128(int128:square, int64:odd, wild int128->:c) never fails {
     int64:i = 26i64+odd;
     int128:v = c[8i64+i];
     while (i > 1i64) decreases i {
@@ -88,7 +88,7 @@ pub func:trig = NIL(int64:p, int64:w, Real->:x, int32:op, int64:digits, wild int
 
 // First octant. Subtract the nearest tabulated angle via the tangent
 // difference identity, leaving |r| <= 1/32 for the alternating series.
-func:octant = int128(int128:z, wild int128->:c) never fails {
+pub func:octant = int128(int128:z, wild int128->:c) never fails {
     int128:k = (z + (1i128 << 103i128)) >> 104i128;
     int128:a = k << 104i128;
     int128:r = raw ratio(z-a,(raw qone()) + (raw mul(a,z)));

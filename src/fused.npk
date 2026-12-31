@@ -1,0 +1,81 @@
+// Exact operations on two normalized 64-bit significands.
+mod:fused;
+use "./binary.npk".*;
+
+func:jam = uint256(uint256:v, int64:shift) never fails {
+    if (shift >= 256i64) { pass is (v == 0u256) : 0u256 : 1u256; }
+    uint256:s = shift =>! uint256;
+    uint256:hi = v >> s;
+    pass is ((hi << s) == v) : hi : hi | 1u256;
+};
+
+// Bit 240 represents the common exponent. All 128 product bits are
+// retained through cancellation. Only the smaller operand can lose bits.
+pub func:fused = NIL(int64:p, int64:w, Real->:x, Real->:y, Real->:z, FP->:fp, int32->:err) never fails {
+    bool:neg = x.minus != y.minus;
+    if (x.m == 0u64 || y.m == 0u64) {
+        if (z.m == 0u64 && z.minus != neg) { z.minus = fp.mode == 1024i32; }
+        drop exact(p,w,z);
+        pass NIL;
+    }
+    int64:e = x.e+y.e;
+    uint256:a = ((x.m => uint256)*(y.m => uint256)) << 114u256;
+    uint256:b = (z.m => uint256) << 177u256;
+    if (z.m != 0u64) {
+        if (e < z.e) { a = raw jam(a,z.e-e); e = z.e; }
+        else { b = raw jam(b,e-z.e); }
+    }
+    if (neg == z.minus) { a = a+b; }
+    else if (a == b) { drop encode(p,w,fp.mode == 1024i32,0i64,0u64); pass NIL; }
+    else if (a > b) { a = a-b; }
+    else { a = b-a; neg = z.minus; }
+    while (a >= (1u256 << 241u256)) decreases a { a = raw jam(a,1i64); e = e+1i64; }
+    while (a < (1u256 << 240u256)) unbounded { a = a << 1u256; e = e-1i64; }
+    int64:emin = 1i64-(raw bias(w));
+    if (e < emin) { a = raw jam(a,emin-e); e = emin; }
+    uint256:n = (241i64-(raw precision(w))) =>! uint256;
+    uint64:m = (a >> n) =>! uint64;
+    uint256:half = 1u256 << (n-1u256);
+    uint256:tail = a & (half+half-1u256);
+    int32:cmp = -1i32;
+    if (tail == 0u256) { cmp = -2i32; }
+    else if (tail == half) { cmp = 0i32; }
+    else if (tail > half) { cmp = is (tail >= half+(half >> 1u256)) : 2i32 : 1i32; }
+    drop rounded(p,w,neg,e,m,cmp,fp,err);
+    pass NIL;
+};
+
+// Long division with only the low seven quotient bits retained. At
+// a halfway remainder choose the even quotient, independent of fenv.
+pub func:remainder_bits = NIL(int64:p, int64:w, Real->:x, Real->:y, int64:out) never fails {
+    wild int32->:qptr = #wild_ptr<int32>(out);
+    qptr[0i64] = 0i32;
+    int64:n = x.e-y.e;
+    if (x.m == 0u64 || n < -1i64) { pass NIL; }
+    uint128:r = x.m => uint128;
+    uint128:d = y.m => uint128;
+    int32:q = 0i32;
+    if (n == -1i64) { d = d+d; }
+    else {
+        x.e = y.e;
+        while (n >= 0i64) unbounded {
+            q = (q << 1i32) & 127i32;
+            if (r >= d) { r = r-d; q = q+1i32; }
+            if (n == 0i64) { break; }
+            if (r == 0u128 && n >= 7i64) { q = 0i32; break; }
+            r = r+r;
+            n = n-1i64;
+        }
+    }
+    bool:minus = x.minus != y.minus;
+    if (r+r > d || (r+r == d && (q & 1i32) != 0i32)) {
+        r = d-r;
+        q = (q+1i32) & 127i32;
+        x.minus = !x.minus;
+    }
+    qptr[0i64] = is (minus) : 0i32-q : q;
+    x.m = r =>! uint64;
+    drop normalize(x);
+    drop exact(p,w,x);
+    pass NIL;
+};

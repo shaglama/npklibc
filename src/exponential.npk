@@ -6,7 +6,7 @@ use "./fixed_point.npk".*;
 
 // exp(r)-1 on [-ln(2)/2,ln(2)/2]. Keeping r outside the polynomial
 // also preserves the low bits for expm1 near zero.
-func:minus_one = int128(int128:r, wild int128->:c) never fails {
+pub func:minus_one = int128(int128:r, wild int128->:c) never fails {
     int128:v = c[30i64];
     int64:i = 22i64;
     while (i > 1i64) decreases i {
@@ -63,7 +63,7 @@ pub func:exp_family = NIL(int64:p, int64:w, Real->:x, int32:op, wild int128->:c,
 
 // log(1+d)/d = 2/(2+d) * sum((d/(2+d))^(2j)/(2j+1)).
 // Keep d separate when raising a number close to one to a large power.
-func:slope = int128(int128:d, wild int128->:c) never fails {
+pub func:slope = int128(int128:d, wild int128->:c) never fails {
     int128:u = raw qone();
     int128:f = raw ratio(u,2i128*u+d);
     int128:t = raw mul(d,f);
@@ -79,7 +79,7 @@ func:slope = int128(int128:d, wild int128->:c) never fails {
 
 // Return log(m * 2^e) as a signed significand with an external shift.
 // The reduced significand lies between 1/sqrt(2) and sqrt(2).
-func:natural = int128(int128:m, int64:e, int64->:shift, wild int128->:c) never fails {
+pub func:natural = int128(int128:m, int64:e, int64->:shift, wild int128->:c) never fails {
     int128:u = raw qone();
     int128:d = m;
     int64:k = e;

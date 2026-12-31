@@ -293,3 +293,40 @@ The short [binary64 routines](../src/quick.npk) reduced median time for all ten 
 The large sine case kept the wide path. Its apparent 19% slowdown coincided with changes in reference timing and machine load. To check it, link the same [benchmark](trans.c) with each archive, once with the math object from `91b1d36` and once with the version from `de532ad`. In a private copy of [timer.h](timer.h) select clock 3 for thread CPU time instead of clock 1. Alternate which executable runs first on CPU 0, discard the first pair and keep eleven pairs. The [paired samples](2026-12-31-trans-paired.csv) gave 202.82 ns before and 200.24 ns after. The earlier slowdown did not repeat. The final wall-clock comparison with glibc still leaves a large gap for full-range reduction.
 
 The separately linked math benchmark's text and read-only data grew from 30,837 to 57,593 bytes by GNU `size`. Much of that space goes to the tables. Next isolate the table cost for one-function programs, and try sharing the reduction with smaller kernels at large magnitudes. Recheck both [MPFR corpora](real-math.md) and the floating environment before accepting an optimization.
+
+## N19 — complex calls and small real arguments
+
+The [accuracy report](advanced-math.md) includes a two-step error in the binary64 log gamma approximation near one. Moving the last interval back to the scaled calculation fixed that input. Computing a half power through the complex logarithm also produced a nonzero real component on the negative axis. The principal square root now handles exponents ±0.5 directly. Both cases have fixed tests. A trial fault in `remquo` changed a quotient of five to one. The initial random sample missed it. The [driver](../tests/advanced.py) now includes every low three-bit pattern with both signs, halfway cases and the transition across 128.
+
+Run `scripts/bench.sh` for the [20-operation workload](advanced.c). The inputs cover 256 doubles from 0.25 through 0.748046875 in steps of 1/512. The test adds one for `acosh`. Complex inputs have imaginary part 0.5. The benchmark consumes both components of each complex result. Each timed batch uses 8,192 calls at default rounding. GCC 15.2.0 compiled the static callers at O2 with builtins disabled. These are medians in ns/call from seven interleaved samples after warm-up on CPU 0 of a Xeon Gold 6146, Linux 7.0.0-56-generic. The build used LLVM 20.1.8 and the pinned Nitpick compiler.
+
+The [initial run](2026-12-31-advanced-before.csv) used the scaled kernels in `f4ad768` and timed just this workload with the same interleaving. The [final run](2026-12-31-advanced.csv) used the full benchmark driver. The reference columns come from the final run.
+
+| Operation | Initial npklibc | Final npklibc | musl 1.2.5 | glibc 2.43 |
+| --- | ---: | ---: | ---: | ---: |
+| `sinh` | 295.10 | 12.56 | 14.99 | 13.33 |
+| `cosh` | 296.65 | 12.76 | 12.90 | 7.68 |
+| `tanh` | 378.53 | 12.11 | 15.92 | 12.59 |
+| `asinh` | 695.63 | 11.96 | 19.75 | 20.40 |
+| `acosh` | 574.93 | 15.91 | 15.96 | 19.33 |
+| `atanh` | 466.52 | 17.15 | 15.08 | 15.21 |
+| `erf` | 951.16 | 12.03 | 4.68 | 33.20 |
+| `erfc` | 1161.99 | 12.18 | 5.31 | 32.73 |
+| `tgamma` | 1414.11 | 17.22 | 47.72 | 81.52 |
+| `lgamma` | 1375.42 | 17.84 | 15.77 | 48.79 |
+| `fma` | 49.97 | 53.25 | 14.24 | 2.40 |
+| `remquo` | 34.41 | 35.23 | 7.20 | 8.07 |
+| `cabs` | 289.04 | 5.26 | 7.72 | 6.25 |
+| `carg` | 358.57 | 19.23 | 15.86 | 15.07 |
+| `csqrt` | 567.21 | 558.73 | 21.83 | 18.14 |
+| `cexp` | 491.36 | 44.50 | 15.24 | 16.97 |
+| `clog` | 712.00 | 711.02 | 32.60 | 100.30 |
+| `cpow` | 1365.16 | 1215.86 | 59.24 | 121.42 |
+| `csin` | 659.93 | 49.79 | 49.63 | 39.38 |
+| `casinh` | 1909.77 | 1603.38 | 68.13 | 63.48 |
+
+Six of the 20 medians met the target of at most 110% of the faster reference time. These were `sinh`, `tanh`, `asinh`, `acosh`, `tgamma` and `cabs`. Small differences such as the 0.05 ns lead on `acosh` are within ordinary run variation. The [table-based kernels](../src/ordinary.npk) favor this input range. The advantage cannot be extrapolated to large arguments, directed rounding, the other precisions or mixtures of short and extended calculations.
+
+The apparent 6.6% slowdown in `fma` prompted a [paired run](2026-12-31-advanced-paired.csv). Link the same benchmark twice using the initial and final `advanced.o`, changing the clock ID in a private copy of [timer.h](timer.h) to 3 for thread CPU time. Alternate which executable goes first on CPU 0 and drop one warm-up pair. Eleven pairs gave 52.45 and 52.78 ns respectively. The larger slowdown did not repeat. This software path keeps the full product on baseline x86-64 and still trails both references.
+
+GNU `size` reported 71,701 bytes of text and read-only data for the initial benchmark and 162,589 for the final one. The latter now also pulls in real math for `cabs` and `carg`. Measure single-function links before adding more tables. The largest remaining timing gaps include complex roots, logarithms, powers and inverse functions. Next test scaled hardware square roots with a residual correction for the small component. Preserve subnormal inputs and check the two sides of each cut before shortening the general path.
