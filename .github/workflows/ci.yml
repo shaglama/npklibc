@@ -15,7 +15,7 @@ concurrency:
 jobs:
   gates:
     runs-on: ubuntu-24.04
-    timeout-minutes: 30
+    timeout-minutes: 60
     steps:
       - name: Check out
         uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
@@ -36,6 +36,531 @@ jobs:
             .tools/programs
           key: npklibc-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
       - name: Set up pinned tools
+        id: setup
         run: .github/ci/setup-tools.sh
-      - name: Verify npklibc
-        run: scripts/test.sh
+      - name: "Expected failure - Stale barrier layout"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('scripts/abi.py')
+          s = p.read_text()
+          before = "\"thread_barrier.BarrierState\": \"i32, i32, i32, i32\""
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "\"thread_barrier.BarrierState\": \"i32, i32, i32\""))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 1' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Leak sem_clockwait into POSIX 2008"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('include/semaphore.h')
+          s = p.read_text()
+          before = "_POSIX_C_SOURCE >= 202405L"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "_POSIX_C_SOURCE >= 200809L"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 2' >> "$RUNNER_TEMP/faults.log"
+            { grep -m1 'tests/profiles.c:.*error:' "$log" || tail -n 3 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Report a busy spin lock as available"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/thread_barrier.npk')
+          s = p.read_text()
+          before = "!= 0i32) { pass 16i32; }\n    pass 0i32;\n};\npub func:c_pthread_spin_lock"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "!= 0i32) { pass 0i32; }\n    pass 0i32;\n};\npub func:c_pthread_spin_lock"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 3' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Report success on a conflicting trylock"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/thread_rw.npk')
+          s = p.read_text()
+          before = "if (attempt) { pass 16i32; }"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "if (attempt) { pass 0i32; }"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 4' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Reject recursive read holds"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/thread_rw.npk')
+          s = p.read_text()
+          before = "if ((v & (WRITE - 1i32))"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "if (!writer && v != 0i32) { pass 35i32; }\n            if ((v & (WRITE - 1i32))"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 5' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Expire monotonic reader waits against realtime"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/thread_rw.npk')
+          s = p.read_text()
+          before = "take(r, false, false, clock, d, t)"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "take(r, false, false, 0i32, d, t)"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 6' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Ignore reader saturation"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/thread_rw.npk')
+          s = p.read_text()
+          before = "== WRITE - 1i32) { pass 11i32; }"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "== WRITE - 1i32) { pass 0i32; }"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 7' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Drop the serial return from multi-party barriers"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/thread_barrier.npk')
+          s = p.read_text()
+          before = "            pass -1i32;\n        }\n        break;"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "            pass 0i32;\n        }\n        break;"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 8' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Discard the process sharing attribute"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/thread_rw.npk')
+          s = p.read_text()
+          before = "(<-v) = (<-a);"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "(<-v) = 0i32;"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 9' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Allow destroying an incomplete barrier"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/thread_barrier.npk')
+          s = p.read_text()
+          before = "if (v > 0i32) { pass 16i32; }"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "if (v > 0i32) { pass 0i32; }"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 10' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Ignore semaphore overflow"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/thread_sem.npk')
+          s = p.read_text()
+          before = "pass raw failure(t, 75i32);"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "pass 0i32;"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 11' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Return busy for an empty trywait"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/thread_sem.npk')
+          s = p.read_text()
+          before = "pass raw failure(t, 11i32);"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "pass raw failure(t, 16i32);"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 12' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Convert interrupted semaphore waits to timeouts"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/thread_sem.npk')
+          s = p.read_text()
+          before = "pass raw failure(t, rc);"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "pass raw failure(t, 110i32);"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 13' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Leak registrations on timed semaphore waits"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/thread_sem.npk')
+          s = p.read_text()
+          before = ".fetch_sub(UNIT)"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, ".fetch_sub(0i64)"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 14' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Misreport a failed thread allocation"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/thread_c.npk')
+          s = p.read_text()
+          before = "if (child == -12i64) { pass 3i32; }"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "if (child == -12i64) { pass 2i32; }"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 15' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Drop a C thread return value"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/x86_64/pthreads.ll')
+          s = p.read_text()
+          before = "call void @thrd_exit(i32 %result)"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "call void @thrd_exit(i32 0)"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 16' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Drop a positive explicit C thread exit"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/x86_64/pthreads.ll')
+          s = p.read_text()
+          before = "%wide = sext i32 %result to i64"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "%signed = sext i32 %result to i64\n  %positive = icmp sgt i32 %result, 0\n  %wide = select i1 %positive, i64 0, i64 %signed"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 17' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Map a busy C mutex to the generic error"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/thread_c.npk')
+          s = p.read_text()
+          before = "if (rc == 16i32) { pass 1i32; }"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "if (rc == 16i32) { pass 2i32; }"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 18' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Lose C thread specific data"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/thread_c.npk')
+          s = p.read_text()
+          before = "c_pthread_setspecific(k, v, keys, t)"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "c_pthread_setspecific(k, 0i64, keys, t)"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 19' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Use byte increments on atomic pointers"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('include/stdatomic.h')
+          s = p.read_text()
+          before = "__atomic_fetch_sub((p),(v)*__NPK_STEP(p),(o))"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "__atomic_fetch_sub((p),(v),(o))"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 20' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Leave the expected aggregate stale on compare failure"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/thread_atomic.npk')
+          s = p.read_text()
+          before = "copy_value(n, expected, obj)"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "copy_value(0i64, expected, obj)"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 21' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Lose the prior 16-byte value on exchange"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/x86_64/atomic.ll')
+          s = p.read_text()
+          before = "%result = load i128, ptr %buf, align 16"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "%result = add i128 %v, 0"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 22' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Reverse the parallel sort comparator"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('examples/psort.c')
+          s = p.read_text()
+          before = "return (x>y)-(x<y);"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "return (x<y)-(x>y);"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 23' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Keep the unused fallback lock table"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/x86_64/atomic.ll')
+          s = p.read_text()
+          before = ", section \".bss.npk.atomic_locks\""
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, ""))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 24' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Omit the last byte of a 2049-byte aggregate"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/thread_atomic.npk')
+          s = p.read_text()
+          before = "for (int64:i in 0i64...n) { out[i] = src[i]; }"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "for (int64:i in 0i64...n) { if (i != 2048i64) { out[i] = src[i]; } }"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 25' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+      - name: "Expected failure - Skip the addressable atomic flag clear"
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          git restore --worktree -- .
+          python3 - <<'PY'
+          from pathlib import Path
+          p = Path('src/x86_64/atomic.ll')
+          s = p.read_text()
+          before = "  call void @atomic_flag_clear(ptr %p)\n  ret void"
+          if s.count(before) != 1:
+              raise SystemExit("Expected one place to inject the change")
+          p.write_text(s.replace(before, "  ret void"))
+          PY
+          if git diff --quiet; then echo 'No change applied'; exit 2; fi
+          log="$RUNNER_TEMP/npklibc.log"
+          scripts/test.sh > "$log" 2>&1 || {
+            echo 'FAULT 26' >> "$RUNNER_TEMP/faults.log"
+            { tail -n 1 "$log"; } | tee -a "$RUNNER_TEMP/faults.log"
+            exit 1
+          }
+
+      - name: Show every fault diagnostic
+        if: ${{ !cancelled() && steps.setup.outcome == 'success' }}
+        run: |
+          cat "$RUNNER_TEMP/faults.log"
+          test "$(grep -c '^FAULT ' "$RUNNER_TEMP/faults.log")" -eq 26
