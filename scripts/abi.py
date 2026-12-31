@@ -56,6 +56,12 @@ SIGNATURES = {
         "aligned_alloc": "addr i64 i64:heap errno",
         "posix_memalign": "i32 ptr i64 i64:heap",
     },
+    "extended": {
+        "tmpfile": "addr:streams heap errno",
+        "fmemopen": "addr addr i64 ptr:streams heap errno",
+        "open_memstream": "addr addr addr:streams heap errno",
+        "getline": "i64 addr addr ptr:heap errno", "getdelim": "i64 addr addr i32 ptr:heap errno",
+    },
     "stdio": {
         "fopen": "addr addr ptr:streams heap errno", "fdopen": "addr i32 ptr:streams heap errno",
         "freopen": "addr addr ptr addr:streams heap errno", "fileno": "i32 ptr:errno",
@@ -203,7 +209,7 @@ def emit(unit, ir):
     print('declare ptr @__errno_location()')
     modules = [unit]
     if unit == "core":
-        modules = ["heap", "env", "text", "files", "stdio"]
+        modules = ["heap", "env", "text", "files", "stdio", "extended"]
         standard_streams(ir)
         if '%"npk.files.Errors" = type { i32, i32 }' not in ir:
             sys.exit("unexpected errno layout")

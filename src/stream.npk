@@ -17,11 +17,6 @@ pub struct:Stream = {
 
 pub func:stream = wild Stream->(int64:p) never fails { pass #wild_ptr<Stream>(p); };
 
-pub func:copy = NIL(int64:dest, int64:source, int64:n) never fails {
-    if (n > 0i64) { discard(raw c_memcpy(#wild_ptr<uint8>(dest), #wild_ptr<uint8>(source), n)); }
-    pass NIL;
-};
-
 pub func:bad = int32(wild Stream->:f, Errors->:err, int32:why) never fails {
     f.problem = 1i64;
     err.code = why;
@@ -137,7 +132,26 @@ pub func:drain = int32(wild Stream->:f, Errors->:err) never fails {
     pass 0i32;
 };
 
+// A dynamic memory stream publishes caller-owned storage on flush and
+// close. Preserve the high-water mark when seeking back to patch a header.
+pub func:publish = NIL(wild Stream->:f) never fails {
+    if (f.kind == 2i64) {
+        wild int64->:address = #wild_ptr<int64>(f.report);
+        wild int64->:extent = #wild_ptr<int64>(f.extent);
+        address[0i64] = f.base;
+        extent[0i64] = is (f.pos < f.length) : f.pos : f.length;
+    }
+    pass NIL;
+};
+
 pub func:sync = int32(wild Stream->:f, Errors->:err) never fails {
+    if (f.kind != 0i64) {
+        if (f.pushed != 0i64 && f.pos > 0i64) { f.pos = f.pos - 1i64; }
+        f.pushed = 0i64;
+        f.direction = 0i64;
+        drop publish(f);
+        pass 0i32;
+    }
     if (f.direction == 2i64) {
         if ((raw drain(f, err)) != 0i32) { pass 0i32 - 1i32; }
     } else if (f.direction == 1i64) {
@@ -186,6 +200,17 @@ pub func:receive = int64(wild Stream->:f, wild uint8->:dest, int64:n, Errors->:e
         f.pushed = 0i64;
         got = 1i64;
     }
+    if (f.kind != 0i64) {
+        int64:want = n - got;
+        int64:have = is (f.pos < f.length) : f.length - f.pos : 0i64;
+        int64:count = is (want < have) : want : have;
+        if (count != 0i64) {
+            discard(raw c_memcpy((@dest[got]) =>! wild uint8->, #wild_ptr<uint8>(f.base + f.pos), count));
+            f.pos = f.pos + count;
+        }
+        if (count < want) { f.eof = 1i64; }
+        pass got + count;
+    }
     while (got < n) unbounded {
         int64:want = n - got;
         int64:have = f.endpos - f.at;
@@ -215,8 +240,51 @@ pub func:receive = int64(wild Stream->:f, wild uint8->:dest, int64:n, Errors->:e
     pass got;
 };
 
+// Fixed memory streams borrow their buffer or own one private allocation.
+// Dynamic streams grow geometrically, with an extra byte for the terminator.
+func:store_bytes = int64(wild Stream->:f, wild uint8->:src, int64:n, Heap->:h, Errors->:err) never fails {
+    if (n == 0i64) { pass 0i64; }
+    if ((f.access & 4i64) != 0i64) { f.pos = f.length; }
+    int64:count = n;
+    if (f.kind == 1i64) {
+        if (n > f.size - f.pos) {
+            count = f.size - f.pos;
+            discard(raw bad(f, err, 28i32));
+        }
+    } else {
+        if (f.pos >= 140737488355328i64 - n) {
+            discard(raw bad(f, err, 75i32));
+            pass 0i64;
+        }
+        int64:need = f.pos + n + 1i64;
+        if (need > f.size) {
+            int64:cap = f.size * 2i64;
+            if (cap < need) { cap = need; }
+            int64:p = raw c_realloc(f.base, cap, h, @err.code);
+            if (p == 0i64) { f.problem = 1i64; pass 0i64; }
+            f.size = cap;
+            f.base = p;
+        }
+    }
+    if (count > 0i64) {
+        if (f.pos > f.length) {
+            discard(raw c_memset(#wild_ptr<uint8>(f.base + f.length), 0i32, f.pos - f.length));
+        }
+        discard(raw c_memcpy(#wild_ptr<uint8>(f.base + f.pos), src, count));
+        f.pos = f.pos + count;
+        if (f.pos > f.length) {
+            f.length = f.pos;
+            wild uint8->:bytes = #wild_ptr<uint8>(f.base);
+            if (f.length < f.size) { bytes[f.length] = 0u8; }
+            else if ((f.access & 1i64) == 0i64) { bytes[f.length - 1i64] = 0u8; }
+        }
+    }
+    pass count;
+};
+
 pub func:send = int64(wild Stream->:f, wild uint8->:src, int64:n, Heap->:h, Errors->:err) never fails {
     if (!(raw begin_io(f, 2i64, err))) { pass 0i64; }
+    if (f.kind != 0i64) { pass raw store_bytes(f, src, n, h, err); }
     int64:done = 0i64;
     while (done < n) unbounded {
         if (f.endpos == f.capacity && (raw drain(f, err)) != 0i32) { break; }
@@ -257,6 +325,7 @@ func:adjust = int64(int64:base, int64:delta, Errors->:err) never fails {
 };
 
 pub func:tell = int64(wild Stream->:f, Errors->:err) never fails {
+    if (f.kind != 0i64) { pass raw adjust(f.pos, 0i64 - (raw unread(f)), err); }
     int64:origin = 1i64;
     if (f.direction == 2i64 && f.endpos != 0i64 && (f.access & 4i64) != 0i64) { origin = 2i64; }
     Result<int64>:r = sys(8i64, f.file, 0i64, origin);
@@ -267,6 +336,20 @@ pub func:tell = int64(wild Stream->:f, Errors->:err) never fails {
 
 pub func:seek = int32(wild Stream->:f, int64:offset, int32:whence, Errors->:err) never fails {
     if (whence < 0i32 || whence > 2i32) { err.code = 22i32; pass 0i32 - 1i32; }
+    if (f.kind != 0i64) {
+        int64:base = 0i64;
+        if (whence == 1i32) { base = raw tell(f, err); }
+        if (whence == 2i32) { base = f.length; }
+        if (base < 0i64) { pass 0i32 - 1i32; }
+        int64:pos = raw adjust(base, offset, err);
+        if (pos < 0i64) { pass 0i32 - 1i32; }
+        if (f.kind == 1i64 && pos > f.size) { err.code = 22i32; pass 0i32 - 1i32; }
+        f.pos = pos;
+        f.pushed = 0i64;
+        f.direction = 0i64;
+        f.eof = 0i64;
+        pass 0i32;
+    }
     if (f.direction == 2i64 && (raw drain(f, err)) != 0i32) { pass 0i32 - 1i32; }
     int64:back = is (whence == 1i32) : (raw unread(f)) : 0i64;
     if (offset < (0i64 - 9223372036854775807i64 - 1i64) + back) {

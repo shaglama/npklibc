@@ -36,7 +36,7 @@ pub func:c_fflush = int32(int64:p, int64->:list, Errors->:err) never fails {
     int32:rc = 0i32;
     while (cur != 0i64) unbounded {
         wild Stream->:f = raw stream(cur);
-        if (f.direction == 2i64 && (raw sync(f, err)) != 0i32) { rc = 0i32 - 1i32; }
+        if ((f.direction == 2i64 || f.kind == 2i64) && (raw sync(f, err)) != 0i32) { rc = 0i32 - 1i32; }
         cur = f.next;
     }
     pass rc;
@@ -45,7 +45,7 @@ pub func:c_fflush = int32(int64:p, int64->:list, Errors->:err) never fails {
 pub func:c_fclose = int32(int64:p, int64->:list, Heap->:h, Errors->:err) never fails {
     wild Stream->:f = raw stream(p);
     int32:rc = 0i32;
-    if (f.direction == 2i64) { rc = raw sync(f, err); }
+    if (f.direction == 2i64 || f.kind == 2i64) { rc = raw sync(f, err); }
     if (f.kind == 0i64) {
         Result<int64>:r = sys(3i64, f.file);
         if (r.is_error && rc == 0i32) { rc = raw failed(err); }

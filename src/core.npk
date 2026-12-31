@@ -5,3 +5,4 @@ use "./env.npk".*;
 use "./text.npk".*;
 use "./files.npk".*;
 use "./stdio.npk".*;
+use "./extended.npk".*;

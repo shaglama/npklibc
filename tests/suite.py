@@ -23,4 +23,5 @@ for name in ("text", "util", "heap"):
 run(root / "heap", "limits", limited=True)
 file_case(root / "descriptors")
 file_case(root / "streams")
+file_case(root / "memory")
 require(run(root / "finish", "m", status=44) == b"CBA", "npkcee handler order")

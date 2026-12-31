@@ -20,6 +20,7 @@ __npk_binary_strtoimax __npk_binary_strtoumax
 getenv setenv putenv unsetenv clearenv
 strdup strndup strcat strncat strspn strcspn strpbrk strtok strtok_r strstr
 malloc calloc realloc free aligned_alloc posix_memalign
+tmpfile getline getdelim open_memstream fmemopen
 stdin stdout stderr fopen fdopen freopen fileno fclose fflush setbuf setvbuf fread fwrite
 fgetc getc getchar ungetc fgets fputc putc putchar fputs puts feof ferror clearerr ftell ftello
 fseek fseeko fgetpos fsetpos rewind
@@ -197,7 +198,9 @@ def file_case(path, *args, status=0, data=b"", limited=False):
 def filesystem(root):
     compile_c("tests/buffering.c", root / "buffering", "npklibc", root.name)
     file_case(root / "buffering", limited=True)
-    for name in ("descriptors", "streams"):
+    compile_c("tests/memlimits.c", root / "memlimits", "npklibc", root.name)
+    file_case(root / "memlimits", limited=True)
+    for name in ("descriptors", "streams", "memory"):
         for lib in ("glibc", "musl", "npklibc"):
             path = root / (name + "-" + lib)
             compile_c(f"tests/{name}.c", path, lib, root.name)
@@ -207,6 +210,14 @@ def filesystem(root):
         print(f"{root} {name} passed across all three libraries")
 
     for lib in ("glibc", "musl", "npklibc"):
+        size = root / ("memsize-" + lib)
+        compile_c("research/memsize.c", size, lib, root.name)
+        if lib == "npklibc":
+            run(size, status=6)
+        else:
+            result = subprocess.run([size], timeout=5)
+            require(result.returncode in (2, 6), f"{lib} unexpected memory stream result")
+            print(f"{lib} size after seek and close {result.returncode}")
         path = root / ("standard-" + lib)
         compile_c("tests/standard.c", path, lib, root.name)
         for mode, code, expected in (("normal", 21, b"ABlast\n"), ("quick", 22, b""), ("immediate", 23, b"")):
