@@ -1,0 +1,240 @@
+"""Private name databases and a loopback-only DNS server, without system configuration changes."""
+from contextlib import contextmanager
+from ipaddress import ip_address
+from pathlib import Path
+from select import select
+from socket import socket, AF_INET, AF_INET6, SOCK_DGRAM, SOCK_STREAM
+from struct import pack, unpack_from
+from subprocess import run as invoke
+from tempfile import TemporaryDirectory
+from threading import Event, Thread
+from time import monotonic, sleep
+
+from cc import compile_c
+
+
+def files(tmp):
+    (tmp/"hosts").write_text("# ignored\nbad server.test\n" + "#x\n"*6200 +
+        "192.0.2.8 server.test  alias.test\tanother # comment\n"
+        "192.0.2.8 server.test alias.test\n2001:db8::8 server.test alias.test\n192.0.2.7 v4.test")
+    (tmp/"services").write_text("fake 65536/tcp www\nweb 8000/tcp www http\n"
+                               "web-udp 8001/udp www onlyudp # note\n")
+    (tmp/"resolv.conf").write_text("nameserver 127.0.0.1:1\noptions attempts:1 timeout:1\n")
+
+
+def wire(name):
+    return b"".join(bytes([len(x)])+x.encode() for x in name.split("."))+b"\0"
+
+
+def record(kind, data, owner=b"\xc0\x0c"):
+    return owner+pack("!HHIH",kind,1,60,len(data))+data
+
+
+def question(q):
+    names=[]
+    i=12
+    while q[i]:
+        n=q[i]
+        names.append(q[i+1:i+1+n].decode())
+        i+=n+1
+    kind,cls=unpack_from("!HH",q,i+1)
+    if q[2:12]!=pack("!5H",256,1,0,0,0) or cls!=1 or i+5!=len(q):
+        raise ValueError(q)
+    return ".".join(names).lower(),kind
+
+
+def replies(q,tcp,events):
+    name,kind=question(q)
+    events.append((name,kind,tcp))
+
+    def answer(*records,flags=0x8180):
+        return q[:2]+pack("!5H",flags,1,len(records),0,0)+q[12:]+b"".join(records)
+
+    ip=ip_address("192.0.2.44" if kind==1 else "2001:db8::44").packed
+    addr=record(kind,ip)
+    if kind==12:
+        if name in (ip_address(a).reverse_pointer for a in ("192.0.2.44","2001:db8::44")):
+            return [answer(record(12,wire("host.test")))]
+        return [answer(flags=0x8183)]
+    if name=="alias.test":
+        # The CNAME target references the suffix of the question.
+        target=b"\x04host\xc0\x12"
+        return [answer(record(1,b"\x01"*4,wire("unrelated.test")),
+                       record(kind,ip,wire("host.test")),record(5,target))]
+    if name=="follow.test":
+        return [answer(record(5,wire("host.test")))]
+    if name=="loop.test":
+        return [answer(record(5,b"\xc0\x0c"))]
+    if name=="badlen.test":
+        return [answer(addr[:-1])]
+    if name=="cycle.test":
+        offset=0xc000+len(q)+12
+        return [answer(record(5,pack("!H",offset)))]
+    if name=="outside.test":
+        return [answer(record(5,b"\xff\xff"))]
+    if name=="extra.test":
+        return [answer(addr,addr[:-1])]
+    if name=="noise.test":
+        wrong=answer(record(1,b"\x01"*4))
+        return [bytes([wrong[0]^1])+wrong[1:],wrong.replace(b"noise",b"other"),
+                wrong[:len(q)-4]+pack("!HH",28,1)+wrong[len(q):],answer(addr)]
+    if name=="empty.test":
+        return [answer()]
+    if name=="retry.test" and events.count((name,kind,tcp))==1:
+        return [answer(flags=0x8182)]
+    if name=="later.test":
+        return [answer(flags=0x8182)]
+    if name=="silent.test":
+        return []
+    if name in ("large.test","short.test"):
+        if not tcp:
+            return [answer(flags=0x8380)]
+        return [answer(record(16,b"\xff"+b"X"*255+b"\xff"+b"Y"*255),addr)]
+    if name=="multi.test":
+        return [answer(addr,addr,record(kind,ip[:-1]+b"\x45"))]
+    if name in ("host.test","retry.test","local.office.test"):
+        return [answer(addr)]
+    return [answer(flags=0x8183)]
+
+
+def read_exact(sock,n):
+    data=b""
+    while len(data)<n:
+        chunk=sock.recv(n-len(data))
+        if not chunk:
+            raise ValueError("early TCP EOF")
+        data+=chunk
+    return data
+
+
+@contextmanager
+def server(family=AF_INET):
+    host="127.0.0.1" if family==AF_INET else "::1"
+    with socket(family,SOCK_STREAM) as tcp,socket(family,SOCK_DGRAM) as udp:
+        tcp.bind((host,0))
+        port=tcp.getsockname()[1]
+        udp.bind((host,port))
+        tcp.listen()
+        stop=Event()
+        events=[]
+        failures=[]
+
+        def serve():
+            try:
+                while not stop.is_set():
+                    for s in select([tcp,udp],[],[],0.05)[0]:
+                        if s is udp:
+                            q,peer=s.recvfrom(512)
+                            for data in replies(q,False,events):
+                                s.sendto(data,peer)
+                        else:
+                            conn,_=s.accept()
+                            with conn:
+                                conn.settimeout(3)
+                                q=read_exact(conn,int.from_bytes(read_exact(conn,2),"big"))
+                                data,=replies(q,True,events)
+                                frame=pack("!H",len(data))+data
+                                conn.sendall(frame[:1])
+                                sleep(0.005)
+                                conn.sendall(frame[1:19])
+                                if question(q)[0]!="short.test":
+                                    sleep(0.005)
+                                    conn.sendall(frame[19:])
+            except Exception as exc:
+                failures.append(exc)
+
+        thread=Thread(target=serve,daemon=True)
+        thread.start()
+        try:
+            yield (host if family==AF_INET else "[::1]")+f":{port}",events
+        finally:
+            stop.set()
+            thread.join(4)
+            if failures:
+                raise failures[0]
+            if thread.is_alive():
+                raise SystemExit("DNS fixture failed to stop")
+
+
+def dns(path,tmp):
+    def check(mode,name,expected,port="8000"):
+        args=[path.absolute(),mode,name,port]
+        p=invoke(args,cwd=tmp,capture_output=True,timeout=6)
+        if isinstance(expected,int):
+            ok=p.returncode==2 and not p.stdout and p.stderr.startswith(f"{expected} ".encode())
+        else:
+            ok=not p.returncode and not p.stderr and p.stdout==expected.encode()
+        if not ok:
+            raise SystemExit(f"{path} {mode} {name} expected {expected!r}, got {p.returncode} {p.stdout!r} {p.stderr!r}")
+
+    cfg=tmp/"resolv.conf"
+    with server() as (endpoint,events):
+        conf=f"nameserver {endpoint}\noptions attempts:1 timeout:1\n"
+        cfg.write_text(conf)
+        check("4","alias.test","192.0.2.8 8000 server.test\n","www")
+        check("4","192.0.2.4","192.0.2.4 8000 192.0.2.4\n")
+        check("4","x"*64+".test",-2)
+        check("4","a..test",-2)
+        if events:
+            raise SystemExit(f"unexpected DNS query {events}")
+        host="192.0.2.44 8000 host.test\n"
+        check("any","host.test","2001:db8::44 8000 host.test\n"+host)
+        check("4","alias-dns.test",-2)
+        check("4","follow.test",host)
+        check("4","noise.test","192.0.2.44 8000 noise.test\n")
+        check("4","multi.test","192.0.2.44 8000 multi.test\n192.0.2.69 8000 multi.test\n")
+        for addr in ("192.0.2.44","2001:db8::44"):
+            check("reverse",addr,"host.test web -\n")
+        check("reverse","192.0.2.99",-2)
+        check("4","large.test","192.0.2.44 8000 large.test\n")
+        if events[-2:]!=[("large.test",1,False),("large.test",1,True)]:
+            raise SystemExit("missing TCP fallback")
+        check("4","short.test",-3)
+        for bad in ("badlen","cycle","outside","loop","extra"):
+            check("4",bad+".test",-4)
+        check("4","empty.test",-2)
+        check("4","later.test",-3)
+        start=monotonic()
+        check("4","silent.test",-3)
+        if monotonic()-start<0.95:
+            raise SystemExit("DNS timeout returned early")
+        cfg.write_text(f"nameserver {endpoint}\noptions attempts:2 timeout:1\n")
+        check("4","retry.test","192.0.2.44 8000 retry.test\n")
+        if events.count(("retry.test",1,False))!=2:
+            raise SystemExit("missing retry")
+        cfg.write_text(conf+"search office.test\n")
+        check("4","local","192.0.2.44 8000 local.office.test\n")
+        check("4","local.",-2)
+        # Remove the hosts alias to exercise the compressed DNS alias.
+        (tmp/"hosts").write_text("")
+        cfg.write_text(conf)
+        check("4","alias.test",host)
+    with server(AF_INET6) as (endpoint,events):
+        cfg.write_text(f"nameserver {endpoint}\noptions attempts:1 timeout:1\n")
+        check("4","host.test",host)
+        if events!=[("host.test",1,False)]:
+            raise SystemExit("unexpected IPv6 nameserver exchange")
+
+
+def exercise(root,executable,run,suite=False):
+    level="O2" if suite else root.name
+    callers=[("npklibc","npkcee")] if suite else [
+        ("npklibc","gcc"),("npklibc","clang"),("glibc","gcc"),("musl","gcc")]
+    for lib,cc in callers:
+        with TemporaryDirectory(dir=root) as temp:
+            tmp=Path(temp)
+            files(tmp)
+            for case in (("netdb","lookup","resolve","dns_cancel") if lib=="npklibc" else ("netdb",)):
+                path=root/f"{case}-{lib}-{cc}"
+                directory="examples" if case=="resolve" else "tests"
+                sources=[f"{directory}/{case}.c"]
+                if case!="netdb":
+                    sources.append("tests/dbpaths.c")
+                compile_c(sources,path,lib,level,cc,flags=["-DNPK"] if lib=="npklibc" else [])
+                if lib=="npklibc":
+                    executable(path)
+                if case=="resolve":
+                    dns(path,tmp)
+                elif run(path,cwd=tmp):
+                    raise SystemExit(f"{path} unexpected output")
+                print(f"{root} {lib} {cc} {case} passed",flush=True)
