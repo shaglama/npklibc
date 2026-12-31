@@ -1,6 +1,7 @@
 mod:thread_cond;
 use "./tls.npk".*;
 use "./thread_lock.npk".*;
+use "./thread_cancel.npk".*;
 use "./thread_mutex.npk".*;
 
 // Each waiting call lends the queue one node from its own stack. The
@@ -137,7 +138,9 @@ func:suspend_waiter = int32(wild Condition->:c, int64:m, int32:clock, wild Deadl
     drop unlock(@c.gate);
 
     while (atomic_from_ptr::<int32>(@w.ready).load() == 0i32) unbounded {
-        rc = raw park(@w.ready, 0i32, clock, d, t);
+        if (raw pending(t)) { break; }
+        rc = raw wait_word(@w.ready, 0i32, clock, d, t, 0i32, true);
+        if (rc == 4i32) { continue; }
         if (rc != 0i32) { break; }
     }
     // A signal that already claimed this node wins a timeout race. An
@@ -145,12 +148,24 @@ func:suspend_waiter = int32(wild Condition->:c, int64:m, int32:clock, wild Deadl
     drop lock(@c.gate);
     if (atomic_from_ptr::<int32>(@w.ready).load() == 0i32) { drop remove_waiter(c, w); }
     else { rc = 0i32; }
+    if (raw pending(t)) {
+        // A canceled waiter cannot consume a signal meant for a peer.
+        // Transfer selection while both nodes are still protected.
+        if (atomic_from_ptr::<int32>(@w.ready).load() != 0i32 && c.head != 0i64) {
+            wild Waiter->:peer = #wild_ptr<Waiter>(c.head);
+            drop remove_waiter(c, peer);
+            atomic_from_ptr::<int32>(@peer.ready).store(1i32);
+            discard(sys(202i64, @peer.ready, 129i64, 1i64) ?| 0i64);
+        }
+        rc = CANCEL;
+    }
     c.active = c.active - 1i32;
     if (c.active == 0i32 && c.draining != 0i32) {
         discard(sys(202i64, @c.active, 129i64, 1i64) ?| 0i64);
     }
     drop unlock(@c.gate);
     int32:held = raw c_pthread_mutex_lock(m, t);
+    if (rc == CANCEL) { pass CANCEL; }
     if (held != 0i32) { pass held; }
     pass rc;
 };

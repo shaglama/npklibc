@@ -2,13 +2,13 @@ mod:clocks;
 use "./files.npk".*;
 
 pub func:c_clock_nanosleep = int32(int32:which, int32:flags, wild uint8->:request, wild uint8->:remain, Errors->:err) never fails {
-    Result<int64>:r = sys(230i64, which, flags, request, remain);
+    Result<int64>:r = sys(4096i64 + 230i64, which, flags, request, remain);
     pass is (r.is_error) : err.kernel : 0i32;
 };
 pub func:c_sleep = uint32(uint32:n) never fails {
     int64[2]:req = [n => int64, 0i64];
     int64[2]:rem = [0i64, 0i64];
-    discard(sys(35i64, @req[0i64], @rem[0i64]) ?| 0i64);
+    discard(sys(4096i64 + 35i64, @req[0i64], @rem[0i64]) ?| 0i64);
     pass (rem[0i64] + (is (rem[1i64] >= 500000000i64) : 1i64 : 0i64)) =>! uint32;
 };
 pub func:c_timespec_get = int32(wild uint8->:dest, int32:base) never fails {

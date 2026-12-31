@@ -94,7 +94,13 @@ SIGNATURES = {
         "__npk_sort_step": "i32 ptr addr i64 i64 i32",
         "__npk_find_step": "i32 ptr addr addr i64 i64 i32",
     },
+    "thread_cancel": {
+        "pthread_testcancel": "void:current", "pthread_setcancelstate": "i32 i32 ptr:current",
+        "pthread_setcanceltype": "i32 i32 ptr:current", "__npk_cancel_finish": "void:current",
+    },
     "pthreads": {
+        "pthread_cancel": "i32 i64:&__npk_cancel_signal &npk_restore registry current",
+        "pthread_kill": "i32 i64 i32:registry current",
         "thrd_join": "i32 i64 ptr:registry current", "thrd_detach": "i32 i64:registry current",
         "pthread_self": "i64:current", "pthread_equal": "i32 i64 i64",
         "pthread_join": "i32 i64 ptr:registry current",
@@ -107,7 +113,8 @@ SIGNATURES = {
     },
     "thread_once": {
         "__npk_once_done": "i32 ptr", "__npk_once_enter": "i32 addr addr:current",
-        "__npk_once_complete": "void:current", "__npk_once_abandon": "void:current",
+        "__npk_once_complete": "void:current", "__npk_cleanup_take": "addr ptr:current",
+        "__npk_cleanup_push": "void addr addr addr:current",
     },
     "thread_mutex": {
         "pthread_mutexattr_init": "i32 ptr", "pthread_mutexattr_destroy": "i32 ptr",
@@ -315,7 +322,7 @@ SIGNATURES = {
     },
     "signals": {
         "sigemptyset": "i32 ptr",
-        "sigfillset": "i32 ptr",
+        "sigfillset": "i32 ptr", "pthread_sigmask": "i32 i32 ptr ptr:errno",
         "sigaddset": "i32 ptr i32:errno",
         "sigdelset": "i32 ptr i32:errno",
         "sigismember": "i32 ptr i32:errno",
@@ -490,7 +497,7 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
     else:
         print(f'declare {result} @{symbol}({", ".join(n_args)})')
     internal = {"__npk_flag_take", "__npk_create_result", "__npk_atomic_compare", "__npk_atomic_native",
-                "__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_once_abandon",
+                "__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_cleanup_take", "__npk_cancel_finish",
                 "__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
                 "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
@@ -499,6 +506,8 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
     # at the C callback boundary, retaining the Nitpick checks.
     inline = " alwaysinline" if name in ("__npk_once_done", "__npk_whole", "__npk_quick", "__npk_ordinary", "__npk_fast_plane") else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid{inline} {{')
+    if name == "close":
+        print("  call void @pthread_testcancel()")
     values = []
     for j, t in enumerate(args):
         if predicate and j == 1:
@@ -549,6 +558,8 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None):
   %ok = icmp eq i32 %err, 0
   br i1 %ok, label %success, label %failed
 success:""")
+    if name in ("clock_nanosleep", "sleep"):
+        print("  call void @pthread_testcancel()")
     if "fp" in context.split():
         print("""  %exceptions = load i32, ptr %flags
   %any = icmp ne i32 %exceptions, 0
@@ -557,6 +568,17 @@ raise:
   call i32 @feraiseexcept(i32 %exceptions)
   br label %finish
 finish:""")
+    if name in {"pthread_cancel", "pthread_setcancelstate", "pthread_setcanceltype", "pthread_testcancel",
+                "pthread_join", "thrd_join", "sem_wait", "sem_timedwait", "sem_clockwait",
+                "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_clockwait",
+                "cnd_wait", "cnd_timedwait"}:
+        print("""  %status = extractvalue { i32, i32 } %r, 0
+  %cancel = icmp eq i32 %status, -4095
+  br i1 %cancel, label %unwind, label %normal
+unwind:
+  call void @pthread_exit(ptr inttoptr (i64 -1 to ptr))
+  unreachable
+normal:""")
     if ret == "void":
         print("  ret void")
     else:
@@ -567,6 +589,14 @@ finish:""")
             print(f"  ret {ret} %value")
     print("failed:")
     if module == "io":
+        if name in {"read", "write", "__npk_openat", "creat", "__npk_fcntl", "fsync", "fdatasync",
+                    "nanosleep", "pause", "sigsuspend", "tcdrain", "wait", "waitpid"}:
+            print("""  %interrupted = icmp eq i32 %err, -125
+  br i1 %interrupted, label %check_cancel, label %publish
+check_cancel:
+  call void @pthread_testcancel()
+  br label %publish
+publish:""")
         invalid = "ptr inttoptr (i64 -1 to ptr)" if ret == "addr" else f"{ret} -1"
         print(f"""  %errno = sub i32 0, %err
   %slot = call ptr @__errno_location()
@@ -657,6 +687,8 @@ def emit(unit, ir):
     print('target triple = "x86_64-unknown-linux-gnu"')
     print('declare void @npk_trap(i32) noreturn')
     print('declare ptr @__errno_location()')
+    if unit in ("io", "core"):
+        print("declare void @pthread_testcancel()")
     if unit in ("core", "va_probe") and '%"npk.args.Args" = type { i32, i32, i64, i64 }' not in ir:
         sys.exit("unexpected SysV va_list layout")
     modules = ["io", "vdso"] if unit == "io" else [unit]
@@ -748,7 +780,9 @@ def emit(unit, ir):
             sys.exit("unexpected comparison state layout")
         print("@seed = internal global i32 1")
     if unit == "pthreads":
-        modules = ["tls", "thread_attr", "thread_keys", "thread_once", "thread_mutex", "thread_cond",
+        print("declare void @__npk_cancel_signal()")
+        print("declare void @npk_restore()")
+        modules = ["tls", "thread_cancel", "thread_attr", "thread_keys", "thread_once", "thread_mutex", "thread_cond",
                    "thread_rw", "thread_barrier", "thread_sem", "thread_c", "thread_atomic", "pthreads"]
         for suffix, sig in (("init", "ptr"), ("destroy", "ptr"),
                             ("setpshared", "ptr, i32"), ("getpshared", "ptr, ptr")):
@@ -759,7 +793,7 @@ def emit(unit, ir):
             "thread_keys.KeyTable": "i32, i32, [1024 x i64], [1024 x i64]",
             "thread_keys.Bindings": "[1024 x i64], [1024 x i64]",
             "thread_keys.Cursor": "i64, i64, i64",
-            "thread_once.Frame": "i64, i64",
+            "thread_once.Frame": "i64, i64, i64",
             "thread_mutex.MutexState": "i64, i32, i32, i64, i64, i32",
             "thread_mutex.Deadline": "i64, i64",
             "thread_cond.Condition": "i32, i32, i64, i64, i32, i32",
@@ -774,7 +808,7 @@ def emit(unit, ir):
         print("@keys = internal global { i32, i32, [1024 x i64], [1024 x i64] } zeroinitializer")
         for struct, shape in {
             "Image": "i64, i64, i64, i64, i64",
-            "Thread": "i64, i32, i32, i32, i32, " + "i64, " * 9 + "i32, i32, i64, i64, i64, i64, i64, i64, i64",
+            "Thread": "i64, i32, i32, i32, i32, " + "i64, " * 9 + "i32, i32, " + "i64, " * 7 + "i32, i32, i32, i32, [32 x i64]",
             "Page": "i64, i64, [510 x i64]",
         }.items():
             if f'%"npk.tls.{struct}" = type {{ {shape} }}' not in ir:

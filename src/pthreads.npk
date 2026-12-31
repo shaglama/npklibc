@@ -1,6 +1,7 @@
 mod:pthreads;
 use "./tls.npk".*;
 use "./thread_attr.npk".*;
+use "./thread_cancel.npk".*;
 use "./thread_lock.npk".*;
 use "./thread_keys.npk".*;
 use "./thread_once.npk".*;
@@ -52,6 +53,57 @@ func:lookup = int64(wild Registry->:r, int64:id) never fails {
         p = t.next;
     }
     pass 0i64;
+};
+
+// Linux TIDs are valid for delivery only while the registry pins the
+// target. Send to the calling thread after unlocking so the handler can
+// itself use the registry.
+pub func:c_pthread_kill = int32(int64:id, int32:sig, wild Registry->:r, wild Thread->:self) never fails {
+    if (sig < 0i32 || sig > 64i32 || sig == 32i32) { pass 22i32; }
+    int64:process_id = sys(39i64) ?| 0i64;
+    drop enter(r, self);
+    int64:p = raw lookup(r, id);
+    if (p == 0i64) { drop unlock(@r.gate); pass 3i32; }
+    wild Thread->:t = #wild_ptr<Thread>(p);
+    int32:thread_id = atomic_from_ptr::<int32>(@t.kernel_id).load();
+    if (id == self.id) { drop unlock(@r.gate); }
+    int32:rc = 0i32;
+    if (thread_id > 0i32 && atomic_from_ptr::<int32>(@t.exiting).load() == 0i32) {
+        if ((sys(234i64, process_id, thread_id, sig) ?| -1i64) < 0i64) { rc = self.kernel; }
+    }
+    if (id != self.id) { drop unlock(@r.gate); }
+    pass rc;
+};
+
+pub func:c_pthread_cancel = int32(int64:id, int64:handler, int64:restore,
+                                  wild Registry->:r, wild Thread->:self) never fails {
+    // pthread_cancel is itself async-cancel-safe. Never abandon the gate.
+    int32:prior = atomic_from_ptr::<int32>(@self.disabled).swap(1i32);
+    drop enter(r, self);
+    int64:p = raw lookup(r, id);
+    int32:rc = 0i32;
+    if (p == 0i64) { rc = 3i32; }
+    else {
+        wild Thread->:t = #wild_ptr<Thread>(p);
+        int32:thread_id = atomic_from_ptr::<int32>(@t.kernel_id).load();
+        if (thread_id > 0i32 && atomic_from_ptr::<int32>(@t.exiting).load() == 0i32) {
+            // SA_SIGINFO | SA_RESTORER | SA_RESTART. No application
+            // disposition or mask may intercept the reserved signal.
+            int64[4]:a = [handler, 335544324i64, restore, 0i64];
+            if ((sys(13i64, 32i64, @a[0i64], 0i64, 8i64) ?| -1i64) < 0i64) { rc = self.kernel; }
+            else {
+                atomic_from_ptr::<int32>(@t.requested).store(1i32);
+                if (atomic_from_ptr::<int32>(@t.disabled).load() == 0i32) {
+                    int64:process_id = sys(39i64) ?| 0i64;
+                    if ((sys(234i64, process_id, thread_id, 32i64) ?| -1i64) < 0i64) { rc = self.kernel; }
+                }
+            }
+        }
+    }
+    drop unlock(@r.gate);
+    atomic_from_ptr::<int32>(@self.disabled).store(prior);
+    if ((raw async_check(self)) == CANCEL) { pass CANCEL; }
+    pass rc;
 };
 
 func:unlink_record = NIL(wild Registry->:r, wild Thread->:t) never fails {
@@ -225,7 +277,21 @@ func:collect = int32(int64:id, wild int64->:out, bool:detach, wild Registry->:r,
     t.state = CLAIMED;
     self.joining = id;
     drop unlock(@r.gate);
-    drop await_exit(t);
+    if (detach) { drop await_exit(t); }
+    else {
+        while (true) unbounded {
+            if (raw pending(self)) {
+                drop lock(@r.gate);
+                self.joining = 0i64;
+                t.state = is (atomic_from_ptr::<int32>(@t.exiting).load() == 2i32) : ENDED : JOINABLE;
+                drop unlock(@r.gate);
+                pass CANCEL;
+            }
+            int32:thread_id = atomic_from_ptr::<int32>(@t.kernel_id).load();
+            if (thread_id == 0i32) { break; }
+            discard(sys(4096i64 + 202i64, @t.kernel_id, 0i64, thread_id, 0i64) ?| 0i64);
+        }
+    }
     drop lock(@r.gate);
     self.joining = 0i64;
     drop unlink_record(r, t);
@@ -245,7 +311,9 @@ pub func:c_pthread_detach = int32(int64:id, wild Registry->:r, wild Thread->:sel
 
 pub func:c_thrd_join = int32(int64:id, wild int32->:out, wild Registry->:r, wild Thread->:t) never fails {
     int64:value = 0i64;
-    if ((raw collect(id, (@value) =>! wild int64->, false, r, t)) != 0i32) { pass 2i32; }
+    int32:rc = raw collect(id, (@value) =>! wild int64->, false, r, t);
+    if (rc == CANCEL) { pass CANCEL; }
+    if (rc != 0i32) { pass 2i32; }
     if (out != NULL) { (<-out) = value =>! int32; }
     pass 0i32;
 };
@@ -260,6 +328,7 @@ pub func:c_retire = int32(int64:value, wild Registry->:r, wild Thread->:t) never
     int64:previous = raw block_signals();
     drop abandon_mutexes(t);
     drop enter(r, t);
+    atomic_from_ptr::<int32>(@t.exiting).store(2i32);
     t.outcome = value;
     r.live = r.live - 1i32;
     if (r.live == 0i32) {

@@ -41,6 +41,10 @@ __npk_handler signal(int, __npk_handler);
 int raise(int);
 #if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE) || defined(_DEFAULT_SOURCE)
 #include <sys/types.h>
+#if defined(_GNU_SOURCE) || _POSIX_C_SOURCE >= 199506L || _XOPEN_SOURCE >= 500
+int pthread_kill(pthread_t, int);
+int pthread_sigmask(int, const sigset_t *restrict, sigset_t *restrict);
+#endif
 #define SIG_BLOCK 0
 #define SIG_UNBLOCK 1
 #define SIG_SETMASK 2

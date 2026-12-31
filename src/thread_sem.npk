@@ -2,6 +2,7 @@ mod:thread_sem;
 use "./tls.npk".*;
 use "./thread_mutex.npk".*;
 use "./thread_rw.npk".*;
+use "./thread_cancel.npk".*;
 
 // Count tokens in the low word and registered waiters in the high word.
 // Posting publishes a token and observes the waiter count in one CAS.
@@ -48,6 +49,16 @@ func:take_token = int32(int64:p, bool:attempt, int32:clock, wild Deadline->:d, w
     int64:registered = 0i64;
     while (true) unbounded {
         int64:v = atomic_from_ptr::<int64>(@s.state).load();
+        if (!attempt && (raw pending(t))) {
+            if (registered != 0i64) {
+                // If a post selected us, pass its wake to a remaining waiter.
+                int64:before = atomic_from_ptr::<int64>(@s.state).fetch_sub(UNIT);
+                if (before >= 2i64 * UNIT && (before & MAXIMUM) != 0i64) {
+                    drop wake(#wild_ptr<int32>(p), s.shared, 1i32);
+                }
+            }
+            pass CANCEL;
+        }
         if ((v & MAXIMUM) != 0i64) {
             if (atomic_from_ptr::<int64>(@s.state).compare_exchange(v, v - registered - 1i64) == v) { break; }
             continue;
@@ -60,6 +71,7 @@ func:take_token = int32(int64:p, bool:attempt, int32:clock, wild Deadline->:d, w
             continue;
         }
         int32:rc = raw wait_word(#wild_ptr<int32>(p), 0i32, clock, d, t, s.shared, true);
+        if (rc == 125i32 && (raw pending(t))) { continue; }
         if (rc != 0i32) {
             discard(atomic_from_ptr::<int64>(@s.state).fetch_sub(UNIT));
             pass raw failure(t, rc);
@@ -68,6 +80,7 @@ func:take_token = int32(int64:p, bool:attempt, int32:clock, wild Deadline->:d, w
     pass 0i32;
 };
 pub func:c_sem_wait = int32(int64:p, wild Thread->:t) never fails {
+    if (raw pending(t)) { pass CANCEL; }
     wild Semaphore->:s = #wild_ptr<Semaphore>(p);
     int64:v = atomic_from_ptr::<int64>(@s.state).load();
     if ((v & MAXIMUM) != 0i64) {

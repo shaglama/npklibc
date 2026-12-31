@@ -4,13 +4,13 @@ mod:io;
 use "./vdso.npk".*;
 
 pub func:c_read = int64(int32:file, wild uint8->:data, int64:n) {
-    Result<int64>:r = sys(0i64, file, data, n);
+    Result<int64>:r = sys(4096i64 + 0i64, file, data, n);
     if (r.is_error) { fail r.err; }
     pass r.value;
 };
 
 pub func:c_write = int64(int32:file, wild uint8->:data, int64:n) {
-    Result<int64>:r = sys(1i64, file, data, n);
+    Result<int64>:r = sys(4096i64 + 1i64, file, data, n);
     if (r.is_error) { fail r.err; }
     pass r.value;
 };
@@ -40,19 +40,20 @@ pub func:c_munmap = int32(int64:addr, int64:n) {
 };
 
 pub func:c_openat = int32(int32:dir, wild uint8->:path, int32:flags, int32:mode) {
-    Result<int64>:r = sys(257i64, dir, path, flags, mode);
+    Result<int64>:r = sys(4096i64 + 257i64, dir, path, flags, mode);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
 
 pub func:c_creat = int32(wild uint8->:path, int32:mode) {
-    Result<int64>:r = sys(257i64, 0i64 - 100i64, path, 577i64, mode);
+    Result<int64>:r = sys(4096i64 + 257i64, 0i64 - 100i64, path, 577i64, mode);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
 
 pub func:c_fcntl = int32(int32:file, int32:cmd, int64:arg) {
-    Result<int64>:r = sys(72i64, file, cmd, arg);
+    int64:call = is (cmd == 7i32) : 4096i64 + 72i64 : 72i64;
+    Result<int64>:r = sys(call, file, cmd, arg);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
@@ -298,13 +299,13 @@ pub func:c_mkfifoat = int32(int32:a0, wild uint8->:a1, int32:a2) {
 };
 
 pub func:c_fsync = int32(int32:a0) {
-    Result<int64>:r = sys(74i64, a0);
+    Result<int64>:r = sys(4096i64 + 74i64, a0);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
 
 pub func:c_fdatasync = int32(int32:a0) {
-    Result<int64>:r = sys(75i64, a0);
+    Result<int64>:r = sys(4096i64 + 75i64, a0);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
@@ -339,7 +340,7 @@ pub func:c_clock_getres = int32(int32:a0, wild uint8->:a1) {
 };
 
 pub func:c_nanosleep = int32(wild uint8->:a0, wild uint8->:a1) {
-    Result<int64>:r = sys(35i64, a0, a1);
+    Result<int64>:r = sys(4096i64 + 35i64, a0, a1);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
@@ -368,8 +369,14 @@ pub func:c_alarm = int32(int32:a0) {
     pass r.value =>! int32;
 };
 
-pub func:c_sigprocmask = int32(int32:a0, wild uint8->:a1, wild uint8->:a2) {
-    Result<int64>:r = sys(14i64, a0, a1, a2, 8i64);
+pub func:c_sigprocmask = int32(int32:a0, wild int64->:a1, wild int64->:a2) {
+    if (a1 == NULL) {
+        Result<int64>:query = sys(14i64, a0, 0i64, a2, 8i64);
+        if (query.is_error) { fail query.err; }
+        pass 0i32;
+    }
+    int64:mask = (<-a1) & (~2147483648i64);
+    Result<int64>:r = sys(14i64, a0, @mask, a2, 8i64);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
@@ -380,8 +387,9 @@ pub func:c_sigpending = int32(wild uint8->:a0) {
     pass r.value =>! int32;
 };
 
-pub func:c_sigsuspend = int32(wild uint8->:a0) {
-    Result<int64>:r = sys(130i64, a0, 8i64);
+pub func:c_sigsuspend = int32(wild int64->:a0) {
+    int64:mask = (<-a0) & (~2147483648i64);
+    Result<int64>:r = sys(4096i64 + 130i64, @mask, 8i64);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
@@ -399,7 +407,7 @@ pub func:c_kill = int32(int32:a0, int32:a1) {
 };
 
 pub func:c_pause = int32() {
-    Result<int64>:r = sys(34i64);
+    Result<int64>:r = sys(4096i64 + 34i64);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
@@ -429,13 +437,13 @@ pub func:c_execve = int32(wild uint8->:a0, wild uint8->:a1, wild uint8->:a2) {
 };
 
 pub func:c_waitpid = int32(int32:a0, wild uint8->:a1, int32:a2) {
-    Result<int64>:r = sys(61i64, a0, a1, a2, 0i64);
+    Result<int64>:r = sys(4096i64 + 61i64, a0, a1, a2, 0i64);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
 
 pub func:c_wait = int32(wild uint8->:a0) {
-    Result<int64>:r = sys(61i64, -1i64, a0, 0i64, 0i64);
+    Result<int64>:r = sys(4096i64 + 61i64, -1i64, a0, 0i64, 0i64);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
@@ -549,7 +557,7 @@ pub func:c_tcgetattr = int32(int32:a0, wild uint8->:a1) {
 };
 
 pub func:c_tcdrain = int32(int32:a0) {
-    Result<int64>:r = sys(16i64, a0, 21513i64, 1i64);
+    Result<int64>:r = sys(4096i64 + 16i64, a0, 21513i64, 1i64);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };

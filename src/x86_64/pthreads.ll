@@ -80,10 +80,10 @@ done:
 }
 
 ; Keep the fixed allocation in an entry block. A conditional alloca
-; requests LLVM's dynamic split-stack allocator even for 16 bytes at O0.
+; requests LLVM's dynamic split-stack allocator even for a small frame at O0.
 define internal i32 @__npk_once_slow(ptr %control, ptr %fn) noinline "split-stack" {
 entry:
-  %frame = alloca { ptr, ptr }, align 8
+  %frame = alloca { ptr, ptr, ptr }, align 8
   %start = call i32 @__npk_once_enter(ptr %control, ptr %frame)
   %winner = icmp ne i32 %start, 0
   br i1 %winner, label %init, label %done
@@ -95,12 +95,36 @@ done:
   ret i32 0
 }
 
+define void @__npk_cleanup_pop(i32 %run) "split-stack" {
+entry:
+  %slot = alloca ptr
+  %fn = call ptr @__npk_cleanup_take(ptr %slot)
+  %skip = icmp eq i32 %run, 0
+  br i1 %skip, label %done, label %invoke
+invoke:
+  %arg = load ptr, ptr %slot
+  call void %fn(ptr %arg)
+  br label %done
+done:
+  ret void
+}
+
 define void @pthread_exit(ptr %value) noreturn "split-stack" {
 entry:
   %cursor = alloca { i64, i64, ptr }, align 8
   store { i64, i64, ptr } zeroinitializer, ptr %cursor
   %argp = getelementptr { i64, i64, ptr }, ptr %cursor, i32 0, i32 2
-  call void @__npk_once_abandon()
+  call void @__npk_cancel_finish()
+  br label %cleanup
+cleanup:
+  %action_fn = call ptr @__npk_cleanup_take(ptr %argp)
+  %empty = icmp eq ptr %action_fn, null
+  br i1 %empty, label %destruct, label %run
+run:
+  %data = load ptr, ptr %argp
+  call void %action_fn(ptr %data)
+  br label %cleanup
+destruct:
   call void @__npk_tls_dtors()
   br label %next
 next:

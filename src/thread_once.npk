@@ -3,7 +3,18 @@ use "./tls.npk".*;
 
 // The C callback may call pthread_exit or enter another initializer.
 // These frames stay live on the caller's stack until return or teardown.
-struct:Frame = { int64:word; int64:prev; };
+// A null routine identifies a once rollback. One stack preserves order
+// when a user handler surrounds an initializer with handlers of its own.
+struct:Frame = { int64:prev; int64:fn; int64:arg; };
+
+pub func:c_cleanup_push = int32(int64:frame, int64:fn, int64:arg, wild Thread->:t) never fails {
+    wild Frame->:f = #wild_ptr<Frame>(frame);
+    f.prev = t.cleanup;
+    f.fn = fn;
+    f.arg = arg;
+    t.cleanup = frame;
+    pass 0i32;
+};
 fixed int32:IDLE = 0i32;
 fixed int32:RUNNING = 1i32;
 fixed int32:DONE = 2i32;
@@ -17,9 +28,10 @@ pub func:c_once_enter = int32(int64:control, int64:frame, wild Thread->:t) never
         if (v == IDLE) {
             if (atomic_from_ptr::<int32>(word).compare_exchange(IDLE, RUNNING) == IDLE) {
                 wild Frame->:f = #wild_ptr<Frame>(frame);
-                f.word = control;
-                f.prev = t.once;
-                t.once = frame;
+                f.fn = 0i64;
+                f.arg = control;
+                f.prev = t.cleanup;
+                t.cleanup = frame;
                 pass 1i32;
             }
         } else {
@@ -39,9 +51,9 @@ pub func:c_once_done = int32(wild int32->:word) never fails {
 };
 
 func:pop = NIL(wild Thread->:t, int32:state) never fails {
-    wild Frame->:f = #wild_ptr<Frame>(t.once);
-    wild int32->:word = #wild_ptr<int32>(f.word);
-    t.once = f.prev;
+    wild Frame->:f = #wild_ptr<Frame>(t.cleanup);
+    wild int32->:word = #wild_ptr<int32>(f.arg);
+    t.cleanup = f.prev;
     if (atomic_from_ptr::<int32>(word).swap(state) == WAITING) {
         discard(sys(202i64, word, 129i64, 2147483647i64) ?| 0i64);
     }
@@ -53,7 +65,15 @@ pub func:c_once_complete = int32(wild Thread->:t) never fails {
     pass 0i32;
 };
 
-pub func:c_once_abandon = int32(wild Thread->:t) never fails {
-    while (t.once != 0i64) unbounded { drop pop(t, IDLE); }
-    pass 0i32;
+pub func:c_cleanup_take = int64(int64->:arg, wild Thread->:t) never fails {
+    while (t.cleanup != 0i64) unbounded {
+        wild Frame->:f = #wild_ptr<Frame>(t.cleanup);
+        if (f.fn != 0i64) {
+            t.cleanup = f.prev;
+            (<-arg) = f.arg;
+            pass f.fn;
+        }
+        drop pop(t, IDLE);
+    }
+    pass 0i64;
 };
