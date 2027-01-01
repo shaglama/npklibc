@@ -1,0 +1,12 @@
+{
+  "name": "en_US.UTF-8",
+  "decimal": ".",
+  "thousands": ",",
+  "grouping": [3, 3],
+  "currency": "$",
+  "international": "USD ",
+  "fraction_digits": 2,
+  "negative": "-",
+  "yes": "yes",
+  "no": "no"
+}

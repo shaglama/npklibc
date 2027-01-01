@@ -87,14 +87,12 @@ pub func:grow_stream = int64(int64:out, int64:size, StreamList->:list, Heap->:h,
     pass raw publish_stream(p, list);
 };
 
-pub func:c_getdelim = int64(int64:out, int64:size, int32:sep, wild Stream->:f, StreamList->:list, Heap->:h, Errors->:err) never fails {
+pub func:c_getdelim = int64(wild int64->:line, wild int64->:capacity, int32:sep, wild Stream->:f, StreamList->:list, Heap->:h, Errors->:err) never fails {
     if (!(raw orient(f,-1i64,err))) { pass -1i64; }
-    if (out == 0i64 || size == 0i64) {
+    if (line == NULL || capacity == NULL) {
         discard(raw bad(f, err, 22i32));
         pass 0i64 - 1i64;
     }
-    wild int64->:line = #wild_ptr<int64>(out);
-    wild int64->:capacity = #wild_ptr<int64>(size);
     int64:cap = is (line[0i64] == 0i64) : 0i64 : capacity[0i64];
     int64:used = 0i64;
     while (true) unbounded {
@@ -128,6 +126,6 @@ pub func:c_getdelim = int64(int64:out, int64:size, int32:sep, wild Stream->:f, S
     pass used;
 };
 
-pub func:c_getline = int64(int64:out, int64:size, wild Stream->:f, StreamList->:list, Heap->:h, Errors->:err) never fails {
+pub func:c_getline = int64(wild int64->:out, wild int64->:size, wild Stream->:f, StreamList->:list, Heap->:h, Errors->:err) never fails {
     pass raw c_getdelim(out, size, 10i32, f, list, h, err);
 };

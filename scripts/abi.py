@@ -10,11 +10,46 @@ import wide_abi
 SIGNATURES = {
     "loader": {"__npk_load": "i64 addr i64 i64 i64"},
     "relocate": {"__npk_relocate": "i64 ptr i64 i64 ptr"},
+    "words": {
+        "wordexp": "i32 addr ptr i32:environ &dot &home_key &ifs_key &__npk_passwd_path encoding heap current errno",
+        "wordfree": "void ptr:heap",
+    },
+    "regex": {
+        "regcomp": "i32 ptr addr i32:encoding heap",
+        "regexec": "i32 ptr addr i64 ptr i32:heap",
+        "regerror": "i64 i32 addr addr i64:&regex_errors",
+        "regfree": "void ptr:heap",
+    },
+    "convert": {
+        "iconv_open": "addr addr addr:heap errno",
+        "iconv": "i64 addr ptr ptr ptr ptr:codepages errno",
+        "iconv_close": "i32 addr:heap errno",
+    },
     "accounts": {
-        "getpwuid": "addr i32:heap current &__npk_passwd_path &pwentry",
-        "getpwnam": "addr addr:heap current &__npk_passwd_path &pwentry",
         "getpwuid_r": "i32 i32 addr addr i64 ptr:heap current &__npk_passwd_path",
+        "getpwuid": "addr i32:heap current &__npk_passwd_path &pwentry",
         "getpwnam_r": "i32 addr addr addr i64 ptr:heap current &__npk_passwd_path",
+        "getpwnam": "addr addr:heap current &__npk_passwd_path &pwentry",
+        "setpwent": "void:pwdb heap",
+        "endpwent": "void:pwdb heap",
+        "getpwent_r": "i32 addr addr i64 ptr:heap current &__npk_passwd_path pwdb",
+        "getpwent": "addr:heap current &__npk_passwd_path pwdb &pwentry",
+        "fgetpwent_r": "i32 ptr addr addr i64 ptr:streams heap errno",
+        "fgetpwent": "addr ptr:streams heap errno &pwentry",
+        "putpwent": "i32 ptr ptr:heap errno",
+        "getgrgid_r": "i32 i32 addr addr i64 ptr:heap current &__npk_group_path",
+        "getgrgid": "addr i32:heap current &__npk_group_path &grentry",
+        "getgrnam_r": "i32 addr addr addr i64 ptr:heap current &__npk_group_path",
+        "getgrnam": "addr addr:heap current &__npk_group_path &grentry",
+        "setgrent": "void:grdb heap",
+        "endgrent": "void:grdb heap",
+        "getgrent_r": "i32 addr addr i64 ptr:heap current &__npk_group_path grdb",
+        "getgrent": "addr:heap current &__npk_group_path grdb &grentry",
+        "fgetgrent_r": "i32 ptr addr addr i64 ptr:streams heap errno",
+        "fgetgrent": "addr ptr:streams heap errno &grentry",
+        "putgrent": "i32 ptr ptr:heap errno",
+        "getgrouplist": "i32 addr i32 ptr ptr:heap current &__npk_group_path",
+        "initgroups": "i32 addr i32:heap current &__npk_group_path",
     },
     "legacy_db": {
         "gethostbyname": "addr addr:heap current &__npk_dbpaths work &dbhost db_herr",
@@ -110,15 +145,15 @@ SIGNATURES = {
         }.items()},
     },
     "locales": {
-        "setlocale": "addr i32 addr:lc_state &lc_names lc_keys environ errno",
-        "localeconv": "addr:&lc_conv",
+        "setlocale": "addr i32 addr:lc_state lc_names lc_keys environ &lc_reply errno",
+        "localeconv": "addr:lc_state lc_conv",
         "__npk_mb_cur_max": "i64:lc_state",
-        "newlocale": "addr i32 addr addr:&lc_names lc_keys environ errno",
-        "duplocale": "addr addr:lc_state &lc_names errno",
+        "newlocale": "addr i32 addr addr:&lc_slots lc_names lc_keys environ errno",
+        "duplocale": "addr addr:lc_state &lc_slots errno",
         "freelocale": "void addr",
-        "uselocale": "addr addr:lc_state &lc_names errno",
+        "uselocale": "addr addr:lc_state &lc_slots errno",
         "nl_langinfo": "addr i32:lc_state lc_names lc_text lc_time",
-        "nl_langinfo_l": "addr i32 addr:&lc_names lc_text lc_time",
+        "nl_langinfo_l": "addr i32 addr:&lc_slots lc_names lc_text lc_time",
     },
     "env": {
         "getenv": "addr addr:environ",
@@ -268,9 +303,9 @@ SIGNATURES = {
         "wcstol": "i64 addr addr i32:lc_state errno", "wcstoul": "i64 addr addr i32:lc_state errno",
         "__npk_binary_wcstol": "i64 addr addr i32:lc_state errno",
         "__npk_binary_wcstoul": "i64 addr addr i32:lc_state errno",
-        "wcstol_l": "i64 addr addr i32 addr:&lc_names errno",
-        "wcstoul_l": "i64 addr addr i32 addr:&lc_names errno",
-        "__npk_parse_wide": "i32 addr addr addr i64 addr:lc_state &lc_names work fp errno",
+        "wcstol_l": "i64 addr addr i32 addr:&lc_slots errno",
+        "wcstoul_l": "i64 addr addr i32 addr:&lc_slots errno",
+        "__npk_parse_wide": "i32 addr addr addr i64 addr:lc_state &lc_slots work fp errno",
     },
     "numbers": {
         "strtol": "i64 addr addr i32:errno", "strtoul": "i64 addr addr i32:errno",
@@ -303,7 +338,7 @@ SIGNATURES = {
         "tmpfile": "addr:streams heap errno",
         "fmemopen": "addr addr i64 ptr:streams heap errno",
         "open_memstream": "addr addr addr:streams heap errno",
-        "getline": "i64 addr addr ptr:streams heap errno", "getdelim": "i64 addr addr i32 ptr:streams heap errno",
+        "getline": "i64 ptr ptr ptr:streams heap errno", "getdelim": "i64 ptr ptr i32 ptr:streams heap errno",
     },
     "wio": {
         "fwide": "i32 ptr i32:encoding",
@@ -439,7 +474,7 @@ SIGNATURES = {
         "geteuid": "i32",
         "getgid": "i32",
         "getegid": "i32",
-        "getgroups": "i32 i32 ptr",
+        "getgroups": "i32 i32 ptr", "setgroups": "i32 i64 ptr",
         "setuid": "i32 i32",
         "setgid": "i32 i32",
         "seteuid": "i32 i32",
@@ -835,10 +870,14 @@ def emit(unit, ir):
         locale_abi.tables(words.split())
         wide_abi.tables()
     if unit == "core":
-        modules = ["core", "resolver", "legacy_db", "accounts", "heap", "env", "wstrings", "text", "files", "stdio", "wio", "extended", "render", "scan",
+        modules = ["core", "resolver", "legacy_db", "accounts", "convert", "regex", "words", "heap", "env", "wstrings", "text", "files", "stdio", "wio", "extended", "render", "scan",
                    "diagnostics", "directory", "match", "expand", "clocks",
                    "signals", "execute", "spawn", "resources"]
         for struct, shape in {
+            "words.Words": "i64, i64, i64",
+            "regex.Program": "i64, i64, i64, i64",
+            "accounts.Group": "i64, i64, i32, i64",
+            "accounts.Database": "i64, i64",
             "accounts.Entry": "i64, i64, i32, i32, i64, i64, i64",
             "resolver.Info": "i32, i32, i32, i32, i32, i64, i64, i64",
             "spawn.Attributes": "i32, i32, i64, i64",
@@ -854,7 +893,28 @@ def emit(unit, ir):
             assert all(len(row.encode()) < width for row in rows)
             encoded = "".join(f"\\{b:02X}" for b in data)
             print(f'@{name} = {linkage} constant [{len(data)} x i8] c"{encoded}"')
+        # Bytes below 128 are invariant. Undefined mappings use a non-scalar.
+        mappings = []
+        for codec in ("cp1252", "iso8859_15", "iso8859_2", "cp1251", "koi8_r"):
+            for byte in range(128, 256):
+                try:
+                    scalar = ord(bytes([byte]).decode(codec))
+                except UnicodeDecodeError:
+                    scalar = 0x110000
+                mappings.append(f"i32 {scalar}")
+        print(f"@codepages = internal constant [{len(mappings)} x i32] [{', '.join(mappings)}]")
+        db_table("regex_errors", ["Success", "No match", "Invalid regular expression",
+                 "Invalid collating element", "Invalid character class", "Trailing backslash",
+                 "Invalid back reference", "Unmatched bracket", "Unmatched parenthesis",
+                 "Unmatched brace", "Invalid repetition bounds", "Invalid range",
+                 "Regular expression resource limit", "Invalid repetition", "Unknown error"])
+        db_table("home_key", ["HOME"], 8)
+        db_table("ifs_key", ["IFS"], 8)
         db_table("__npk_passwd_path", ["/etc/passwd"], 32, "weak hidden")
+        db_table("__npk_group_path", ["/etc/group"], 32, "weak hidden")
+        for name in ("pwdb", "grdb"):
+            print(f"@{name} = internal global {{ i64, i64 }} zeroinitializer")
+        print("@grentry = internal thread_local(initialexec) global [4128 x i8] zeroinitializer, align 8")
         print("@pwentry = internal thread_local(initialexec) global [4144 x i8] zeroinitializer, align 8")
         db_table("__npk_dbpaths", ["/etc/hosts", "/etc/services", "/etc/resolv.conf"], 32, "weak hidden")
         db_table("gai_errors", ["Success", "Invalid flags", "Name or service not known",

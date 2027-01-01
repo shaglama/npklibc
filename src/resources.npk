@@ -52,7 +52,7 @@ pub func:c_sysconf = int64(int32:key, Errors->:err) never fails {
     }
     if (key == 33i32) { pass 2147483647i64; }
     if (key == 60i32) { pass 1024i64; }
-    if (key == 70i32) { pass 4096i64; }
+    if (key == 69i32 || key == 70i32) { pass 4096i64; }
     if (key == 73i32) { pass 4i64; }
     if (key == 74i32) { pass 1024i64; }
     if (key == 75i32) { pass 16384i64; }

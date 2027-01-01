@@ -1283,3 +1283,63 @@ done
 readelf -rW build/bench/modules/sample.so
 objdump -d --disassemble=__tls_get_addr build/O2/libnpkc.so.1
 ```
+
+## N37 — Unix text
+
+### Resolving conflicting regex answers
+
+[The generated corpus](regex_corpus.py) pairs each expression with the complete set of strings up to length five that it accepts over the alphabet `a`, `b`. Concatenation can only increase length, so discarding longer strings at each construction step is exact. Repetition needs at most five nonempty factors. We handle the optional outer anchors when choosing candidate spans. The first start position with a match wins, then the longest match at that start.
+
+On 258,048 expression and input pairs, npklibc with GCC and npkcee and glibc 2.43 with GCC agreed with every expected span. The pinned musl 1.2.5 build differed on 2,555 spans. A reduced example is `((a{2})?b?)?` on `a`. The optional group can consume zero or two a's, followed by an optional b. Only the empty string matches this input. The musl build reported [0, 1), while glibc and both npklibc callers returned [0, 0).
+
+After running `python3 research/regex_corpus.py --suite`, the second pair of characters in each row gives the start and end for `a`.
+
+```sh
+for lib in glibc-gcc musl-gcc npklibc-gcc npklibc-npkcee; do
+    printf '%s ' "$lib"
+    printf '%s\n' '((a{2})?b?)?' | "build/regex-corpus/$lib" | cut -c3-4
+done
+```
+
+We keep the [independent comparison](../docs/testing.md#unix-text-and-accounts) separate from the shared byte transcript. This corpus checks overall matches. Ambiguous capture preferences and non-ASCII brackets still need separate work.
+
+### Conversion and match costs
+
+[The mapping check](codepages.c) feeds all 256 bytes in ASCII, ISO-8859-1, ISO-8859-2, ISO-8859-15, Windows-1252, Windows-1251 and KOI8-R through the UTF-32LE converter. All 1,792 mappings or invalid-byte results agreed with glibc. Each valid scalar also converted back to the starting byte.
+
+The [probe](unix.c) converts 2,047, 2,048 and 2,049 ASCII bytes from UTF-8 to UTF-16LE with a reusable descriptor. The loop checks both counts and both pointers on each call. A separate pass checks every output byte. The regex case extracts two captures from `sample-2048` with a compiled `^([[:alpha:]]+)-([0-9]+)$` expression. Compilation and descriptor creation are outside the measured intervals.
+
+The [first version](https://github.com/shaglama/npklibc/commit/4b0b36555f015112e68308afa74cfc98c8ac7362) decoded, dispatched and accounted for every ASCII scalar separately. [Conversion](../src/convert.npk) now widens each run in one loop, bounded by both buffers. Non-ASCII input and short output still pass through the scalar conversion checks. [Matching](../src/regex.npk) now avoids injecting later starting positions when every match must begin at offset zero relative to the search range. A top-level alternative or newline-sensitive anchor still allows later starts.
+
+The [driver](unix.py) pins a process to one CPU, rotates library order, discards one warm-up and saves seven trials per library. The numbers below are median thread CPU nanoseconds per call under LLVM 20.1.8 and the pinned Nitpick compiler. Each trial times 1,000 conversions or 20,000 matches. The machine was busy with other builds. The [CPU 0](2026-12-31-unix-cpu0.csv) and [CPU 3](2026-12-31-unix-cpu3.csv) samples include the outliers. Both npklibc builds use the same anchored matcher, so that row is a control. The later build also extends word expansion, which the probe does not call.
+
+| CPU | Operation | Before ASCII loop | npklibc | glibc 2.43 | musl 1.2.5 |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 0 | UTF-16LE, 2,047 bytes in | 14,026 | 1,622 | 4,638 | 8,121 |
+| 0 | UTF-16LE, 2,048 bytes in | 14,044 | 1,623 | 4,627 | 8,101 |
+| 0 | UTF-16LE, 2,049 bytes in | 13,992 | 1,624 | 4,603 | 8,069 |
+| 0 | regexec | 569 | 569 | 1,173 | 446 |
+| 3 | UTF-16LE, 2,047 bytes in | 14,191 | 1,650 | 4,709 | 8,187 |
+| 3 | UTF-16LE, 2,048 bytes in | 14,137 | 1,644 | 4,664 | 8,140 |
+| 3 | UTF-16LE, 2,049 bytes in | 14,150 | 1,627 | 4,636 | 8,157 |
+| 3 | regexec | 581 | 573 | 1,171 | 447 |
+
+At 2,048 bytes the direct loop improved on the earlier conversion by about 8.6× on both CPUs. It also finished ahead of both native controls for these ASCII runs. The short capture search took about 28% longer than musl and about half the time of glibc. Measure mixed scripts, short conversions, failed searches and capture workspace allocation before extending either conclusion to other workloads.
+
+**String control.** The [standalone concatenation samples](2026-12-31-unix-concat.csv) had medians of 3,843, 3,011 and 26,920 ns at 2,047, 2,048 and 2,049 bytes. This probe uses elapsed time, which varied substantially under load. An isolated repeat of the same binary under lighter load measured 1,661, 1,711 and 10,060 ns, a 5.9× increase on the last step. Both batches used one warm-up and seven rounds of 10,000 appends at each size. The [N01 jump](#n01--the-string-construction-boundary) remains visible in both. Neither the conversion loop nor the geometrically growing [word buffer](../src/words.npk) uses repeated Nitpick string concatenation. Recheck this boundary with the string builder, including quoted fields and embedded zeros in counted conversions.
+
+### Reproduce Unix text measurements
+
+Run `scripts/bench.sh` for the current build. For the paired comparison, keep the same tools on PATH and use the earlier archive with the same compiled caller. Choose two CPUs allowed by the host.
+
+```sh
+base=$(mktemp -d "$PWD/build/unix-base.XXXXXX")
+git archive 4b0b36555f015112e68308afa74cfc98c8ac7362 | tar -x -C "$base"
+ln -s "$PWD/.tools" "$base/.tools"
+(cd "$base" && scripts/build.sh -O2)
+for cpu in 0 3; do
+    NPK_UNIX_BASE="$base/build/O2" taskset -c "$cpu" python3 research/unix.py
+    cp build/bench/unix/samples.csv "build/bench/unix/cpu$cpu.csv"
+done
+sed -n '1p;/^concat,/p' build/bench/samples.csv
+```

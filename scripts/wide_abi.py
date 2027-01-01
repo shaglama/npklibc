@@ -9,7 +9,7 @@ CLASSES = "alnum alpha blank cntrl digit graph lower print punct space upper xdi
 MASKS = {"isw" + name: 1 << i for i, name in enumerate(CLASSES)}
 TABLE = "wc_index wc_records"
 ACTIVE = "lc_state " + TABLE
-OBJECT = "&lc_names " + TABLE
+OBJECT = "&lc_slots " + TABLE
 SIGNATURES = {
     "wctype": "i64 ptr:wc_labels", "wctrans": "addr ptr:wc_labels &wc_maps",
     "iswctype": "i32 i32 i64:" + ACTIVE, "iswctype_l": "i32 i32 i64 addr:" + OBJECT,

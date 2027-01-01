@@ -1,0 +1,452 @@
+// Word expansion never invokes a shell. Assemble one field at a time,
+// retaining quoting for glob, then commit the new vector atomically.
+mod:words;
+use "./expand.npk".*;
+use "./heap.npk".*;
+use "./env.npk".*;
+use "./multibyte.npk".*;
+use "./text.npk".*;
+use "./strings.npk".*;
+use "./files.npk".*;
+use "./accounts.npk".*;
+use "./tls.npk".*;
+
+pub struct:Words = { int64:count; int64:items; int64:offset; };
+struct:Field = {
+    int64:data; int64:used; int64:capacity; int64:dot; int64:ifs;
+    bool:active; bool:magic; bool:space; bool:utf;
+    Paths:out;
+};
+
+func:empty_paths = Paths() never fails {
+    pass Paths{count:0i64, items:0i64, offset:0i64, capacity:0i64};
+};
+
+pub func:c_wordfree = int32(Words->:w, Heap->:h) never fails {
+    if (w.items != 0i64) {
+        Paths:g = Paths{count:w.count,items:w.items,offset:w.offset,capacity:0i64};
+        discard(raw c_globfree(@g,h));
+    }
+    w.items = 0i64;
+    w.count = 0i64;
+    pass 0i32;
+};
+
+func:put = bool(Field->:f, uint8:c, bool:quoted, Heap->:h, Errors->:err) never fails {
+    if (f.used + 2i64 > f.capacity) {
+        int64:n = is (f.capacity == 0i64) : 64i64 : 2i64 * f.capacity;
+        int64:p = raw c_realloc(f.data,n,h,@err.code);
+        if (p == 0i64) { pass false; }
+        f.capacity = n;
+        f.data = p;
+    }
+    wild uint8->:b = #wild_ptr<uint8>(f.data);
+    bool:meta = c == 42u8 || c == 63u8 || c == 91u8;
+    if (!quoted && meta) { f.magic = true; }
+    if (c == 92u8 || (quoted && (meta || c == 93u8 || c == 45u8 || c == 33u8 || c == 94u8))) {
+        b[f.used] = 92u8;
+        f.used = f.used + 1i64;
+    }
+    b[f.used] = c;
+    f.used = f.used + 1i64;
+    f.active = true;
+    f.space = false;
+    pass true;
+};
+
+func:flush = int32(Field->:f, Heap->:h, Errors->:err) never fails {
+    f.space = false;
+    if (!f.active) { pass 0i32; }
+    if (!(raw put(f,0u8,false,h,err))) { pass 1i32; }
+    wild uint8->:b = #wild_ptr<uint8>(f.data);
+    int32:rc = 3i32;
+    if (f.magic) {
+        Cursor:s = Cursor{problem:0i64,code:0i64,pattern:0i64,before:0i64,i:0i64,start:0i64,
+            j:0i64,slash:0i64,cur:raw empty_paths(),next:raw empty_paths()};
+        rc = -1i32;
+        while (rc == -1i32) unbounded {
+            rc = raw c_glob_step(@s,b,32i32,@f.out,0i32,f.dot,h,err);
+        }
+    }
+    if (rc == 3i32) {
+        // Literal, or a pattern that did not match. Strip glob quoting.
+        int64:i = 0i64;
+        int64:n = 0i64;
+        while (b[i] != 0u8) unbounded {
+            if (b[i] == 92u8) { i = i + 1i64; }
+            b[n] = b[i];
+            n = n + 1i64;
+            i = i + 1i64;
+        }
+        int64:p = raw c_strndup(b,n =>! uint64,h,@err.code);
+        if (!(raw push_path(@f.out,p,h,err))) { pass 1i32; }
+    } else if (rc != 0i32) { pass 1i32; }
+    f.active = false;
+    f.used = 0i64;
+    f.magic = false;
+    pass 0i32;
+};
+
+func:white = bool(uint8:c) never fails {
+    pass c == 32u8 || c == 9u8 || c == 10u8;
+};
+
+func:separator = bool(int64:ifs, uint8:c) never fails {
+    if (ifs == 0i64) { pass raw white(c); }
+    wild uint8->:s = #wild_ptr<uint8>(ifs);
+    int64:i = 0i64;
+    while (s[i] != 0u8) unbounded {
+        if (s[i] == c) { pass true; }
+        i = i + 1i64;
+    }
+    pass false;
+};
+
+// Only unquoted substitution results undergo field splitting. Keep IFS
+// whitespace pending so an adjacent non-space delimiter is consumed with it.
+func:substitute = int32(Field->:f, wild uint8->:v, int64:n, bool:quoted, Heap->:h, Errors->:err) never fails {
+    for (int64:i in 0i64...n) {
+        uint8:c = v[i];
+        if (!quoted && raw separator(f.ifs,c)) {
+            if (raw white(c)) { f.space = true; }
+            else {
+                f.active = true;
+                if ((raw flush(f,h,err)) != 0i32) { pass 1i32; }
+            }
+        } else {
+            if (f.space && (raw flush(f,h,err)) != 0i32) { pass 1i32; }
+            if (!(raw put(f,c,quoted,h,err))) { pass 1i32; }
+        }
+    }
+    pass 0i32;
+};
+
+func:name_byte = bool(uint8:c, bool:first) never fails {
+    pass (c >= 65u8 && c <= 90u8) || (c >= 97u8 && c <= 122u8) || c == 95u8 ||
+        (!first && c >= 48u8 && c <= 57u8);
+};
+
+// Decimal rendering is shared by parameter length and shell arithmetic.
+// Treat digits as substitution output so even unusual IFS values work.
+func:decimal_text = int32(Field->:f, int64:v, bool:quoted, Heap->:h, Errors->:err) never fails {
+    uint8[20]:digits = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+                       0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    int64:i = 20i64;
+    uint64:n = v =>! uint64;
+    if (v < 0i64) { n = 0u64 -% n; }
+    while (true) unbounded {
+        i = i-1i64;
+        digits[i] = (48u64 + n%10u64) =>! uint8;
+        n = n/10u64;
+        if (n == 0u64) { break; }
+    }
+    if (v < 0i64) { i = i-1i64; digits[i] = 45u8; }
+    pass raw substitute(f,(@digits[i]) =>! wild uint8->,20i64-i,quoted,h,err);
+};
+
+func:literal = bool(wild uint8->:s, int64->:pos, int64->:value) never fails {
+    int64:i = <-pos;
+    int64:radix = 10i64;
+    if (s[i] == 48u8) {
+        radix = 8i64;
+        if (s[i+1i64] == 120u8 || s[i+1i64] == 88u8) { i = i+2i64; radix = 16i64; }
+    }
+    int64:first = i;
+    int64:v = 0i64;
+    while (true) unbounded {
+        int64:c = s[i] => int64;
+        if (c >= 48i64 && c <= 57i64) { c = c-48i64; }
+        else if (c >= 65i64 && c <= 70i64) { c = c-55i64; }
+        else if (c >= 97i64 && c <= 102i64) { c = c-87i64; }
+        else { break; }
+        if (c >= radix) { pass false; }
+        v = v *% radix +% c;
+        i = i+1i64;
+    }
+    (<-value) = v;
+    (<-pos) = i;
+    pass i != first;
+};
+
+// Keep one sum and one product per level. The language permits wrapping
+// arithmetic explicitly. Division errors and excessive depth reject the word.
+struct:Expression = { int64:sum; int64:term; uint8:op; bool:negate; };
+func:arithmetic = int32(wild Expression->:levels, int64:src, int64->:pos, int64->:answer,
+                        int32:flags, int64->:envp, Heap->:h, Errors->:err) never fails {
+    wild uint8->:s = #wild_ptr<uint8>(src);
+    int64:i = (<-pos)+2i64;
+    int64:depth = 0i64;
+    Expression:empty = Expression{sum:0i64,term:0i64,op:43u8,negate:false};
+    levels[0i64] = empty;
+    while (true) unbounded {
+        wild Expression->:e = (@levels[depth]) =>! wild Expression->;
+        while (raw white(s[i]) || s[i] == 43u8 || s[i] == 45u8) unbounded {
+            if (s[i] == 45u8) { e.negate = !e.negate; }
+            i = i+1i64;
+        }
+        if (s[i] == 40u8) {
+            if (depth == 63i64) { pass 5i32; }
+            depth = depth+1i64;
+            levels[depth] = empty;
+            i = i+1i64;
+            continue;
+        }
+        int64:v = 0i64;
+        if (s[i] == 96u8 || (s[i] == 36u8 && s[i+1i64] == 40u8)) { pass 4i32; }
+        if (s[i] == 36u8 || raw name_byte(s[i],true)) {
+            if (s[i] == 36u8) { i = i+1i64; }
+            int64:start = i;
+            while (raw name_byte(s[i],i == start)) unbounded { i = i+1i64; }
+            if (i == start) { pass 5i32; }
+            int64:key = raw c_strndup(#wild_ptr<uint8>(src+start),(i-start) =>! uint64,h,@err.code);
+            if (key == 0i64) { pass 1i32; }
+            int64:p = raw c_getenv(key,envp);
+            drop dispose(h,key);
+            if (p == 0i64) {
+                if ((flags & 32i32) != 0i32) { pass 3i32; }
+            } else {
+                wild uint8->:text = #wild_ptr<uint8>(p);
+                if (text[0i64] != 0u8) {
+                    int64:j = is (text[0i64] == 45u8 || text[0i64] == 43u8) : 1i64 : 0i64;
+                    if (!(raw literal(text,@j,@v)) || text[j] != 0u8) { pass 5i32; }
+                    if (text[0i64] == 45u8) { v = 0i64 -% v; }
+                }
+            }
+        } else if (!(raw literal(s,@i,@v))) { pass 5i32; }
+        while (true) unbounded {
+            e = (@levels[depth]) =>! wild Expression->;
+            if (e.negate) { v = 0i64 -% v; e.negate = false; }
+            if (e.op == 43u8 || e.op == 45u8) {
+                e.sum = e.sum +% e.term;
+                e.term = is (e.op == 43u8) : v : 0i64 -% v;
+            } else if (e.op == 42u8) { e.term = e.term *% v; }
+            else {
+                if (v == 0i64 || (v == -1i64 && e.term == -9223372036854775807i64-1i64)) { pass 5i32; }
+                if (e.op == 47u8) { e.term = e.term/v; }
+                else { e.term = e.term%v; }
+            }
+            while (raw white(s[i])) unbounded { i = i+1i64; }
+            uint8:c = s[i];
+            i = i+1i64;
+            if (c == 41u8) {
+                v = e.sum +% e.term;
+                if (depth == 0i64) {
+                    if (s[i] != 41u8) { pass 5i32; }
+                    (<-pos) = i+1i64;
+                    (<-answer) = v;
+                    pass 0i32;
+                }
+                depth = depth-1i64;
+                continue;
+            }
+            if (c != 43u8 && c != 45u8 && c != 42u8 && c != 47u8 && c != 37u8) { pass 5i32; }
+            e.op = c;
+            break;
+        }
+    }
+    pass 5i32;
+};
+
+func:parameter = int32(Field->:f, int64:src, int64->:pos, bool:quoted, int32:flags,
+                       int64->:envp, Heap->:h, Errors->:err) never fails {
+    wild uint8->:s = #wild_ptr<uint8>(src);
+    int64:i = <-pos;
+    if (s[i] == 40u8 && s[i+1i64] == 40u8) {
+        int64:p = raw c_malloc(64i64*#size_of<Expression>(),h,@err.code);
+        if (p == 0i64) { pass 1i32; }
+        int64:v = 0i64;
+        int32:rc = raw arithmetic(#wild_ptr<Expression>(p),src,pos,@v,flags,envp,h,err);
+        drop dispose(h,p);
+        if (rc != 0i32) { pass rc; }
+        pass raw decimal_text(f,v,quoted,h,err);
+    }
+    if (s[i] == 40u8) { pass 4i32; }
+    bool:brace = s[i] == 123u8;
+    if (brace) { i = i + 1i64; }
+    bool:length = brace && s[i] == 35u8;
+    if (length) { i = i + 1i64; }
+    int64:start = i;
+    while (raw name_byte(s[i],i == start)) unbounded { i = i + 1i64; }
+    if (i == start) {
+        if (brace) { pass 5i32; }
+        if (f.space && (raw flush(f,h,err)) != 0i32) { pass 1i32; }
+        if (!(raw put(f,36u8,quoted,h,err))) { pass 1i32; }
+        pass 0i32;
+    }
+    int64:key = raw c_strndup(#wild_ptr<uint8>(src+start),(i-start) =>! uint64,h,@err.code);
+    if (key == 0i64) { pass 1i32; }
+    int64:v = raw c_getenv(key,envp);
+    drop dispose(h,key);
+    int64:n = 0i64;
+    if (v != 0i64) { n = raw c_strlen(#wild_ptr<uint8>(v)); }
+    if (brace) {
+        if (!length && s[i] != 125u8) {
+            bool:colon = s[i] == 58u8;
+            if (colon) { i = i + 1i64; }
+            bool:plus = s[i] == 43u8;
+            if (!plus && s[i] != 45u8) { pass 5i32; }
+            i = i + 1i64;
+            start = i;
+            while (s[i] != 125u8 && s[i] != 0u8) unbounded {
+                uint8:c = s[i];
+                if (c == 96u8 || (c == 36u8 && s[i+1i64] == 40u8)) { pass 4i32; }
+                if (c == 36u8 || c == 34u8 || c == 39u8 || c == 92u8 || c == 123u8) { pass 5i32; }
+                i = i + 1i64;
+            }
+            if ((v != 0i64 && (!colon || n != 0i64)) == plus) {
+                v = src+start;
+                n = i-start;
+            } else if (plus) { v = src+i; n = 0i64; }
+        }
+        if (s[i] != 125u8) { pass 5i32; }
+        i = i + 1i64;
+    }
+    (<-pos) = i;
+    if (v == 0i64 && (flags & 32i32) != 0i32) { pass 3i32; }
+    if (length) {
+        if (f.utf && n != 0i64) {
+            int64:at = 0i64;
+            int64:count = 0i64;
+            State:state = State{pending:0i32,value:0u32};
+            while (at < n) unbounded {
+                int64:k = raw decode_scalar(#wild_ptr<uint8>(v+at),(n-at) =>! uint64,
+                                             (@state) =>! wild State->,true,@err.code);
+                if (k <= 0i64) { pass 5i32; }
+                at = at+k;
+                count = count+1i64;
+            }
+            n = count;
+        }
+        pass raw decimal_text(f,n,quoted,h,err);
+    }
+    if (n == 0i64) { pass 0i32; }
+    pass raw substitute(f,#wild_ptr<uint8>(v),n,quoted,h,err);
+};
+
+func:tilde = int32(Field->:f, int64:src, int64->:pos, int64:home, int64:path,
+                   Heap->:h, Thread->:self, Errors->:err) never fails {
+    wild uint8->:s = #wild_ptr<uint8>(src);
+    int64:start = <-pos;
+    int64:i = start;
+    while ((raw name_byte(s[i],false)) || s[i] == 45u8 || s[i] == 46u8) unbounded { i = i+1i64; }
+    if (s[i] != 47u8 && s[i] != 0u8 && !(raw white(s[i]))) { pass -1i32; }
+    int64:area = 0i64;
+    int64:dir = home;
+    if (i != start || dir == 0i64) {
+        area = raw c_malloc(4144i64,h,@err.code);
+        if (area == 0i64) { pass 1i32; }
+        int64:p = 0i64;
+        int32:rc = 0i32;
+        if (i == start) {
+            int64:id = sys(102i64) ?| -1i64;
+            rc = raw c_getpwuid_r(id =>! uint32,area,area+48i64,4096i64,@p,h,self,path);
+        } else {
+            int64:key = raw c_strndup(#wild_ptr<uint8>(src+start),(i-start) =>! uint64,h,@err.code);
+            if (key == 0i64) { drop dispose(h,area); pass 1i32; }
+            rc = raw c_getpwnam_r(key,area,area+48i64,4096i64,@p,h,self,path);
+            drop dispose(h,key);
+        }
+        if (p == 0i64) {
+            drop dispose(h,area);
+            if (rc == 12i32) { pass 1i32; }
+            pass -1i32;
+        }
+        wild Entry->:pw = #wild_ptr<Entry>(p);
+        dir = pw.home;
+    }
+    (<-pos) = i;
+    f.active = true;
+    int32:status = raw substitute(f,#wild_ptr<uint8>(dir),raw c_strlen(#wild_ptr<uint8>(dir)),true,h,err);
+    drop dispose(h,area);
+    pass status;
+};
+
+func:parse = int32(Field->:f, int64:src, int32:flags, int64->:envp, int64:home,
+                   int64:path, Heap->:h, Thread->:self, Errors->:err) never fails {
+    wild uint8->:s = #wild_ptr<uint8>(src);
+    uint8:quote = 0u8;
+    int64:i = 0i64;
+    bool:first = true;
+    while (s[i] != 0u8) unbounded {
+        uint8:c = s[i];
+        i = i+1i64;
+        if (quote == 0u8 && (c == 32u8 || c == 9u8)) {
+            if ((raw flush(f,h,err)) != 0i32) { pass 1i32; }
+            first = true;
+            continue;
+        }
+        bool:initial = first;
+        first = false;
+        if (quote != 39u8 && c == 36u8) {
+            int32:rc = raw parameter(f,src,@i,quote == 34u8,flags,envp,h,err);
+            if (rc != 0i32) { pass rc; }
+            continue;
+        }
+        if (quote != 39u8 && c == 96u8) { pass 4i32; }
+        if (f.space && (raw flush(f,h,err)) != 0i32) { pass 1i32; }
+        if (quote == c) { quote = 0u8; continue; }
+        if (quote == 0u8) {
+            if (c == 34u8 || c == 39u8) { f.active = true; quote = c; continue; }
+            if (c == 10u8 || c == 124u8 || c == 38u8 || c == 59u8 || c == 60u8 ||
+                c == 62u8 || c == 40u8 || c == 41u8 || c == 123u8 || c == 125u8) { pass 2i32; }
+            if (c == 126u8 && initial) {
+                int32:rc = raw tilde(f,src,@i,home,path,h,self,err);
+                if (rc >= 0i32) {
+                    if (rc != 0i32) { pass rc; }
+                    continue;
+                }
+            }
+        }
+        bool:quoted = quote != 0u8;
+        if (quote != 39u8 && c == 92u8) {
+            uint8:next = s[i];
+            if (next == 0u8) { pass 5i32; }
+            if (next == 10u8) { i = i+1i64; first = initial; continue; }
+            if (!quoted || next == 36u8 || next == 96u8 || next == 34u8 || next == 92u8) {
+                c = next;
+                i = i+1i64;
+                quoted = true;
+            }
+        }
+        if (!(raw put(f,c,quoted,h,err))) { pass 1i32; }
+    }
+    if (quote != 0u8) { pass 5i32; }
+    pass raw flush(f,h,err);
+};
+
+pub func:c_wordexp = int32(int64:src, Words->:w, int32:flags, int64->:envp, int64:dot,
+                           int64:home, int64:ifs, int64:path, int64:encoding, Heap->:h, Thread->:self, Errors->:err) never fails {
+    bool:append = (flags & 2i32) != 0i32;
+    bool:reuse = (flags & 8i32) != 0i32;
+    if (!append && !reuse) { w.count = 0i64; w.items = 0i64; }
+    int64:offset = is ((flags & 1i32) != 0i32) : w.offset : 0i64;
+    if (offset < 0i64 || offset > 17592186044414i64) { pass 1i32; }
+    if ((flags & ~63i32) != 0i32 || (append && reuse)) { pass 5i32; }
+    Field:f = Field{data:0i64,used:0i64,capacity:0i64,dot:dot,ifs:raw c_getenv(ifs,envp),
+                    active:false,magic:false,space:false,utf:encoding == 4i64,out:raw empty_paths()};
+    int64:before = is (append) : w.count : 0i64;
+    f.out.offset = offset+before;
+    int32:rc = raw parse(@f,src,flags,envp,raw c_getenv(home,envp),path,h,self,err);
+    drop dispose(h,f.data);
+    if (rc == 0i32 && f.out.items == 0i64) {
+        // Even a zero-field expansion has a terminating null pointer.
+        int64:size = (f.out.offset+1i64)*8i64;
+        f.out.items = raw c_malloc(size,h,@err.code);
+        if (f.out.items == 0i64) { rc = 1i32; }
+        else {
+            wild int64->:slots = #wild_ptr<int64>(f.out.items);
+            for (int64:i in 0i64...(f.out.offset+1i64)) { slots[i] = 0i64; }
+        }
+    }
+    if (rc != 0i32) { discard(raw c_globfree(@f.out,h)); pass rc; }
+    if (append && w.items != 0i64) {
+        wild int64->:v = #wild_ptr<int64>(f.out.items);
+        wild int64->:prior = #wild_ptr<int64>(w.items);
+        for (int64:i in 0i64...before) { v[offset+i] = prior[w.offset+i]; }
+        drop dispose(h,w.items);
+    } else if (reuse) { discard(raw c_wordfree(w,h)); }
+    w.offset = offset;
+    w.items = f.out.items;
+    w.count = before+f.out.count;
+    pass 0i32;
+};
