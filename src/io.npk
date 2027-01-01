@@ -649,3 +649,102 @@ pub func:c_tcsendbreak = int32(int32:a0, int32:a1) {
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
+
+// Linux process scheduling and POSIX message-queue descriptors.
+pub func:c_sched_setparam = int32(int32:a0, wild uint8->:a1) {
+    Result<int64>:r = sys(142i64, a0, a1);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_sched_getparam = int32(int32:a0, wild uint8->:a1) {
+    Result<int64>:r = sys(143i64, a0, a1);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_sched_setscheduler = int32(int32:a0, int32:a1, wild uint8->:a2) {
+    Result<int64>:r = sys(144i64, a0, a1, a2);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_sched_getscheduler = int32(int32:a0) {
+    Result<int64>:r = sys(145i64, a0);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_sched_get_priority_max = int32(int32:a0) {
+    Result<int64>:r = sys(146i64, a0);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_sched_get_priority_min = int32(int32:a0) {
+    Result<int64>:r = sys(147i64, a0);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_sched_rr_get_interval = int32(int32:a0, wild uint8->:a1) {
+    Result<int64>:r = sys(148i64, a0, a1);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_sched_setaffinity = int32(int32:a0, int64:a1, wild uint8->:a2) {
+    Result<int64>:r = sys(203i64, a0, a1, a2);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_sched_getaffinity = int32(int32:a0, int64:a1, wild uint8->:a2) {
+    Result<int64>:r = sys(204i64, a0, a1, a2);
+    if (r.is_error) { fail r.err; }
+    // The kernel reports the copied prefix. POSIX-style callers expect zero.
+    for (int64:i in r.value...a1) { a2[i] = 0u8; }
+    pass 0i32;
+};
+
+pub func:c_mq_close = int32(int32:a0) {
+    Result<int64>:r = sys(3i64, a0);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_mq_getattr = int32(int32:a0, wild uint8->:a1) {
+    Result<int64>:r = sys(245i64, a0, 0i64, a1);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_mq_setattr = int32(int32:a0, wild uint8->:a1, wild uint8->:a2) {
+    Result<int64>:r = sys(245i64, a0, a1, a2);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_mq_send = int32(int32:a0, wild uint8->:a1, int64:a2, int32:a3) {
+    Result<int64>:r = sys(4096i64 + 242i64, a0, a1, a2, a3, 0i64);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_mq_timedsend = int32(int32:a0, wild uint8->:a1, int64:a2, int32:a3, wild uint8->:a4) {
+    Result<int64>:r = sys(4096i64 + 242i64, a0, a1, a2, a3, a4);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_mq_receive = int64(int32:a0, wild uint8->:a1, int64:a2, wild uint8->:a3) {
+    Result<int64>:r = sys(4096i64 + 243i64, a0, a1, a2, a3, 0i64);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_mq_timedreceive = int64(int32:a0, wild uint8->:a1, int64:a2, wild uint8->:a3, wild uint8->:a4) {
+    Result<int64>:r = sys(4096i64 + 243i64, a0, a1, a2, a3, a4);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};

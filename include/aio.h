@@ -1,0 +1,47 @@
+#ifndef NPKLIBC_AIO_H
+#define NPKLIBC_AIO_H
+#include <sys/types.h>
+#include <bits/timespec.h>
+#include <bits/sigevent.h>
+
+#define AIO_CANCELED 0
+#define AIO_NOTCANCELED 1
+#define AIO_ALLDONE 2
+#define LIO_READ 0
+#define LIO_WRITE 1
+#define LIO_NOP 2
+#define LIO_WAIT 0
+#define LIO_NOWAIT 1
+
+struct aiocb {
+    int aio_fildes, aio_lio_opcode, aio_reqprio, __pad;
+    volatile void *aio_buf;
+    size_t aio_nbytes;
+    struct sigevent aio_sigevent;
+    off_t aio_offset;
+    int __status, __op;
+    ssize_t __result;
+    struct aiocb *__next;
+    void *__group, *__notice;
+};
+int aio_read(struct aiocb *);
+int aio_write(struct aiocb *);
+int aio_fsync(int, struct aiocb *);
+int aio_error(const struct aiocb *);
+ssize_t aio_return(struct aiocb *);
+int aio_cancel(int, struct aiocb *);
+int aio_suspend(const struct aiocb *const [], int, const struct timespec *);
+int lio_listio(int, struct aiocb *restrict const *restrict, int, struct sigevent *restrict);
+
+#if defined(_GNU_SOURCE) || defined(_LARGEFILE64_SOURCE)
+#define aiocb64 aiocb
+#define aio_read64 aio_read
+#define aio_write64 aio_write
+#define aio_fsync64 aio_fsync
+#define aio_error64 aio_error
+#define aio_return64 aio_return
+#define aio_cancel64 aio_cancel
+#define aio_suspend64 aio_suspend
+#define lio_listio64 lio_listio
+#endif
+#endif

@@ -41,6 +41,10 @@ __npk_handler signal(int, __npk_handler);
 int raise(int);
 #if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE) || defined(_DEFAULT_SOURCE)
 #include <sys/types.h>
+#include <bits/sigevent.h>
+#define SI_QUEUE (-1)
+#define SI_MESGQ (-3)
+#define SI_ASYNCIO (-4)
 #if defined(_GNU_SOURCE) || _POSIX_C_SOURCE >= 199506L || _XOPEN_SOURCE >= 500
 int pthread_kill(pthread_t, int);
 int pthread_sigmask(int, const sigset_t *restrict, sigset_t *restrict);
@@ -64,8 +68,8 @@ typedef struct {
     int si_signo, si_errno, si_code, __pad;
     pid_t si_pid;
     uid_t si_uid;
-    int si_status;
-    int __reserved[25];
+    union { int si_status; union sigval si_value; int si_int; void *si_ptr; };
+    int __reserved[24];
 } siginfo_t;
 struct sigaction {
     union { __npk_handler sa_handler; void (*sa_sigaction)(int, siginfo_t *, void *); };

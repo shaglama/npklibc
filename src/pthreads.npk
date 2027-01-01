@@ -12,6 +12,8 @@ use "./thread_cond.npk".*;
 use "./thread_rw.npk".*;
 use "./thread_barrier.npk".*;
 use "./thread_sem.npk".*;
+use "./ipc.npk".*;
+use "./async_io.npk".*;
 use "./thread_c.npk".*;
 use "./thread_atomic.npk".*;
 
@@ -395,7 +397,8 @@ pub func:c_fork_hook = int64(int64:n, int64:i, int32:phase, wild Hooks->:hooks) 
 };
 
 pub func:c_fork_enter = int64(wild Registry->:r, wild KeyTable->:keys,
-                               wild Shared->:shared, wild Thread->:t, Image->:image) never fails {
+                               wild Shared->:shared, wild Thread->:t, Image->:image, wild Names->:db,
+                               wild Engine->:engine) never fails {
     int64:saved = raw block_signals();
     if (image.templates != 0i64) { drop claim(raw graph(image),t); }
     drop enter(r,t);
@@ -403,11 +406,14 @@ pub func:c_fork_enter = int64(wild Registry->:r, wild KeyTable->:keys,
     drop lock(@shared.signals);
     drop lock(@shared.env);
     drop lock(@shared.handlers);
+    drop lock(@db.gate);
+    drop lock(@engine.gate);
     pass saved;
 };
 
 pub func:c_fork_leave = int32(int32:rc, int64:saved, wild Registry->:r, wild KeyTable->:keys,
-                               wild Shared->:shared, wild Thread->:t, Image->:image) never fails {
+                               wild Shared->:shared, wild Thread->:t, Image->:image, wild Names->:db,
+                               wild Engine->:engine) never fails {
     if (rc == 0i32) {
         // Only the calling task survives. Preserve its pthread identity
         // and TLS bindings, but never target a copied Linux TID.
@@ -418,7 +424,17 @@ pub func:c_fork_leave = int32(int32:rc, int64:saved, wild Registry->:r, wild Key
         t.requested = 0i32;
         r.head = t.address;
         r.live = 1i32;
+        // Workers are absent in the child. Its first submission must
+        // never join a copied queue or touch a parent's control block.
+        engine.count = 0i32;
+        for (int64:i in 0i64...64i64) {
+            engine.head[i] = 0i64;
+            engine.tail[i] = 0i64;
+            engine.state[i] = 0i32;
+        }
     }
+    drop unlock(@engine.gate);
+    drop unlock(@db.gate);
     drop unlock(@shared.handlers);
     drop unlock(@shared.env);
     drop unlock(@shared.signals);
@@ -426,5 +442,68 @@ pub func:c_fork_leave = int32(int32:rc, int64:saved, wild Registry->:r, wild Key
     drop unlock(@r.gate);
     if (image.templates != 0i64) { drop leave(raw graph(image)); }
     drop restore_signals(saved);
+    pass 0i32;
+};
+
+// Keep the registry locked through the syscall so retirement and TID
+// reuse cannot redirect a scheduling change to an unrelated thread.
+func:schedule_thread = int32(int64:id, int64:op, int64:n, wild uint8->:buf, wild int32->:policy,
+                             wild Registry->:r, wild Thread->:self) never fails {
+    drop enter(r,self);
+    int64:p = raw lookup(r,id);
+    if (p == 0i64) { drop unlock(@r.gate); pass 3i32; }
+    wild Thread->:t = #wild_ptr<Thread>(p);
+    int32:thread_id = atomic_from_ptr::<int32>(@t.kernel_id).load();
+    int32:rc = 0i32;
+    if (thread_id <= 0i32 || atomic_from_ptr::<int32>(@t.exiting).load() != 0i32) { rc = 3i32; }
+    else if (op == 143i64) {
+        int64:v = sys(145i64,thread_id) ?| -1i64;
+        if (v < 0i64 || (sys(143i64,thread_id,buf) ?| -1i64) < 0i64) { rc = self.kernel; }
+        else { (<-policy) = v =>! int32; }
+    }
+    else if (op == 142i64) {
+        int32:priority = n =>! int32;
+        if ((sys(142i64,thread_id,@priority) ?| -1i64) < 0i64) { rc = self.kernel; }
+    }
+    else {
+        int64:len = sys(op,thread_id,n,buf) ?| -1i64;
+        if (len < 0i64) { rc = self.kernel; }
+        else if (op == 204i64) {
+            for (int64:i in len...n) { buf[i] = 0u8; }
+        }
+    }
+    drop unlock(@r.gate);
+    pass rc;
+};
+pub func:c_pthread_getschedparam = int32(int64:id, wild int32->:policy, wild uint8->:param,
+                                         wild Registry->:r, wild Thread->:t) never fails {
+    pass raw schedule_thread(id,143i64,0i64,param,policy,r,t);
+};
+pub func:c_pthread_setschedparam = int32(int64:id, int32:policy, wild uint8->:param,
+                                         wild Registry->:r, wild Thread->:t) never fails {
+    pass raw schedule_thread(id,144i64,policy => int64,param,NULL,r,t);
+};
+pub func:c_pthread_setschedprio = int32(int64:id, int32:priority, wild Registry->:r, wild Thread->:t) never fails {
+    pass raw schedule_thread(id,142i64,priority => int64,NULL,NULL,r,t);
+};
+pub func:c_pthread_getaffinity_np = int32(int64:id, int64:n, wild uint8->:buf,
+                                          wild Registry->:r, wild Thread->:t) never fails {
+    pass raw schedule_thread(id,204i64,n,buf,NULL,r,t);
+};
+pub func:c_pthread_setaffinity_np = int32(int64:id, int64:n, wild uint8->:buf,
+                                          wild Registry->:r, wild Thread->:t) never fails {
+    pass raw schedule_thread(id,203i64,n,buf,NULL,r,t);
+};
+
+// A private worker must not take a signal intended for application code.
+// Keep the runtime cancellation signal available to callback threads.
+pub func:c_worker_mask = int64() never fails {
+    int64:all_bits = ~2147483648i64;
+    int64:previous = 0i64;
+    discard(sys(14i64,2i64,@all_bits,@previous,8i64) ?| 0i64);
+    pass previous;
+};
+pub func:c_worker_restore = int32(int64:mask) never fails {
+    drop restore_signals(mask);
     pass 0i32;
 };

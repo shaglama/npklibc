@@ -23,6 +23,7 @@ import loader_checks
 import binding_checks
 import module_checks
 import unix_checks
+import ipc_checks
 import thread_checks
 import network_checks
 import message_checks
@@ -54,6 +55,12 @@ pthread_rwlockattr_init pthread_rwlockattr_destroy pthread_rwlockattr_getpshared
 pthread_rwlock_init pthread_rwlock_destroy pthread_rwlock_rdlock pthread_rwlock_wrlock pthread_rwlock_unlock
 pthread_rwlock_tryrdlock pthread_rwlock_trywrlock pthread_rwlock_timedrdlock pthread_rwlock_timedwrlock
 pthread_rwlock_clockrdlock pthread_rwlock_clockwrlock sched_yield
+sem_open sem_close sem_unlink shm_open shm_unlink
+aio_read aio_write aio_fsync aio_cancel aio_suspend aio_error aio_return lio_listio
+sched_setparam sched_getparam sched_setscheduler sched_getscheduler sched_get_priority_max
+sched_get_priority_min sched_rr_get_interval sched_setaffinity sched_getaffinity
+pthread_getschedparam pthread_setschedparam pthread_setschedprio pthread_getaffinity_np pthread_setaffinity_np
+mq_open mq_unlink mq_notify mq_close mq_getattr mq_setattr mq_send mq_timedsend mq_receive mq_timedreceive
 sem_init sem_destroy sem_post sem_getvalue sem_trywait sem_wait sem_timedwait sem_clockwait
 thrd_create thrd_join thrd_detach thrd_current thrd_equal thrd_sleep thrd_yield thrd_exit call_once
 cnd_init cnd_destroy cnd_signal cnd_broadcast cnd_wait cnd_timedwait tss_create tss_set tss_get tss_delete
@@ -543,6 +550,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)
