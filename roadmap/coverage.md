@@ -60,19 +60,21 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 | Verified in these builds | Static TLS, private pthread synchronization, thread lifecycle and cancellation, C threads, loopback sockets, descriptor passing, the resolver corpus and [SQLite](../tests/sqlite_checks.py) |
 | Compiler and ABI support | The compiler supplies TLS relocations and atomic builtins. The library supplies the initial image, thread pointer, worker storage and [C thread adapters](../docs/abi.md#c-threads-and-atomics). The supported executable uses static TLS with fixed offsets. |
 | Partial | Local passwd lookup, host and service databases, DNS, process-shared synchronization, scheduling, socket options and Linux device requests. See the rows below for follow-up packages. |
-| Missing | Dynamic TLS and shared-object initialization (703), database enumeration and group interfaces (705), named semaphores and asynchronous I/O (706). Dynamic SQLite extensions depend on 704. |
+| Missing | Database enumeration and group interfaces (705), named semaphores and asynchronous I/O (706). Dynamic SQLite extensions depend on 704. |
 
 ### Stage 7
 
 [Package 701](../docs/abi.md#static-pie) adds `rcrt1.o` and `libc-pie.a` for static ELF64 PIE, including RELA, packed RELR, read-only protection after relocation and rebased static TLS. Both entry modes run preinit, init and fini arrays. [Three linkers](../docs/testing.md#static-pie) exercise the entry contract and the SQLite shell. No public C declarations changed.
 
-[Package 702](../docs/abi.md#shared-startup) adds the interpreter `ld-npk.so.1`, `dcrt1.o` and `libnpkc.so.1`. The [three-linker tests](../docs/testing.md#shared-startup) cover transitive startup dependencies, initial-exec TLS, eager unversioned symbols, search paths, hard links and cycles. The executable keeps its lifecycle arrays. Versioned symbols, full interposition, library callbacks and dynamic TLS remain in 703. Runtime loading and unloading follow in 704. No new C header is needed.
+[Package 702](../docs/abi.md#shared-startup) adds the interpreter `ld-npk.so.1`, `dcrt1.o` and `libnpkc.so.1`. The [three-linker tests](../docs/testing.md#shared-startup) cover transitive startup dependencies, initial-exec TLS, eager unversioned symbols, search paths, hard links and cycles. The executable keeps its lifecycle arrays.
+
+[Package 703](../docs/abi.md#shared-binding-and-lifecycle) adds GNU version requirements and definitions, executable interposition, dynamic TLS and library callbacks for the startup graph. [Tests](../docs/testing.md#shared-binding-and-lifecycle) cover old and default versions, late access on workers, missing weak TLS, dependency cycles, normal and early exit, and malformed metadata. No new C header is needed. Runtime loading, unloading and TLS for modules added after startup follow in 704.
 
 ## Remaining work
 
 | Area | First package | Remaining work and profiles |
 | --- | --- | --- |
-| Process startup, exit handlers, errno | 003, 006, 110, 204, 305, 405, 601, 602, 605, 701, 702 | 703 for shared-object initialization and dynamic TLS |
+| Process startup, exit handlers, errno | 003, 006, 110, 204, 305, 405, 601, 602, 605, 701, 702, 703 | 704 for runtime loading, module lifetime and per-thread errors |
 | string.h, strings.h, memory.h | 004, 005, 108, 305, 506, 609 | 705, 803, 804 for additional collation data and extensions |
 | ctype.h, locale.h, langinfo.h | 007, 506, 507, 605 | 705 for external locale data |
 | stddef.h, stdint.h, limits.h, inttypes.h, assert.h, stdbool.h, stdlib.h | 101–110, 407, 409, 502, 507, 508 | 803 for remaining C23 changes |

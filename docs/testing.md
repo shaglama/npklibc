@@ -309,3 +309,33 @@ LC_ALL=C PYTHONPATH=tests python3 -c 'from pathlib import Path; import loader_ch
 **Optional shared SQLite check.** Run `python3 tests/shared_sqlite.py` after `scripts/test.sh`, or `python3 tests/shared_sqlite.py --suite` after `scripts/suite.sh`. [This local check](../tests/shared_sqlite.py) builds the pinned SQLite engine as `libsqlite3.so` with packed relatives. Both the shell and transaction caller use that engine and `libnpkc.so.1`. It repeats the [SQL, locking, recovery and WAL checks](#static-sqlite) with GCC and LLD, Clang and GNU ld, or the suite tools. SQLite extension loading stays disabled. These extra PIC builds run separately to keep the static PIE comparisons on their original objects.
 
 See the [startup contract](abi.md#shared-startup) and [N34](../research/findings.md#n34--shared-startup) for limits and measured costs.
+
+## Shared binding and lifecycle
+
+[The binding checks](../tests/binding_checks.py) run alongside the [startup checks](#shared-startup) with GCC and Clang, both native linkers and both optimization levels. The sister suite adds npkcee and npkld at O2. Run the focused tests after `scripts/test.sh`, then replay the [event program](../tests/binding/events.c) directly.
+
+```sh
+ulimit -c 0
+LC_ALL=C PYTHONPATH=tests python3 -c 'from pathlib import Path; import binding_checks; binding_checks.exercise(Path("build/O2"))'
+env -i build/O2/binding-gcc-ld.lld/events run
+# PIABDCMTTTxcdbai
+```
+
+**Event order.** The [base library](../tests/binding/base.c) supplies legacy init and fini functions plus two ordered pairs of callbacks. The [dependent library](../tests/binding/parent.c) and the executable add a pair each. GCC builds the common program against glibc and pinned musl. Both must emit `IABDCMxcdbai`. We check executable preinit and worker TLS destructors separately on npklibc.
+
+| Run | Exact output | Exit status |
+| --- | --- | ---: |
+| Normal return | `PIABDCMTTTxcdbai` | 0 |
+| `_Exit` in main | `PIABDCM` | 19 |
+| `exit` during dependent library initialization | `PIABDdbai` | 27 |
+| [Dependency cycle and hard links](../tests/loader/graph.c) | `KRLlrk` | 0 |
+
+`P` runs before any library. `IAB` and `D` run before executable constructor `C`. After `M`, three successive workers each leave a `T` from a destructor that reads that worker's last value. The exit handler `x` runs before the reverse teardown. The cycle exercises one initialization and one finalization per mapped object.
+
+**TLS models.** Check for actual DTPMOD64 and DTPOFF64 relocations and a missing weak TLS reference. The parent must have a zero-fill-only `PT_TLS`. The base has initial values and a 128-byte-aligned array of 32,769 bytes. Verify late worker access, address identity across modules, isolation from the main thread and preserved errno. GCC also runs a packed-relative build with `-mtls-dialect=gnu2` and a required TLSDESC relocation.
+
+**Interposition and versions.** [Separate translation units](../tests/binding/scope.c) and relocation checks keep the compiler from folding away two calls. An executable definition overrides a library export, a protected definition stays local and a direct dependency wins over a deeper one. A [versioned provider](../tests/binding/version.c) and [client](../tests/binding/client.c) must combine 31 and 42 into 3142. A plain request selects 42. An executable override changes both to 9. Replacing the provider with one that lacks `COST_1` must then fail even though the executable can supply the function.
+
+**Rejection.** Change only disposable images. Test legacy callback targets, array lengths and locations, library preinit, TLS symbol and offset bounds, partial and unmapped descriptors, and version revisions, names, hashes, counts, links, table extents and symbol indices. Each rejection must exit 126 with the expected diagnostic and no callback output. The early-exit and replacement libraries live in separate search directories so the standard cases remain runnable.
+
+See [the lookup rules](abi.md#shared-binding-and-lifecycle) and [N35](../research/findings.md#n35--shared-binding) for the access costs and compiler findings.

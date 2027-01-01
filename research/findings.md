@@ -1158,3 +1158,70 @@ readelf -rW build/bench/loader/npklibc-1024 | grep -c R_X86_64_64
 strace -qq -c build/bench/loader/npklibc-1024
 strace -qq -c build/bench/loader/musl-1024
 ```
+
+## N35 — Shared binding
+
+### Branching on a field of a large struct
+
+At the [first working revision](https://github.com/shaglama/npklibc/commit/448d8547d6719da86c36c238f88ba3966cc9e6be), a branch on `g.reason` loaded the entire dependency graph in the unoptimized LLVM IR before extracting the field. The graph included a 64-object array. The diagnostic function alone occupied 300,803 bytes of machine code at O0. Moving those arrays behind a pointer to the same scratch allocation reduced the function to 765 bytes. No extra system call is needed.
+
+The [reproducer](field.npk) puts a 512-word array next to a count. Returning the count directly did not reproduce the difference. Branching on it did. With the [pinned compiler](../.github/ci/pins.env) at `2ab8d2c4` and LLVM 20.1.8, `p.count` generated a struct load and `extractvalue`. Reading through the field address, `<-(@p.count)`, generated a scalar load. The [bench script](../scripts/bench.sh) prints both symbol sizes with `nm -S`.
+
+| Bytes | Before | After |
+| --- | ---: | ---: |
+| Reproducer at O0, direct vs address | 3,626 | 69 |
+| Reproducer at O2, direct vs address | 17 | 17 |
+| O0 `npk.tls.c_tls_get_addr` in the PIC object | 5,776 | 726 |
+| O0 `ld-npk.so.1` file | 1,259,144 | 147,688 |
+| O2 `ld-npk.so.1` file | 24,456 | 24,440 |
+
+The file sizes include other changes between those revisions. The isolated reproducer measures just the field expression. Revisit the explicit address reads in the [TLS code](../src/tls.npk) and [callback cursor](../src/lifecycle.npk) when direct conditional reads lower to a scalar load at O0. Check the object sizes at both levels and rerun the binding matrix before removing them.
+
+### Shared TLS access costs
+
+[One PIC caller](binding.c) calls a DSO through the PLT, increments a volatile thread-local counter and sums the results. The [driver](binding.py) reuses the same caller object and one identical DSO per model for all three runtimes. It checks the relocation with `readelf`, warms the function once, times 2,000,000 calls with the thread CPU clock and verifies the sum. Discard one warm-up process per variant, rotate order and report the median of seven processes. These numbers include the call, increment and sum. Process startup and the first access fall outside the timed interval.
+
+Measured December 31, 2026 local time on the same Xeon Gold 6146 guest as [N34](#n34--shared-startup), Linux 7.0.0-56-generic, GCC 15.2.0 at O2, LLD 20.1.8, glibc 2.43 and musl 1.2.5-3build1. [CPU 0](2026-12-31-binding-cpu0.csv) and [CPU 3](2026-12-31-binding-cpu3.csv) share the host. Units are nanoseconds per call.
+
+| CPU | Access model | npklibc | musl | glibc |
+| ---: | --- | ---: | ---: | ---: |
+| 0 | Initial-exec | 1.883 | 1.631 | 1.606 |
+| 0 | General-dynamic | 4.694 | 3.227 | 3.495 |
+| 0 | TLSDESC | 3.205 | 3.160 | 2.699 |
+| 3 | Initial-exec | 1.931 | 1.658 | 1.718 |
+| 3 | General-dynamic | 4.730 | 3.432 | 3.805 |
+| 3 | TLSDESC | 3.568 | 3.501 | 3.220 |
+
+TLSDESC was within 0.07 ns of musl in both runs. General-dynamic took 0.93–1.47 ns longer than the references. Disassembly shows one call to `__tls_get_addr` per increment. The npklibc path checks the stack, module ID, byte offset and address arithmetic. Even initial-exec, which skips that resolver entirely, shows some variation across the three executables. These timings cannot isolate the cost of any individual check.
+
+A [separate experiment](2026-12-31-binding-checks.csv) changed the pair to unsigned words, tested the shared case first and checked upper bounds before casting back to signed offsets. Two warm-ups and 21 alternating trials per CPU used the same dynamic executable with just the libc selected by `LD_LIBRARY_PATH`. Median times rose from 4.610 to 5.278 ns on CPU 0 and from 4.563 to 5.237 ns on CPU 3. Keep the signed checks. When runtime loading introduces per-thread module pointers, compare the extra memory and thread creation costs alongside these hot calls.
+
+### Linker and optimizer observations
+
+On GNU ld the provider gave `COST_1` index 2 and `COST_2` index 3, while the client assigned them in reverse. LLD used matching indices in this fixture and emitted no parent auxiliary entry for `COST_2`. The [version tests](../tests/binding_checks.py) therefore require the results by name. Clang and npkcee could fold calls to definitions visible in the same translation unit at O2. Clang also optimized a direct check of the missing weak TLS address. Keep the interposable calls in separate translation units, store the weak address in a volatile pointer and inspect the resulting relocations.
+
+After `scripts/test.sh`, run `python3 research/versions.py` with LLVM 20 on PATH. [This comparison](versions.py) links the [same observer](versions.c) against the existing GCC libraries. The provider exports 31 as `price@COST_1` and 42 as `price@@COST_2`. The client explicitly needs the old symbol and links against the default for its second call. A separate DSO has a plain unresolved `price` with no version requirement.
+
+| Runtime | Explicit old | Linked default | Plain |
+| --- | ---: | ---: | ---: |
+| glibc 2.43 | 31 | 42 | 31 |
+| musl 1.2.5 | 42 | 42 | 42 |
+| npklibc | 31 | 42 | 42 |
+
+GNU ld and LLD produced the same results. Exporting `price` from the executable changed all three calls to 9 on every runtime. For rebuilt callers we honor explicit requests and select the default for a plain import. Keep [that policy](../docs/abi.md#shared-binding-and-lifecycle) explicit in the tests because neither reference matches both choices.
+
+**String control.** The standalone [concat probe](concat.npk) still shows the [N01 boundary](#n01--the-string-construction-boundary). [Seven samples per size](2026-12-31-binding-concat.csv) gave medians of 1,817, 1,647 and 11,266 ns at 2,047, 2,048 and 2,049 bytes, a 6.84× jump on the final byte. The loader compares names in place.
+
+### Reproduce shared binding
+
+After `scripts/bench.sh`, keep LLVM 20 on PATH. Choose logical CPUs available to this process.
+
+```sh
+nm -S build/bench/field-O{0,2}.o | grep npk.field
+for cpu in 0 3; do
+    taskset -c "$cpu" python3 research/binding.py
+    cp build/bench/binding/samples.csv "build/bench/binding/cpu$cpu.csv"
+done
+objdump -d --disassemble=advance build/bench/binding/dynamic.so
+objdump -d --disassemble=__tls_get_addr build/O2/libnpkc.so.1
+```
