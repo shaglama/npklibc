@@ -1,5 +1,6 @@
 #ifndef NPKLIBC_PTHREAD_H
 #define NPKLIBC_PTHREAD_H
+#include <bits/features.h>
 #include <bits/pthread.h>
 #include <sched.h>
 #include <time.h>
@@ -50,7 +51,7 @@ void __npk_cleanup_pop(int);
 #define PTHREAD_ONCE_INIT 0
 #define PTHREAD_MUTEX_INITIALIZER {0}
 #define PTHREAD_COND_INITIALIZER {{0}}
-#ifdef _GNU_SOURCE
+#if __NPK_GNU
 #define PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP {0,1,0,0,0,0}
 #define PTHREAD_ERRORCHECK_MUTEX_INITIALIZER_NP {0,2,0,0,0,0}
 #endif
@@ -78,7 +79,7 @@ int pthread_condattr_init(pthread_condattr_t *);
 int pthread_condattr_destroy(pthread_condattr_t *);
 int pthread_condattr_getpshared(const pthread_condattr_t *, int *);
 int pthread_condattr_setpshared(pthread_condattr_t *, int);
-#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+#if __NPK_POSIX_ANY
 int pthread_condattr_getclock(const pthread_condattr_t *, clockid_t *);
 int pthread_condattr_setclock(pthread_condattr_t *, clockid_t);
 #endif
@@ -88,7 +89,7 @@ int pthread_cond_signal(pthread_cond_t *);
 int pthread_cond_broadcast(pthread_cond_t *);
 int pthread_cond_wait(pthread_cond_t *, pthread_mutex_t *);
 int pthread_cond_timedwait(pthread_cond_t *, pthread_mutex_t *, const struct timespec *);
-#if defined(_GNU_SOURCE) || _POSIX_C_SOURCE >= 202405L || _XOPEN_SOURCE >= 800
+#if __NPK_GNU || __NPK_POSIX(202405L) || __NPK_XOPEN(800)
 int pthread_rwlock_clockrdlock(pthread_rwlock_t *, clockid_t, const struct timespec *);
 int pthread_rwlock_clockwrlock(pthread_rwlock_t *, clockid_t, const struct timespec *);
 int pthread_mutex_clocklock(pthread_mutex_t *, clockid_t, const struct timespec *);
@@ -151,7 +152,7 @@ int pthread_attr_getschedpolicy(const pthread_attr_t *, int *);
 int pthread_attr_setschedpolicy(pthread_attr_t *, int);
 int pthread_attr_getschedparam(const pthread_attr_t *, struct sched_param *);
 int pthread_attr_setschedparam(pthread_attr_t *, const struct sched_param *);
-#ifdef _GNU_SOURCE
+#if __NPK_GNU
 int pthread_getaffinity_np(pthread_t, size_t, cpu_set_t *);
 int pthread_setaffinity_np(pthread_t, size_t, const cpu_set_t *);
 int pthread_getattr_np(pthread_t, pthread_attr_t *);

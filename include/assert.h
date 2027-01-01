@@ -1,7 +1,7 @@
 /* Re-evaluate NDEBUG on every inclusion. */
 #undef assert
 #undef static_assert
-#if __STDC_VERSION__ < 202311L
+#if !defined(__STDC_VERSION__) || __STDC_VERSION__ < 202311L
 #define static_assert _Static_assert
 #endif
 #ifdef NDEBUG

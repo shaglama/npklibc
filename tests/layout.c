@@ -1,4 +1,5 @@
 #include <stddef.h>
+#include <limits.h>
 #include <errno.h>
 #include <unistd.h>
 #include <string.h>

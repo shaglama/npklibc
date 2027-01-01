@@ -1,6 +1,7 @@
 #ifndef NPKLIBC_SPAWN_H
 #define NPKLIBC_SPAWN_H
 #include <sys/types.h>
+#include <bits/sigset.h>
 #include <signal.h>
 typedef struct { long __first, __last, __highest; } posix_spawn_file_actions_t;
 typedef struct { int __flags, __group; unsigned long __mask, __defaults; } posix_spawnattr_t;

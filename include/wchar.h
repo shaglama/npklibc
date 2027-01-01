@@ -1,27 +1,28 @@
 #ifndef NPKLIBC_WCHAR_H
 #define NPKLIBC_WCHAR_H
-#include <stddef.h>
-#include <limits.h>
+#include <bits/features.h>
+#include <bits/size_t.h>
+#include <bits/wchar_t.h>
+#include <bits/null.h>
 #include <bits/mbstate.h>
 #include <bits/wint.h>
-#define WCHAR_MIN INT_MIN
-#define WCHAR_MAX INT_MAX
+#define WCHAR_MIN (-2147483647 - 1)
+#define WCHAR_MAX 2147483647
 #include <bits/file.h>
-#include <stdarg.h>
 struct tm;
 
 int fwprintf(FILE *restrict, const wchar_t *restrict, ...);
 int wprintf(const wchar_t *restrict, ...);
 int swprintf(wchar_t *restrict, size_t, const wchar_t *restrict, ...);
-int vfwprintf(FILE *restrict, const wchar_t *restrict, va_list);
-int vwprintf(const wchar_t *restrict, va_list);
-int vswprintf(wchar_t *restrict, size_t, const wchar_t *restrict, va_list);
+int vfwprintf(FILE *restrict, const wchar_t *restrict, __builtin_va_list);
+int vwprintf(const wchar_t *restrict, __builtin_va_list);
+int vswprintf(wchar_t *restrict, size_t, const wchar_t *restrict, __builtin_va_list);
 int fwscanf(FILE *restrict, const wchar_t *restrict, ...);
 int wscanf(const wchar_t *restrict, ...);
 int swscanf(const wchar_t *restrict, const wchar_t *restrict, ...);
-int vfwscanf(FILE *restrict, const wchar_t *restrict, va_list);
-int vwscanf(const wchar_t *restrict, va_list);
-int vswscanf(const wchar_t *restrict, const wchar_t *restrict, va_list);
+int vfwscanf(FILE *restrict, const wchar_t *restrict, __builtin_va_list);
+int vwscanf(const wchar_t *restrict, __builtin_va_list);
+int vswscanf(const wchar_t *restrict, const wchar_t *restrict, __builtin_va_list);
 
 int fwide(FILE *, int);
 wint_t fgetwc(FILE *);
@@ -34,7 +35,7 @@ wint_t putwc(wchar_t, FILE *);
 wint_t putwchar(wchar_t);
 int fputws(const wchar_t *restrict, FILE *restrict);
 
-#if __STDC_VERSION__ > 201710L
+#if __NPK_C2X
 #define wcstol __npk_binary_wcstol
 #define wcstoul __npk_binary_wcstoul
 #define wcstoll __npk_binary_wcstoll
@@ -81,7 +82,10 @@ wchar_t *wmemcpy(wchar_t *restrict, const wchar_t *restrict, size_t);
 wchar_t *wmemmove(wchar_t *, const wchar_t *, size_t);
 wchar_t *wmemset(wchar_t *, wchar_t, size_t);
 
-#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 700)
+#if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_XOPEN(500)
+#include <bits/va_list.h>
+#endif
+#if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_XOPEN(700)
 #include <bits/locale.h>
 size_t wcsftime_l(wchar_t *restrict, size_t, const wchar_t *restrict, const struct tm *restrict, locale_t);
 FILE *open_wmemstream(wchar_t **, size_t *);
@@ -98,11 +102,11 @@ int wcsncasecmp_l(const wchar_t *, const wchar_t *, size_t, locale_t);
 int wcscoll_l(const wchar_t *, const wchar_t *, locale_t);
 size_t wcsxfrm_l(wchar_t *restrict, const wchar_t *restrict, size_t, locale_t);
 #endif
-#if defined(_GNU_SOURCE) || defined(_XOPEN_SOURCE)
+#if __NPK_GNU || __NPK_HAS_XOPEN
 int wcwidth(wchar_t);
 int wcswidth(const wchar_t *, size_t);
 #endif
-#ifdef _GNU_SOURCE
+#if __NPK_GNU
 long wcstol_l(const wchar_t *restrict, wchar_t **restrict, int, locale_t);
 unsigned long wcstoul_l(const wchar_t *restrict, wchar_t **restrict, int, locale_t);
 long long wcstoll_l(const wchar_t *restrict, wchar_t **restrict, int, locale_t);

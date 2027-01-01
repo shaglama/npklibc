@@ -1,12 +1,13 @@
 #ifndef NPKLIBC_STRINGS_H
 #define NPKLIBC_STRINGS_H
-#include <stddef.h>
+#include <bits/features.h>
+#include <bits/size_t.h>
 int strcasecmp(const char *, const char *);
 int strncasecmp(const char *, const char *, size_t);
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_XOPEN_SOURCE)
+#if __NPK_DEFAULT || __NPK_HAS_XOPEN
 int ffs(int);
 #endif
-#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 700)
+#if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_XOPEN(700)
 #include <bits/locale.h>
 int strcasecmp_l(const char *, const char *, locale_t);
 int strncasecmp_l(const char *, const char *, size_t, locale_t);

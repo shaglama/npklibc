@@ -1,5 +1,6 @@
 #ifndef NPKLIBC_POLL_H
 #define NPKLIBC_POLL_H
+#include <bits/features.h>
 typedef unsigned long nfds_t;
 struct pollfd { int fd; short events, revents; };
 #define POLLIN 1
@@ -12,12 +13,12 @@ struct pollfd { int fd; short events, revents; };
 #define POLLRDBAND 128
 #define POLLWRNORM 256
 #define POLLWRBAND 512
-#ifdef _GNU_SOURCE
+#if __NPK_GNU
 #define POLLRDHUP 8192
 #endif
 int poll(struct pollfd *, nfds_t, int);
-#if defined(_GNU_SOURCE) || _POSIX_C_SOURCE >= 202405L || _XOPEN_SOURCE >= 800
-#include <signal.h>
+#if __NPK_GNU || __NPK_POSIX(202405L) || __NPK_XOPEN(800)
+#include <bits/sigset.h>
 #include <bits/timespec.h>
 int ppoll(struct pollfd *, nfds_t, const struct timespec *, const sigset_t *);
 #endif

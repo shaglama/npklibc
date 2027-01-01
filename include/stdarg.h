@@ -1,8 +1,9 @@
 #ifndef NPKLIBC_STDARG_H
 #define NPKLIBC_STDARG_H
-typedef __builtin_va_list va_list;
+#include <bits/features.h>
+#include <bits/va_list.h>
 
-#if __STDC_VERSION__ >= 202311L
+#if __NPK_C23
 #define __STDC_VERSION_STDARG_H__ 202311L
 #define va_start(ap, ...) __builtin_va_start(ap, 0)
 #else

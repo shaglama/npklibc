@@ -1,5 +1,6 @@
 #ifndef NPKLIBC_LANGINFO_H
 #define NPKLIBC_LANGINFO_H
+#include <bits/features.h>
 #include <locale.h>
 
 typedef int nl_item;
@@ -58,14 +59,14 @@ typedef int nl_item;
 #define CRNCYSTR 262159
 #define YESEXPR 327680
 #define NOEXPR 327681
-#ifdef _GNU_SOURCE
+#if __NPK_GNU
 #define YESSTR 327682
 #define NOSTR 327683
 #define NL_LOCALE_NAME(cat) (((cat) << 16) | 65535)
 #endif
 
 char *nl_langinfo(nl_item);
-#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 700)
+#if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_XOPEN(700)
 char *nl_langinfo_l(nl_item, locale_t);
 #endif
 #endif

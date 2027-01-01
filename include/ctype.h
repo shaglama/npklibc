@@ -1,5 +1,6 @@
 #ifndef NPKLIBC_CTYPE_H
 #define NPKLIBC_CTYPE_H
+#include <bits/features.h>
 
 int isalnum(int);
 int isalpha(int);
@@ -16,7 +17,7 @@ int isxdigit(int);
 int tolower(int);
 int toupper(int);
 
-#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 700)
+#if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_XOPEN(700)
 #include <bits/locale.h>
 int isalnum_l(int, locale_t);
 int isalpha_l(int, locale_t);

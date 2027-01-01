@@ -18,7 +18,7 @@
 #define O_NOFOLLOW 0400000
 #define O_CLOEXEC 02000000
 #define O_SYNC 04010000
-#ifdef _GNU_SOURCE
+#if __NPK_GNU
 #define O_PATH 010000000
 #define O_TMPFILE (020000000 | O_DIRECTORY)
 #define F_GETPIPE_SZ 1032
@@ -61,7 +61,7 @@ int posix_fadvise(int, off_t, off_t, int);
 int posix_fallocate(int, off_t, off_t);
 #define AT_SYMLINK_FOLLOW 0x400
 #define AT_EACCESS 0x200
-#ifdef _GNU_SOURCE
+#if __NPK_GNU
 #define AT_EMPTY_PATH 0x1000
 #endif
 #endif

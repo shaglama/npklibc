@@ -1,7 +1,7 @@
 #ifndef NPKLIBC_SIGNAL_H
 #define NPKLIBC_SIGNAL_H
+#include <bits/features.h>
 typedef int sig_atomic_t;
-typedef unsigned long sigset_t;
 typedef void (*__npk_handler)(int);
 #define SIG_DFL ((__npk_handler)0)
 #define SIG_IGN ((__npk_handler)1)
@@ -39,18 +39,19 @@ typedef void (*__npk_handler)(int);
 #define SIGSYS 31
 __npk_handler signal(int, __npk_handler);
 int raise(int);
-#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE) || defined(_DEFAULT_SOURCE)
+#if __NPK_POSIX_ANY || __NPK_DEFAULT
 #include <sys/types.h>
+#include <bits/sigset.h>
 #include <bits/timespec.h>
 #include <bits/siginfo.h>
 #define NSIG 65
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE)
+#if __NPK_DEFAULT
 #define _NSIG 65
 #endif
 #define SI_QUEUE (-1)
 #define SI_MESGQ (-3)
 #define SI_ASYNCIO (-4)
-#if defined(_GNU_SOURCE) || _POSIX_C_SOURCE >= 199506L || _XOPEN_SOURCE >= 500
+#if __NPK_GNU || __NPK_POSIX(199506L) || __NPK_XOPEN(500)
 int pthread_kill(pthread_t, int);
 int pthread_sigmask(int, const sigset_t *restrict, sigset_t *restrict);
 #endif
@@ -87,20 +88,20 @@ int sigaction(int, const struct sigaction *restrict, struct sigaction *restrict)
 int sigaltstack(const stack_t *restrict, stack_t *restrict);
 int kill(pid_t, int);
 int pause(void);
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 199309L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 500)
+#if __NPK_DEFAULT || __NPK_POSIX(199309L) || __NPK_XOPEN(500)
 int sigwaitinfo(const sigset_t *restrict, siginfo_t *restrict);
 int sigtimedwait(const sigset_t *restrict, siginfo_t *restrict, const struct timespec *restrict);
 #endif
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 199506L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 500)
+#if __NPK_DEFAULT || __NPK_POSIX(199506L) || __NPK_XOPEN(500)
 int sigwait(const sigset_t *restrict, int *restrict);
 #endif
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 500)
+#if __NPK_DEFAULT || __NPK_POSIX(200809L) || __NPK_XOPEN(500)
 int killpg(pid_t, int);
 #endif
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 500)
+#if __NPK_DEFAULT || __NPK_XOPEN(500)
 int siginterrupt(int, int);
 #endif
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 700)
+#if __NPK_DEFAULT || __NPK_POSIX(200809L) || __NPK_XOPEN(700)
 void psignal(int, const char *);
 #endif
 #endif

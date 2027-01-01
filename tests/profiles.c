@@ -1,3 +1,4 @@
+#include <stddef.h>
 #include <ctype.h>
 #include <uchar.h>
 #include <wchar.h>

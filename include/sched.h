@@ -15,7 +15,7 @@ int sched_get_priority_max(int);
 int sched_get_priority_min(int);
 int sched_rr_get_interval(pid_t, struct timespec *);
 
-#ifdef _GNU_SOURCE
+#if __NPK_GNU
 #define SCHED_BATCH 3
 #define SCHED_IDLE 5
 #define SCHED_DEADLINE 6

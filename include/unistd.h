@@ -1,21 +1,23 @@
 #ifndef NPKLIBC_UNISTD_H
 #define NPKLIBC_UNISTD_H
+#include <bits/features.h>
+#include <bits/null.h>
 #include <sys/types.h>
 
 #define STDIN_FILENO 0
 #define STDOUT_FILENO 1
 #define STDERR_FILENO 2
 extern char **environ;
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE)
+#if __NPK_DEFAULT
 int getpagesize(void);
 #endif
 ssize_t read(int, void *, size_t);
 ssize_t write(int, const void *, size_t);
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || _POSIX_C_SOURCE >= 200809L || _XOPEN_SOURCE >= 500
+#if __NPK_DEFAULT || __NPK_POSIX(200809L) || __NPK_XOPEN(500)
 ssize_t pread(int, void *, size_t, off_t);
 ssize_t pwrite(int, const void *, size_t, off_t);
 #endif
-#if defined(_GNU_SOURCE) || defined(_LARGEFILE64_SOURCE)
+#if __NPK_LFS64
 ssize_t pread64(int, void *, size_t, off64_t);
 ssize_t pwrite64(int, const void *, size_t, off64_t);
 #endif
@@ -31,7 +33,7 @@ off_t lseek(int, off_t, int);
 int dup(int);
 int dup2(int, int);
 int pipe(int [2]);
-#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 202405L)
+#if __NPK_GNU || __NPK_POSIX(202405L)
 int pipe2(int [2], int);
 int dup3(int, int, int);
 #endif
@@ -65,7 +67,7 @@ unsigned alarm(unsigned);
 pid_t getpid(void);
 pid_t getppid(void);
 pid_t fork(void);
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 500)
+#if __NPK_DEFAULT || __NPK_XOPEN(500)
 pid_t vfork(void);
 #endif
 int execve(const char *, char *const [], char *const []);
@@ -75,7 +77,7 @@ int execvp(const char *, char *const []);
 int execl(const char *, const char *, ...);
 int execlp(const char *, const char *, ...);
 int execle(const char *, const char *, ...);
-#ifdef _GNU_SOURCE
+#if __NPK_GNU
 int execvpe(const char *, char *const [], char *const []);
 #endif
 uid_t getuid(void);

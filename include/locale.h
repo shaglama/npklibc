@@ -1,6 +1,7 @@
 #ifndef NPKLIBC_LOCALE_H
 #define NPKLIBC_LOCALE_H
-#include <stddef.h>
+#include <bits/features.h>
+#include <bits/null.h>
 
 #define LC_CTYPE 0
 #define LC_NUMERIC 1
@@ -24,10 +25,10 @@ struct lconv {
 char *setlocale(int, const char *);
 struct lconv *localeconv(void);
 
-#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+#if __NPK_POSIX_ANY
 #define LC_MESSAGES 5
 #endif
-#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 700)
+#if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_XOPEN(700)
 #include <bits/locale.h>
 #define LC_GLOBAL_LOCALE ((locale_t)-1L)
 #define LC_CTYPE_MASK (1 << LC_CTYPE)

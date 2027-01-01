@@ -1,6 +1,9 @@
 #ifndef NPKLIBC_STDLIB_H
 #define NPKLIBC_STDLIB_H
-#include <stddef.h>
+#include <bits/features.h>
+#include <bits/size_t.h>
+#include <bits/wchar_t.h>
+#include <bits/null.h>
 
 size_t __npk_mb_cur_max(void);
 #define MB_CUR_MAX (__npk_mb_cur_max())
@@ -27,7 +30,7 @@ void *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, 
 
 #define EXIT_SUCCESS 0
 #define EXIT_FAILURE 1
-#if __STDC_VERSION__ > 201710L
+#if __NPK_C2X
 #define strtol __npk_binary_long
 #define strtoul __npk_binary_ulong
 #define strtoll __npk_binary_strtoll
@@ -42,14 +45,14 @@ long atol(const char *);
 long long atoll(const char *);
 
 char *getenv(const char *);
-#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
+#if __NPK_GNU || __NPK_POSIX(200112L) || __NPK_XOPEN(600)
 int setenv(const char *, const char *, int);
 int unsetenv(const char *);
 #endif
-#if defined(_GNU_SOURCE) || defined(_XOPEN_SOURCE)
+#if __NPK_GNU || __NPK_HAS_XOPEN
 int putenv(char *);
 #endif
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE)
+#if __NPK_DEFAULT
 int clearenv(void);
 #endif
 
@@ -58,7 +61,7 @@ void free(void *);
 void *calloc(size_t, size_t);
 void *realloc(void *, size_t);
 void *aligned_alloc(size_t, size_t);
-#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200112L)
+#if __NPK_GNU || __NPK_POSIX(200112L) || __NPK_XOPEN(600)
 int posix_memalign(void **, size_t, size_t);
 #endif
 
@@ -69,23 +72,25 @@ _Noreturn void quick_exit(int);
 _Noreturn void abort(void);
 _Noreturn void _Exit(int);
 
-#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+#if __NPK_GNU || __NPK_DEFAULT || __NPK_POSIX(200112L) || __NPK_HAS_XOPEN
 int mkstemp(char *);
+#endif
+#if __NPK_GNU || __NPK_DEFAULT || __NPK_POSIX(200809L) || __NPK_XOPEN(700)
 char *mkdtemp(char *);
 #endif
-#ifdef _GNU_SOURCE
+#if __NPK_GNU
 int mkostemp(char *, int);
 #endif
-#if defined(_GNU_SOURCE) || defined(_XOPEN_SOURCE) || defined(_DEFAULT_SOURCE)
+#if __NPK_DEFAULT || __NPK_HAS_XOPEN
 char *realpath(const char *restrict, char *restrict);
 #endif
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 600)
+#if __NPK_DEFAULT || __NPK_XOPEN(600)
 int posix_openpt(int);
 int grantpt(int);
 int unlockpt(int);
 char *ptsname(int);
 #endif
-#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 202405L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 800)
+#if __NPK_GNU || __NPK_POSIX(202405L) || __NPK_XOPEN(800)
 int ptsname_r(int, char *, size_t);
 #endif
 int system(const char *);
@@ -93,7 +98,7 @@ double atof(const char *);
 float strtof(const char *restrict, char **restrict);
 double strtod(const char *restrict, char **restrict);
 long double strtold(const char *restrict, char **restrict);
-#ifdef _GNU_SOURCE
+#if __NPK_GNU
 #include <bits/locale.h>
 long strtol_l(const char *restrict, char **restrict, int, locale_t);
 unsigned long strtoul_l(const char *restrict, char **restrict, int, locale_t);

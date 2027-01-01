@@ -1,5 +1,7 @@
 #ifndef NPKLIBC_SYS_SOCKET_H
 #define NPKLIBC_SYS_SOCKET_H
+#include <bits/features.h>
+#include <bits/null.h>
 #include <sys/types.h>
 #include <bits/iovec.h>
 
@@ -57,7 +59,7 @@ static inline struct cmsghdr *__npk_cmsg_next(const struct msghdr *m, const stru
 #define CMSG_FIRSTHDR(m) __npk_cmsg_first(m)
 #define CMSG_NXTHDR(m,c) __npk_cmsg_next((m),(c))
 #define SCM_RIGHTS 1
-#ifdef _GNU_SOURCE
+#if __NPK_GNU
 #include <bits/timespec.h>
 struct mmsghdr { struct msghdr msg_hdr; unsigned int msg_len; };
 struct ucred { pid_t pid; uid_t uid; gid_t gid; };
@@ -135,7 +137,7 @@ int bind(int, const struct sockaddr *, socklen_t);
 int listen(int, int);
 int connect(int, const struct sockaddr *, socklen_t);
 int accept(int, struct sockaddr *restrict, socklen_t *restrict);
-#if defined(_GNU_SOURCE) || _POSIX_C_SOURCE >= 202405L || _XOPEN_SOURCE >= 800
+#if __NPK_GNU || __NPK_POSIX(202405L) || __NPK_XOPEN(800)
 int accept4(int, struct sockaddr *restrict, socklen_t *restrict, int);
 #endif
 int getsockname(int, struct sockaddr *restrict, socklen_t *restrict);
@@ -148,7 +150,7 @@ ssize_t sendto(int, const void *, size_t, int, const struct sockaddr *, socklen_
 ssize_t recvfrom(int, void *restrict, size_t, int, struct sockaddr *restrict, socklen_t *restrict);
 ssize_t sendmsg(int, const struct msghdr *, int);
 ssize_t recvmsg(int, struct msghdr *, int);
-#ifdef _GNU_SOURCE
+#if __NPK_GNU
 int sendmmsg(int, struct mmsghdr *, unsigned int, int);
 int recvmmsg(int, struct mmsghdr *, unsigned int, int, struct timespec *);
 #endif

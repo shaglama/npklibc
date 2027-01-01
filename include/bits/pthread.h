@@ -1,18 +1,14 @@
 #ifndef NPKLIBC_BITS_PTHREAD_H
 #define NPKLIBC_BITS_PTHREAD_H
-typedef unsigned long pthread_t;
-typedef unsigned int pthread_key_t;
+#include <bits/thread_types.h>
+typedef __npk_thread_t pthread_t;
+typedef __npk_key_t pthread_key_t;
 typedef struct { unsigned long __data[5]; } pthread_attr_t;
-typedef int pthread_once_t;
+typedef __npk_once_t pthread_once_t;
 typedef struct { int __kind; } pthread_mutexattr_t;
 typedef struct { int __clock; } pthread_condattr_t;
-typedef struct {
-    unsigned long __state;
-    int __kind, __depth;
-    unsigned long __prev, __next;
-    int __error;
-} pthread_mutex_t;
-typedef struct { unsigned long __data[4]; } pthread_cond_t;
+typedef __npk_mutex_t pthread_mutex_t;
+typedef __npk_cond_t pthread_cond_t;
 typedef struct { int __state, __shared; } pthread_rwlock_t;
 typedef struct { int __shared; } pthread_rwlockattr_t;
 typedef struct { int __state, __shared, __count, __skip; } pthread_barrier_t;

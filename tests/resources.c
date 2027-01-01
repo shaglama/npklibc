@@ -45,6 +45,9 @@ int main(void) {
     CHECK(!(actual.c_lflag & (ECHO|ICANON|ISIG)) && actual.c_cc[VMIN]==1 && actual.c_cc[VTIME]==0);
     CHECK(cfgetispeed(&actual)==B9600 && cfgetospeed(&actual)==B9600);
     CHECK(!tcdrain(0) && !tcflush(0,TCIOFLUSH));
+    CHECK(!tcflow(0,TCOOFF) && !tcflow(0,TCOON) && !tcsendbreak(0,0));
+    CHECK(tcflow(1,TCOON)<0 && errno==ENOTTY);
+    CHECK(tcsendbreak(-1,0)<0 && errno==EBADF);
     CHECK(!tcsetattr(0,TCSAFLUSH,&saved) && !tcgetattr(0,&actual) && actual.c_lflag==saved.c_lflag);
     CHECK(tcsetattr(0,99,&saved)<0 && errno==EINVAL);
     CHECK(!isatty(-1) && errno==EBADF);

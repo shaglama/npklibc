@@ -1,7 +1,8 @@
 #ifndef NPKLIBC_STDIO_H
 #define NPKLIBC_STDIO_H
-#include <stddef.h>
-#include <stdarg.h>
+#include <bits/features.h>
+#include <bits/size_t.h>
+#include <bits/null.h>
 #include <bits/seek.h>
 
 #define EOF (-1)
@@ -25,20 +26,20 @@ void perror(const char *);
 int scanf(const char *restrict, ...);
 int fscanf(FILE *restrict, const char *restrict, ...);
 int sscanf(const char *restrict, const char *restrict, ...);
-int vscanf(const char *restrict, va_list);
-int vfscanf(FILE *restrict, const char *restrict, va_list);
-int vsscanf(const char *restrict, const char *restrict, va_list);
+int vscanf(const char *restrict, __builtin_va_list);
+int vfscanf(FILE *restrict, const char *restrict, __builtin_va_list);
+int vsscanf(const char *restrict, const char *restrict, __builtin_va_list);
 int printf(const char *restrict, ...);
 int fprintf(FILE *restrict, const char *restrict, ...);
 int sprintf(char *restrict, const char *restrict, ...);
 int snprintf(char *restrict, size_t, const char *restrict, ...);
-int vprintf(const char *restrict, va_list);
-int vfprintf(FILE *restrict, const char *restrict, va_list);
-int vsprintf(char *restrict, const char *restrict, va_list);
-int vsnprintf(char *restrict, size_t, const char *restrict, va_list);
-#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 202405L)
+int vprintf(const char *restrict, __builtin_va_list);
+int vfprintf(FILE *restrict, const char *restrict, __builtin_va_list);
+int vsprintf(char *restrict, const char *restrict, __builtin_va_list);
+int vsnprintf(char *restrict, size_t, const char *restrict, __builtin_va_list);
+#if __NPK_GNU || __NPK_POSIX(202405L)
 int asprintf(char **restrict, const char *restrict, ...);
-int vasprintf(char **restrict, const char *restrict, va_list);
+int vasprintf(char **restrict, const char *restrict, __builtin_va_list);
 #endif
 
 FILE *tmpfile(void);
@@ -71,7 +72,7 @@ int fgetpos(FILE *restrict, fpos_t *restrict);
 int fsetpos(FILE *, const fpos_t *);
 void rewind(FILE *);
 
-#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 199506L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 500)
+#if __NPK_GNU || __NPK_POSIX(199506L) || __NPK_XOPEN(500)
 void flockfile(FILE *);
 int ftrylockfile(FILE *);
 void funlockfile(FILE *);
@@ -80,26 +81,27 @@ int getchar_unlocked(void);
 int putc_unlocked(int, FILE *);
 int putchar_unlocked(int);
 #endif
-#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+#if __NPK_POSIX_ANY
 #include <sys/types.h>
-int renameat(int, const char *, int, const char *);
 FILE *fdopen(int, const char *);
 int fileno(FILE *);
 int fseeko(FILE *, off_t, int);
 off_t ftello(FILE *);
-#endif
-#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 700)
-int dprintf(int, const char *restrict, ...);
-int vdprintf(int, const char *restrict, va_list);
-ssize_t getline(char **restrict, size_t *restrict, FILE *restrict);
-ssize_t getdelim(char **restrict, size_t *restrict, int, FILE *restrict);
-FILE *fmemopen(void *restrict, size_t, const char *restrict);
-FILE *open_memstream(char **, size_t *);
-#endif
-#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
 #define L_ctermid 9
 char *ctermid(char *);
 FILE *popen(const char *, const char *);
 int pclose(FILE *);
+#endif
+#if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_XOPEN(500)
+#include <bits/va_list.h>
+#endif
+#if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_XOPEN(700)
+int renameat(int, const char *, int, const char *);
+int dprintf(int, const char *restrict, ...);
+int vdprintf(int, const char *restrict, __builtin_va_list);
+ssize_t getline(char **restrict, size_t *restrict, FILE *restrict);
+ssize_t getdelim(char **restrict, size_t *restrict, int, FILE *restrict);
+FILE *fmemopen(void *restrict, size_t, const char *restrict);
+FILE *open_memstream(char **, size_t *);
 #endif
 #endif
