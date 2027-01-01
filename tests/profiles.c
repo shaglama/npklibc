@@ -18,6 +18,8 @@
 #endif
 #include <pthread.h>
 #include <semaphore.h>
+#include <aio.h>
+#include <mqueue.h>
 #include <threads.h>
 #include <sys/mman.h>
 #include <unistd.h>
@@ -80,6 +82,19 @@ _Static_assert(sizeof(pthread_mutex_t)==40 && _Alignof(pthread_mutex_t)==8 &&
 _Static_assert(sizeof(pthread_cond_t)==32 && _Alignof(pthread_cond_t)==8, "condition layout");
 #if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE)
 _Static_assert(SEM_VALUE_MAX==INT_MAX, "semaphore limit");
+_Static_assert(MQ_PRIO_MAX==32768 && AIO_LISTIO_MAX<=AIO_MAX, "IPC limits");
+_Static_assert(sizeof(struct sigevent)==64 && sizeof(struct mq_attr)==64, "kernel events and queues");
+_Static_assert(sizeof(siginfo_t)==128 && offsetof(siginfo_t,si_value)==24, "signal payload");
+_Static_assert(sizeof(struct aiocb)==144 && offsetof(struct aiocb,aio_sigevent)==32 &&
+               offsetof(struct aiocb,aio_offset)==96 && offsetof(struct aiocb,__status)==104,
+               "asynchronous request");
+_Static_assert(sizeof(&sem_open) && sizeof(&mq_notify) && sizeof(&aio_suspend) &&
+               sizeof(&shm_open) && sizeof(&pthread_getschedparam), "IPC and scheduler");
+#ifdef _GNU_SOURCE
+_Static_assert(sizeof(cpu_set_t)==128 && CPU_SETSIZE==1024 && sizeof(&sched_getaffinity), "CPU mask");
+#elif defined(CPU_SETSIZE)
+#error GNU CPU masks leaked
+#endif
 #elif defined(SEM_VALUE_MAX)
 #error SEM_VALUE_MAX leaked
 #endif

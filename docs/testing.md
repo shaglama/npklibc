@@ -381,3 +381,21 @@ PYTHONPATH=tests python3 -c 'from pathlib import Path; import unix_checks; unix_
 For an independent span check, run `python3 research/regex_corpus.py` after the native build. Add `--suite` to include a sister build. The [generator](../research/regex_corpus.py) constructs 4,096 expressions and their finite languages without calling a regex engine. The [caller](../research/regex_corpus.c) runs each against all 63 words over two letters through length five. Read the patterns and two-character offsets under `build/regex-corpus`. The script reports reference differences separately and fails on any npklibc mismatch.
 
 [Locale state](../tests/locale_state.c) also visits all 729 assignments of three profiles to six categories. It restores mixed names, installs thread snapshots over a C process locale, and checks grouping, currency, response data and multibyte widths independently. These assertions use [the linked profile](../data/en_US.json) and work without host locale archives. See [N37](../research/findings.md#n37--unix-text) for conversion and matching measurements.
+
+## POSIX IPC and scheduling
+
+The [package 706 runner](../tests/ipc_checks.py) builds static glibc and musl controls and compares the same callers against fixed, static PIE and interpreter-driven npklibc. The hosted job uses GCC and Clang at both optimization levels. The local suite uses npkcee and npkld at `-O2`. Each test gets a fresh directory, a unique name and a 30-second process timeout. The runner removes leftover test names on failure.
+
+```sh
+PYTHONPATH=tests python3 -c 'from pathlib import Path; import ipc_checks; ipc_checks.exercise(Path("build/O2"))'
+```
+
+- [Named objects](../tests/named.c) reopen a semaphore, transfer an integer through shared memory between processes, unlink both objects while mapped and recreate the names. The npklibc run also races two creators, validates names, exhausts and reuses all 256 mapping slots and reduces its own descriptor limit to force `EMFILE`. Use different names for shared memory and semaphores. The pinned musl maps both to the same tmpfs basename when the names are equal.
+- [Queues](../tests/queues.c) check priorities, FIFO ties, zero-length and binary messages, nonblocking and timed transfers, the previous flags, exclusive registration, signal data, callback removal and cancellation of a blocked receiver. The npklibc caller lowers its own `RLIMIT_MSGQUEUE` to zero and checks refusal.
+- [Scheduling](../tests/scheduling.c) checks priority bounds and the current policy, narrows one worker to an already allowed CPU and verifies the main thread's mask stays intact. The pinned musl returns `ENOSYS` for process policy lookup, so only glibc and npklibc compare those process policy calls. Both controls exercise thread scheduling and affinity. No realtime priority grant is needed.
+- [Asynchronous I/O](../tests/async.c) verifies positions, EOF, short reads, synchronized writes and both list modes. A pipe keeps an npklibc worker occupied during deadline, cancellation and fork checks. It tests all 256 request slots, refuses the next submission, then drains the queue. A 128-round sequence puts a write and read before each data sync.
+- [Concurrent I/O](../tests/concurrent_io.c) races eight submitters on one, four and eight descriptors. Each thread has a separate 257-byte file region. Check all 512 transfers, final file size and the shared file position. A 100 ms pause halfway through the run gives idle workers time to retire.
+- [Worker pressure](../tests/aio_pressure.c) temporarily lowers the caller's address-space limit. Refuse 100 launches, restore the limit, keep 64 pipes busy, reject the next descriptor, drain the pipes and retry the last submission.
+- [handoff](../examples/handoff.c) unlinks the objects before forking and reuses one 4 KiB mapping. Compare exact line and byte counts for seven binary inputs from zero to 65,539 bytes, including 2,047, 2,048 and 2,049 bytes and both sides of the page's 4,080-byte payload boundary.
+
+[N38](../research/findings.md#n38--posix-ipc) records CPU time for semaphore and message pairs and elapsed time for asynchronous reads. Timings stay outside the pass criteria.

@@ -1,0 +1,390 @@
+// One FIFO per active descriptor. Reuse idle workers across descriptors,
+// but never let a blocked descriptor hold the gate or another FIFO.
+mod:async_io;
+use "./tls.npk".*;
+use "./modules.npk".*;
+use "./ipc.npk".*;
+use "./thread_lock.npk".*;
+use "./thread_mutex.npk".*;
+use "./thread_cancel.npk".*;
+
+struct:AioRequest = {
+    int32:file; int32:opcode; int32:priority; int32:pad;
+    int64:buf; int64:length; Event:event; int64[4]:reserved;
+    int64:offset; int32:status; int32:op; int64:amount;
+    int64:next; int64:group; int64:notice;
+};
+pub struct:Engine = {
+    int32:gate; int32:sequence; int32:count;
+    int32[64]:state; int64[64]:head; int64[64]:tail;
+};
+struct:Group = {
+    int64:list; int64:notice;
+    int32:n; int32:index; int32:refs; int32:mode; int32:failed; int32:failed_submit;
+};
+struct:Notice = {
+    int64:next; int64:value; int32:signum; int32:kind;
+    int64:callback; int64[5]:attr;
+};
+fixed int32:PROGRESS = 115i32;
+
+func:error_result = int32(wild Thread->:t, int32:rc) never fails {
+    t.code = rc;
+    pass -1i32;
+};
+
+func:page = int64() never fails {
+    pass sys(9i64,0i64,4096i64,3i64,34i64,-1i64,0i64) ?| 0i64;
+};
+func:release_page = NIL(int64:p) never fails {
+    if (p != 0i64) { discard(sys(11i64,p,4096i64) ?| 0i64); }
+    pass NIL;
+};
+
+// Snapshot the notification before submission. After the final status
+// store the application may immediately reuse its control block.
+func:snapshot = int64(wild Event->:ev, wild Thread->:t) never fails {
+    if (ev == NULL || ev.kind == 1i32 || (ev.kind == 0i32 && ev.signum == 0i32)) { pass 0i64; }
+    if ((ev.kind != 0i32 && ev.kind != 2i32) ||
+        (ev.kind == 2i32 && ev.callback == 0i64) ||
+        (ev.kind == 0i32 && (ev.signum < 0i32 || ev.signum > 64i32 || ev.signum == 32i32))) {
+        t.code = 22i32;
+        pass -1i64;
+    }
+    int64:p = raw page();
+    if (p == 0i64) { t.code = 11i32; pass -1i64; }
+    wild Notice->:a = #wild_ptr<Notice>(p);
+    a.kind = ev.kind;
+    a.value = ev.value;
+    if (ev.kind == 2i32) {
+        a.callback = ev.callback;
+        drop attributes(ev.attr,@a.attr[0i64]);
+    }
+    else { a.signum = ev.signum; }
+    pass p;
+};
+func:push = NIL(int64:p, wild int64->:out) never fails {
+    if (p != 0i64) {
+        wild Notice->:a = #wild_ptr<Notice>(p);
+        a.next = out[0i64];
+        out[0i64] = p;
+    }
+    pass NIL;
+};
+
+// Deliver outside the engine lock. A signal handler or a completion
+// thread can submit more I/O, including work for the same descriptor.
+pub func:c_aio_dispatch = int32(int64:p, wild int64->:out, wild int64->:attr) never fails {
+    wild Notice->:a = #wild_ptr<Notice>(p);
+    out[0i64] = a.next;
+    if (a.kind == 2i32) {
+        for (int64:i in 0i64...5i64) { attr[i] = a.attr[i]; }
+        pass 1i32;
+    }
+    int64:process_id = sys(39i64) ?| 0i64;
+    int64:user_id = sys(102i64) ?| 0i64;
+    uint64[16]:info = [0u64,0u64,0u64,0u64,0u64,0u64,0u64,0u64,0u64,0u64,0u64,0u64,0u64,0u64,0u64,0u64];
+    info[0i64] = a.signum =>! uint64;
+    info[1i64] = 4294967292u64;
+    info[2i64] = ((user_id =>! uint64) << 32u64) | (process_id =>! uint64);
+    info[3i64] = a.value =>! uint64;
+    discard(sys(129i64,process_id,a.signum,@info[0i64]) ?| -1i64);
+    drop release_page(p);
+    pass 0i32;
+};
+pub func:c_aio_invoke = int64(int64:p, wild int64->:out) never fails {
+    wild Notice->:a = #wild_ptr<Notice>(p);
+    int64:fn = a.callback;
+    out[0i64] = a.value;
+    drop release_page(p);
+    pass fn;
+};
+
+// State 0 is vacant, -1 reserved during pthread_create, 1 idle, 2
+// assigned. No registry or loader lock is acquired under the IO gate.
+func:set_state = NIL(wild Engine->:e, int64:i, int32:v) never fails {
+    if (atomic_from_ptr::<int32>(@e.state[i]).swap(v) == 1i32 || v == 1i32) {
+        discard(sys(202i64,@e.state[i],129i64,1i64) ?| 0i64);
+    }
+    pass NIL;
+};
+
+pub func:c_aio_enqueue = int32(int64:p, int32:op, int64:batch, int32:slot, int32:launch,
+                               wild Engine->:e, wild Thread->:t, Image->:image) never fails {
+    if (p == 0i64) { pass raw error_result(t,22i32); }
+    wild AioRequest->:cb = #wild_ptr<AioRequest>(p);
+    if (cb.priority != 0i32 || (op != 0i32 && op != 1i32 && op != 4096i32 && op != 1052672i32)) {
+        pass raw error_result(t,22i32);
+    }
+    if (slot == 0i32 && cb.event.kind == 2i32 && (raw c_dl_pin(cb.event.callback,t,image)) != 0i32) {
+        pass raw error_result(t,22i32);
+    }
+    drop lock(@e.gate);
+    int64:idle = -1i64;
+    if (slot > 0i32) {
+        idle = (slot => int64)-1i64;
+        if (launch != 0i32) {
+            e.state[idle] = 0i32;
+            drop unlock(@e.gate);
+            pass raw error_result(t,11i32);
+        }
+        drop set_state(e,idle,1i32);
+    }
+    if (e.count == 256i32) {
+        drop unlock(@e.gate);
+        pass raw error_result(t,11i32);
+    }
+    int64:vacant = -1i64;
+    int64:index = -1i64;
+    for (int64:i in 0i64...64i64) {
+        if (e.head[i] != 0i64) {
+            wild AioRequest->:first = #wild_ptr<AioRequest>(e.head[i]);
+            if (first.file == cb.file) { index = i; break; }
+        }
+        else if (e.state[i] == 1i32 && idle < 0i64) { idle = i; }
+        else if (e.state[i] == 0i32 && vacant < 0i64) { vacant = i; }
+    }
+    if (index < 0i64) { index = idle; }
+    if (index < 0i64) {
+        if (vacant < 0i64) { drop unlock(@e.gate); pass raw error_result(t,11i32); }
+        e.state[vacant] = -1i32;
+        drop unlock(@e.gate);
+        pass (vacant+1i64) =>! int32;
+    }
+    int64:notice = raw snapshot(@cb.event,t);
+    if (notice < 0i64) { drop unlock(@e.gate); pass -1i32; }
+    cb.notice = notice;
+    cb.group = batch;
+    if (batch != 0i64) {
+        wild Group->:g = #wild_ptr<Group>(batch);
+        g.refs = g.refs+1i32;
+    }
+    cb.next = 0i64;
+    cb.op = op;
+    cb.amount = -1i64;
+    atomic_from_ptr::<int32>(@cb.status).store(PROGRESS);
+    e.count = e.count+1i32;
+    if (e.head[index] == 0i64) {
+        e.head[index] = p;
+        drop set_state(e,index,2i32);
+    }
+    else {
+        wild AioRequest->:last = #wild_ptr<AioRequest>(e.tail[index]);
+        last.next = p;
+    }
+    e.tail[index] = p;
+    drop unlock(@e.gate);
+    pass 0i32;
+};
+
+func:finish_group = NIL(int64:p, int32:rc, wild int64->:out) never fails {
+    if (p == 0i64) { pass NIL; }
+    wild Group->:g = #wild_ptr<Group>(p);
+    if (rc != 0i32) { g.failed = 1i32; }
+    g.refs = g.refs-1i32;
+    if (g.refs == 0i32) {
+        drop push(g.notice,out);
+        drop release_page(p);
+    }
+    pass NIL;
+};
+func:complete = NIL(wild Engine->:e, wild AioRequest->:cb, int64:v, int32:rc, wild int64->:out) never fails {
+    e.count = e.count-1i32;
+    cb.amount = v;
+    drop finish_group(cb.group,rc,out);
+    drop push(cb.notice,out);
+    atomic_from_ptr::<int32>(@cb.status).store(rc);
+    discard(atomic_from_ptr::<int32>(@e.sequence).fetch_add(1i32));
+    discard(sys(202i64,@e.sequence,129i64,2147483647i64) ?| 0i64);
+    pass NIL;
+};
+
+func:transfer = int64(wild AioRequest->:cb, wild Thread->:t) never fails {
+    if (cb.op == 4096i32) { pass sys(75i64,cb.file) ?| -1i64; }
+    if (cb.op == 1052672i32) { pass sys(74i64,cb.file) ?| -1i64; }
+    int64:op = cb.op => int64;
+    int64:n = sys(17i64+op,cb.file,cb.buf,cb.length,cb.offset) ?| -1i64;
+    if (n < 0i64 && t.kernel == 29i32) {
+        n = sys(op,cb.file,cb.buf,cb.length) ?| -1i64;
+    }
+    pass n;
+};
+
+pub func:c_aio_work = int32(int64:slot, wild int64->:out, wild Engine->:e, wild Thread->:t) never fails {
+    int64:i = slot-1i64;
+    int64[2]:delay = [0i64,50000000i64];
+    drop lock(@e.gate);
+    while (e.head[i] == 0i64) unbounded {
+        int32:state = e.state[i];
+        drop unlock(@e.gate);
+        int64:v = sys(202i64,@e.state[i],128i64,state,@delay[0i64]) ?| -1i64;
+        bool:expired = v < 0i64 && t.kernel == 110i32;
+        drop lock(@e.gate);
+        if (expired && state == 1i32 && e.state[i] == 1i32) {
+            e.state[i] = 0i32;
+            drop unlock(@e.gate);
+            pass 0i32;
+        }
+    }
+    wild AioRequest->:cb = #wild_ptr<AioRequest>(e.head[i]);
+    drop unlock(@e.gate);
+    int64:v = raw transfer(cb,t);
+    int32:rc = is (v < 0i64) : t.kernel : 0i32;
+    drop lock(@e.gate);
+    e.head[i] = cb.next;
+    if (e.head[i] == 0i64) {
+        e.tail[i] = 0i64;
+        e.state[i] = 1i32;
+    }
+    drop complete(e,cb,v,rc,out);
+    drop unlock(@e.gate);
+    pass 1i32;
+};
+
+pub func:c_aio_error = int32(wild AioRequest->:cb) never fails {
+    pass atomic_from_ptr::<int32>(@cb.status).load();
+};
+
+pub func:c_aio_return = int64(wild AioRequest->:cb, wild Thread->:t) never fails {
+    int32:rc = raw c_aio_error(cb);
+    if (rc != 0i32) { t.code = rc; pass -1i64; }
+    pass cb.amount;
+};
+
+// A worker owns the head until it publishes completion. Only unlink
+// following requests, even when canceling every request for this file.
+pub func:c_aio_cancel = int32(int32:file, int64:p, wild int64->:out, wild Engine->:e, wild Thread->:t) never fails {
+    if ((sys(72i64,file,1i64) ?| -1i64) < 0i64) { pass raw error_result(t,t.kernel); }
+    if (p != 0i64) {
+        wild AioRequest->:cb = #wild_ptr<AioRequest>(p);
+        if (cb.file != file) { pass raw error_result(t,22i32); }
+    }
+    drop lock(@e.gate);
+    int32:rc = 2i32;
+    for (int64:i in 0i64...64i64) {
+        if (e.head[i] == 0i64) { continue; }
+        wild AioRequest->:first = #wild_ptr<AioRequest>(e.head[i]);
+        if (first.file != file) { continue; }
+        if (p == 0i64 || p == e.head[i]) { rc = 1i32; }
+        int64:prev = e.head[i];
+        while (true) unbounded {
+            wild AioRequest->:before = #wild_ptr<AioRequest>(prev);
+            int64:v = before.next;
+            if (v == 0i64) { break; }
+            wild AioRequest->:item = #wild_ptr<AioRequest>(v);
+            if (p == 0i64 || p == v) {
+                before.next = item.next;
+                if (e.tail[i] == v) { e.tail[i] = prev; }
+                drop complete(e,item,-1i64,125i32,out);
+                if (p != 0i64) { rc = 0i32; break; }
+            }
+            else { prev = v; }
+        }
+        break;
+    }
+    drop unlock(@e.gate);
+    pass rc;
+};
+
+pub func:c_aio_suspend = int32(wild int64->:list, int32:n, wild Deadline->:timeout,
+                               int64:buf, wild Engine->:e, wild Thread->:t) never fails {
+    if (list == NULL || n <= 0i32) { pass raw error_result(t,22i32); }
+    wild Deadline->:until = NULL;
+    if (timeout != NULL) {
+        if (timeout.sec < 0i64 || timeout.nsec < 0i64 || timeout.nsec >= 1000000000i64) {
+            pass raw error_result(t,22i32);
+        }
+        until = #wild_ptr<Deadline>(buf);
+        if ((sys(228i64,1i64,buf) ?| -1i64) < 0i64) { pass raw error_result(t,t.kernel); }
+        until.nsec = until.nsec+timeout.nsec;
+        if (until.nsec >= 1000000000i64) {
+            until.nsec = until.nsec-1000000000i64;
+            until.sec = until.sec+1i64;
+        }
+        if (timeout.sec > 9223372036854775807i64-until.sec) { until.sec = 9223372036854775807i64; }
+        else { until.sec = until.sec+timeout.sec; }
+    }
+    while (true) unbounded {
+        if (raw pending(t)) { pass CANCEL; }
+        // Sample before scanning. A completion between the scan and
+        // futex wait then prevents the kernel from putting us to sleep.
+        int32:seq = atomic_from_ptr::<int32>(@e.sequence).load();
+        bool:any_request = false;
+        for (int64:i in 0i64...(n => int64)) {
+            if (list[i] == 0i64) { continue; }
+            any_request = true;
+            if ((raw c_aio_error(#wild_ptr<AioRequest>(list[i]))) != PROGRESS) { pass 0i32; }
+        }
+        if (!any_request) { pass 0i32; }
+        int32:rc = raw wait_word(@e.sequence,seq,1i32,until,t,0i32,true);
+        if (rc == 125i32) { pass CANCEL; }
+        if (rc == 110i32) { pass raw error_result(t,11i32); }
+        if (rc != 0i32) { pass raw error_result(t,rc); }
+    }
+    pass 0i32;
+};
+
+// A list retains one submitter reference while new requests are still
+// being added. A fast completion cannot fire the group event early.
+pub func:c_aio_list = int64(int32:mode, int64:list, int32:n, wild Event->:ev, wild Thread->:t, Image->:image) never fails {
+    if ((mode != 0i32 && mode != 1i32) || n < 0i32 || n > 256i32 || (n > 0i32 && list == 0i64)) {
+        t.code = 22i32;
+        pass 0i64;
+    }
+    int64:p = raw page();
+    if (p == 0i64) { t.code = 11i32; pass 0i64; }
+    wild Group->:g = #wild_ptr<Group>(p);
+    if (mode == 1i32) {
+        if (ev != NULL && ev.kind == 2i32 && (raw c_dl_pin(ev.callback,t,image)) != 0i32) {
+            drop release_page(p);
+            t.code = 22i32;
+            pass 0i64;
+        }
+        g.notice = raw snapshot(ev,t);
+        if (g.notice < 0i64) { drop release_page(p); pass 0i64; }
+    }
+    g.refs = 1i32;
+    g.mode = mode;
+    g.list = list;
+    g.n = n;
+    pass p;
+};
+
+pub func:c_aio_next = int64(wild Group->:g, int32:previous, wild int32->:op, wild Thread->:t) never fails {
+    wild int64->:items = #wild_ptr<int64>(g.list);
+    if (previous < 0i32) {
+        wild AioRequest->:cb = #wild_ptr<AioRequest>(items[g.index-1i32]);
+        cb.amount = -1i64;
+        atomic_from_ptr::<int32>(@cb.status).store(t.code);
+        g.failed_submit = 1i32;
+    }
+    while (g.index < g.n) unbounded {
+        int64:v = items[g.index];
+        g.index = g.index+1i32;
+        if (v == 0i64) { continue; }
+        wild AioRequest->:cb = #wild_ptr<AioRequest>(v);
+        if (cb.opcode == 2i32) { continue; }
+        op[0i64] = is (cb.opcode == 0i32 || cb.opcode == 1i32) : cb.opcode : -1i32;
+        pass v;
+    }
+    pass 0i64;
+};
+
+pub func:c_aio_end = int32(int64:p, wild int64->:out, wild Engine->:e, wild Thread->:t) never fails {
+    wild Group->:g = #wild_ptr<Group>(p);
+    int32:rc = 0i32;
+    drop lock(@e.gate);
+    while (g.mode == 0i32 && g.refs > 1i32) unbounded {
+        int32:seq = atomic_from_ptr::<int32>(@e.sequence).load();
+        drop unlock(@e.gate);
+        rc = raw wait_word(@e.sequence,seq,1i32,NULL,t,0i32,true);
+        drop lock(@e.gate);
+        if (rc != 0i32) { break; }
+    }
+    if (rc == 0i32 && (g.failed_submit != 0i32 || (g.mode == 0i32 && g.failed != 0i32))) { rc = 5i32; }
+    drop finish_group(p,0i32,out);
+    drop unlock(@e.gate);
+    if (rc == 125i32) { pass CANCEL; }
+    if (rc != 0i32) { pass raw error_result(t,rc); }
+    pass 0i32;
+};

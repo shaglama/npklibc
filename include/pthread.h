@@ -142,6 +142,9 @@ int pthread_attr_getguardsize(const pthread_attr_t *, size_t *);
 int pthread_attr_setguardsize(pthread_attr_t *, size_t);
 int pthread_attr_getscope(const pthread_attr_t *, int *);
 int pthread_attr_setscope(pthread_attr_t *, int);
+int pthread_getschedparam(pthread_t, int *restrict, struct sched_param *restrict);
+int pthread_setschedparam(pthread_t, int, const struct sched_param *);
+int pthread_setschedprio(pthread_t, int);
 int pthread_attr_getinheritsched(const pthread_attr_t *, int *);
 int pthread_attr_setinheritsched(pthread_attr_t *, int);
 int pthread_attr_getschedpolicy(const pthread_attr_t *, int *);
@@ -149,6 +152,8 @@ int pthread_attr_setschedpolicy(pthread_attr_t *, int);
 int pthread_attr_getschedparam(const pthread_attr_t *, struct sched_param *);
 int pthread_attr_setschedparam(pthread_attr_t *, const struct sched_param *);
 #ifdef _GNU_SOURCE
+int pthread_getaffinity_np(pthread_t, size_t, cpu_set_t *);
+int pthread_setaffinity_np(pthread_t, size_t, const cpu_set_t *);
 int pthread_getattr_np(pthread_t, pthread_attr_t *);
 #endif
 

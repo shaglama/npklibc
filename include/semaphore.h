@@ -3,6 +3,10 @@
 #include <time.h>
 
 typedef struct { unsigned long __state; int __shared, __skip; } sem_t;
+#define SEM_FAILED ((sem_t *)0)
+sem_t *sem_open(const char *, int, ...);
+int sem_close(sem_t *);
+int sem_unlink(const char *);
 int sem_init(sem_t *, int, unsigned);
 int sem_destroy(sem_t *);
 int sem_getvalue(sem_t *restrict, int *restrict);

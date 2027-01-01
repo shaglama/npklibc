@@ -40,7 +40,12 @@ pub func:c_sysconf = int64(int32:key, Errors->:err) never fails {
     if (key == 2i32) { pass 100i64; }
     if (key == 3i32) { pass 65536i64; }
     if (key == 5i32) { pass 16i64; }
-    if (key == 29i32) { pass 200809i64; }
+    if (key == 10i32 || key == 12i32 || key == 15i32 ||
+        (key >= 20i32 && key <= 22i32) || key == 29i32) { pass 200809i64; }
+    if (key == 13i32 || key == 27i32) { pass -1i64; } // no priority deltas or fixed MQ limit
+    if (key == 23i32 || key == 24i32) { pass 256i64; }
+    if (key == 25i32) { pass 0i64; }
+    if (key == 28i32) { pass 32768i64; }
     if (key == 0i32 || key == 1i32 || key == 4i32) {
         int64[2]:limits = [0i64, 0i64];
         int64:which = is (key == 0i32) : 3i64 : (is (key == 1i32) : 6i64 : 7i64);

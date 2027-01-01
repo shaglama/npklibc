@@ -184,11 +184,17 @@ SIGNATURES = {
     },
     "core": {"__npk_fork_snapshot": "i32:streams heap current shells errno"},
     "pthreads": {
+        "__npk_worker_mask": "i64", "__npk_worker_restore": "void i64",
         "pthread_atfork": "i32 addr addr addr:hooks registry",
         "__npk_fork_count": "i64:hooks", "__npk_fork_hook": "addr i64 i64 i32:hooks",
-        "__npk_fork_enter": "i64:registry keys __npk_shared current tls_image",
-        "__npk_fork_leave": "void i32 i64:registry keys __npk_shared current tls_image",
+        "__npk_fork_enter": "i64:registry keys __npk_shared current tls_image names engine",
+        "__npk_fork_leave": "void i32 i64:registry keys __npk_shared current tls_image names engine",
         "pthread_cancel": "i32 i64:&__npk_cancel_signal &npk_restore registry current",
+        "pthread_getschedparam": "i32 i64 ptr ptr:registry current",
+        "pthread_setschedparam": "i32 i64 i32 ptr:registry current",
+        "pthread_setschedprio": "i32 i64 i32:registry current",
+        "pthread_setaffinity_np": "i32 i64 i64 ptr:registry current",
+        "pthread_getaffinity_np": "i32 i64 i64 ptr:registry current",
         "pthread_kill": "i32 i64 i32:registry current",
         "thrd_join": "i32 i64 ptr:registry current", "thrd_detach": "i32 i64:registry current",
         "pthread_self": "i64:current", "pthread_equal": "i32 i64 i64",
@@ -247,6 +253,25 @@ SIGNATURES = {
         "pthread_barrier_wait": "i32 ptr", "pthread_spin_init": "i32 ptr i32",
         "pthread_spin_destroy": "i32 ptr", "pthread_spin_lock": "i32 ptr",
         "pthread_spin_trylock": "i32 ptr", "pthread_spin_unlock": "i32 ptr",
+    },
+    "async_io": {
+        "__npk_aio_enqueue": "i32 addr i32 addr i32 i32:engine current tls_image",
+        "__npk_aio_work": "i32 i64 ptr:engine current",
+        "__npk_aio_dispatch": "i32 addr ptr ptr", "__npk_aio_invoke": "addr addr ptr",
+        "aio_error": "i32 ptr", "aio_return": "i64 ptr:current",
+        "aio_suspend": "i32 ptr i32 ptr:work engine current",
+        "__npk_aio_cancel": "i32 i32 addr ptr:engine current",
+        "__npk_aio_list": "addr i32 addr i32 ptr:current tls_image",
+        "__npk_aio_next": "addr ptr i32 ptr:current",
+        "__npk_aio_end": "i32 addr ptr:engine current",
+    },
+    "ipc": {
+        "__npk_mq_open": "i32 ptr i32 i32 addr:current", "mq_unlink": "i32 ptr:current",
+        "__npk_mq_register": "i32 i32 ptr ptr ptr:current tls_image",
+        "__npk_mq_listen": "addr ptr ptr:work current", "__npk_mq_ready": "i32 ptr i32:current",
+        "shm_open": "i32 ptr i32 i32:work current", "shm_unlink": "i32 ptr:work current",
+        "__npk_sem_open": "addr ptr i32 i32 i32:work names current",
+        "sem_unlink": "i32 ptr:work current", "sem_close": "i32 addr:names current",
     },
     "thread_sem": {
         "sem_init": "i32 ptr i32 i32:current", "sem_destroy": "i32 ptr",
@@ -466,6 +491,22 @@ SIGNATURES = {
     },
     "vdso": {"__npk_resolve_clock": "addr addr ptr"},
     "io": {
+        "sched_setparam": "i32 i32 ptr",
+        "sched_getparam": "i32 i32 ptr",
+        "sched_setscheduler": "i32 i32 i32 ptr",
+        "sched_getscheduler": "i32 i32",
+        "sched_get_priority_max": "i32 i32",
+        "sched_get_priority_min": "i32 i32",
+        "sched_rr_get_interval": "i32 i32 ptr",
+        "sched_setaffinity": "i32 i32 i64 ptr",
+        "sched_getaffinity": "i32 i32 i64 ptr",
+        "mq_close": "i32 i32",
+        "mq_getattr": "i32 i32 ptr",
+        "mq_setattr": "i32 i32 ptr ptr",
+        "mq_send": "i32 i32 ptr i64 i32",
+        "mq_timedsend": "i32 i32 ptr i64 i32 ptr",
+        "mq_receive": "i64 i32 ptr i64 ptr",
+        "mq_timedreceive": "i64 i32 ptr i64 ptr ptr",
         "pread": "i64 i32 ptr i64 i64", "pwrite": "i64 i32 ptr i64 i64",
         "readv": "i64 i32 ptr i32", "writev": "i64 i32 ptr i32",
         "preadv": "i64 i32 ptr i32 i64", "pwritev": "i64 i32 ptr i32 i64",
@@ -599,20 +640,22 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None, unlock
         name += "_l"
     else:
         print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_dl_lookup", "__npk_dl_step", "__npk_dlerror", "__npk_fork_count", "__npk_fork_hook", "__npk_fork_enter", "__npk_fork_leave",
+    internal = {"__npk_worker_mask", "__npk_worker_restore",
+                "__npk_dl_lookup", "__npk_dl_step", "__npk_dlerror", "__npk_fork_count", "__npk_fork_hook", "__npk_fork_enter", "__npk_fork_leave",
                 "__npk_flag_take", "__npk_create_result", "__npk_atomic_compare", "__npk_atomic_native",
                 "__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_cleanup_take", "__npk_cancel_finish",
                 "__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
                 "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
-    scope = "internal " if name.startswith("vexec") or name in internal else ""
+    private_ipc = module in {"async_io", "ipc"} and name.startswith("__npk_")
+    scope = "internal " if name.startswith("vexec") or name in internal or private_ipc else ""
     if name == "__npk_dl_pin":
         scope = "hidden "
     # Specialize shared rounding and inline the completed-once check
     # at the C callback boundary, retaining the Nitpick checks.
     inline = " alwaysinline" if name in ("__npk_once_done", "__npk_whole", "__npk_quick", "__npk_ordinary", "__npk_fast_plane") else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid{inline} {{')
-    if name in ("close", "system", "getaddrinfo", "getnameinfo"):
+    if name in ("close", "mq_close", "system", "getaddrinfo", "getnameinfo"):
         print("  call void @pthread_testcancel()")
     values = []
     for j, t in enumerate(args):
@@ -648,7 +691,7 @@ pinned{index}:""")
             print("  %encoding = call i64 @__npk_mb_cur_max()")
             values.append("i64 %encoding")
         elif arg == "work":
-            size = {"render": 18432, "resolver": 3584, "legacy_db": 3584}.get(module, 12288)
+            size = {"async_io": 16, "ipc": 544, "render": 18432, "resolver": 3584, "legacy_db": 3584}.get(module, 12288)
             print(f"  %work = alloca [{size} x i8], align 16")
             print("  %addr = ptrtoint ptr %work to i64")
             values.append("i64 %addr")
@@ -691,7 +734,7 @@ raise:
   br label %finish
 finish:""")
     if name in {"getaddrinfo", "getnameinfo", "pthread_cancel", "pthread_setcancelstate", "pthread_setcanceltype", "pthread_testcancel",
-                "pthread_join", "thrd_join", "sem_wait", "sem_timedwait", "sem_clockwait",
+                "pthread_join", "thrd_join", "aio_suspend", "__npk_aio_end", "sem_wait", "sem_timedwait", "sem_clockwait",
                 "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_clockwait",
                 "cnd_wait", "cnd_timedwait"}:
         print("""  %status = extractvalue { i32, i32 } %r, 0
@@ -714,6 +757,7 @@ normal:""")
         if name in {"read", "write", "__npk_openat", "creat", "__npk_fcntl", "fsync", "fdatasync",
                     "nanosleep", "pause", "sigsuspend", "tcdrain", "wait", "waitpid",
                     "pread", "pwrite", "readv", "writev", "preadv", "pwritev", "preadv2", "pwritev2",
+                    "mq_send", "mq_timedsend", "mq_receive", "mq_timedreceive",
                     "sendmsg", "recvmsg", "sendmmsg", "recvmmsg",
                     "accept", "accept4", "connect", "recv", "send", "recvfrom", "sendto",
                     "poll", "ppoll", "select", "pselect", "epoll_wait", "epoll_pwait", "epoll_pwait2"}:
@@ -969,12 +1013,17 @@ def emit(unit, ir):
         print("declare void @__npk_cancel_signal()")
         print("declare void @npk_restore()")
         modules = ["tls", "modules", "lifecycle", "thread_lock", "thread_cancel", "thread_attr", "thread_keys", "thread_once", "thread_mutex", "thread_cond",
-                   "thread_rw", "thread_barrier", "thread_sem", "thread_c", "thread_atomic", "pthreads"]
+                   "thread_rw", "thread_barrier", "ipc", "async_io", "thread_sem", "thread_c", "thread_atomic", "pthreads"]
         for suffix, sig in (("init", "ptr"), ("destroy", "ptr"),
                             ("setpshared", "ptr, i32"), ("getpshared", "ptr, ptr")):
             print(f"@pthread_barrierattr_{suffix} = alias i32 ({sig}), ptr @pthread_rwlockattr_{suffix}")
         for struct, shape in {
             "modules.Request": "i64, i64, i64, i64, i64, i64, i64",
+            "async_io.Engine": "i32, i32, i32, [64 x i32], [64 x i64], [64 x i64]",
+            "async_io.AioRequest": 'i32, i32, i32, i32, i64, i64, %"npk.ipc.Event", [4 x i64], i64, i32, i32, i64, i64, i64, i64',
+            "ipc.Event": "i64, i32, i32, i64, i64",
+            "ipc.Listener": "i32, i32, i64, i64",
+            "ipc.Names": "i32, i32, [1024 x i64]",
             "pthreads.Hooks": "i64, [384 x i64]",
             "thread_lock.Shared": "i32, i32, i32",
             "pthreads.Registry": "i32, i32, i64, i64, i64, i64",
@@ -994,6 +1043,8 @@ def emit(unit, ir):
             if f'%"npk.{struct}" = type {{ {shape} }}' not in ir:
                 sys.exit(f"unexpected pthread layout for {struct}")
         print('@hooks = internal global { i64, [384 x i64] } zeroinitializer, section ".bss.npk.hooks"')
+        print("@engine = internal global { i32, i32, i32, [64 x i32], [64 x i64], [64 x i64] } zeroinitializer")
+        print("@names = internal global { i32, i32, [1024 x i64] } zeroinitializer")
         print("@registry = internal global { i32, i32, i64, i64, i64, i64 } zeroinitializer")
         print("@keys = internal global { i32, i32, [1024 x i64], [1024 x i64] } zeroinitializer")
         for struct, shape in {
@@ -1056,6 +1107,8 @@ def emit(unit, ir):
         import math_abi
         math_abi.conversions(wide=unit == "language")
     if unit == "pthreads":
+        print(Path("src/x86_64/ipc.ll").read_text())
+        print(Path("src/x86_64/async_io.ll").read_text())
         print(Path("src/x86_64/modules.ll").read_text())
         print(Path("src/x86_64/tls.ll").read_text())
         print(Path("src/x86_64/atomic.ll").read_text())

@@ -32,6 +32,10 @@
 #include <bits/pthread.h>
 #endif
 #define SEM_VALUE_MAX INT_MAX
+#define MQ_PRIO_MAX 32768
+#define AIO_LISTIO_MAX 256
+#define AIO_MAX 256
+#define AIO_PRIO_DELTA_MAX 0
 #define NAME_MAX 255
 #define PATH_MAX 4096
 #define PIPE_BUF 4096
