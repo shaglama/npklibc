@@ -1,0 +1,13 @@
+// Does branching on one scalar also load the adjacent array?
+mod:field;
+struct:Index = { int64:count; int64[512]:slots; };
+
+pub func:direct = int64(Index->:p) never fails {
+    if (p.count == 0i64) { pass 4i64; }
+    pass 9i64;
+};
+
+pub func:address = int64(Index->:p) never fails {
+    if ((<-(@p.count)) == 0i64) { pass 4i64; }
+    pass 9i64;
+};
