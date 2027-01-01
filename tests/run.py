@@ -21,6 +21,7 @@ import tls_checks
 import pie_checks
 import loader_checks
 import binding_checks
+import module_checks
 import thread_checks
 import network_checks
 import message_checks
@@ -73,6 +74,7 @@ pthread_attr_getinheritsched pthread_attr_setinheritsched pthread_attr_getschedp
 pthread_attr_getschedpolicy pthread_attr_setschedpolicy
 __npk_launch __npk_start __npk_end
 __stack_chk_fail __stack_chk_fail_local __cxa_thread_atexit __cxa_thread_atexit_impl
+dlopen dlsym dlclose dlerror __npk_dl_pin
 __tls_get_addr __npk_lifecycle __npk_tls_init __npk_tls_create __npk_tls_release __npk_tls_dtors
 flockfile ftrylockfile funlockfile getc_unlocked getchar_unlocked putc_unlocked putchar_unlocked
 wprintf fwprintf swprintf vwprintf vfwprintf vswprintf
@@ -206,11 +208,11 @@ def artifacts(root):
         if unit in ("core", "language"):
             allowed.add("environ")
         if unit == "pthreads":
-            allowed.update(["__npk_launch", "__npk_end", "exit", "__npk_fork_snapshot"])
+            allowed.update(["environ", "__npk_launch", "__npk_end", "exit", "__npk_fork_snapshot"])
         if unit == "thread_entry":
             allowed.add("__npk_start")
         if unit == "finish":
-            allowed.update(["_Exit", "fflush", "__npk_tls_dtors", "__npk_fini"])
+            allowed.update(["__npk_dl_pin", "_Exit", "fflush", "__npk_tls_dtors", "__npk_fini"])
         require(set(refs) <= allowed, f"{unit} unexpected calls {refs}")
     # LLVM can lower a loop back to the very libc routine being defined.
     for unit in ("bytes", "strings", "pic/bytes", "pic/strings"):
@@ -225,10 +227,12 @@ def artifacts(root):
     subprocess.run(["gcc", *WARNINGS, *LOCAL, "-fsyntax-only", "tests/layout.c"], check=True)
     for flags in ([], ["-D_POSIX_C_SOURCE=200809L"], ["-D_POSIX_C_SOURCE=202405L"], ["-D_GNU_SOURCE"]):
         subprocess.run(["gcc", *WARNINGS, *LOCAL, *flags, "-fsyntax-only", "tests/profiles.c"], check=True)
-    for cc, feature in product(("gcc","clang"), ("", "_POSIX_C_SOURCE=200809L", "_XOPEN_SOURCE=500",
-                                                "_DEFAULT_SOURCE", "_LARGEFILE64_SOURCE", "_GNU_SOURCE")):
+    for cc, feature in product(("gcc", "clang"), ("", "_POSIX_C_SOURCE=200809L", "_POSIX_C_SOURCE=202405L",
+                                                 "_XOPEN_SOURCE=500", "_DEFAULT_SOURCE",
+                                                 "_LARGEFILE64_SOURCE", "_GNU_SOURCE")):
         flags = ["-D"+feature] if feature else []
-        subprocess.run([cc, *WARNINGS, *LOCAL, *flags, "-fsyntax-only", "tests/message_profiles.c"], check=True)
+        subprocess.run([cc, *WARNINGS, *LOCAL, *flags, "-fsyntax-only",
+                        "tests/message_profiles.c", "tests/modules/profiles.c"], check=True)
     for cc, feature in product(("gcc","clang"), ("", "_POSIX_C_SOURCE=199506L", "_POSIX_C_SOURCE=200112L",
                                                 "_XOPEN_SOURCE=600", "_DEFAULT_SOURCE", "_GNU_SOURCE")):
         flags = ["-D"+feature] if feature else []
@@ -502,6 +506,10 @@ def threads(root):
     thread_checks.exercise(root, executable, run)
 
 
+def modules(root):
+    module_checks.exercise(root)
+
+
 def binding(root):
     binding_checks.exercise(root)
 
@@ -530,6 +538,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, binding, loader, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, modules, binding, loader, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

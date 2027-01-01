@@ -176,7 +176,7 @@ pub func:c_tls_release = int32(int64:tp, wild Thread->:owner) never fails {
 };
 
 // Private pages keep registration independent of the single-thread heap.
-// Every entry pairs a destructor with its object. DSOs cannot unload here.
+// Every entry pairs a destructor with its object. The adapter pins its code.
 struct:Page = { int64:prev; int64:count; int64[510]:items; };
 
 pub func:c_cxa_thread_atexit_impl = int32(int64:fn, int64:obj, int64:dso, wild Thread->:t) never fails {
@@ -210,6 +210,73 @@ pub func:c_tls_pop = int64(int64->:arg, wild Thread->:t) never fails {
     pass fn;
 };
 
+// FS+424 owns a lazily allocated page. The first 512 bytes hold
+// dlerror state, followed by one cached block per object slot.
+struct:Block = { int64:generation; int64:base; int64:length; int64:data; };
+
+pub func:module_page = int64(wild Thread->:t) never fails {
+    if (t.local[31i64] == 0i64) {
+        t.local[31i64] = sys(9i64,0i64,4096i64,3i64,34i64,-1i64,0i64) ?| -1i64;
+    }
+    pass t.local[31i64];
+};
+
+pub func:release_block = NIL(wild Thread->:t, int64:k) never fails {
+    int64:p = t.local[31i64];
+    if (p <= 0i64) { pass NIL; }
+    wild Block->:blocks = #wild_ptr<Block>(p+512i64);
+    if (blocks[k].base != 0i64) {
+        discard(sys(11i64,blocks[k].base,blocks[k].length) ?| -1i64);
+        blocks[k].base = 0i64;
+        blocks[k].generation = 0i64;
+    }
+    pass NIL;
+};
+
+pub func:release_modules = NIL(wild Thread->:t) never fails {
+    int64:p = t.local[31i64];
+    if (p > 0i64) {
+        for (int64:i in 0i64...64i64) { drop release_block(t,i); }
+        discard(sys(11i64,p,4096i64) ?| -1i64);
+        t.local[31i64] = 0i64;
+    }
+    pass NIL;
+};
+
+// Keep mapping and template copying off the hot lookup path.
+noinline func:install = int64(int64:k, int64:offset, wild Thread->:t, wild Late->:part) never fails {
+    int64:p = raw module_page(t);
+    if (p <= 0i64) { pass 0i64; }
+    wild Block->:blocks = #wild_ptr<Block>(p+512i64);
+    drop release_block(t,k);
+    int64:mask = part.alignment-1i64;
+    int64:length = part.size+mask;
+    int64:base = sys(9i64,0i64,length,3i64,34i64,-1i64,0i64) ?| 0i64;
+    if (base == 0i64) { pass 0i64; }
+    int64:data = base+((part.source-base) & mask);
+    wild uint8->:src = #wild_ptr<uint8>(part.source);
+    wild uint8->:dst = #wild_ptr<uint8>(data);
+    for (int64:i in 0i64...part.bytes) { dst[i] = src[i]; }
+    blocks[k] = Block{generation:part.generation,base:base,length:length,data:data};
+    pass data+offset;
+};
+
+// Code using a late image must hold a live reference. Its template is
+// immutable during that interval, even when another module is loading.
+func:late_address = int64(int64:id, int64:offset, wild Thread->:t, wild Layout->:plan) never fails {
+    if (id > 128i64) { pass 0i64; }
+    int64:k = id-65i64;
+    wild Late->:table = #wild_ptr<Late>(<-(@plan.late));
+    wild Late->:part = @table[k];
+    if (offset >= part.size) { pass 0i64; }
+    int64:p = t.local[31i64];
+    if (p > 0i64) {
+        wild Block->:blocks = #wild_ptr<Block>(p+512i64);
+        if (blocks[k].generation == part.generation) { pass blocks[k].data+offset; }
+    }
+    pass raw install(k,offset,t,part);
+};
+
 // GD and LD supply a pair of machine words. All startup modules have
 // fixed variant II offsets, so the same read-only vector serves every
 // thread. Derive the actual address from this caller's thread pointer.
@@ -222,6 +289,7 @@ pub func:c_tls_get_addr = int64(wild int64->:key, wild Thread->:t, Image->:image
         pass t.address-image.distance+offset;
     }
     wild Layout->:plan = #wild_ptr<Layout>(image.templates);
+    if (id > 64i64) { pass raw late_address(id,offset,t,plan); }
     // Load this field alone to avoid materializing the whole layout at O0.
     if (id > (<-(@plan.count))) { pass 0i64; }
     wild Chunk->:part = @plan.parts[id-1i64];

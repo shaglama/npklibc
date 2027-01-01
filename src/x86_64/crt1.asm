@@ -106,7 +106,7 @@ _start:
 %ifdef SHARED
     ; The interpreter has fixed up this image. r15 points at the sealed
     ; startup layout and the first word must name this entry.
-    cmp r14d, 0x4e504b32
+    cmp r14d, 0x4e504b33
     jne .failed
     lea rax, [_start]
     cmp [r15], rax

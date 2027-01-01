@@ -6,9 +6,9 @@ use "./start_tls.npk".*;
 use "./ld_dynamic.npk".*;
 use "./relocate.npk".*;
 
-struct:Value = { int64:address; int64:distance; int64:size; int64:module_id; };
+pub struct:Value = { int64:address; int64:distance; int64:size; int64:module_id; };
 
-func:defined = bool(Object->:obj, wild int64->:sym, bool:tls, Value->:out) never fails {
+pub func:defined = bool(Object->:obj, wild int64->:sym, bool:tls, Value->:out) never fails {
     int64:kind = (sym[0i64] >> 32i64) & 15i64;
     int64:section = (sym[0i64] >> 48i64) & 65535i64;
     int64:v = sym[1i64];
@@ -28,7 +28,7 @@ func:defined = bool(Object->:obj, wild int64->:sym, bool:tls, Value->:out) never
 // Return a symbol address, zero for a miss, or -1 for bad metadata.
 // A SysV chain can contain arbitrary indices. Limit even a cycle to
 // the symbol count. GNU chains advance monotonically within a bucket.
-func:find = int64(Object->:obj, int64:name, int64:wanted, Hashes->:h) never fails {
+pub func:find = int64(Object->:obj, int64:name, int64:wanted, Hashes->:h) never fails {
     wild uint32->:buckets = #wild_ptr<uint32>(obj.buckets);
     wild uint32->:chains = #wild_ptr<uint32>(obj.chains);
     bool:gnu = obj.first != 0i64;
@@ -78,11 +78,16 @@ func:lookup = bool(Graph->:g, Object->:obj, int64:index, bool:tls, Value->:out) 
     Hashes:h = Hashes{elf:0i64,gnu:5381i64};
     drop hashes(name,@h);
     int64:wanted = raw version_name(obj,index);
-    for (int64:i in 0i64...g.count) {
-        Object->:provider = @g.pool.objects[i];
+    for (int64:i in 0i64...g.width) {
+        int64:k = g.pool.scope[i];
+        Object->:provider = @g.pool.objects[k];
         int64:addr = raw find(provider,name,wanted,@h);
         if (addr < 0i64) { pass false; }
-        if (addr != 0i64) { pass raw defined(provider,#wild_ptr<int64>(addr),tls,out); }
+        if (addr != 0i64) {
+            // A relocation can pin a provider outside DT_NEEDED.
+            obj.uses = obj.uses | (1u64 << (k =>! uint64));
+            pass raw defined(provider,#wild_ptr<int64>(addr),tls,out);
+        }
     }
     if (binding == 2i64) { pass true; }
     g.reason = 2i64;
@@ -104,6 +109,7 @@ func:tls_record = bool(Graph->:g, Object->:obj, int64:kind, int64:dst,
         drop store(place,offset);
         pass true;
     }
+    if (v.module_id > 64i64) { pass false; } // No static FS offset for a late image.
     if (kind == 18i64) { // TPOFF64
         drop store(place,offset-v.distance);
         pass true;
@@ -166,13 +172,15 @@ func:arrays = bool(Object->:obj) never fails {
 
 // Postorder visits dependencies before their users. Ignore a back edge
 // into the current path. A diamond or cycle schedules each object once.
-func:schedule = NIL(Graph->:g, Layout->:plan) never fails {
-    Object->:app = @g.pool.objects[0i64];
-    plan.order[0i64].before = app.im.base+app.tags[32i64];
-    plan.order[0i64].starts = app.tags[33i64]/8i64;
+func:schedule = NIL(Graph->:g, Layout->:plan, int64:root) never fails {
+    if (g.initial == 0i64) {
+        Object->:app = @g.pool.objects[0i64];
+        plan.order[0i64].before = app.im.base+app.tags[32i64];
+        plan.order[0i64].starts = app.tags[33i64]/8i64;
+    }
     int64:used = 1i64;
     int64:depth = 1i64;
-    g.pool.pending[0i64] = 0i64;
+    g.pool.pending[0i64] = root;
     while (depth != 0i64) unbounded {
         Object->:obj = @g.pool.objects[g.pool.pending[depth-1i64]];
         obj.visit = obj.visit+1i64;
@@ -184,6 +192,10 @@ func:schedule = NIL(Graph->:g, Layout->:plan) never fails {
             }
             continue;
         }
+        depth = depth-1i64;
+        g.sequence = g.sequence+1i64;
+        obj.rank = g.sequence;
+        if (g.initial != 0i64) { continue; }
         int64:base = obj.im.base;
         Actions->:a = @plan.order[used];
         if (raw tagged(obj,12i64)) { a.init = base+obj.tags[12i64]; }
@@ -193,16 +205,15 @@ func:schedule = NIL(Graph->:g, Layout->:plan) never fails {
         a.after = base+obj.tags[26i64];
         a.stops = obj.tags[28i64]/8i64;
         used = used+1i64;
-        depth = depth-1i64;
     }
-    plan.used = used;
+    if (g.initial == 0i64) { plan.used = used; }
     pass NIL;
 };
 
-pub func:bind_all = bool(Graph->:g, Layout->:plan) never fails {
-    if (!(raw versions(g))) { pass false; }
-    for (int64:i in 0i64...g.count) {
-        Object->:obj = @g.pool.objects[i];
+pub func:bind_all = bool(Graph->:g, Layout->:plan, int64:first) never fails {
+    if (!(raw versions(g,first))) { pass false; }
+    for (int64:i in first...g.count) {
+        Object->:obj = @g.pool.objects[g.pool.live[i]];
         g.detail = obj.name;
         Tables:t = Tables{rela:0i64,explicit_size:0i64,relr:obj.tags[36i64],packed_size:obj.tags[35i64]};
         if ((t.packed_size != 0i64 && (!(raw walk(@obj.im,@t,false)) || !(raw walk(@obj.im,@t,true)))) ||
@@ -210,10 +221,6 @@ pub func:bind_all = bool(Graph->:g, Layout->:plan) never fails {
             !(raw explicit(g,obj,obj.tags[23i64],obj.tags[2i64])) ||
             !(raw arrays(obj)) || !(raw protect(@obj.im))) { pass false; }
     }
-    for (int64:i in 0i64...g.count) {
-        int64:map = g.pool.objects[i].versions;
-        if (map != 0i64) { discard(sys(11i64,map,262144i64) ?| -1i64); }
-    }
-    drop schedule(g,plan);
+    drop schedule(g,plan,g.pool.live[first]);
     pass true;
 };

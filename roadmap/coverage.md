@@ -60,7 +60,7 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 | Verified in these builds | Static TLS, private pthread synchronization, thread lifecycle and cancellation, C threads, loopback sockets, descriptor passing, the resolver corpus and [SQLite](../tests/sqlite_checks.py) |
 | Compiler and ABI support | The compiler supplies TLS relocations and atomic builtins. The library supplies the initial image, thread pointer, worker storage and [C thread adapters](../docs/abi.md#c-threads-and-atomics). The supported executable uses static TLS with fixed offsets. |
 | Partial | Local passwd lookup, host and service databases, DNS, process-shared synchronization, scheduling, socket options and Linux device requests. See the rows below for follow-up packages. |
-| Missing | Database enumeration and group interfaces (705), named semaphores and asynchronous I/O (706). Dynamic SQLite extensions depend on 704. |
+| Missing | Database enumeration and group interfaces (705), named semaphores and asynchronous I/O (706). The static SQLite build omits extensions. |
 
 ### Stage 7
 
@@ -68,13 +68,15 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 
 [Package 702](../docs/abi.md#shared-startup) adds the interpreter `ld-npk.so.1`, `dcrt1.o` and `libnpkc.so.1`. The [three-linker tests](../docs/testing.md#shared-startup) cover transitive startup dependencies, initial-exec TLS, eager unversioned symbols, search paths, hard links and cycles. The executable keeps its lifecycle arrays.
 
-[Package 703](../docs/abi.md#shared-binding-and-lifecycle) adds GNU version requirements and definitions, executable interposition, dynamic TLS and library callbacks for the startup graph. [Tests](../docs/testing.md#shared-binding-and-lifecycle) cover old and default versions, late access on workers, missing weak TLS, dependency cycles, normal and early exit, and malformed metadata. No new C header is needed. Runtime loading, unloading and TLS for modules added after startup follow in 704.
+[Package 703](../docs/abi.md#shared-binding-and-lifecycle) adds GNU version requirements and definitions, executable interposition, dynamic TLS and library callbacks for the startup graph. [Tests](../docs/testing.md#shared-binding-and-lifecycle) cover old and default versions, late access on workers, missing weak TLS, dependency cycles, normal and early exit, and malformed metadata. No new C header is needed.
+
+[Package 704](../docs/abi.md#runtime-modules) adds [dlfcn.h](../include/dlfcn.h) and runtime loading of rebuilt ELF modules. Tests cover [per-thread errors and TLS, symbol scope, unload and reload](../docs/testing.md#runtime-modules), including Lua and SQLite C extensions. Both binding modes resolve eagerly. Late TLS uses general-dynamic or local-dynamic access. Initial-exec and TLSDESC remain limited to startup storage.
 
 ## Remaining work
 
 | Area | First package | Remaining work and profiles |
 | --- | --- | --- |
-| Process startup, exit handlers, errno | 003, 006, 110, 204, 305, 405, 601, 602, 605, 701, 702, 703 | 704 for runtime loading, module lifetime and per-thread errors |
+| Process startup, exit handlers, errno | 003, 006, 110, 204, 305, 405, 601, 602, 605, 701, 702, 703, 704 | 804 for POSIX startup and exit profile audit |
 | string.h, strings.h, memory.h | 004, 005, 108, 305, 506, 609 | 705, 803, 804 for additional collation data and extensions |
 | ctype.h, locale.h, langinfo.h | 007, 506, 507, 605 | 705 for external locale data |
 | stddef.h, stdint.h, limits.h, inttypes.h, assert.h, stdbool.h, stdlib.h | 101–110, 407, 409, 502, 507, 508 | 803 for remaining C23 changes |
@@ -91,5 +93,6 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 | netdb.h | 608 | Database enumeration, reentrant extensions and protocol and network databases remain open |
 | sys/ioctl.h | 609 | Selected Linux descriptor and window requests. More device constants and Unix options in 707 and 804 |
 | pwd.h | 609 | Local name and UID lookups including reentrant forms. Enumeration, group membership and database policy in 705 |
-| dlfcn.h, grp.h, iconv.h, regex.h, aio.h, mqueue.h | 704–706 | POSIX and GNU matrix in 804 |
+| dlfcn.h | 704 | 804 for remaining profiles, lookup extensions and deferred binding |
+| grp.h, iconv.h, regex.h, aio.h, mqueue.h | 705–706 | POSIX and GNU matrix in 804 |
 | stdbit.h, stdckdint.h | 803 | Compiler coordination and C23 conformance |

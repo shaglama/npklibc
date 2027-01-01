@@ -1,5 +1,6 @@
 mod:pthreads;
 use "./tls.npk".*;
+use "./modules.npk".*;
 use "./lifecycle.npk".*;
 use "./thread_attr.npk".*;
 use "./thread_cancel.npk".*;
@@ -337,6 +338,7 @@ pub func:c_retire = int32(int64:value, wild Registry->:r, wild Thread->:t) never
         drop restore_signals(previous);
         pass 2i32;
     }
+    drop release_modules(t);
     if (t.state == DETACHED) {
         drop unlink_record(r, t);
         drop unlock(@r.gate);
@@ -393,8 +395,9 @@ pub func:c_fork_hook = int64(int64:n, int64:i, int32:phase, wild Hooks->:hooks) 
 };
 
 pub func:c_fork_enter = int64(wild Registry->:r, wild KeyTable->:keys,
-                               wild Shared->:shared, wild Thread->:t) never fails {
+                               wild Shared->:shared, wild Thread->:t, Image->:image) never fails {
     int64:saved = raw block_signals();
+    if (image.templates != 0i64) { drop claim(raw graph(image),t); }
     drop enter(r,t);
     drop lock(@keys.gate);
     drop lock(@shared.signals);
@@ -404,7 +407,7 @@ pub func:c_fork_enter = int64(wild Registry->:r, wild KeyTable->:keys,
 };
 
 pub func:c_fork_leave = int32(int32:rc, int64:saved, wild Registry->:r, wild KeyTable->:keys,
-                               wild Shared->:shared, wild Thread->:t) never fails {
+                               wild Shared->:shared, wild Thread->:t, Image->:image) never fails {
     if (rc == 0i32) {
         // Only the calling task survives. Preserve its pthread identity
         // and TLS bindings, but never target a copied Linux TID.
@@ -421,6 +424,7 @@ pub func:c_fork_leave = int32(int32:rc, int64:saved, wild Registry->:r, wild Key
     drop unlock(@shared.signals);
     drop unlock(@keys.gate);
     drop unlock(@r.gate);
+    if (image.templates != 0i64) { drop leave(raw graph(image)); }
     drop restore_signals(saved);
     pass 0i32;
 };

@@ -145,9 +145,9 @@ func:indices = bool(Object->:obj) never fails {
     pass true;
 };
 
-pub func:versions = bool(Graph->:g) never fails {
-    for (int64:i in 0i64...g.count) {
-        Object->:obj = @g.pool.objects[i];
+pub func:versions = bool(Graph->:g, int64:first) never fails {
+    for (int64:i in first...g.count) {
+        Object->:obj = @g.pool.objects[g.pool.live[i]];
         g.detail = obj.name;
         if ((obj.definitions == 0i64) != (obj.defined_count == 0i64) ||
             (obj.needs == 0i64) != (obj.needed_count == 0i64) ||
@@ -162,8 +162,8 @@ pub func:versions = bool(Graph->:g) never fails {
         obj.versions = sys(9i64,0i64,262144i64,3i64,34i64,-1i64,0i64) ?| 0i64;
         if (obj.versions == 0i64 || !(raw definitions(obj))) { pass false; }
     }
-    for (int64:i in 0i64...g.count) {
-        Object->:obj = @g.pool.objects[i];
+    for (int64:i in first...g.count) {
+        Object->:obj = @g.pool.objects[g.pool.live[i]];
         if (obj.versym == 0i64) { continue; }
         g.detail = obj.name;
         if (!(raw requirements(g,obj)) || !(raw indices(obj))) { pass false; }
