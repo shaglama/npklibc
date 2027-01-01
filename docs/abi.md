@@ -303,6 +303,17 @@ Running untouched `dash 0.5.12`, its Autoconf `configure` script, `zlib`'s `conf
 | `eaccess`, `euidaccess`, `getloadavg`, `optreset`, `sys_siglist` | GNU `make` / BSD utilities | GNU and BSD extensions | Tracked in 804; POSIX `faccessat(..., AT_EACCESS)`, `strsignal` and GNU `optind = 0` cover portable callers |
 | `gettext`, `dcgettext`, `textdomain`, `bindtextdomain` | GNU `make` i18n | Optional GNU `libintl` | Tracked in 804 / outside core C17 and POSIX |
 
+## Profile boundaries and feature guards
+
+[bits/features.h](../include/bits/features.h) centralizes every feature-test predicate (`__NPK_C23`, `__NPK_C2X`, `__NPK_GNU`, `__NPK_DEFAULT`, `__NPK_BSD`, `__NPK_LFS64`, `__NPK_POSIX(v)`, `__NPK_XOPEN(v)` and `__NPK_POSIX_ANY`) using only implementation-reserved names. Evaluating `(_XOPEN_SOURCE + 0)` and `(_POSIX_C_SOURCE + 0L)` behind explicit `defined(...)` checks keeps all 96 headers clean under `-Wundef -Werror`, including an empty `#define _XOPEN_SOURCE`. Define feature-test macros before including any library header.
+
+Strict `-std=c17` headers avoid pulling in `<stddef.h>`, `<limits.h>`, `<stdarg.h>`, `<stdint.h>` or `<bits/pthread.h>` transitively. Shared minimal internals (`bits/size_t.h`, `bits/wchar_t.h`, `bits/null.h`, `bits/va_list.h`, `bits/sigset.h` and `bits/thread_types.h`) give each standard header only the types and macros its ISO C17 clause specifies:
+
+- `<stdio.h>` and `<wchar.h>` declare `v*printf`/`v*scanf` with `__builtin_va_list` and expose `va_list` only under POSIX, XSI or GNU profiles; they do not leak `va_start` or `offsetof`.
+- `<threads.h>` aliases `thrd_t`, `tss_t`, `mtx_t`, `cnd_t` and `once_flag` to the same layout-identical `__npk_*` tags used by `<pthread.h>`, keeping `pthread_*` and `PTHREAD_*` out of strict C17.
+- `<signal.h>` gates `sigset_t` behind POSIX/XSI/DEFAULT/GNU; `<time.h>` names the extension fields `__tm_gmtoff` and `__tm_zone` in strict C17 and `tm_gmtoff`/`tm_zone` when POSIX, BSD, DEFAULT or GNU features are enabled; `<setjmp.h>` defines `setjmp` as a macro per C17 §7.13.
+- The complete 98-header, 1,889-declaration ledger in [roadmap/inventory.json](../roadmap/inventory.json) (rendered in [roadmap/inventory.md](../roadmap/inventory.md)) maps every tested declaration and every open gap in packages 802, 803 and 804, including the 14 compiler-coordinated headers overlapping `npkcee`, GCC and Clang. See [N40](../research/findings.md#n40--compiler-predefined-macros-and-header-ownership).
+
 ## C threads and atomics
 
 The [C thread API](../include/threads.h) uses the same stacks, TLS, identities, key generations, mutexes, conditions and once controls as pthreads. The [launch adapter](../src/x86_64/thread_entry.asm) preserves the routine type on the new stack. The [C callback](../src/x86_64/pthreads.ll) returns an `int`, including negative results. Both return and `thrd_exit` preserve all 32 bits for `thrd_join`. The [C result mapping](../src/thread_c.npk) distinguishes a failed allocation during creation (`thrd_nomem`) from a failed key assignment (`thrd_error`). C absolute waits use `TIME_UTC`. `thrd_sleep` takes a relative duration and returns −1 on interruption, −2 for other errors.

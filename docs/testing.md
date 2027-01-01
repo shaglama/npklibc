@@ -415,3 +415,24 @@ PYTHONPATH=tests python3 -c 'from pathlib import Path; import run, shell_checks;
 - **Scratch sysroot, `dash 0.5.12` and `configure`.** The runner populates an isolated scratch sysroot containing only npklibc headers, startup/library objects and a compiler wrapper (no host libc or `-lgcc`). It configures and builds untouched upstream `dash 0.5.12` against npklibc (fixed static, static PIE and shared, plus Clang at `-O2` and `npkcee`/`npkld` in the sister suite), verifies the static binary has no `INTERP`, `DYNAMIC`, `RWE` or undefined symbols, and compares a 157-byte POSIX shell corpus (arithmetic, parameter expansions, functions, pipelines, heredocs, fd duplication, globbing, `getopts`, traps, background `kill`/`wait`, `umask`, `times`) byte-for-byte with static glibc and musl `dash` builds. It then runs our npklibc-built `dash` to execute `dash`'s own 187 KiB Autoconf `configure` script (asserting all 18 expected `HAVE_*` probes, byte-identical `config.h`, and zero unclassified `... no` results) and `zlib`'s `./configure --static` plus `make SHELL=<dash> libz.a minigzip`, verifying binary round trips through the resulting static `minigzip`.
 
 [N39](../research/findings.md#n39--shell-utilities-and-compiler-library-attributes) records utility timings, the `stpcpy` optimization and the LLVM 20 `ctermid` `nocapture` reproducer.
+
+## Profile inventory and feature guards
+
+Package 801 runs two automated gates on every `scripts/test.sh` execution and extends the compiler matrix to `npkcee` in `scripts/suite.sh`:
+
+1. **[scripts/inventory.py](../scripts/inventory.py)** validates [roadmap/inventory.json](../roadmap/inventory.json) against [roadmap/work.md](../roadmap/work.md), `include/`, `tests/run.py:PUBLIC` and [roadmap/inventory.md](../roadmap/inventory.md). It fails if any public header on disk is uninventoried, any header marked `open` already exists, any exported symbol in `libc.a`/`crt1.o`/`libc-pie.a` is unaccounted for, any `tested` row lacks an existing test file, any `open` row points outside an open roadmap package, or `roadmap/inventory.md` drifts from `roadmap/inventory.json`.
+2. **[tests/profile_checks.py](../tests/profile_checks.py)** drives GCC and Clang in `scripts/test.sh` (and `npkcee` in `scripts/suite.sh`) directly from `roadmap/inventory.json`:
+   - **Standalone, double-include and `-Wundef` sweep:** compiles all 96 headers in `include/` (including `bits/`) twice per translation unit with `-Wall -Wextra -Wundef -Werror` across strict `c17`, `posix2008`, empty `_XOPEN_SOURCE=`, `gnu`, and `c23` (pinned Clang 20, `npkcee`, and GCC when C23 is supported).
+   - **Header order independence:** includes all 27 present C17 headers in forward and reverse alphabetical order under strict `-std=c17`, and all 77 public headers in forward and reverse order under `_POSIX_C_SOURCE=200809L` and `_GNU_SOURCE`.
+   - **Strict C17 macro and namespace hygiene:** preprocesses every present C17 header with `-std=c17 -dM -E` and rejects any non-reserved macro outside its C17 ledger set, plus explicit probes confirming `tm_gmtoff`/`tm_zone`, `sigset_t`, `va_list`, `offsetof`, `pthread_*` and `int8_t` do not leak into strict C17 headers that do not own them, and that `setjmp` is defined as a macro.
+   - **Positive and negative isolation checks:** verifies all 1,742 tested declarations in every profile where their guard evaluates true, and injects conflicting `extern int` / `#ifdef` probes for all 277 feature-guarded declarations across every profile in their `hidden_in` list (all 14 profiles from `c17` through `gnu`).
+   - **Closed behavioral gaps:** [signals.c](../tests/signals.c) now exercises `_setjmp`/`_longjmp`, [resources.c](../tests/resources.c) exercises `tcflow`/`tcsendbreak`, and [elementary.c](../tests/elementary.c) adds `rint`, `rintl`, `nearbyintf`, `lrintf`, `lrintl` and `nexttowardl`, leaving zero exported public functions without a behavioral test.
+
+To rerun the profile gate alone after a build:
+
+```sh
+python3 scripts/inventory.py
+PYTHONPATH=tests python3 tests/profile_checks.py
+```
+
+See [N40](../research/findings.md#n40--compiler-predefined-macros-and-header-ownership) for the three-compiler predefined macro comparison and compiler-header ownership notes.

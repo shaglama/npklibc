@@ -1,6 +1,6 @@
 # Library coverage
 
-Count a function only when its declaration, definition and observable behavior are checked. The table groups the initial surface by package. Package 801 expands this into a declaration-by-declaration ledger. A header appearing here never implies it is complete.
+Count a function only when its declaration, definition and observable behavior are checked. The table groups the initial surface by package. Package 801 provides the machine-checked declaration-by-declaration ledger in [inventory.md](inventory.md) and [inventory.json](inventory.json). A header appearing here never implies it is complete.
 
 ## Current scope
 
@@ -77,6 +77,10 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 [Package 706](../docs/testing.md#posix-ipc-and-scheduling) adds 37 entry points. Five manage [named semaphores and shared memory](../src/ipc.npk), ten implement [message queues](../include/mqueue.h), eight implement [asynchronous I/O](../include/aio.h) and fourteen cover [scheduler policy and affinity](../include/sched.h) for processes and threads. The [handoff example](../examples/handoff.c) combines shared memory, a queue and a named semaphore. See [limits and lifetimes](../docs/abi.md#posix-ipc-and-scheduling) and [timings](../research/findings.md#n38--posix-ipc).
 
 [Package 707](../docs/testing.md#shell-and-build-utilities) closes Stage 7 with 60 public entry points and nine new headers (`alloca.h`, `paths.h`, `getopt.h`, `ftw.h`, `sys/times.h`, `sys/utsname.h`, `sys/statvfs.h`, `sys/file.h`, `sys/param.h`) covering byte/string helpers, signal waits and names, process waits and priority, PTY and terminal job control, filesystem statistics, locks, option parsing and directory tree walks. Untouched upstream `dash 0.5.12` builds and runs on npklibc across fixed static, static PIE and shared modes (GCC, Clang and `npkcee`/`npkld`) and drives both its own Autoconf `configure` script and `zlib`'s `configure --static` build inside a scratch sysroot. See the [classified gap inventory](../docs/abi.md#interface-gap-classification), [manifest](../examples/manifest.c) and [timings](../research/findings.md#n39--shell-utilities-and-compiler-library-attributes).
+
+### Stage 8
+
+[Package 801](../docs/testing.md#profile-inventory-and-feature-guards) publishes the machine-checked declaration-by-declaration ledger ([inventory.json](inventory.json) and [inventory.md](inventory.md)) covering 98 headers (77 present, 21 open), 1,889 declarations (1,742 tested, 147 open across packages 802, 803 and 804) and all 1,157 exported ABI symbols (1,098 public, 59 private/startup). It normalizes every feature-test guard through [bits/features.h](../include/bits/features.h) so all 96 headers pass `-Wundef -Werror`, eliminates strict ISO C17 leaks (`stddef.h`/`limits.h`/`stdarg.h`/`bits/pthread.h` transitive includes, `sigset_t`, `tm_gmtoff`/`tm_zone`), adds the C17 `setjmp` macro, closes the remaining four untested exports (`_setjmp`, `_longjmp`, `tcflow`, `tcsendbreak`), and verifies positive declarations and negative isolation across 14 profiles with GCC, Clang and `npkcee`. Only 17 C17 items remain open for package 802 (`iso646.h`, `stdalign.h`, `L_tmpnam` and `tmpnam`). See [N40](../research/findings.md#n40--compiler-predefined-macros-and-header-ownership).
 
 ## Remaining work
 
