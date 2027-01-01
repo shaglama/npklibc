@@ -1343,3 +1343,34 @@ for cpu in 0 3; do
 done
 sed -n '1p;/^concat,/p' build/bench/samples.csv
 ```
+
+## N38 — POSIX IPC
+
+[Raw samples](2027-01-01-ipc.csv) from January 1, 2027 on the Xeon Gold 6146 guest, Linux 7.0.0-56-generic, GCC 15.2.0, LLVM 20.1.8 and [Nitpick 2ab8d2c4](https://github.com/alternative-intelligence-cp/nitpick/commit/2ab8d2c4b258d516400371dc8211d513b915d3cf). The [runner](ipc.py) links the [same caller](ipc.c) statically at `-O2` with builtins disabled against npklibc, glibc 2.43 and musl 1.2.5-3build1. It pins the caller and its workers to one logical CPU, rotates the library order and discards the first round. Each entry is the median of seven samples in nanoseconds.
+
+| CPU | Operation | npklibc | glibc | musl |
+| --- | --- | ---: | ---: | ---: |
+| 0 | Named semaphore wait and post | 17.70 | 17.30 | 18.19 |
+| 3 | Named semaphore wait and post | 19.80 | 20.06 | 21.34 |
+| 0 | Queue send and receive, 32 bytes | 1,825 | 1,824 | 1,806 |
+| 3 | Queue send and receive, 32 bytes | 2,122 | 2,110 | 2,099 |
+| 0 | AIO read and collect, 4 KiB | 11,903 | 13,291 | 60,836 |
+| 3 | AIO read and collect, 4 KiB | 13,651 | 15,075 | 64,044 |
+
+**IPC.** Each CPU-time sample covers 200,000 uncontended wait/post pairs or 10,000 queue round trips. Creation, unlinking and close are outside the timer. The receive checks both priority and payload. Semaphore times were within 3% of glibc on both CPUs and queue times within 2% of both controls. The uncontended semaphore stays in the shared mapping. Each queue round trip makes two kernel calls. Contended wakeups and interprocess scheduling costs need separate measurements.
+
+**AIO.** Each elapsed-time sample covers 1,000 sequential reads from a resident file, including submission, suspension when needed and collection. The first submission includes worker startup. The npklibc median was about 10% lower than glibc on both CPUs. The ranges overlap. The current [implementation](../src/async_io.npk) reuses a worker for successive requests. This measures latency on one CPU with one outstanding operation. It says little about disk throughput, cross-CPU wakeups or deep queues.
+
+**String control.** The [separate Nitpick runtime samples](2027-01-01-ipc-concat.csv) had medians of 1,862, 1,849 and 11,512 ns for 2,047, 2,048 and 2,049 bytes. The step across 2 KiB was 6.2× in this run. The [handoff example](../examples/handoff.c) passes a byte count and reuses a fixed page, so it has no concatenation step. Rerun the standalone control on the next compiler and string-builder update.
+
+### Reproduce IPC measurements
+
+Run `scripts/bench.sh` first. Choose two allowed CPUs and retain each output before running the next trial.
+
+```sh
+for cpu in 0 3; do
+    taskset -c "$cpu" python3 research/ipc.py
+    cp build/bench/ipc/samples.csv "build/bench/ipc/cpu$cpu.csv"
+done
+sed -n '1p;/^concat,/p' build/bench/samples.csv
+```
