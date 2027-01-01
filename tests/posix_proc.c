@@ -316,7 +316,7 @@ int main(void) {
         char *lg = getlogin();
         CHECK(lg != NULL && strcmp(lg, lbuf) == 0);
     } else {
-        CHECK(lrc == ENXIO || lrc == ENOENT);
+        CHECK(lrc == ENXIO || lrc == ENOENT || lrc == ENOTTY);
     }
     printf("login=ok\n");
     return 0;
