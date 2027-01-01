@@ -35,3 +35,23 @@ def exercise(root, suite=False):
                 i = next((i for i,(x,y) in enumerate(zip(p.stdout,expected)) if x!=y),min(len(expected),len(p.stdout)))
                 raise SystemExit(f"{out} differs from glibc at byte {i} ({p.stdout[i:i+48]!r} vs {expected[i:i+48]!r})")
         print(f"{root} {name} matched all {len(expected)} bytes",flush=True)
+
+    for lib,cc in [("glibc","gcc"),("musl","gcc")]+targets:
+        out = root/f"findtext-{lib}-{cc}"
+        compile_c("examples/findtext.c",out,lib,level,cc=cc)
+        with TemporaryDirectory(dir=root) as tmp:
+            (Path(tmp)/"a.log").write_text("ready\nerror 12\n")
+            (Path(tmp)/"b.log").write_text("x"*2049+"\nerror 3")
+            (Path(tmp)/"more text").write_text("warning 42\n")
+            cases = [(r"^(error|warning) [[:digit:]]+$", '*.log "$EXTRA"', 0,
+                      b"a.log:2:error 12\nb.log:2:error 3\nmore text:1:warning 42\n"),
+                     ("missing", "*.log", 1, b"")]
+            if lib=="npklibc":
+                cases += [("error", "$(touch marker)", 2, b""), ("[", "*.log", 2, b"")]
+            for pattern,files,status,data in cases:
+                p = subprocess.run([out.absolute(),pattern,files],cwd=tmp,timeout=15,capture_output=True,
+                                   env={"LC_ALL":"C","EXTRA":"more text"})
+                if (p.returncode!=status or p.stdout!=data or bool(p.stderr)!=(status==2)
+                        or (Path(tmp)/"marker").exists()):
+                    raise SystemExit(f"{out} findtext {pattern!r} failed: {p!r}")
+    print(f"{root} findtext matched selected lines and exit statuses",flush=True)

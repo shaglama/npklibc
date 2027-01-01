@@ -4,6 +4,7 @@ mod:words;
 use "./expand.npk".*;
 use "./heap.npk".*;
 use "./env.npk".*;
+use "./multibyte.npk".*;
 use "./text.npk".*;
 use "./strings.npk".*;
 use "./files.npk".*;
@@ -13,7 +14,7 @@ use "./tls.npk".*;
 pub struct:Words = { int64:count; int64:items; int64:offset; };
 struct:Field = {
     int64:data; int64:used; int64:capacity; int64:dot; int64:ifs;
-    bool:active; bool:magic; bool:space;
+    bool:active; bool:magic; bool:space; bool:utf;
     Paths:out;
 };
 
@@ -103,8 +104,7 @@ func:separator = bool(int64:ifs, uint8:c) never fails {
 
 // Only unquoted substitution results undergo field splitting. Keep IFS
 // whitespace pending so an adjacent non-space delimiter is consumed with it.
-func:substitute = int32(Field->:f, int64:p, int64:n, bool:quoted, Heap->:h, Errors->:err) never fails {
-    wild uint8->:v = #wild_ptr<uint8>(p);
+func:substitute = int32(Field->:f, wild uint8->:v, int64:n, bool:quoted, Heap->:h, Errors->:err) never fails {
     for (int64:i in 0i64...n) {
         uint8:c = v[i];
         if (!quoted && raw separator(f.ifs,c)) {
@@ -126,10 +126,140 @@ func:name_byte = bool(uint8:c, bool:first) never fails {
         (!first && c >= 48u8 && c <= 57u8);
 };
 
+// Decimal rendering is shared by parameter length and shell arithmetic.
+// Treat digits as substitution output so even unusual IFS values work.
+func:decimal_text = int32(Field->:f, int64:v, bool:quoted, Heap->:h, Errors->:err) never fails {
+    uint8[20]:digits = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+                       0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    int64:i = 20i64;
+    uint64:n = v =>! uint64;
+    if (v < 0i64) { n = 0u64 -% n; }
+    while (true) unbounded {
+        i = i-1i64;
+        digits[i] = (48u64 + n%10u64) =>! uint8;
+        n = n/10u64;
+        if (n == 0u64) { break; }
+    }
+    if (v < 0i64) { i = i-1i64; digits[i] = 45u8; }
+    pass raw substitute(f,(@digits[i]) =>! wild uint8->,20i64-i,quoted,h,err);
+};
+
+func:literal = bool(wild uint8->:s, int64->:pos, int64->:value) never fails {
+    int64:i = <-pos;
+    int64:radix = 10i64;
+    if (s[i] == 48u8) {
+        radix = 8i64;
+        if (s[i+1i64] == 120u8 || s[i+1i64] == 88u8) { i = i+2i64; radix = 16i64; }
+    }
+    int64:first = i;
+    int64:v = 0i64;
+    while (true) unbounded {
+        int64:c = s[i] => int64;
+        if (c >= 48i64 && c <= 57i64) { c = c-48i64; }
+        else if (c >= 65i64 && c <= 70i64) { c = c-55i64; }
+        else if (c >= 97i64 && c <= 102i64) { c = c-87i64; }
+        else { break; }
+        if (c >= radix) { pass false; }
+        v = v *% radix +% c;
+        i = i+1i64;
+    }
+    (<-value) = v;
+    (<-pos) = i;
+    pass i != first;
+};
+
+// Keep one sum and one product per level. The language permits wrapping
+// arithmetic explicitly. Division errors and excessive depth reject the word.
+struct:Expression = { int64:sum; int64:term; uint8:op; bool:negate; };
+func:arithmetic = int32(wild Expression->:levels, int64:src, int64->:pos, int64->:answer,
+                        int32:flags, int64->:envp, Heap->:h, Errors->:err) never fails {
+    wild uint8->:s = #wild_ptr<uint8>(src);
+    int64:i = (<-pos)+2i64;
+    int64:depth = 0i64;
+    Expression:empty = Expression{sum:0i64,term:0i64,op:43u8,negate:false};
+    levels[0i64] = empty;
+    while (true) unbounded {
+        wild Expression->:e = (@levels[depth]) =>! wild Expression->;
+        while (raw white(s[i]) || s[i] == 43u8 || s[i] == 45u8) unbounded {
+            if (s[i] == 45u8) { e.negate = !e.negate; }
+            i = i+1i64;
+        }
+        if (s[i] == 40u8) {
+            if (depth == 63i64) { pass 5i32; }
+            depth = depth+1i64;
+            levels[depth] = empty;
+            i = i+1i64;
+            continue;
+        }
+        int64:v = 0i64;
+        if (s[i] == 96u8 || (s[i] == 36u8 && s[i+1i64] == 40u8)) { pass 4i32; }
+        if (s[i] == 36u8 || raw name_byte(s[i],true)) {
+            if (s[i] == 36u8) { i = i+1i64; }
+            int64:start = i;
+            while (raw name_byte(s[i],i == start)) unbounded { i = i+1i64; }
+            if (i == start) { pass 5i32; }
+            int64:key = raw c_strndup(#wild_ptr<uint8>(src+start),(i-start) =>! uint64,h,@err.code);
+            if (key == 0i64) { pass 1i32; }
+            int64:p = raw c_getenv(key,envp);
+            drop dispose(h,key);
+            if (p == 0i64) {
+                if ((flags & 32i32) != 0i32) { pass 3i32; }
+            } else {
+                wild uint8->:text = #wild_ptr<uint8>(p);
+                if (text[0i64] != 0u8) {
+                    int64:j = is (text[0i64] == 45u8 || text[0i64] == 43u8) : 1i64 : 0i64;
+                    if (!(raw literal(text,@j,@v)) || text[j] != 0u8) { pass 5i32; }
+                    if (text[0i64] == 45u8) { v = 0i64 -% v; }
+                }
+            }
+        } else if (!(raw literal(s,@i,@v))) { pass 5i32; }
+        while (true) unbounded {
+            e = (@levels[depth]) =>! wild Expression->;
+            if (e.negate) { v = 0i64 -% v; e.negate = false; }
+            if (e.op == 43u8 || e.op == 45u8) {
+                e.sum = e.sum +% e.term;
+                e.term = is (e.op == 43u8) : v : 0i64 -% v;
+            } else if (e.op == 42u8) { e.term = e.term *% v; }
+            else {
+                if (v == 0i64 || (v == -1i64 && e.term == -9223372036854775807i64-1i64)) { pass 5i32; }
+                if (e.op == 47u8) { e.term = e.term/v; }
+                else { e.term = e.term%v; }
+            }
+            while (raw white(s[i])) unbounded { i = i+1i64; }
+            uint8:c = s[i];
+            i = i+1i64;
+            if (c == 41u8) {
+                v = e.sum +% e.term;
+                if (depth == 0i64) {
+                    if (s[i] != 41u8) { pass 5i32; }
+                    (<-pos) = i+1i64;
+                    (<-answer) = v;
+                    pass 0i32;
+                }
+                depth = depth-1i64;
+                continue;
+            }
+            if (c != 43u8 && c != 45u8 && c != 42u8 && c != 47u8 && c != 37u8) { pass 5i32; }
+            e.op = c;
+            break;
+        }
+    }
+    pass 5i32;
+};
+
 func:parameter = int32(Field->:f, int64:src, int64->:pos, bool:quoted, int32:flags,
                        int64->:envp, Heap->:h, Errors->:err) never fails {
     wild uint8->:s = #wild_ptr<uint8>(src);
     int64:i = <-pos;
+    if (s[i] == 40u8 && s[i+1i64] == 40u8) {
+        int64:p = raw c_malloc(64i64*#size_of<Expression>(),h,@err.code);
+        if (p == 0i64) { pass 1i32; }
+        int64:v = 0i64;
+        int32:rc = raw arithmetic(#wild_ptr<Expression>(p),src,pos,@v,flags,envp,h,err);
+        drop dispose(h,p);
+        if (rc != 0i32) { pass rc; }
+        pass raw decimal_text(f,v,quoted,h,err);
+    }
     if (s[i] == 40u8) { pass 4i32; }
     bool:brace = s[i] == 123u8;
     if (brace) { i = i + 1i64; }
@@ -174,17 +304,23 @@ func:parameter = int32(Field->:f, int64:src, int64->:pos, bool:quoted, int32:fla
     (<-pos) = i;
     if (v == 0i64 && (flags & 32i32) != 0i32) { pass 3i32; }
     if (length) {
-        int64:divisor = 1i64;
-        while (divisor <= n/10i64) unbounded { divisor = divisor*10i64; }
-        if (f.space && (raw flush(f,h,err)) != 0i32) { pass 1i32; }
-        while (divisor > 0i64) decreases divisor {
-            if (!(raw put(f,(48i64 + n/divisor % 10i64) =>! uint8,quoted,h,err))) { pass 1i32; }
-            divisor = divisor / 10i64;
+        if (f.utf && n != 0i64) {
+            int64:at = 0i64;
+            int64:count = 0i64;
+            State:state = State{pending:0i32,value:0u32};
+            while (at < n) unbounded {
+                int64:k = raw decode_scalar(#wild_ptr<uint8>(v+at),(n-at) =>! uint64,
+                                             (@state) =>! wild State->,true,@err.code);
+                if (k <= 0i64) { pass 5i32; }
+                at = at+k;
+                count = count+1i64;
+            }
+            n = count;
         }
-        pass 0i32;
+        pass raw decimal_text(f,n,quoted,h,err);
     }
     if (n == 0i64) { pass 0i32; }
-    pass raw substitute(f,v,n,quoted,h,err);
+    pass raw substitute(f,#wild_ptr<uint8>(v),n,quoted,h,err);
 };
 
 func:tilde = int32(Field->:f, int64:src, int64->:pos, int64:home, int64:path,
@@ -220,7 +356,7 @@ func:tilde = int32(Field->:f, int64:src, int64->:pos, int64:home, int64:path,
     }
     (<-pos) = i;
     f.active = true;
-    int32:status = raw substitute(f,dir,raw c_strlen(#wild_ptr<uint8>(dir)),true,h,err);
+    int32:status = raw substitute(f,#wild_ptr<uint8>(dir),raw c_strlen(#wild_ptr<uint8>(dir)),true,h,err);
     drop dispose(h,area);
     pass status;
 };
@@ -279,7 +415,7 @@ func:parse = int32(Field->:f, int64:src, int32:flags, int64->:envp, int64:home,
 };
 
 pub func:c_wordexp = int32(int64:src, Words->:w, int32:flags, int64->:envp, int64:dot,
-                           int64:home, int64:ifs, int64:path, Heap->:h, Thread->:self, Errors->:err) never fails {
+                           int64:home, int64:ifs, int64:path, int64:encoding, Heap->:h, Thread->:self, Errors->:err) never fails {
     bool:append = (flags & 2i32) != 0i32;
     bool:reuse = (flags & 8i32) != 0i32;
     if (!append && !reuse) { w.count = 0i64; w.items = 0i64; }
@@ -287,7 +423,7 @@ pub func:c_wordexp = int32(int64:src, Words->:w, int32:flags, int64->:envp, int6
     if (offset < 0i64 || offset > 17592186044414i64) { pass 1i32; }
     if ((flags & ~63i32) != 0i32 || (append && reuse)) { pass 5i32; }
     Field:f = Field{data:0i64,used:0i64,capacity:0i64,dot:dot,ifs:raw c_getenv(ifs,envp),
-                    active:false,magic:false,space:false,out:raw empty_paths()};
+                    active:false,magic:false,space:false,utf:encoding == 4i64,out:raw empty_paths()};
     int64:before = is (append) : w.count : 0i64;
     f.out.offset = offset+before;
     int32:rc = raw parse(@f,src,flags,envp,raw c_getenv(home,envp),path,h,self,err);

@@ -2,6 +2,7 @@
 #include <wordexp.h>
 #include <stdio.h>
 #include <stdlib.h>
+#include <locale.h>
 #include <string.h>
 #include <unistd.h>
 #define CHECK(x) do { if (!(x)) { fprintf(stderr,"words line %d\n",__LINE__); _Exit(1); } } while (0)
@@ -38,6 +39,16 @@ static void reject(void)
     CHECK(!wordexp("~ana/bin ~nobody /~ana",&w,0) && w.we_wordc==3);
     CHECK(!strcmp(w.we_wordv[0],"/a/bin") && !strcmp(w.we_wordv[1],"~nobody") && !strcmp(w.we_wordv[2],"/~ana"));
     wordfree(&w);
+    CHECK(wordexp("$((1/0))",&w,0)==WRDE_SYNTAX);
+    CHECK(wordexp("$((bad+1))",&w,WRDE_UNDEF)==WRDE_BADVAL);
+    CHECK(wordexp("$((0x))",&w,0)==WRDE_SYNTAX);
+    CHECK(wordexp("$((1+$(touch marker)))",&w,0)==WRDE_CMDSUB && access("marker",F_OK)==-1);
+    CHECK(!setenv("N","-17",1) && !wordexp("$((N/$N-1)) $((0xf + 03)) $((-7%2))",&w,WRDE_NOCMD));
+    CHECK(w.we_wordc==3 && !strcmp(w.we_wordv[0],"0") && !strcmp(w.we_wordv[1],"18") && !strcmp(w.we_wordv[2],"-1"));
+    wordfree(&w);
+    CHECK(!setenv("W","é😀",1) && setlocale(LC_CTYPE,"C.UTF-8"));
+    CHECK(!wordexp("${#W}",&w,WRDE_NOCMD) && w.we_wordc==1 && !strcmp(w.we_wordv[0],"2"));
+    wordfree(&w);
     CHECK(!setenv("IFS"," ,",1) && !setenv("LIST"," ,ab,, cd ,e, ",1));
     CHECK(!wordexp("$LIST",&w,0) && w.we_wordc==5);
     CHECK(!*w.we_wordv[0] && !strcmp(w.we_wordv[1],"ab") && !*w.we_wordv[2]);
@@ -64,6 +75,9 @@ int main(void)
     show(&w,0);
     wordfree(&w);
     CHECK(!wordexp("$MISSING \"$MISSING\" ${MISSING:-alt} ${VALUE:+yes} ${#VALUE} \\$VALUE",&w,0));
+    show(&w,0);
+    wordfree(&w);
+    CHECK(!wordexp("x$((2+3*4)) $(((2+3)*4)) $((21/3-9))",&w,0));
     show(&w,0);
     wordfree(&w);
     char buf[4099];

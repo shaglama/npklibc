@@ -11,7 +11,7 @@ SIGNATURES = {
     "loader": {"__npk_load": "i64 addr i64 i64 i64"},
     "relocate": {"__npk_relocate": "i64 ptr i64 i64 ptr"},
     "words": {
-        "wordexp": "i32 addr ptr i32:environ &dot &home_key &ifs_key &__npk_passwd_path heap current errno",
+        "wordexp": "i32 addr ptr i32:environ &dot &home_key &ifs_key &__npk_passwd_path encoding heap current errno",
         "wordfree": "void ptr:heap",
     },
     "regex": {

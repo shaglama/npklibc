@@ -25,6 +25,32 @@
 #include <arpa/inet.h>
 #include <poll.h>
 #include <sys/epoll.h>
+#include <grp.h>
+#include <pwd.h>
+#include <regex.h>
+#include <wordexp.h>
+#include <iconv.h>
+_Static_assert(sizeof(regmatch_t)==16 && sizeof(regex_t)==32 && sizeof(wordexp_t)==24, "Unix text layout");
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || _POSIX_C_SOURCE >= 199506L || _XOPEN_SOURCE >= 500
+_Static_assert(sizeof(&getgrnam_r) && sizeof(&getpwuid_r), "reentrant lookup");
+#else
+int getgrnam_r, getpwuid_r;
+#endif
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || _XOPEN_SOURCE >= 500
+_Static_assert(sizeof(&getpwent) && sizeof(&endgrent), "account enumeration");
+#else
+int getpwent, endgrent;
+#endif
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_BSD_SOURCE)
+_Static_assert(REG_STARTEND && sizeof(&getgrouplist) && sizeof(&setgroups), "extension profile");
+#else
+int REG_STARTEND, getgrouplist, setgroups;
+#endif
+#ifdef _GNU_SOURCE
+_Static_assert(sizeof(&getgrent_r) && sizeof(&fgetpwent_r), "GNU enumeration");
+#else
+int getgrent_r, fgetpwent_r;
+#endif
 #if defined(_GNU_SOURCE) || _POSIX_C_SOURCE >= 202405L || _XOPEN_SOURCE >= 800
 _Static_assert(sizeof(&accept4) && sizeof(&ppoll), "extended socket and poll interfaces");
 #else
