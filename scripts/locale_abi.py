@@ -1,25 +1,30 @@
-"""Static data for the two built-in locale profiles and their C interfaces."""
+"""Build locale data once. The target never needs the host locale archive."""
+import json
+from pathlib import Path
 
 CATEGORIES = "LC_CTYPE LC_NUMERIC LC_TIME LC_COLLATE LC_MONETARY LC_MESSAGES".split()
 
 
 def strings(name, rows):
     for i, text in enumerate(rows):
-        print(f'@{name}_{i} = private constant [{len(text)+1} x i8] c"{text}\\00"')
+        data = text.encode("utf-8")
+        if b"\0" in data:
+            raise ValueError("embedded NUL in locale data")
+        encoded = "".join(f"\\{b:02X}" for b in data)
+        print(f'@{name}_{i} = private constant [{len(data)+1} x i8] c"{encoded}\\00"')
     entries = ", ".join(f"ptr @{name}_{i}" for i in range(len(rows)))
     print(f"@{name} = internal constant [{len(rows)} x ptr] [{entries}]")
 
 
 def tables(words):
-    # Each immutable locale_t addresses one slot in the name table.
-    # The short names at the two ends also serve single-category queries.
+    spec = json.loads(Path("data/en_US.json").read_text())
+    # A handle is an aligned address in zero-fill storage. Compose category
+    # names on demand instead of embedding 729 mostly identical strings.
     print("@process_locale = internal global i64 0, align 8")
-    names = ["C"]
-    for mask in range(1,63):
-        names.append(";".join(key+"="+("C.UTF-8" if mask & (1<<i) else "C")
-                              for i,key in enumerate(CATEGORIES)))
-    strings("lc_names",names+["C.UTF-8"])
-    strings("lc_keys",CATEGORIES+["LC_ALL","LANG","POSIX","C.UTF8"])
+    print("@lc_slots = internal global [4096 x i64] zeroinitializer")
+    print("@lc_reply = internal thread_local(initialexec) global [192 x i8] zeroinitializer")
+    strings("lc_names", ["C","C.UTF-8",spec["name"]])
+    strings("lc_keys",CATEGORIES+["LC_ALL","LANG","POSIX","C.UTF8",spec["name"].replace("-","")])
 
     # Items 0..43 of LC_TIME use the same words and templates as strftime.
     strings("lc_abbr",[word[:3] for word in words[:19]])
@@ -30,10 +35,20 @@ def tables(words):
     refs.extend(f"ptr getelementptr (i8, ptr @dates, i64 {i})" for i in (304,320))
     refs.extend(f"ptr getelementptr (i8, ptr @dates, i64 {336+32*i})" for i in (4,3,1,5))
     print(f"@lc_time = internal constant [44 x ptr] [{', '.join(refs)}]")
-    strings("lc_text",["",".","ANSI_X3.4-1968","UTF-8","-","^[yY]","^[nN]"])
-    fields = ", ".join(["ptr @lc_text_1"]+["ptr @lc_text_0"]*9)
-    print("@lc_conv = internal global { [10 x ptr], [14 x i8] } "
-          f'{{ [10 x ptr] [{fields}], [14 x i8] c"' + "\\7F"*14 + '" }')
+    strings("lc_text",["",".","ANSI_X3.4-1968","UTF-8","-","^[yY]","^[nN]",
+                       spec["decimal"],spec["thousands"],bytes(spec["grouping"]).decode("ascii"),
+                       spec["international"],spec["currency"],spec["negative"],
+                       "-"+spec["currency"],spec["yes"],spec["no"]])
+    for i in range(4):
+        refs = [7,8,9] if i&1 else [1,0,0]
+        refs += [10,11,7,8,9,0,12] if i&2 else [0]*7
+        fields = ", ".join(f"ptr @lc_text_{j}" for j in refs)
+        digits = spec["fraction_digits"]
+        values = [digits,digits,1,0,1,0,1,1,1,0,1,0,1,1] if i&2 else [127]*14
+        data = "".join(f"\\{b:02X}" for b in values)
+        print(f'@lc_conv_{i} = internal global {{ [10 x ptr], [14 x i8] }} '
+              f'{{ [10 x ptr] [{fields}], [14 x i8] c"{data}" }}')
+    print("@lc_conv = internal constant [4 x ptr] [ptr @lc_conv_0, ptr @lc_conv_1, ptr @lc_conv_2, ptr @lc_conv_3]")
 
 
 # These operations have identical data in C and C.UTF-8. Call the

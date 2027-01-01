@@ -108,7 +108,7 @@ static int environment(void) {
 static int bad_names(void) {
     static char long_name[8194];
     memset(long_name,'a',sizeof long_name-1);
-    const char *const bad[]={"C.","C.utf","C.UTF-8x","UTF-8","en_US.UTF-8","/tmp/C","C;C",
+    const char *const bad[]={"C.","C.utf","C.UTF-8x","UTF-8","en_XX.UTF-8","/tmp/C","C;C",
         "LC_CTYPE=C;LC_TIME=C","LC_CTYPE=C;LC_CTYPE=C;LC_TIME=C;LC_COLLATE=C;LC_MONETARY=C;LC_MESSAGES=C",long_name};
     CHECK(setlocale(LC_ALL,"C") && setlocale(LC_NUMERIC,"C.UTF-8"));
     locale_t loc=newlocale(LC_CTYPE_MASK,"C.utf-8",0);
@@ -162,8 +162,43 @@ static int extensions(void) {
     freelocale(loc);
     return 0;
 }
+static int profiles(void) {
+    const char *names[]={"C","C.UTF-8","en_US.UTF-8"};
+    for (int i=0;i<729;i++) {
+        int n=i,which[6];
+        for (int j=0;j<6;j++,n/=3) {
+            which[j]=n%3;
+            CHECK(setlocale(category[j],names[which[j]]));
+        }
+        char saved[192];
+        CHECK(strlen(setlocale(LC_ALL,NULL))<sizeof saved);
+        strcpy(saved,setlocale(LC_ALL,NULL));
+        locale_t loc=newlocale(LC_ALL_MASK,saved,NULL);
+        CHECK(loc && setlocale(LC_ALL,"C"));
+        CHECK(uselocale(loc)==LC_GLOBAL_LOCALE);
+        for (int j=0;j<6;j++) {
+            CHECK(EQ(setlocale(category[j],NULL),"C"));
+            CHECK(EQ(nl_langinfo_l(NL_LOCALE_NAME(category[j]),loc),names[which[j]]));
+        }
+        struct lconv *c=localeconv();
+        CHECK(MB_CUR_MAX==(which[0]?4u:1u));
+        CHECK(EQ(c->thousands_sep,which[1]==2?",":"") && EQ(nl_langinfo(THOUSEP),c->thousands_sep));
+        CHECK(EQ(c->grouping,which[1]==2?"\3\3":""));
+        CHECK(EQ(c->currency_symbol,which[4]==2?"$":""));
+        CHECK(EQ(c->int_curr_symbol,which[4]==2?"USD ":"") && c->frac_digits==(which[4]==2?2:CHAR_MAX));
+        CHECK(EQ(nl_langinfo(CRNCYSTR),which[4]==2?"-$":"-"));
+        CHECK(EQ(nl_langinfo(YESSTR),which[5]==2?"yes":""));
+        CHECK(uselocale(LC_GLOBAL_LOCALE)==loc && !*localeconv()->thousands_sep);
+        freelocale(loc);
+        CHECK(setlocale(LC_ALL,saved) && EQ(setlocale(LC_ALL,0),saved));
+    }
+    CHECK(!clearenv() && !setenv("LANG","en_US.utf8",1) && !setenv("LC_NUMERIC","C",1));
+    CHECK(setlocale(LC_ALL,"") && !*nl_langinfo(THOUSEP) && EQ(nl_langinfo(CRNCYSTR),"-$"));
+    CHECK(setlocale(LC_ALL,"C"));
+    return 0;
+}
 int main(void) {
     CHECK(!global(0) && !current(0));
-    CHECK(!combinations() && !environment() && !bad_names() && !extensions());
+    CHECK(!combinations() && !environment() && !bad_names() && !extensions() && !profiles());
     return 0;
 }
