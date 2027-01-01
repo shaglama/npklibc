@@ -122,7 +122,10 @@ def exercise(root, suite=False, apps=True):
             launch(app, "modules", b"LPplLPpl")
             launch(app, "resident modules", b"LPpl", "exit")
             launch(app, "nodelete", b"LPpl", "keep")
-            launch(app, "deferred module callback", b"LPXpl", "deferred")
+            for callback, trace in (("retain", b"LPXpl"), ("retain_quick", b"LPX"),
+                                    ("retain_fork", b"LPXpl"), ("retain_key", b"LPTpl"),
+                                    ("retain_tls", b"LPTpl")):
+                launch(app, "module callback "+callback, trace, callback)
             # Spoil PT_DYNAMIC after the image has passed load mapping.
             damaged = bytearray((out/"plugin.so").read_bytes())
             count, = struct.unpack_from("<H", damaged, 56)

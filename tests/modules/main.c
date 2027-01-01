@@ -5,6 +5,7 @@
 #include <string.h>
 #include <stdio.h>
 #include <unistd.h>
+#include <sys/wait.h>
 
 static char events[256];
 static int n;
@@ -38,6 +39,14 @@ static int problem(const char *key)
     return s && strstr(s,key) && !dlerror();
 }
 #ifdef NPK
+/* The worker closes the only handle before its destructor runs. */
+static void *register_and_close(void *name)
+{
+    call retain=(call)dlsym(plugin,name);
+    if (!retain || retain() || dlclose(plugin) || strcmp(events,"LP")) _Exit(37);
+    return NULL;
+}
+
 /* Keep one worker alive across more generations than the slot count. */
 static void *persistent(void *unused)
 {
@@ -99,9 +108,25 @@ int main(int argc,char **argv)
     if (strcmp(events,"LP")) return 6;
     if (!strcmp(argv[1],"exit")) return 0;
 #ifdef NPK
-    if (!strcmp(argv[1],"deferred")) {
-        call retain=(call)dlsym(plugin,"retain");
+    if (!strcmp(argv[1],"retain_key") || !strcmp(argv[1],"retain_tls")) {
+        pthread_t thread;
+        if (pthread_create(&thread,NULL,register_and_close,argv[1]) || pthread_join(thread,NULL)) return 38;
+        return strcmp(events,"LPT")!=0;
+    }
+    if (!strcmp(argv[1],"retain") || !strcmp(argv[1],"retain_quick") || !strcmp(argv[1],"retain_fork")) {
+        call retain=(call)dlsym(plugin,argv[1]);
         if (!retain || retain() || dlclose(plugin) || strcmp(events,"LP")) return 32;
+        if (!strcmp(argv[1],"retain_quick")) quick_exit(0);
+        if (!strcmp(argv[1],"retain_fork")) {
+            pid_t child=fork();
+            if (child<0) return 39;
+            if (!child) {
+                void *h=dlopen("plugin.so",RTLD_NOW|RTLD_NOLOAD);
+                _Exit(!h || dlclose(h) || strcmp(events,"LPX"));
+            }
+            int status;
+            if (waitpid(child,&status,0)!=child || !WIFEXITED(status) || WEXITSTATUS(status)) return 40;
+        }
         return 0;
     }
     if (!strcmp(argv[1],"keep")) {

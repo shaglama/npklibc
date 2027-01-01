@@ -227,10 +227,12 @@ def artifacts(root):
     subprocess.run(["gcc", *WARNINGS, *LOCAL, "-fsyntax-only", "tests/layout.c"], check=True)
     for flags in ([], ["-D_POSIX_C_SOURCE=200809L"], ["-D_POSIX_C_SOURCE=202405L"], ["-D_GNU_SOURCE"]):
         subprocess.run(["gcc", *WARNINGS, *LOCAL, *flags, "-fsyntax-only", "tests/profiles.c"], check=True)
-    for cc, feature in product(("gcc","clang"), ("", "_POSIX_C_SOURCE=200809L", "_XOPEN_SOURCE=500",
-                                                "_DEFAULT_SOURCE", "_LARGEFILE64_SOURCE", "_GNU_SOURCE")):
+    for cc, feature in product(("gcc", "clang"), ("", "_POSIX_C_SOURCE=200809L", "_POSIX_C_SOURCE=202405L",
+                                                 "_XOPEN_SOURCE=500", "_DEFAULT_SOURCE",
+                                                 "_LARGEFILE64_SOURCE", "_GNU_SOURCE")):
         flags = ["-D"+feature] if feature else []
-        subprocess.run([cc, *WARNINGS, *LOCAL, *flags, "-fsyntax-only", "tests/message_profiles.c", "tests/modules/profiles.c"], check=True)
+        subprocess.run([cc, *WARNINGS, *LOCAL, *flags, "-fsyntax-only",
+                        "tests/message_profiles.c", "tests/modules/profiles.c"], check=True)
     for cc, feature in product(("gcc","clang"), ("", "_POSIX_C_SOURCE=199506L", "_POSIX_C_SOURCE=200112L",
                                                 "_XOPEN_SOURCE=600", "_DEFAULT_SOURCE", "_GNU_SOURCE")):
         flags = ["-D"+feature] if feature else []

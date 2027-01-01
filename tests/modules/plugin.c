@@ -1,6 +1,9 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
 #include <stdlib.h>
+#ifdef NPK
+#include <pthread.h>
+#endif
 
 /* All observable events are recorded by the host. */
 extern void event(int ch);
@@ -16,13 +19,23 @@ __attribute__((constructor)) static void init(void) { event('!'); }
 extern int answer(void);
 int use(void) { return answer(); }
 #else
-#ifdef NPK
-static void deferred(void) { event('X'); }
-int retain(void) { return atexit(deferred); }
-#endif
 extern int leaf(void);
 extern int supply(void);
 _Thread_local int counter=7;
+#ifdef NPK
+extern int __cxa_thread_atexit_impl(void (*)(void *),void *,void *);
+static void deferred(void) { event('X'); }
+static void finish(void *p) { event(p==&counter && counter==7 ? 'T' : '!'); }
+int retain(void) { return atexit(deferred); }
+int retain_quick(void) { return at_quick_exit(deferred); }
+int retain_fork(void) { return pthread_atfork(NULL,NULL,deferred); }
+int retain_tls(void) { return __cxa_thread_atexit_impl(finish,&counter,NULL); }
+int retain_key(void)
+{
+    pthread_key_t key;
+    return pthread_key_create(&key,finish) || pthread_setspecific(key,&counter);
+}
+#endif
 static _Thread_local volatile char pad[8193] __attribute__((aligned(128)));
 int *instance(void)
 {
