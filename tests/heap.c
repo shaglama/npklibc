@@ -55,7 +55,12 @@ int main(int argc, char **argv)
         errno = EDOM;
         CHECK(posix_memalign(&bad, 24, 10) == EINVAL && errno == EDOM);
         CHECK(posix_memalign(&bad, 64, huge) == ENOMEM && !bad && errno == EDOM);
-        CHECK(!aligned_alloc(64, 65) && errno == EINVAL);
+        /* C17 7.22.3.1 (DR 460): size need not be a multiple of alignment. */
+        void *aa = aligned_alloc(64, 65);
+        CHECK(aa && (uintptr_t)aa % 64 == 0);
+        free(aa);
+        CHECK(!aligned_alloc(24, 64) && errno == EINVAL);
+        CHECK(!aligned_alloc(0, 64) && errno == EINVAL);
         void *first = malloc(42), *middle = malloc(42), *last = malloc(42);
         CHECK(first && middle && last);
         uintptr_t address = (uintptr_t)first;

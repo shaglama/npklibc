@@ -164,7 +164,7 @@ malloc calloc realloc free aligned_alloc posix_memalign
 perror strerror strerror_r __xpg_strerror_r
 scanf fscanf sscanf vscanf vfscanf vsscanf
 printf fprintf snprintf sprintf dprintf asprintf vprintf vfprintf vsnprintf vsprintf vdprintf vasprintf
-tmpfile getline getdelim open_memstream fmemopen
+tmpfile tmpnam getline getdelim open_memstream fmemopen
 stdin stdout stderr fopen fdopen freopen fileno fclose fflush setbuf setvbuf fread fwrite
 fgetc getc getchar ungetc fgets fputc putc putchar fputs puts feof ferror clearerr ftell ftello
 fseek fseeko fgetpos fsetpos rewind
@@ -563,6 +563,8 @@ def shell(root):
 def profiles(root):
     if root.name == "O0":
         profile_checks.exercise(root)
+    else:
+        profile_checks.conformance(root)
 
 
 if __name__ == "__main__":
