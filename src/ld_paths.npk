@@ -1,0 +1,175 @@
+// Initial dependency graph. Nodes are appended once, in breadth-first
+// order. Their parent records which search chain first reached them.
+mod:ld_paths;
+use "./ld_image.npk".*;
+use "./ld_dynamic.npk".*;
+use "./start_tls.npk".*;
+
+pub func:prefix = bool(int64:addr, string:pattern) never fails {
+    wild uint8->:src = #wild_ptr<uint8>(addr);
+    for (int64:i in 0i64...pattern.len) {
+        if (src[i] != (pattern.ptr =>! wild uint8->)[i]) { pass false; }
+    }
+    pass true;
+};
+
+func:origin = int64(int64:path, wild uint8->:out, int64:n) never fails {
+    wild uint8->:p = #wild_ptr<uint8>(path);
+    int64:last = -1i64;
+    int64:i = 0i64;
+    while (p[i] != 0u8) unbounded {
+        if (p[i] == 47u8) { last = i; }
+        i = i+1i64;
+    }
+    if (last < 1i64) {
+        if (n >= 4095i64) { pass -1i64; }
+        out[n] = is (last == 0i64) : 47u8 : 46u8;
+        pass n+1i64;
+    }
+    if (last > 4095i64-n) { pass -1i64; }
+    for (int64:j in 0i64...last) { out[n+j] = p[j]; }
+    pass n+last;
+};
+
+func:expand = int64(int64:owner, int64:addr, int64:size, wild uint8->:out) never fails {
+    wild uint8->:src = #wild_ptr<uint8>(addr);
+    int64:n = 0i64;
+    int64:i = 0i64;
+    while (i < size) unbounded {
+        if (src[i] == 36u8) {
+            if (raw prefix(addr+i,"$ORIGIN")) { i = i+7i64; }
+            else if (raw prefix(addr+i,"${ORIGIN}")) { i = i+9i64; }
+            else { pass -1i64; }
+            n = raw origin(owner,out,n);
+            if (n < 0i64) { pass -1i64; }
+        } else {
+            if (n == 4095i64) { pass -1i64; }
+            out[n] = src[i];
+            n = n+1i64;
+            i = i+1i64;
+        }
+    }
+    pass n;
+};
+
+func:search = int64(int64:list, int64:owner, int64:name, int64:path) never fails {
+    wild uint8->:dirs = #wild_ptr<uint8>(list);
+    wild uint8->:out = #wild_ptr<uint8>(path);
+    wild uint8->:lib = #wild_ptr<uint8>(name);
+    int64:start = 0i64;
+    while (true) unbounded {
+        int64:stop = start;
+        while (dirs[stop] != 0u8 && dirs[stop] != 58u8) unbounded { stop = stop+1i64; }
+        int64:n = raw expand(owner,list+start,stop-start,out);
+        if (n >= 0i64 && n < 4095i64) {
+            if (n > 0i64 && out[n-1i64] != 47u8) { out[n] = 47u8; n = n+1i64; }
+            int64:j = 0i64;
+            while (n < 4095i64 && lib[j] != 0u8) unbounded {
+                out[n] = lib[j];
+                n = n+1i64;
+                j = j+1i64;
+            }
+            if (lib[j] == 0u8) {
+                out[n] = 0u8;
+                int64:file = sys(2i64,path,526336i64,0i64) ?| -1i64;
+                if (file >= 0i64) { pass file; }
+            }
+        }
+        if (dirs[stop] == 0u8) { break; }
+        start = stop+1i64;
+    }
+    pass -1i64;
+};
+
+func:locate = int64(Graph->:g, int64:parent, int64:name, int64:path) never fails {
+    Object->:obj = @g.objects[parent];
+    wild uint8->:lib = #wild_ptr<uint8>(name);
+    int64:n = 0i64;
+    bool:direct = false;
+    while (lib[n] != 0u8) unbounded {
+        if (lib[n] == 47u8) { direct = true; }
+        n = n+1i64;
+    }
+    if (direct) {
+        wild uint8->:out = #wild_ptr<uint8>(path);
+        n = raw expand(obj.path,name,n,out);
+        if (n < 0i64) { pass -1i64; }
+        out[n] = 0u8;
+        pass sys(2i64,path,526336i64,0i64) ?| -1i64;
+    }
+    bool:runpath = raw tagged(obj,29i64);
+    if (!runpath) {
+        int64:i = parent;
+        while (i >= 0i64) unbounded {
+            Object->:ancestor = @g.objects[i];
+            if ((raw tagged(ancestor,15i64)) && !(raw tagged(ancestor,29i64))) {
+                int64:file = raw search(ancestor.strings+ancestor.tags[15i64],ancestor.path,name,path);
+                if (file >= 0i64) { pass file; }
+            }
+            i = ancestor.parent;
+        }
+    }
+    if (g.env != 0i64) {
+        int64:file = raw search(g.env,g.objects[0i64].path,name,path);
+        if (file >= 0i64) { pass file; }
+    }
+    if (runpath) { pass raw search(obj.strings+obj.tags[29i64],obj.path,name,path); }
+    pass -1i64;
+};
+
+func:admit = bool(Graph->:g, int64:file, int64:parent, int64:name, Layout->:plan) never fails {
+    if ((sys(5i64,file,g.temp) ?| -1i64) != 0i64) { pass false; }
+    wild int64->:stat = #wild_ptr<int64>(g.temp);
+    if ((stat[3i64] & 61440i64) != 32768i64) { pass false; }
+    for (int64:i in 0i64...g.count) {
+        if (g.objects[i].dev == stat[0i64] && g.objects[i].ino == stat[1i64]) { pass true; }
+    }
+    if (g.count >= 64i64) { pass false; }
+    Object->:obj = @g.objects[g.count];
+    obj.path = g.paths+g.count*4096i64;
+    obj.name = name;
+    obj.parent = parent;
+    obj.dev = stat[0i64];
+    obj.ino = stat[1i64];
+    if (!(raw map_file(obj,file,stat[6i64],g.temp)) || !(raw segments(obj,plan,false)) ||
+        !(raw metadata(obj,false))) { pass false; }
+    g.count = g.count+1i64;
+    pass true;
+};
+
+func:needed = bool(Graph->:g, int64:parent, int64:name, Layout->:plan) never fails {
+    if (name == 0i64) { pass false; }
+    wild uint8->:s = #wild_ptr<uint8>(name);
+    if (s[0i64] == 0u8) { pass false; }
+    for (int64:i in 0i64...g.count) {
+        Object->:prev = @g.objects[i];
+        if ((raw same(prev.name,name)) ||
+            ((raw tagged(prev,14i64)) && (raw same(prev.strings+prev.tags[14i64],name)))) { pass true; }
+    }
+    // The extra path slot lets us check an alias even with a full graph.
+    int64:file = raw locate(g,parent,name,g.paths+g.count*4096i64);
+    g.detail = name;
+    if (file < 0i64) { g.reason = 1i64; pass false; }
+    bool:ok = raw admit(g,file,parent,name,plan);
+    discard(sys(3i64,file) ?| -1i64);
+    pass ok;
+};
+
+pub func:dependencies = bool(Graph->:g, Layout->:plan) never fails {
+    int64:i = 0i64;
+    while (i < g.count) unbounded {
+        Object->:obj = @g.objects[i];
+        wild int64->:tags = #wild_ptr<int64>(obj.im.base+obj.im.dynamic);
+        for (int64:j in 0i64...(obj.im.bytes/16i64)) {
+            int64:k = tags[2i64*j];
+            if (k == 0i64) { break; }
+            if (k == 1i64) {
+                g.detail = obj.name;
+                int64:name = raw name_at(obj,tags[2i64*j+1i64]);
+                if (!(raw needed(g,i,name,plan))) { pass false; }
+            }
+        }
+        i = i+1i64;
+    }
+    pass true;
+};

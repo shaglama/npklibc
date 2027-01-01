@@ -4,10 +4,9 @@ import argparse
 import csv
 import os
 from pathlib import Path
-from statistics import median
 import subprocess
 import sys
-from time import perf_counter_ns
+from startup import sample
 sys.path.insert(0, str(Path("tests").resolve()))
 from cc import compile_c, LOCAL, WARNINGS
 from pie_checks import link, native, PACK
@@ -42,20 +41,6 @@ def programs(count):
             else:
                 native(path, lib, "O2", source)
             yield lib, mode, path
-
-
-def sample(path):
-    # wait4 reports this child's user + system CPU. The parent stays out
-    # of that measurement. Record wall time separately, including spawn.
-    times = []
-    for _ in range(31):
-        start = perf_counter_ns()
-        pid = os.posix_spawn(path, [str(path)], {"LC_ALL": "C"})
-        _, status, usage = os.wait4(pid, 0)
-        times.append(((usage.ru_utime + usage.ru_stime)*1e6, (perf_counter_ns()-start)/1000))
-        if status:
-            raise SystemExit(f"{path} failed with wait status {status}")
-    return [round(median(group), 3) for group in zip(*times)]
 
 
 with (out / "samples.csv").open("w", newline="") as f:

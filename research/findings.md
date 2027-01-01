@@ -1113,3 +1113,48 @@ strace -qq -c build/bench/pie/npklibc-rela-65536
 ```
 
 The default `scripts/bench.sh` run includes the standalone string probe and the current startup measurements.
+
+## N34 — Shared startup
+
+The [first interpreter](https://github.com/shaglama/npklibc/commit/ae6b75ba383cf581fb4a0b036e361eaf4c1164ac) read each candidate symbol name in load order for each import. The [bounded lookup](../src/ld_bind.npk) computes the SysV and GNU hashes together in a wider integer with arithmetic checks enabled. It follows the appropriate bucket and chain in each image. A one-symbol launch costs about the same. At 1,024 distinct data imports this reduced median child CPU time by a factor of 12.8 on CPU 0 and 13.1 on CPU 3.
+
+### What the measurements cover
+
+[The runner](loader.py) builds one PIC caller and one GNU-hashed library per size. Each pointer requires a data relocation to a different external symbol. The program reads through every pointer and checks the integer value. Each libc gets its own entry files, interpreter and eager link. The timed [fresh process](startup.py) includes setup, binding, the verification loop and exit. It excludes parent CPU time. After a warm-up, rotate the order of the variants and take the median of seven batches of 31 launches. Each batch reports median child user plus system CPU and elapsed time separately.
+
+Measured December 31, 2026 (local time), Linux 7.0.0-56-generic on an Intel Xeon Gold 6146. Logical CPUs 0 and 3 share one host. GCC 15.2.0, LLVM and LLD 20.1.8, [pinned Nitpick](../.github/ci/pins.env) at `2ab8d2c4`, musl 1.2.5-3build1 and glibc 2.43. Numbers below are microseconds of CPU per process. The [CPU 0](2026-12-31-loader-cpu0.csv) and [CPU 3](2026-12-31-loader-cpu3.csv) samples use the final build. The [two earlier runs](2026-12-31-loader-pilots.csv) include a noisy one-symbol batch on CPU 0 and predate the final ELF version check.
+
+| CPU | Imports | First interpreter | Hash lookup | musl | glibc |
+| ---: | ---: | ---: | ---: | ---: | ---: |
+| 0 | 1 | 422 | 423 | 387 | 756 |
+| 0 | 128 | 473 | 388 | 346 | 702 |
+| 0 | 1,024 | 7,141 | 556 | 466 | 895 |
+| 3 | 1 | 412 | 412 | 374 | 750 |
+| 3 | 128 | 518 | 420 | 381 | 758 |
+| 3 | 1,024 | 6,926 | 527 | 435 | 802 |
+
+At 1,024 imports, the seven medians spanned 542–571 µs on CPU 0 and 522–537 µs on CPU 3. This was 34–38% less CPU than glibc and 19–21% more than musl. That gap exceeds the [10% tuning target](../docs/testing.md#performance-method). At one import the gap to musl was about 10%. Absolute costs varied between runs on this shared machine. Compare within each row and repeat on another machine before generalizing.
+
+A separate syscall trace counted 35 calls for npklibc and 18 for musl at 1,024 imports. The former maps a separate libc, reserves image ranges and switches stacks. The latter uses its interpreter as libc. The npklibc interpreter is 18,504 bytes and the library is 728,792 bytes on disk. Try a GNU bloom filter for frequent misses and measure mapping costs separately before changing the startup layout.
+
+### Compatibility findings
+
+- The previous local-exec TLS references in five libc scratch buffers prevented a shared link. Initial-exec references work for these permanent modules and still link in both static modes. Revisit the model for modules loaded after worker creation.
+- GNU ld 2.46 produced an import-only DSO with two dynamic symbols and no nonempty GNU hash bucket. Its first hashed index was one. LLD and npkld used two. The [reader](../src/ld_dynamic.npk) bounds additional imports by the following string table in this layout. The [graph test](../tests/loader_checks.py) reproduces it.
+- Musl reused the `inet_ntoa` result buffer across threads. The [comparison](../tests/loader/main.c) checks the returned address text immediately on all three libraries and retained per-thread text only on npklibc.
+
+**Independent string control.** [Seven samples](2026-12-31-loader-concat.csv) of the standalone [concat probe](concat.npk) gave median elapsed times of 2,484, 2,116 and 13,716 ns for 2,047, 2,048 and 2,049 output bytes. The last step was 6.5×. The [N01 boundary](#n01--the-string-construction-boundary) is still visible. The loader builds paths in a bounded byte buffer. Repeat the control when the compiler or builder changes.
+
+### Reproduce shared startup
+
+Run `scripts/bench.sh` for the current variants. For the comparison below, build commit `ae6b75b` with `scripts/build.sh -O2` in a separate export and put its `dcrt1.o`, `ld-npk.so.1` and `libnpkc.so.1` in `build/loader-base`. Keep the project LLVM tools on PATH.
+
+```sh
+for cpu in 0 3; do
+    taskset -c "$cpu" python3 research/loader.py --base build/loader-base
+    cp build/bench/loader/samples.csv "build/bench/loader/cpu$cpu.csv"
+done
+readelf -rW build/bench/loader/npklibc-1024 | grep -c R_X86_64_64
+strace -qq -c build/bench/loader/npklibc-1024
+strace -qq -c build/bench/loader/musl-1024
+```

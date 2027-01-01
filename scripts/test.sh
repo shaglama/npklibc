@@ -8,7 +8,7 @@ python3 scripts/check-plan.py
 scripts/reference.sh
 BUILD_VA_PROBE=1 scripts/build.sh -O0
 BUILD_VA_PROBE=1 scripts/build.sh -O2
-artifacts=(libc.a crt1.o libc-pie.a rcrt1.o)
+artifacts=(libc.a crt1.o libc-pie.a rcrt1.o dcrt1.o ld-npk.so.1 libnpkc.so.1)
 for file in "${artifacts[@]}"; do cp "build/O2/$file" "build/O2/first-$file"; done
 scripts/build.sh -O2
 for file in "${artifacts[@]}"; do cmp "build/O2/first-$file" "build/O2/$file"; done

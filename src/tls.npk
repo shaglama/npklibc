@@ -1,9 +1,10 @@
-// Static x86-64 TLS, variant II. Positive offsets from FS are private.
-// Initializers live at negative offsets fixed by the static linker.
+// x86-64 startup TLS, variant II. Positive offsets from FS are private.
+// Negative offsets come from the static linker or interpreter.
 mod:tls;
+use "./start_tls.npk".*;
 
 pub struct:Image = {
-    int64:source; int64:bytes; int64:distance; int64:alignment; uint64:canary;
+    int64:source; int64:bytes; int64:distance; int64:alignment; uint64:canary; int64:templates;
 };
 
 pub struct:Thread = {
@@ -109,7 +110,15 @@ pub func:make_record = int64(int64:stack_low, Image->:image, int64:spare) never 
     }
     int64:tp = (base + 4096i64 + image.distance + mask) & (~mask);
     // Fresh mappings and successfully discarded private pages start zeroed.
-    if (image.bytes != 0i64) {
+    if (image.templates != 0i64) {
+        wild Layout->:plan = #wild_ptr<Layout>(image.templates);
+        for (int64:j in 0i64...plan.count) {
+            Chunk:c = plan.parts[j];
+            uint8[]:src = #wild_slice<uint8>(#wild_ptr<uint8>(c.source), c.bytes);
+            uint8[]:dst = #wild_slice<uint8>(#wild_ptr<uint8>(tp - c.distance), c.bytes);
+            for (int64:i in 0i64...src.len) { dst[i] = src[i]; }
+        }
+    } else if (image.bytes != 0i64) {
         uint8[]:src = #wild_slice<uint8>(#wild_ptr<uint8>(image.source), image.bytes);
         uint8[]:dst = #wild_slice<uint8>(#wild_ptr<uint8>(tp - image.distance), image.bytes);
         for (int64:i in 0i64...src.len) { dst[i] = src[i]; }
@@ -130,8 +139,15 @@ pub func:c_tls_create = int64(int64:stack_low, Image->:image) never fails {
 
 // crt1 has installed the zeroed bootstrap record and a checked stack.
 // The template is read-only after startup. No heap or libc calls here.
-pub func:c_tls_init = int64(wild int64->:aux, int64:bias, wild Thread->:boot, Image->:image) never fails {
+pub func:c_tls_init = int64(wild int64->:aux, int64:bias, int64:templates, wild Thread->:boot, Image->:image) never fails {
     if (!(raw layout(aux, bias, image))) { pass 0i64; }
+    image.templates = templates;
+    if (templates != 0i64) {
+        wild Layout->:plan = #wild_ptr<Layout>(templates);
+        if (plan.distance < image.distance || plan.alignment < image.alignment) { pass 0i64; }
+        image.distance = plan.distance;
+        image.alignment = plan.alignment;
+    }
     int64:tp = boot.address;
     if (image.distance == 0i64) {
         boot.canary = image.canary;

@@ -1,0 +1,12 @@
+// Read-only handoff from the interpreter. The executable is first in
+// the variant II layout. Keep only nonempty initializer spans for copies.
+mod:start_tls;
+
+pub struct:Chunk = { int64:source; int64:bytes; int64:distance; };
+pub struct:Layout = {
+    int64:entry;
+    int64:distance;
+    int64:alignment;
+    int64:count;
+    Chunk[64]:parts;
+};

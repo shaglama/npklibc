@@ -8,6 +8,7 @@ import wide_abi
 
 # Literal IR types keep the public signatures independent of compiler output.
 SIGNATURES = {
+    "loader": {"__npk_load": "i64 ptr i64"},
     "relocate": {"__npk_relocate": "i64 ptr i64 i64 ptr"},
     "accounts": {
         "getpwuid": "addr i32:heap current &__npk_passwd_path &pwentry",
@@ -246,7 +247,7 @@ SIGNATURES = {
         "__npk_key_pop": "addr ptr:keys current",
     },
     "tls": {
-        "__npk_tls_init": "addr ptr i64:current tls_image",
+        "__npk_tls_init": "addr ptr i64 i64:current tls_image",
         "__npk_tls_create": "addr addr:tls_image",
         "__npk_tls_release": "i32 addr:current",
         "__cxa_thread_atexit_impl": "i32 addr addr addr:current",
@@ -774,7 +775,7 @@ def emit(unit, ir):
     if unit == "net":
         modules.append("inet")
         print("declare ptr @llvm.thread.pointer()")
-        print("@ntoa = internal thread_local(localexec) global [16 x i8] zeroinitializer")
+        print("@ntoa = internal thread_local(initialexec) global [16 x i8] zeroinitializer")
         print("@in6addr_any = constant [16 x i8] zeroinitializer, align 4")
         print("@in6addr_loopback = constant [16 x i8] [" + "i8 0, " * 15 + "i8 1], align 4")
         print("@ntohs = alias i16 (i16), ptr @htons")
@@ -836,7 +837,7 @@ def emit(unit, ir):
             encoded = "".join(f"\\{b:02X}" for b in data)
             print(f'@{name} = {linkage} constant [{len(data)} x i8] c"{encoded}"')
         db_table("__npk_passwd_path", ["/etc/passwd"], 32, "weak hidden")
-        print("@pwentry = internal thread_local(localexec) global [4144 x i8] zeroinitializer, align 8")
+        print("@pwentry = internal thread_local(initialexec) global [4144 x i8] zeroinitializer, align 8")
         db_table("__npk_dbpaths", ["/etc/hosts", "/etc/services", "/etc/resolv.conf"], 32, "weak hidden")
         db_table("gai_errors", ["Success", "Invalid flags", "Name or service not known",
                  "Temporary failure in name resolution", "Non-recoverable failure in name resolution",
@@ -846,9 +847,9 @@ def emit(unit, ir):
                  "System error", "Argument buffer overflow", "Unknown error"])
         db_table("host_errors", ["Unknown resolver error", "Unknown host", "Temporary lookup failure",
                  "Non-recoverable lookup failure", "No address for host"])
-        print("@dbhost = internal thread_local(localexec) global [1792 x i8] zeroinitializer, align 8")
-        print("@dbserv = internal thread_local(localexec) global [1024 x i8] zeroinitializer, align 8")
-        print("@db_herr = internal thread_local(localexec) global i32 0")
+        print("@dbhost = internal thread_local(initialexec) global [1792 x i8] zeroinitializer, align 8")
+        print("@dbserv = internal thread_local(initialexec) global [1024 x i8] zeroinitializer, align 8")
+        print("@db_herr = internal thread_local(initialexec) global i32 0")
         print("define ptr @__h_errno_location() { ret ptr @db_herr }")
         print("declare void @pthread_exit(ptr) noreturn")
         print("@dot = internal global [2 x i8] [i8 46, i8 0]")
@@ -917,13 +918,13 @@ def emit(unit, ir):
         print("@registry = internal global { i32, i32, i64, i64, i64, i64 } zeroinitializer")
         print("@keys = internal global { i32, i32, [1024 x i64], [1024 x i64] } zeroinitializer")
         for struct, shape in {
-            "Image": "i64, i64, i64, i64, i64",
+            "Image": "i64, i64, i64, i64, i64, i64",
             "Thread": "i64, i32, i32, i32, i32, " + "i64, " * 9 + "i32, i32, " + "i64, " * 7 + "i32, i32, i32, i32, [32 x i64]",
             "Page": "i64, i64, [510 x i64]",
         }.items():
             if f'%"npk.tls.{struct}" = type {{ {shape} }}' not in ir:
                 sys.exit(f"unexpected TLS layout for {struct}")
-        print("@tls_image = internal global [5 x i64] zeroinitializer")
+        print("@tls_image = internal global [6 x i64] zeroinitializer")
         print("declare ptr @llvm.thread.pointer()")
     if unit == "finish":
         if '%"npk.finish.Handlers" = type { i64, [64 x i64] }' not in ir:
