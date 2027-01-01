@@ -14,7 +14,15 @@ compile_unit() {
     python3 scripts/abi.py "$unit" "$stem.ll" > "$stem.abi.ll"
     llvm-link --only-needed --internalize "$stem.abi.ll" "$stem.ll" -o "$stem.bc"
     # Keep the freestanding loops from turning into calls back to libc.
-    opt "$level" -disable-simplify-libcalls -verify-each "$stem.bc" -o "$stem.opt.bc"
+    local -a attributes=()
+    if [[ $unit == pthreads && $level == -O2 ]]; then
+        # N36: the pinned Nitpick compiler accepts noinline but omits
+        # the attribute. Keep all checks and outline first-use mapping.
+        attributes+=(--force-attribute=npk.tls.install:noinline
+                     --force-attribute=npk.tls.c_tls_get_addr:alwaysinline
+                     --force-attribute=npk.tls.late_address:alwaysinline)
+    fi
+    opt "$level" "${attributes[@]}" -disable-simplify-libcalls -verify-each "$stem.bc" -o "$stem.opt.bc"
     if [[ $unit != relocate && $unit != loader ]]; then
         llc "$level" -filetype=obj -relocation-model=static -function-sections "$stem.opt.bc" -o "$stem.o"
     fi

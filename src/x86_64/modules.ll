@@ -49,9 +49,7 @@ define ptr @dlopen(ptr %path, i32 %mode) noinline "split-stack" {
 
 define ptr @dlsym(ptr %handle, ptr %symbol) noinline "split-stack" {
   %pc = call ptr @llvm.returnaddress(i32 0)
-  %name = ptrtoint ptr %symbol to i64
-  %rc = call i64 @module_call(i64 2, ptr %handle, i64 %name, ptr %pc)
-  %p = inttoptr i64 %rc to ptr
+  %p = call ptr @__npk_dl_lookup(ptr %handle, ptr %symbol, ptr %pc)
   ret ptr %p
 }
 

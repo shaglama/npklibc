@@ -108,6 +108,11 @@ func:bit = uint64(int64:k) never fails { pass 1u64 << (k =>! uint64); };
 // Use DT_NEEDED edges for dlsym. Additional relocation providers belong
 // to the retention graph only. Never expose unrelated local modules.
 func:scope = NIL(Graph->:g, int64:root, bool:global_first) never fails {
+    if (!global_first && root >= 0i64 && g.pool.objects[root].edge_count == 0i64) {
+        g.pool.scope[0i64] = root;
+        g.width = 1i64;
+        pass NIL;
+    }
     uint64:seen = 0u64;
     int64:n = 0i64;
     if (global_first) {
@@ -357,6 +362,19 @@ pub func:graph = Graph->(Image->:image) never fails {
     pass (#wild_ptr<Graph>(<-(@plan.graph))) =>! Graph->;
 };
 
+// Symbol lookup has no foreign callbacks and needs no request cursor.
+pub func:c_dl_lookup = int64(int64:h, int64:name, int64:pc, wild Thread->:t, Image->:image) never fails {
+    if (image.templates == 0i64) { drop failure(t,"shared startup required",0i64); pass 0i64; }
+    Graph->:g = raw graph(image);
+    int32:prior = atomic_from_ptr::<int32>(@t.disabled).swap(1i32);
+    drop claim(g,t);
+    discard(raw c_dlerror(t));
+    int64:addr = raw symbol(g,h,name,pc,t,image);
+    drop leave(g);
+    atomic_from_ptr::<int32>(@t.disabled).store(prior);
+    pass addr;
+};
+
 // The IR boundary calls the returned C function, then resumes this frame.
 pub func:c_dl_step = int64(int64:op, int64:arg, int64:extra, int64:pc,
                            wild Request->:f, wild Thread->:t, Image->:image) never fails {
@@ -376,8 +394,6 @@ pub func:c_dl_step = int64(int64:op, int64:arg, int64:extra, int64:pc,
             f.rank = g.sequence+1i64;
             f.answer = raw open_image(g,arg,extra,pc,t,(#wild_ptr<Layout>(image.templates)) =>! Layout->);
             f.last = g.sequence;
-        } else if (op == 2i64) {
-            f.answer = raw symbol(g,arg,extra,pc,t,image);
         } else if (!(raw collect(g,arg,f.token))) {
             drop failure(t,"invalid handle",0i64);
             f.answer = -1i64;

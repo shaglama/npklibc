@@ -243,29 +243,38 @@ pub func:release_modules = NIL(wild Thread->:t) never fails {
     pass NIL;
 };
 
-// Code using a late image must hold a live reference. Its template is
-// immutable during that interval, even when another module is loading.
-pub func:late_address = int64(int64:id, int64:offset, wild Thread->:t, wild Layout->:plan) never fails {
-    if (id < 65i64 || id > 128i64 || offset < 0i64) { pass 0i64; }
-    int64:k = id-65i64;
-    Late:part = (#wild_ptr<Late>(<-(@plan.late)))[k];
-    if (offset >= part.size) { pass 0i64; }
+// Keep mapping and template copying off the hot lookup path.
+noinline func:install = int64(int64:k, int64:offset, wild Thread->:t, wild Late->:part) never fails {
     int64:p = raw module_page(t);
     if (p <= 0i64) { pass 0i64; }
     wild Block->:blocks = #wild_ptr<Block>(p+512i64);
-    if (blocks[k].generation != part.generation) {
-        drop release_block(t,k);
-        int64:mask = part.alignment-1i64;
-        int64:length = part.size+mask;
-        int64:base = sys(9i64,0i64,length,3i64,34i64,-1i64,0i64) ?| 0i64;
-        if (base == 0i64) { pass 0i64; }
-        int64:data = base+((part.source-base) & mask);
-        wild uint8->:src = #wild_ptr<uint8>(part.source);
-        wild uint8->:dst = #wild_ptr<uint8>(data);
-        for (int64:i in 0i64...part.bytes) { dst[i] = src[i]; }
-        blocks[k] = Block{generation:part.generation,base:base,length:length,data:data};
+    drop release_block(t,k);
+    int64:mask = part.alignment-1i64;
+    int64:length = part.size+mask;
+    int64:base = sys(9i64,0i64,length,3i64,34i64,-1i64,0i64) ?| 0i64;
+    if (base == 0i64) { pass 0i64; }
+    int64:data = base+((part.source-base) & mask);
+    wild uint8->:src = #wild_ptr<uint8>(part.source);
+    wild uint8->:dst = #wild_ptr<uint8>(data);
+    for (int64:i in 0i64...part.bytes) { dst[i] = src[i]; }
+    blocks[k] = Block{generation:part.generation,base:base,length:length,data:data};
+    pass data+offset;
+};
+
+// Code using a late image must hold a live reference. Its template is
+// immutable during that interval, even when another module is loading.
+func:late_address = int64(int64:id, int64:offset, wild Thread->:t, wild Layout->:plan) never fails {
+    if (id > 128i64) { pass 0i64; }
+    int64:k = id-65i64;
+    wild Late->:table = #wild_ptr<Late>(<-(@plan.late));
+    wild Late->:part = @table[k];
+    if (offset >= part.size) { pass 0i64; }
+    int64:p = t.local[31i64];
+    if (p > 0i64) {
+        wild Block->:blocks = #wild_ptr<Block>(p+512i64);
+        if (blocks[k].generation == part.generation) { pass blocks[k].data+offset; }
     }
-    pass blocks[k].data+offset;
+    pass raw install(k,offset,t,part);
 };
 
 // GD and LD supply a pair of machine words. All startup modules have

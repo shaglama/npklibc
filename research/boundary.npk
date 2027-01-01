@@ -1,0 +1,7 @@
+// Check whether the emitted function carries the noinline attribute.
+mod:boundary;
+noinline func:slow = int64(int64:x) never fails { pass x ^ 7i64; };
+pub func:probe = int64(int64:x) never fails {
+    if (x < 0i64) { pass raw slow(x); }
+    pass x;
+};

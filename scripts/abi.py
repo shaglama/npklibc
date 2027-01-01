@@ -247,6 +247,7 @@ SIGNATURES = {
         "__npk_key_pop": "addr ptr:keys current",
     },
     "modules": {"__npk_dl_pin": "i32 addr:current tls_image",
+                "__npk_dl_lookup": "addr addr addr addr:current tls_image",
                 "__npk_dl_step": "addr i64 i64 i64 addr ptr:current tls_image",
                 "__npk_dlerror": "addr:current"},
     "lifecycle": {"__npk_lifecycle": "addr i64 ptr:tls_image current"},
@@ -563,7 +564,7 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None, unlock
         name += "_l"
     else:
         print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_dl_step", "__npk_dlerror", "__npk_fork_count", "__npk_fork_hook", "__npk_fork_enter", "__npk_fork_leave",
+    internal = {"__npk_dl_lookup", "__npk_dl_step", "__npk_dlerror", "__npk_fork_count", "__npk_fork_hook", "__npk_fork_enter", "__npk_fork_leave",
                 "__npk_flag_take", "__npk_create_result", "__npk_atomic_compare", "__npk_atomic_native",
                 "__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_cleanup_take", "__npk_cancel_finish",
                 "__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",

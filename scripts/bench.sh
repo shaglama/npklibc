@@ -44,3 +44,11 @@ for level in O0 O2; do
 done
 python3 research/binding.py
 python3 research/modules.py
+.tools/npk/npkc research/boundary.npk --extra-picky=no-wildx -o build/bench/boundary.ll
+for variant in regular forced; do
+    flags=()
+    if [[ $variant == forced ]]; then flags+=(--force-attribute=npk.boundary.slow:noinline); fi
+    opt -O2 "${flags[@]}" -S build/bench/boundary.ll -o "build/bench/boundary-$variant.ll"
+    calls=$(awk '/call.*npk.boundary.slow/ { n++ } END { print n+0 }' "build/bench/boundary-$variant.ll")
+    echo "Nitpick noinline probe ($variant): $calls calls to slow at O2"
+done
