@@ -26,8 +26,9 @@ int main(int argc,char **argv)
     CHECK(s!=SEM_FAILED);
     CHECK(sem_open(name,create,0600,1u)==SEM_FAILED && errno==EEXIST);
     sem_t *again=sem_open(name,O_CREAT,0600,8u);
+    CHECK(again==s);
     int value;
-    CHECK(again==s && !sem_getvalue(again,&value) && value==2);
+    CHECK(!sem_getvalue(again,&value) && value==2);
     CHECK(!sem_wait(s) && !sem_wait(again));
     CHECK(sem_trywait(s)==-1 && errno==EAGAIN);
     CHECK(!sem_close(again));
@@ -99,6 +100,20 @@ int main(int argc,char **argv)
     CHECK(sem_trywait(race)<0 && errno==EAGAIN);
     CHECK(!sem_unlink(name) && !sem_close(race));
     CHECK(!close(ready[0]) && !close(ready[1]));
+    /* Keep old inodes live across 256 recreations of a single name. */
+    sem_t *held[256];
+    for (int i=0;i<256;i++) {
+        held[i]=sem_open(name,create,0600,(unsigned)i);
+        CHECK(held[i]!=SEM_FAILED && !sem_unlink(name));
+    }
+    CHECK(sem_open(name,create,0600,0u)==SEM_FAILED && errno==EMFILE);
+    CHECK(sem_open(name,0)==SEM_FAILED && errno==ENOENT);
+    for (int i=0;i<256;i++) {
+        int tokens;
+        CHECK(!sem_getvalue(held[i],&tokens) && tokens==i && !sem_close(held[i]));
+    }
+    race=sem_open(name,create,0600,1u);
+    CHECK(race!=SEM_FAILED && !sem_close(race) && !sem_unlink(name));
     struct rlimit lim={3,3};
     CHECK(!setrlimit(RLIMIT_NOFILE,&lim));
     CHECK(sem_open(name,create,0600,0u)==SEM_FAILED && errno==EMFILE);

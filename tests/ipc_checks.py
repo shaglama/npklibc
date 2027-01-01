@@ -8,7 +8,7 @@ from cc import LOCAL, WARNINGS, compile_c
 from loader_checks import program
 from pie_checks import link
 
-CASES = ("named", "queues", "scheduling", "async")
+CASES = ("named", "queues", "scheduling", "async", "concurrent_io")
 
 
 def callers(root, suite, name, source):
