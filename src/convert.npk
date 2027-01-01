@@ -1,0 +1,190 @@
+// The input cursor always addresses the first unconverted character.
+// Only byte-order choices survive a call. Incomplete input stays with C.
+mod:convert;
+use "./heap.npk".*;
+use "./netdb.npk".*;
+use "./multibyte.npk".*;
+
+struct:Converter = { int32:source; int32:target; int32:reader; int32:writer; };
+
+func:spelling = bool(int64:name, string:alias) never fails {
+    wild uint8->:s = raw octets(name);
+    int64:j = 0i64;
+    int64:i = 0i64;
+    while (s[i] != 0u8) unbounded {
+        uint8:b = s[i];
+        i = i+1i64;
+        if (b == 45u8 || b == 95u8) { continue; }
+        if (b >= 97u8 && b <= 122u8) { b = b-32u8; }
+        if (j == alias.len || b != (alias.ptr =>! wild uint8->)[j]) { pass false; }
+        j = j+1i64;
+    }
+    pass j == alias.len;
+};
+
+// In the fixed-width pairs the low bit selects big endian.
+func:codec = int32(int64:name) never fails {
+    if (raw spelling(name,"UTF8")) { pass 1i32; }
+    if ((raw spelling(name,"ASCII")) || (raw spelling(name,"USASCII")) ||
+        (raw spelling(name,"ANSIX3.41968"))) { pass 2i32; }
+    if ((raw spelling(name,"ISO88591")) || (raw spelling(name,"LATIN1"))) { pass 3i32; }
+    if (raw spelling(name,"UTF16LE")) { pass 4i32; }
+    if (raw spelling(name,"UTF16BE")) { pass 5i32; }
+    if ((raw spelling(name,"UTF32LE")) || (raw spelling(name,"WCHART"))) { pass 6i32; }
+    if (raw spelling(name,"UTF32BE")) { pass 7i32; }
+    if (raw spelling(name,"UTF16")) { pass 8i32; }
+    if (raw spelling(name,"UTF32")) { pass 9i32; }
+    if ((raw spelling(name,"CP1252")) || (raw spelling(name,"WINDOWS1252"))) { pass 10i32; }
+    if ((raw spelling(name,"ISO885915")) || (raw spelling(name,"LATIN9"))) { pass 11i32; }
+    if ((raw spelling(name,"ISO88592")) || (raw spelling(name,"LATIN2"))) { pass 12i32; }
+    if ((raw spelling(name,"CP1251")) || (raw spelling(name,"WINDOWS1251"))) { pass 13i32; }
+    if (raw spelling(name,"KOI8R")) { pass 14i32; }
+    pass 0i32;
+};
+
+pub func:c_iconv_open = int64(int64:to, int64:from, Heap->:h, int32->:err) never fails {
+    int32:a = raw codec(from);
+    int32:b = raw codec(to);
+    if (a == 0i32 || b == 0i32) { (<-err) = 22i32; pass -1i64; }
+    int64:p = raw c_malloc(#size_of<Converter>(),h,err);
+    if (p == 0i64) { pass -1i64; }
+    wild Converter->:d = #wild_ptr<Converter>(p);
+    d.source = a;
+    d.target = b;
+    d.reader = a;
+    d.writer = b;
+    pass p;
+};
+
+pub func:c_iconv_close = int32(int64:cd, Heap->:h, int32->:err) never fails {
+    if (cd <= 0i64) { (<-err) = 9i32; pass -1i32; }
+    drop dispose(h,cd);
+    pass 0i32;
+};
+
+func:load_unit = uint32(int64:p, int64:n, bool:big) never fails {
+    wild uint8->:s = raw octets(p);
+    uint32:v = 0u32;
+    for (int64:i in 0i64...n) {
+        int64:j = is (big) : i : n-i-1i64;
+        v = (v << 8u32) | (s[j] => uint32);
+    }
+    pass v;
+};
+func:save_unit = NIL(int64:p, int64:n, bool:big, uint32:v) never fails {
+    wild uint8->:s = raw octets(p);
+    for (int64:i in 0i64...n) {
+        int64:j = is (big) : n-i-1i64 : i;
+        s[j] = (v & 255u32) =>! uint8;
+        v = v >> 8u32;
+    }
+    pass NIL;
+};
+
+func:read_one = int64(int32:kind, int64:p, uint64:n, uint32->:value,
+                      wild uint32->:pages, int32->:err) never fails {
+    uint32:v = (raw octets(p))[0i64] => uint32;
+    if (kind == 1i32 && v >= 128u32) {
+        State:tmp = State{pending:0i32,value:0u32};
+        int64:bytes = raw decode_scalar(raw octets(p),n,(@tmp) =>! wild State->,true,err);
+        (<-value) = tmp.value;
+        pass bytes;
+    }
+    if (kind <= 3i32 || kind >= 10i32) {
+        if (v >= 128u32 && kind == 2i32) { pass -1i64; }
+        if (v >= 128u32 && kind >= 10i32) {
+            v = pages[((kind-10i32) => int64)*128i64+(v => int64)-128i64];
+            if (v > 1114111u32) { pass -1i64; }
+        }
+        (<-value) = v;
+        pass 1i64;
+    }
+    bool:big = (kind & 1i32) != 0i32;
+    int64:size = is (kind < 6i32) : 2i64 : 4i64;
+    if (n < (size =>! uint64)) { pass -2i64; }
+    v = raw load_unit(p,size,big);
+    if (size == 2i64 && v >= 55296u32 && v < 56320u32) {
+        if (n < 4u64) { pass -2i64; }
+        uint32:low = raw load_unit(p+2i64,2i64,big);
+        if (low < 56320u32 || low >= 57344u32) { pass -1i64; }
+        v = 65536u32+((v-55296u32) << 10u32)+(low-56320u32);
+        size = 4i64;
+    } else if (v > 1114111u32 || (v >= 55296u32 && v < 57344u32)) { pass -1i64; }
+    (<-value) = v;
+    pass size;
+};
+
+func:write_one = int64(int32:kind, int64:p, uint64:n, uint32:v, wild uint32->:pages) never fails {
+    if (kind == 1i32) {
+        int64:bytes = raw encoded_length(v,true);
+        if (n < (bytes =>! uint64)) { pass -2i64; }
+        drop put_scalar(raw octets(p),v,bytes);
+        pass bytes;
+    }
+    if (kind <= 3i32 || kind >= 10i32) {
+        if (v >= 128u32 && kind >= 10i32) {
+            int64:start = ((kind-10i32) => int64)*128i64;
+            int64:i = 0i64;
+            while (i < 128i64 && pages[start+i] != v) unbounded { i = i+1i64; }
+            if (i == 128i64) { pass -1i64; }
+            v = 128u32+(i =>! uint32);
+        }
+        if (v > 255u32 || (kind == 2i32 && v >= 128u32)) { pass -1i64; }
+        if (n == 0u64) { pass -2i64; }
+        wild uint8->:s = raw octets(p);
+        s[0i64] = v =>! uint8;
+        pass 1i64;
+    }
+    bool:big = (kind & 1i32) != 0i32;
+    int64:size = is (kind < 6i32 && v < 65536u32) : 2i64 : 4i64;
+    if (n < (size =>! uint64)) { pass -2i64; }
+    if (kind < 6i32 && size == 4i64) {
+        v = v-65536u32;
+        drop save_unit(p,2i64,big,55296u32+(v >> 10u32));
+        drop save_unit(p+2i64,2i64,big,56320u32+(v & 1023u32));
+    } else { drop save_unit(p,size,big,v); }
+    pass size;
+};
+
+pub func:c_iconv = int64(int64:cd, wild int64->:input, wild uint64->:left,
+                         wild int64->:output, wild uint64->:space, wild uint32->:pages, int32->:err) never fails {
+    if (cd <= 0i64) { (<-err) = 9i32; pass -1i64; }
+    wild Converter->:d = #wild_ptr<Converter>(cd);
+    if (input == NULL || input[0i64] == 0i64) {
+        d.reader = d.source;
+        d.writer = d.target;
+        pass 0i64;
+    }
+    while (left[0i64] != 0u64) unbounded {
+        if (d.reader == 8i32 || d.reader == 9i32) {
+            int64:k = is (d.reader == 8i32) : 2i64 : 4i64;
+            if (left[0i64] < (k =>! uint64)) { (<-err) = 22i32; pass -1i64; }
+            bool:big = (raw load_unit(input[0i64],k,true)) == 65279u32;
+            d.reader = is (k == 2i64) : 4i32 : 6i32;
+            if (big) { d.reader = d.reader+1i32; }
+            if (big || (raw load_unit(input[0i64],k,false)) == 65279u32) {
+                input[0i64] = input[0i64]+k;
+                left[0i64] = left[0i64]-(k =>! uint64);
+                continue;
+            }
+        }
+        if (d.writer == 8i32 || d.writer == 9i32) {
+            int64:k = is (d.writer == 8i32) : 2i64 : 4i64;
+            if (space[0i64] < (k =>! uint64)) { (<-err) = 7i32; pass -1i64; }
+            drop save_unit(output[0i64],k,false,65279u32);
+            d.writer = is (k == 2i64) : 4i32 : 6i32;
+            output[0i64] = output[0i64]+k;
+            space[0i64] = space[0i64]-(k =>! uint64);
+        }
+        uint32:v = 0u32;
+        int64:a = raw read_one(d.reader,input[0i64],left[0i64],@v,pages,err);
+        if (a < 0i64) { (<-err) = is (a == -2i64) : 22i32 : 84i32; pass -1i64; }
+        int64:b = raw write_one(d.writer,output[0i64],space[0i64],v,pages);
+        if (b < 0i64) { (<-err) = is (b == -2i64) : 7i32 : 84i32; pass -1i64; }
+        input[0i64] = input[0i64]+a;
+        left[0i64] = left[0i64]-(a =>! uint64);
+        output[0i64] = output[0i64]+b;
+        space[0i64] = space[0i64]-(b =>! uint64);
+    }
+    pass 0i64;
+};

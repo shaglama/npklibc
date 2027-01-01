@@ -8,6 +8,8 @@ UNLOCKED = {"fgetc": "getc_unlocked", "fputc": "putc_unlocked",
 # Call arguments that name a live FILE. Lifecycle and flush-all need
 # their own locking inside Nitpick because they can change the list.
 STREAMS = {
+    "fgetpwent": 0, "fgetpwent_r": 0, "fgetgrent": 0, "fgetgrent_r": 0,
+    "putpwent": 1, "putgrent": 1,
     **{name: 0 for name in ("fileno", "setvbuf", "setbuf", "fgetc", "feof", "ferror", "clearerr",
                             "ftell", "fseek", "fgetpos", "fsetpos", "rewind", "fwide", "fgetwc",
                             "vfprintf", "vfwprintf", "vfscanf", "vfwscanf")},
@@ -40,8 +42,13 @@ def slot(arg):
         print("  store i64 %global_locale, ptr %lc_state")
 
 
+def uses_process_gate(name, context):
+    # Enumeration cursors share the process-data lock and its fork protocol.
+    return ("environ" in context and name != "system") or "pwdb" in context or "grdb" in context
+
+
 def enter(name, context):
-    if "environ" in context and name != "system":
+    if uses_process_gate(name, context):
         print("  %gate = getelementptr i32, ptr @__npk_shared, i64 1")
         print("  call void @__npk_library_lock(ptr %gate)")
     if name in ("atexit", "at_quick_exit", "__npk_pop"):
@@ -68,7 +75,7 @@ def leave(name, context, pointer):
     if name == "setlocale":
         print("  %new_locale = load i64, ptr %lc_state")
         print("  store atomic i64 %new_locale, ptr @process_locale release, align 8")
-    if ("environ" in context and name != "system") or name in ("atexit", "at_quick_exit", "__npk_pop"):
+    if uses_process_gate(name, context) or name in ("atexit", "at_quick_exit", "__npk_pop"):
         print("  call void @__npk_library_unlock(ptr %gate)")
     # Stream transfers return through Nitpick first, so incomplete output,
     # temporary storage and implicit lock ownership have been handled.

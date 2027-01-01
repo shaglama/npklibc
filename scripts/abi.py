@@ -10,11 +10,36 @@ import wide_abi
 SIGNATURES = {
     "loader": {"__npk_load": "i64 addr i64 i64 i64"},
     "relocate": {"__npk_relocate": "i64 ptr i64 i64 ptr"},
+    "convert": {
+        "iconv_open": "addr addr addr:heap errno",
+        "iconv": "i64 addr ptr ptr ptr ptr:codepages errno",
+        "iconv_close": "i32 addr:heap errno",
+    },
     "accounts": {
-        "getpwuid": "addr i32:heap current &__npk_passwd_path &pwentry",
-        "getpwnam": "addr addr:heap current &__npk_passwd_path &pwentry",
         "getpwuid_r": "i32 i32 addr addr i64 ptr:heap current &__npk_passwd_path",
+        "getpwuid": "addr i32:heap current &__npk_passwd_path &pwentry",
         "getpwnam_r": "i32 addr addr addr i64 ptr:heap current &__npk_passwd_path",
+        "getpwnam": "addr addr:heap current &__npk_passwd_path &pwentry",
+        "setpwent": "void:pwdb heap",
+        "endpwent": "void:pwdb heap",
+        "getpwent_r": "i32 addr addr i64 ptr:heap current &__npk_passwd_path pwdb",
+        "getpwent": "addr:heap current &__npk_passwd_path pwdb &pwentry",
+        "fgetpwent_r": "i32 ptr addr addr i64 ptr:streams heap errno",
+        "fgetpwent": "addr ptr:streams heap errno &pwentry",
+        "putpwent": "i32 ptr ptr:heap errno",
+        "getgrgid_r": "i32 i32 addr addr i64 ptr:heap current &__npk_group_path",
+        "getgrgid": "addr i32:heap current &__npk_group_path &grentry",
+        "getgrnam_r": "i32 addr addr addr i64 ptr:heap current &__npk_group_path",
+        "getgrnam": "addr addr:heap current &__npk_group_path &grentry",
+        "setgrent": "void:grdb heap",
+        "endgrent": "void:grdb heap",
+        "getgrent_r": "i32 addr addr i64 ptr:heap current &__npk_group_path grdb",
+        "getgrent": "addr:heap current &__npk_group_path grdb &grentry",
+        "fgetgrent_r": "i32 ptr addr addr i64 ptr:streams heap errno",
+        "fgetgrent": "addr ptr:streams heap errno &grentry",
+        "putgrent": "i32 ptr ptr:heap errno",
+        "getgrouplist": "i32 addr i32 ptr ptr:heap current &__npk_group_path",
+        "initgroups": "i32 addr i32:heap current &__npk_group_path",
     },
     "legacy_db": {
         "gethostbyname": "addr addr:heap current &__npk_dbpaths work &dbhost db_herr",
@@ -303,7 +328,7 @@ SIGNATURES = {
         "tmpfile": "addr:streams heap errno",
         "fmemopen": "addr addr i64 ptr:streams heap errno",
         "open_memstream": "addr addr addr:streams heap errno",
-        "getline": "i64 addr addr ptr:streams heap errno", "getdelim": "i64 addr addr i32 ptr:streams heap errno",
+        "getline": "i64 ptr ptr ptr:streams heap errno", "getdelim": "i64 ptr ptr i32 ptr:streams heap errno",
     },
     "wio": {
         "fwide": "i32 ptr i32:encoding",
@@ -439,7 +464,7 @@ SIGNATURES = {
         "geteuid": "i32",
         "getgid": "i32",
         "getegid": "i32",
-        "getgroups": "i32 i32 ptr",
+        "getgroups": "i32 i32 ptr", "setgroups": "i32 i64 ptr",
         "setuid": "i32 i32",
         "setgid": "i32 i32",
         "seteuid": "i32 i32",
@@ -835,10 +860,12 @@ def emit(unit, ir):
         locale_abi.tables(words.split())
         wide_abi.tables()
     if unit == "core":
-        modules = ["core", "resolver", "legacy_db", "accounts", "heap", "env", "wstrings", "text", "files", "stdio", "wio", "extended", "render", "scan",
+        modules = ["core", "resolver", "legacy_db", "accounts", "convert", "heap", "env", "wstrings", "text", "files", "stdio", "wio", "extended", "render", "scan",
                    "diagnostics", "directory", "match", "expand", "clocks",
                    "signals", "execute", "spawn", "resources"]
         for struct, shape in {
+            "accounts.Group": "i64, i64, i32, i64",
+            "accounts.Database": "i64, i64",
             "accounts.Entry": "i64, i64, i32, i32, i64, i64, i64",
             "resolver.Info": "i32, i32, i32, i32, i32, i64, i64, i64",
             "spawn.Attributes": "i32, i32, i64, i64",
@@ -854,7 +881,21 @@ def emit(unit, ir):
             assert all(len(row.encode()) < width for row in rows)
             encoded = "".join(f"\\{b:02X}" for b in data)
             print(f'@{name} = {linkage} constant [{len(data)} x i8] c"{encoded}"')
+        # Bytes below 128 are invariant. Undefined mappings use a non-scalar.
+        mappings = []
+        for codec in ("cp1252", "iso8859_15", "iso8859_2", "cp1251", "koi8_r"):
+            for byte in range(128, 256):
+                try:
+                    scalar = ord(bytes([byte]).decode(codec))
+                except UnicodeDecodeError:
+                    scalar = 0x110000
+                mappings.append(f"i32 {scalar}")
+        print(f"@codepages = internal constant [{len(mappings)} x i32] [{', '.join(mappings)}]")
         db_table("__npk_passwd_path", ["/etc/passwd"], 32, "weak hidden")
+        db_table("__npk_group_path", ["/etc/group"], 32, "weak hidden")
+        for name in ("pwdb", "grdb"):
+            print(f"@{name} = internal global {{ i64, i64 }} zeroinitializer")
+        print("@grentry = internal thread_local(initialexec) global [4128 x i8] zeroinitializer, align 8")
         print("@pwentry = internal thread_local(initialexec) global [4144 x i8] zeroinitializer, align 8")
         db_table("__npk_dbpaths", ["/etc/hosts", "/etc/services", "/etc/resolv.conf"], 32, "weak hidden")
         db_table("gai_errors", ["Success", "Invalid flags", "Name or service not known",

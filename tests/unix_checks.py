@@ -1,0 +1,34 @@
+"""Hermetic account databases and text processing across three C libraries."""
+from pathlib import Path
+import subprocess
+from tempfile import TemporaryDirectory
+
+from cc import compile_c
+
+
+def fixtures(root):
+    (root/"passwd").write_bytes(b"# comment\nbad\nana:x:100:11:Ana #1:/a:/bin/sh\nbob::101:21::/:")
+    (root/"group").write_bytes(
+        b"# note\nwrong:x::\nbad:x:4294967296:ana\nextra:x:12:ana:extra\n"
+        b"build:x:11:ana,bob\nstaff::21:\nops:x:4000000000:ann,ana\r\nlarge:x:22:"
+        + b"z"*4097 + b"\nalias:x:11:ana")
+
+
+def exercise(root, suite=False):
+    level = "O2" if suite else root.name
+    targets = [("npklibc","npkcee")] if suite else [("npklibc","gcc"),("npklibc","clang")]
+    for name in ("groups","convert"):
+        expected = None
+        for lib,cc in [("glibc","gcc"),("musl","gcc")]+targets:
+            out = root/f"{name}-{lib}-{cc}"
+            compile_c(f"tests/{name}.c",out,lib,level,cc=cc,flags=["-DNPK"] if lib=="npklibc" else [])
+            with TemporaryDirectory(dir=root) as tmp:
+                fixtures(Path(tmp))
+                p = subprocess.run([out.absolute()],cwd=tmp,env={"LC_ALL":"C"},timeout=15,capture_output=True)
+            if p.returncode or p.stderr or not p.stdout:
+                raise SystemExit(f"{out} failed ({p.returncode}, {p.stderr[:120]!r})")
+            if expected is None:
+                expected = p.stdout
+            if p.stdout!=expected:
+                raise SystemExit(f"{out} differs from glibc ({p.stdout[:80]!r})")
+        print(f"{root} {name} matched all {len(expected)} bytes",flush=True)
