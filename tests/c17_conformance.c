@@ -379,12 +379,14 @@ static int check_misc_c17(void) {
     CHECK(aa2 != NULL && ((uintptr_t)aa2 % 4096) == 0);
     memset(aa2, 0x5A, 100);
     free(aa2);
+    /* Keep invalid-alignment calls observable under npkcee -O2 (see research/calloc.c & N39). */
+    void *(*volatile alloc_aligned)(size_t, size_t) = aligned_alloc;
     errno = 0;
-    CHECK(aligned_alloc(24, 64) == NULL);
+    CHECK(alloc_aligned(24, 64) == NULL);
 #ifdef CHECK_NPK
     CHECK(errno == EINVAL);
     errno = 0;
-    CHECK(aligned_alloc(0, 64) == NULL && errno == EINVAL);
+    CHECK(alloc_aligned(0, 64) == NULL && errno == EINVAL);
 #endif
 
     /* C17 7.11 all 24 struct lconv fields accessible */

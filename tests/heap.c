@@ -59,8 +59,9 @@ int main(int argc, char **argv)
         void *aa = aligned_alloc(64, 65);
         CHECK(aa && (uintptr_t)aa % 64 == 0);
         free(aa);
-        CHECK(!aligned_alloc(24, 64) && errno == EINVAL);
-        CHECK(!aligned_alloc(0, 64) && errno == EINVAL);
+        void *(*volatile alloc_aligned)(size_t, size_t) = aligned_alloc;
+        CHECK(!alloc_aligned(24, 64) && errno == EINVAL);
+        CHECK(!alloc_aligned(0, 64) && errno == EINVAL);
         void *first = malloc(42), *middle = malloc(42), *last = malloc(42);
         CHECK(first && middle && last);
         uintptr_t address = (uintptr_t)first;
