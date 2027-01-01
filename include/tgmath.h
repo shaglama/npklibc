@@ -4,13 +4,14 @@
 #include <complex.h>
 
 /* Map integer arguments to double before combining ranks. All selector
-   expressions are unevaluated. Only the selected call evaluates them. */
+   expressions are unevaluated. Only the selected call evaluates them.
+   Use _Complex so #undef complex (C17 7.3.1p4) never breaks dispatch. */
 #define __npk_rank(x) _Generic(+(x), float:0.0f, long double:0.0L, \
-    float complex:(float complex)0, double complex:(double complex)0, \
-    long double complex:(long double complex)0, default:0.0)
+    float _Complex:(float _Complex)0, double _Complex:(double _Complex)0, \
+    long double _Complex:(long double _Complex)0, default:0.0)
 #define __npk_real(n,r) _Generic((r), float:n##f, double:n, long double:n##l)
 #define __npk_both(n,c,r) _Generic((r), float:n##f, double:n, long double:n##l, \
-    float complex:c##f, double complex:c, long double complex:c##l)
+    float _Complex:c##f, double _Complex:c, long double _Complex:c##l)
 #define __npk_complex(n,r) __npk_both(n,n,r)
 
 #define acos(x) __npk_both(acos,cacos,__npk_rank(x))((x))

@@ -12,7 +12,7 @@
 #define ATOMIC_LONG_LOCK_FREE 2
 #define ATOMIC_LLONG_LOCK_FREE 2
 #define ATOMIC_POINTER_LOCK_FREE 2
-typedef enum {
+typedef enum memory_order {
     memory_order_relaxed=__ATOMIC_RELAXED,
     memory_order_consume=__ATOMIC_CONSUME,
     memory_order_acquire=__ATOMIC_ACQUIRE,

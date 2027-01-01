@@ -398,6 +398,7 @@ SIGNATURES = {
     "files": {
         "remove": "i32 ptr:errno", "mkstemp": "i32 ptr:errno",
         "mkostemp": "i32 ptr i32:errno", "mkdtemp": "ptr ptr:errno",
+        "tmpnam": "ptr ptr:tmpnam_buf tmpnam_seq errno",
     },
     "directory": {
         "opendir": "addr ptr:heap errno",
@@ -1032,6 +1033,8 @@ def emit(unit, ir):
         db_table("logname_key", ["LOGNAME"], 8)
         db_table("posix_key", ["POSIXLY_CORRECT"], 16)
         print('@devtty = internal constant [9 x i8] c"/dev/tty\\00"')
+        print("@tmpnam_buf = internal global [20 x i8] zeroinitializer")
+        print("@tmpnam_seq = internal global i32 0, align 4")
         print("@sigbuf = internal thread_local(initialexec) global [32 x i8] zeroinitializer")
         print("@ttybuf = internal thread_local(initialexec) global [256 x i8] zeroinitializer")
         print("@ptsbuf = internal thread_local(initialexec) global [32 x i8] zeroinitializer")

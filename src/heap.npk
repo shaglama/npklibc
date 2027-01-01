@@ -233,8 +233,9 @@ pub func:c_realloc = int64(int64:data, int64:size, Heap->:h, int32->:err) never 
 
 func:power_two = bool(int64:n) never fails { pass n > 0i64 && (n & (n - 1i64)) == 0i64; };
 
+// C17 7.22.3.1 (DR 460): alignment must be a power of two; size need not be a multiple.
 pub func:c_aligned_alloc = int64(int64:alignment, int64:n, Heap->:h, int32->:err) never fails {
-    if (!(raw power_two(alignment)) || n % alignment != 0i64) {
+    if (!(raw power_two(alignment))) {
         (<-err) = INVALID;
         pass 0i64;
     }

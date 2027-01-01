@@ -35,6 +35,7 @@ def emit():
         # Keep unused arithmetic from changing the caller's exception flags.
         for opcode in ("fadd", "fsub"):
             print(f"declare {t} @llvm.experimental.constrained.{opcode}.{kind}({t}, {t}, metadata, metadata)")
+        print(f"declare i1 @llvm.experimental.constrained.fcmp.{kind}({t}, {t}, metadata, metadata)")
         for op, name in enumerate(OPS, 1):
             if op <= 4 and width < 16:
                 whole(t, kind, name+suffix, width, op)
@@ -106,13 +107,36 @@ define {t} @{name}{suffix}({params}) "split-stack" {{
   %r = call {t} @llvm.{name}.{kind}({params})
   ret {t} %r
 }}""")
+        bits = {4: "i32", 8: "i64", 16: "i80"}[width]
         for name, op in (("fmin", "olt"), ("fmax", "ogt")):
-            print(f"""define {t} @{name}{suffix}({t} %x, {t} %y) "split-stack" {{
-  %cmp = fcmp {op} {t} %x, %y
-  %nan = fcmp uno {t} %y, %y
-  %take = or i1 %cmp, %nan
-  %r = select i1 %take, {t} %x, {t} %y
-  ret {t} %r
+            eq_pick = f"{t} %x, {t} %y" if name == "fmin" else f"{t} %y, {t} %x"
+            print(f"""define {t} @{name}{suffix}({t} %x, {t} %y) strictfp "split-stack" {{
+  %y_nan = call i1 @llvm.experimental.constrained.fcmp.{kind}({t} %y, {t} %y, metadata !"uno", metadata !"fpexcept.strict") strictfp
+  br i1 %y_nan, label %y_is_nan, label %check_x
+y_is_nan:
+  %x_also_nan = call i1 @llvm.experimental.constrained.fcmp.{kind}({t} %x, {t} %x, metadata !"uno", metadata !"fpexcept.strict") strictfp
+  br i1 %x_also_nan, label %both_nan, label %ret_x
+both_nan:
+  %q = call {t} @llvm.experimental.constrained.fadd.{kind}({t} %x, {t} %y, metadata !"round.dynamic", metadata !"fpexcept.strict") strictfp
+  ret {t} %q
+check_x:
+  %x_nan = call i1 @llvm.experimental.constrained.fcmp.{kind}({t} %x, {t} %x, metadata !"uno", metadata !"fpexcept.strict") strictfp
+  br i1 %x_nan, label %ret_y, label %ordered
+ordered:
+  %cmp = call i1 @llvm.experimental.constrained.fcmp.{kind}({t} %x, {t} %y, metadata !"{op}", metadata !"fpexcept.strict") strictfp
+  br i1 %cmp, label %ret_x, label %not_cmp
+not_cmp:
+  %eq = call i1 @llvm.experimental.constrained.fcmp.{kind}({t} %x, {t} %y, metadata !"oeq", metadata !"fpexcept.strict") strictfp
+  br i1 %eq, label %equal, label %ret_y
+equal:
+  %bx = bitcast {t} %x to {bits}
+  %xneg = icmp slt {bits} %bx, 0
+  %z = select i1 %xneg, {eq_pick}
+  ret {t} %z
+ret_x:
+  ret {t} %x
+ret_y:
+  ret {t} %y
 }}""")
         zero = "0xK00000000000000000000" if width == 16 else "0.0"
         qnan = "0xK7FFFC000000000000000" if width == 16 else "0x7FF8000000000000"
