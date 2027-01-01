@@ -115,7 +115,7 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 | ID | Needs | State | Deliver | Exit test |
 | --- | --- | --- | --- | --- |
 | 801 | 101 | done | [Inventory all profile declarations and feature guards](../roadmap/inventory.md) | [Machine-checked 98-header, 1,889-declaration ledger, 100% export accounting, strict C17 hygiene and 14-profile isolation across GCC, Clang and npkcee](../docs/testing.md#profile-inventory-and-feature-guards) |
-| 802 | 801 505 508 604 | open | Close C17 gaps and reconcile compiler headers | Hosted conformance runs with npkcee, GCC and Clang, no missing required entries |
+| 802 | 801 505 508 604 | done | [Close C17 gaps and reconcile compiler headers](../docs/abi.md#c17-conformance-and-compiler-headers) | [All 29 ISO C17 headers and 1,123 C17 declarations tested across GCC, Clang and npkcee, compiler-header reconciliation and zero open C17 entries](../docs/testing.md#c17-conformance-and-compiler-headers) |
 | 803 | 802 | open | C23 delta including stdbit, stdckdint, sized free and explicit clearing | Test versioned namespaces, new conversions, optimizer retention and negative compile cases |
 | 804 | 801 707 704 | open | POSIX option groups and prioritized GNU and BSD additions | Publish support matrix by option, legacy alias and real consumer, test feature isolation |
 | 805 | 009 111 208 | open | Tune byte operations, allocator and stream hot paths as they land | Baseline and optimized results with guards, code size, fallback CPU and real application |

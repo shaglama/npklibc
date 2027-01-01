@@ -80,7 +80,9 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 
 ### Stage 8
 
-[Package 801](../docs/testing.md#profile-inventory-and-feature-guards) publishes the machine-checked declaration-by-declaration ledger ([inventory.json](inventory.json) and [inventory.md](inventory.md)) covering 98 headers (77 present, 21 open), 1,889 declarations (1,742 tested, 147 open across packages 802, 803 and 804) and all 1,157 exported ABI symbols (1,098 public, 59 private/startup). It normalizes every feature-test guard through [bits/features.h](../include/bits/features.h) so all 96 headers pass `-Wundef -Werror`, eliminates strict ISO C17 leaks (`stddef.h`/`limits.h`/`stdarg.h`/`bits/pthread.h` transitive includes, `sigset_t`, `tm_gmtoff`/`tm_zone`), adds the C17 `setjmp` macro, closes the remaining four untested exports (`_setjmp`, `_longjmp`, `tcflow`, `tcsendbreak`), and verifies positive declarations and negative isolation across 14 profiles with GCC, Clang and `npkcee`. Only 17 C17 items remain open for package 802 (`iso646.h`, `stdalign.h`, `L_tmpnam` and `tmpnam`). See [N40](../research/findings.md#n40--compiler-predefined-macros-and-header-ownership).
+[Package 801](../docs/testing.md#profile-inventory-and-feature-guards) publishes the machine-checked declaration-by-declaration ledger ([inventory.json](inventory.json) and [inventory.md](inventory.md)) covering 99 headers (80 present, 19 open), 1,889 declarations (1,759 tested, 130 open across packages 803 and 804) and all 1,158 exported ABI symbols (1,099 public, 59 private/startup). It normalizes every feature-test guard through [bits/features.h](../include/bits/features.h) so all headers pass `-Wundef -Werror`, eliminates strict ISO C17 leaks (`stddef.h`/`limits.h`/`stdarg.h`/`bits/pthread.h` transitive includes, `sigset_t`, `tm_gmtoff`/`tm_zone`), adds the C17 `setjmp` macro, closes the remaining four untested exports (`_setjmp`, `_longjmp`, `tcflow`, `tcsendbreak`), and verifies positive declarations and negative isolation across 14 profiles with GCC, Clang and `npkcee`. See [N40](../research/findings.md#n40--compiler-predefined-macros-and-header-ownership).
+
+[Package 802](../docs/testing.md#c17-conformance-and-compiler-headers) completes ISO/IEC 9899:2018 (C17) hosted coverage with zero open C17 items across all 29 standard headers plus [stdc-predef.h](../include/stdc-predef.h). It adds [iso646.h](../include/iso646.h), [stdalign.h](../include/stdalign.h) (with C23 keyword transition), `L_tmpnam` and `tmpnam`, updates `aligned_alloc` to C17 DR 460, fixes SSE2 quiet-NaN `FE_INVALID` and signed-zero handling in `fmin*`/`fmax*`, hardens [tgmath.h](../include/tgmath.h) against `#undef complex`, names `enum memory_order` in [stdatomic.h](../include/stdatomic.h), verifies aggregate/complex/vector varargs in [stdarg.h](../include/stdarg.h), and reconciles compiler header ownership (`ours-then-cc` with compiler SIMD intrinsics and `--sysroot` `<stdc-predef.h>` pre-inclusion) across GCC, Clang and `npkcee`. See [N41](../research/findings.md#n41--c17-conformance-audit-and-compiler-header-reconciliation).
 
 ## Remaining work
 
@@ -90,12 +92,12 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 | string.h, strings.h, memory.h | 004, 005, 108, 305, 506, 609 | 803, 804 for additional collation data and extensions |
 | ctype.h, locale.h, langinfo.h | 007, 506, 507, 605, 705 | 804 for additional profiles, linguistic collation and runtime locale data |
 | stddef.h, stdint.h, limits.h, inttypes.h, assert.h, stdbool.h, stdlib.h | 101–110, 407, 409, 502, 507, 508 | 803 for remaining C23 changes |
-| float.h, stdarg.h, stdalign.h, stdnoreturn.h, iso646.h, stdatomic.h | 301, 501, 604, 802 | Check compiler ownership and implement remaining macros |
+| float.h, stdarg.h, stdalign.h, stdnoreturn.h, iso646.h, stdatomic.h | 301, 501, 604, 802 | C17 complete and compiler-reconciled; C23 `*_NORM_MAX`/`*_SNAN`/`atomic_char8_t` in 803 |
 | unistd.h, fcntl.h, sys/types.h, sys/stat.h, sys/mman.h, sys/uio.h | 006, 102, 201, 202, 401, 407, 408, 607, 609, 705, 706, 707 | 804 for remaining POSIX I/O, VM, metadata and process options |
 | stdio.h | 203–207, 302–305, 407, 503, 508, 509, 605, 707 | 803, 804 for C23 and positional arguments |
 | dirent.h, libgen.h, glob.h, fnmatch.h, sys/wait.h, spawn.h, sys/resource.h, termios.h | 401–408, 707 | 804 for remaining Unix and BSD/GNU options |
 | time.h, sys/time.h, utime.h, signal.h, setjmp.h | 403–406, 506, 605, 609, 706, 707 | TZif rule tails and remaining POSIX variants in 804 |
-| math.h, fenv.h, complex.h, tgmath.h | 501, 504, 505 | 802 for the C17 audit and 803 for C23 |
+| math.h, fenv.h, complex.h, tgmath.h | 501, 504, 505, 802 | C17 Annex F/G audited (optional `_Imaginary` omitted); C23 delta in 803 |
 | wchar.h, wctype.h, uchar.h | 507, 508, 705 | 803 for C23 qualifiers and 804 for further locale data |
 | pthread.h, sched.h, threads.h, semaphore.h | 602–605, 706 | Priority protocols, shared mutexes and conditions and profile audit in 804 |
 | sys/socket.h, sys/un.h, netinet/in.h, netinet/tcp.h, arpa/inet.h | 606, 607 | More options and protocols in 804 |
