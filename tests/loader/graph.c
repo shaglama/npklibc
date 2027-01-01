@@ -20,6 +20,24 @@ extern int marker(void);
 extern int tick(void);
 int right(void) { return marker()+tick(); }
 #else
+#include <stdio.h>
+#include <string.h>
 extern int left(void);
-int main(void) { return left()!=112; }
+
+int main(void)
+{
+    if (left()!=112) return 1;
+    /* Global lookup can route both calls to the same tick even if a
+       second copy was mapped. Check the backing files independently. */
+    FILE *maps=fopen("/proc/self/maps","r");
+    if (!maps) return 2;
+    char line[8192];
+    int seen=0;
+    while (fgets(line,sizeof line,maps)) {
+        if (strstr(line,"/alias.so\n")) return 3;
+        if (strstr(line,"/counter.so\n")) seen=1;
+    }
+    if (ferror(maps) || fclose(maps)) return 4;
+    return !seen;
+}
 #endif
