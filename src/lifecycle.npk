@@ -3,10 +3,11 @@
 mod:lifecycle;
 use "./start_tls.npk".*;
 use "./tls.npk".*;
+use "./modules.npk".*;
 
 struct:Cursor = { int64:next; int64:part; int64:started; int64:left; };
 
-pub func:c_lifecycle = int64(int64:closing, wild Cursor->:c, Image->:image) never fails {
+pub func:c_lifecycle = int64(int64:closing, wild Cursor->:c, Image->:image, wild Thread->:t) never fails {
     if (image.templates == 0i64) { pass 0i64; }
     wild Layout->:plan = #wild_ptr<Layout>(image.templates);
     if (closing == 0i64) {
@@ -27,6 +28,10 @@ pub func:c_lifecycle = int64(int64:closing, wild Cursor->:c, Image->:image) neve
             c.part = 0i64;
         }
     } else {
+        drop claim(raw graph(image),t);
+        int64:late = raw finalize(raw graph(image),0i64);
+        drop leave(raw graph(image));
+        if (late != 0i64) { pass late; }
         while (c.started > 0i64) unbounded {
             wild Actions->:set = @plan.order[c.started-1i64];
             if (c.left > 0i64) {

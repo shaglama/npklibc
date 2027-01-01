@@ -1,0 +1,398 @@
+// One process namespace for the startup graph and later shared objects.
+// Live slots never move. Load order, global visibility and the search
+// order for a particular handle are separate lists of slot numbers.
+mod:modules;
+use "./ld_image.npk".*;
+use "./ld_paths.npk".*;
+use "./ld_bind.npk".*;
+use "./ld_dynamic.npk".*;
+use "./ld_versions.npk".*;
+use "./start_tls.npk".*;
+use "./tls.npk".*;
+use "./thread_lock.npk".*;
+
+// One invocation frame per C call. A callback can enter the loader again.
+pub struct:Request = {
+    int64:answer; int64:arguments; int64:rank; int64:last;
+    int64:part; int64:token; int64:prior;
+};
+
+func:failure = NIL(wild Thread->:t, string:message, int64:name) never fails {
+    int64:p = raw module_page(t);
+    if (p <= 0i64) { pass NIL; }
+    wild uint8->:out = #wild_ptr<uint8>(p+8i64);
+    wild uint8->:src = #wild_ptr<uint8>(name);
+    int64:i = message.len;
+    for (int64:j in 0i64...i) { out[j] = (message.ptr =>! wild uint8->)[j]; }
+    if (name != 0i64) {
+        int64:j = 0i64;
+        while (i < 503i64 && src[j] != 0u8) unbounded {
+            out[i] = src[j];
+            i = i+1i64;
+            j = j+1i64;
+        }
+    }
+    out[i] = 0u8;
+    wild int64->:flag = #wild_ptr<int64>(p);
+    flag[0i64] = 1i64;
+    pass NIL;
+};
+
+pub func:c_dlerror = int64(wild Thread->:t) never fails {
+    int64:p = t.local[31i64];
+    if (p < 0i64) {
+        t.local[31i64] = 0i64;
+        pass -1i64; // adapter supplies a constant on allocation failure
+    }
+    if (p == 0i64 || (#wild_ptr<int64>(p))[0i64] == 0i64) { pass 0i64; }
+    wild int64->:flag = #wild_ptr<int64>(p);
+    flag[0i64] = 0i64;
+    pass p+8i64;
+};
+
+// Only the transaction owner can modify a graph across a constructor
+// or finalizer. Recursive calls from that thread use independent cursors.
+pub func:claim = NIL(Graph->:g, wild Thread->:t) never fails {
+    wild int64->:owner = (@g.owner) =>! wild int64->;
+    if (atomic_from_ptr::<int64>(owner).load() != t.address) {
+        drop lock((@g.gate) =>! wild int32->);
+        atomic_from_ptr::<int64>(owner).store(t.address);
+    }
+    g.depth = g.depth+1i32;
+    pass NIL;
+};
+
+pub func:leave = NIL(Graph->:g) never fails {
+    g.depth = g.depth-1i32;
+    if (g.depth == 0i32) {
+        atomic_from_ptr::<int64>((@g.owner) =>! wild int64->).store(0i64);
+        drop unlock((@g.gate) =>! wild int32->);
+    }
+    pass NIL;
+};
+
+func:caller = int64(Graph->:g, int64:pc) never fails {
+    for (int64:i in 1i64...g.count) {
+        int64:k = g.pool.live[i];
+        Object->:obj = @g.pool.objects[k];
+        if (pc >= obj.reservation && pc-obj.reservation < obj.extent) { pass k; }
+    }
+    pass 0i64;
+};
+
+// Registrations may outlive the last explicit handle. Conservatively
+// keep their defining module and its relocation providers until exit.
+pub func:c_dl_pin = int32(int64:fn, wild Thread->:t, Image->:image) never fails {
+    if (fn == 0i64 || image.templates == 0i64) { pass 0i32; }
+    Graph->:g = raw graph(image);
+    drop claim(g,t);
+    int64:k = raw caller(g,fn);
+    Object->:obj = @g.pool.objects[k];
+    if (obj.closing != 0i64) { drop leave(g); pass -1i32; }
+    obj.resident = 1i64;
+    drop leave(g);
+    pass 0i32;
+};
+
+func:handle = int64(Graph->:g, int64:h) never fails {
+    for (int64:i in 0i64...g.count) {
+        int64:k = g.pool.live[i];
+        Object->:obj = @g.pool.objects[k];
+        if (obj.handle == h && obj.refs != 0i64) { pass k; }
+    }
+    pass -1i64;
+};
+
+func:bit = uint64(int64:k) never fails { pass 1u64 << (k =>! uint64); };
+
+// Use DT_NEEDED edges for dlsym. Additional relocation providers belong
+// to the retention graph only. Never expose unrelated local modules.
+func:scope = NIL(Graph->:g, int64:root, bool:global_first) never fails {
+    uint64:seen = 0u64;
+    int64:n = 0i64;
+    if (global_first) {
+        for (int64:i in 0i64...g.visible) {
+            int64:k = g.pool.globals[i];
+            if (g.pool.objects[k].closing == 0i64) {
+                g.pool.scope[n] = k;
+                seen = seen | (raw bit(k));
+                n = n+1i64;
+            }
+        }
+    }
+    if (root >= 0i64 && (seen & (raw bit(root))) == 0u64) {
+        int64:i = n;
+        g.pool.scope[n] = root;
+        n = n+1i64;
+        seen = seen | (raw bit(root));
+        while (i < n) unbounded {
+            Object->:obj = @g.pool.objects[g.pool.scope[i]];
+            for (int64:j in 0i64...obj.edge_count) {
+                int64:k = obj.edges[j];
+                if ((seen & (raw bit(k))) == 0u64) {
+                    seen = seen | (raw bit(k));
+                    g.pool.scope[n] = k;
+                    n = n+1i64;
+                }
+            }
+            i = i+1i64;
+        }
+    }
+    g.width = n;
+    pass NIL;
+};
+
+func:symbol = int64(Graph->:g, int64:h, int64:name, int64:pc, wild Thread->:t, Image->:image) never fails {
+    int64:root = -1i64;
+    int64:first = 0i64;
+    if (h != 0i64 && h != -1i64) {
+        root = raw handle(g,h);
+        if (root < 0i64) { drop failure(t,"invalid handle",0i64); pass 0i64; }
+    }
+    if (name == 0i64) { drop failure(t,"missing symbol name",0i64); pass 0i64; }
+    if (h == -1i64) {
+        int64:owner = raw caller(g,pc);
+        drop scope(g,owner,true);
+        while (first < g.width && g.pool.scope[first] != owner) unbounded { first = first+1i64; }
+        first = first+1i64;
+    } else { drop scope(g,root,root <= 0i64); }
+    Hashes:hash = Hashes{elf:0i64,gnu:5381i64};
+    drop hashes(name,@hash);
+    for (int64:i in first...g.width) {
+        Object->:obj = @g.pool.objects[g.pool.scope[i]];
+        int64:p = raw find(obj,name,0i64,@hash);
+        if (p < 0i64) { break; }
+        if (p != 0i64) {
+            wild int64->:sym = #wild_ptr<int64>(p);
+            bool:tls = ((sym[0i64] >> 32i64) & 15i64) == 6i64;
+            Value:v = Value{address:0i64,distance:0i64,size:0i64,module_id:0i64};
+            if (!(raw defined(obj,sym,tls,@v))) { break; }
+            if (!tls) { pass v.address; }
+            int64[2]:key = [v.module_id,v.address];
+            int64:addr = raw c_tls_get_addr((@key[0i64]) =>! wild int64->,t,image);
+            if (addr == 0i64) { drop failure(t,"TLS unavailable: ",name); }
+            pass addr;
+        }
+    }
+    drop failure(t,"undefined symbol: ",name);
+    pass 0i64;
+};
+
+// This also handles admission failures before the first load was mapped.
+func:discard_object = NIL(Graph->:g, int64:k, wild Thread->:t) never fails {
+    Object->:obj = @g.pool.objects[k];
+    if (obj.versions != 0i64) { discard(sys(11i64,obj.versions,262144i64) ?| -1i64); }
+    if (obj.reservation != 0i64) { discard(sys(11i64,obj.reservation,obj.extent) ?| -1i64); }
+    drop release_block(t,k);
+    g.pool.late[k].size = 0i64;
+    wild uint8->:bytes = obj =>! wild uint8->;
+    for (int64:i in 0i64...#size_of<Object>()) { bytes[i] = 0u8; }
+    pass NIL;
+};
+
+func:open_image = int64(Graph->:g, int64:name, int64:mode, int64:pc, wild Thread->:t,
+                        Layout->:plan) never fails {
+    if ((mode & ~4359i64) != 0i64 || (mode & 3i64) == 0i64 || (mode & 3i64) == 3i64) {
+        drop failure(t,"invalid dlopen mode",0i64);
+        pass 0i64;
+    }
+    int64:root = 0i64;
+    if (name != 0i64) {
+        int64:first = g.count;
+        g.reason = 0i64;
+        g.detail = name;
+        bool:ok = raw needed(g,raw caller(g,pc),name,plan,(mode & 4i64) != 0i64);
+        root = g.match_id;
+        if (ok && g.count != first) {
+            ok = raw dependencies(g,plan,first);
+            if (ok) {
+                drop scope(g,root,true);
+                ok = raw bind_all(g,plan,first);
+            }
+        }
+        if (!ok) {
+            // Copy the message before undoing mappings containing its text.
+            if (g.reason == 1i64) { drop failure(t,"not found: ",g.detail); }
+            else if (g.reason == 2i64) { drop failure(t,"undefined symbol: ",g.detail); }
+            else if (g.reason == 3i64) { drop failure(t,"version not found: ",g.detail); }
+            else { drop failure(t,"invalid object: ",g.detail); }
+            while (g.count > first) unbounded {
+                g.count = g.count-1i64;
+                drop discard_object(g,g.pool.live[g.count],t);
+            }
+            pass 0i64;
+        }
+        if ((mode & 256i64) != 0i64) {
+            drop scope(g,root,true);
+            // A recursive dlopen during teardown must preserve the slots
+            // queued for removal by its enclosing transaction.
+            for (int64:i in 0i64...g.width) {
+                bool:known = false;
+                for (int64:j in 0i64...g.visible) {
+                    if (g.pool.globals[j] == g.pool.scope[i]) { known = true; break; }
+                }
+                if (!known) {
+                    g.pool.globals[g.visible] = g.pool.scope[i];
+                    g.visible = g.visible+1i64;
+                }
+            }
+        }
+    }
+    Object->:obj = @g.pool.objects[root];
+    if ((mode & 4096i64) != 0i64) { obj.resident = 1i64; }
+    obj.refs = obj.refs+1i64;
+    pass obj.handle;
+};
+
+// Trace live roots through both needed edges and actual relocation
+// providers. A cycle without an outside reference can be collected.
+func:collect = bool(Graph->:g, int64:h, int64:token) never fails {
+    int64:k = raw handle(g,h);
+    if (k < 0i64) { pass false; }
+    Object->:target = @g.pool.objects[k];
+    target.refs = target.refs-1i64;
+    if (target.refs != 0i64 || target.resident != 0i64) { pass true; }
+    uint64:keep = 0u64;
+    for (int64:i in 0i64...g.count) {
+        int64:index = g.pool.live[i];
+        Object->:obj = @g.pool.objects[index];
+        if (obj.refs != 0i64 || obj.resident != 0i64) { keep = keep | (raw bit(index)); }
+    }
+    while (true) unbounded {
+        uint64:prior = keep;
+        for (int64:i in g.initial...g.count) {
+            int64:index = g.pool.live[i];
+            if ((keep & (raw bit(index))) != 0u64) { keep = keep | g.pool.objects[index].uses; }
+        }
+        if (prior == keep) { break; }
+    }
+    for (int64:i in g.initial...g.count) {
+        int64:index = g.pool.live[i];
+        Object->:obj = @g.pool.objects[index];
+        if ((keep & (raw bit(index))) == 0u64 && obj.closing == 0i64) { obj.closing = token; }
+    }
+    pass true;
+};
+
+func:unmap_closed = NIL(Graph->:g, int64:token, wild Thread->:t) never fails {
+    int64:n = g.initial;
+    for (int64:i in g.initial...g.count) {
+        int64:k = g.pool.live[i];
+        Object->:obj = @g.pool.objects[k];
+        if (obj.closing == token) { drop discard_object(g,k,t); }
+        else {
+            g.pool.live[n] = k;
+            n = n+1i64;
+        }
+    }
+    g.count = n;
+    for (int64:i in g.initial...g.count) {
+        Object->:obj = @g.pool.objects[g.pool.live[i]];
+        if (g.pool.objects[obj.parent].handle == 0i64) { obj.parent = 0i64; }
+    }
+    n = g.initial;
+    for (int64:i in g.initial...g.visible) {
+        int64:k = g.pool.globals[i];
+        if (g.pool.objects[k].handle != 0i64) {
+            g.pool.globals[n] = k;
+            n = n+1i64;
+        }
+    }
+    g.visible = n;
+    pass NIL;
+};
+
+// Advance before each callback, including callbacks that reenter or exit.
+func:initialize = int64(Graph->:g, wild Request->:f) never fails {
+    while (f.rank <= f.last) unbounded {
+        for (int64:i in g.initial...g.count) {
+            Object->:obj = @g.pool.objects[g.pool.live[i]];
+            if (obj.rank != f.rank) { continue; }
+            if (f.part == 0i64) {
+                obj.started = 1i64;
+                obj.left = obj.tags[28i64]/8i64;
+                f.part = 1i64;
+                if (raw tagged(obj,12i64)) { pass obj.im.base+obj.tags[12i64]; }
+            }
+            if (f.part <= obj.tags[27i64]/8i64) {
+                wild int64->:fns = #wild_ptr<int64>(obj.im.base+obj.tags[25i64]);
+                f.part = f.part+1i64;
+                pass fns[f.part-2i64];
+            }
+            break;
+        }
+        f.rank = f.rank+1i64;
+        f.part = 0i64;
+    }
+    pass 0i64;
+};
+
+// Token zero means normal process exit, including NODELETE objects.
+pub func:finalize = int64(Graph->:g, int64:token) never fails {
+    while (true) unbounded {
+        int64:rank = 0i64;
+        int64:k = 0i64;
+        for (int64:i in g.initial...g.count) {
+            int64:index = g.pool.live[i];
+            Object->:item = @g.pool.objects[index];
+            if (item.started != 0i64 && (token == 0i64 || item.closing == token) && item.rank > rank) {
+                rank = item.rank;
+                k = index;
+            }
+        }
+        if (k == 0i64) { pass 0i64; }
+        Object->:obj = @g.pool.objects[k];
+        if (obj.left != 0i64) {
+            wild int64->:fns = #wild_ptr<int64>(obj.im.base+obj.tags[26i64]);
+            obj.left = obj.left-1i64;
+            pass fns[obj.left];
+        }
+        obj.started = 0i64;
+        if (raw tagged(obj,13i64)) { pass obj.im.base+obj.tags[13i64]; }
+    }
+};
+
+pub func:graph = Graph->(Image->:image) never fails {
+    wild Layout->:plan = #wild_ptr<Layout>(image.templates);
+    pass (#wild_ptr<Graph>(<-(@plan.graph))) =>! Graph->;
+};
+
+// The IR boundary calls the returned C function, then resumes this frame.
+pub func:c_dl_step = int64(int64:op, int64:arg, int64:extra, int64:pc,
+                           wild Request->:f, wild Thread->:t, Image->:image) never fails {
+    if (image.templates == 0i64) {
+        drop failure(t,"shared startup required",0i64);
+        if (op == 3i64) { f.answer = -1i64; }
+        pass 0i64;
+    }
+    Graph->:g = raw graph(image);
+    if (f.token == 0i64) {
+        f.prior = atomic_from_ptr::<int32>(@t.disabled).swap(1i32) => int64;
+        drop claim(g,t);
+        f.token = g.depth => int64;
+        f.arguments = g.arguments;
+        discard(raw c_dlerror(t));
+        if (op == 1i64) {
+            f.rank = g.sequence+1i64;
+            f.answer = raw open_image(g,arg,extra,pc,t,(#wild_ptr<Layout>(image.templates)) =>! Layout->);
+            f.last = g.sequence;
+        } else if (op == 2i64) {
+            f.answer = raw symbol(g,arg,extra,pc,t,image);
+        } else if (!(raw collect(g,arg,f.token))) {
+            drop failure(t,"invalid handle",0i64);
+            f.answer = -1i64;
+        }
+    }
+    if (op == 1i64 && f.answer != 0i64) {
+        int64:fn = raw initialize(g,f);
+        if (fn != 0i64) { pass fn; }
+    }
+    if (op == 3i64 && f.answer == 0i64) {
+        int64:fn = raw finalize(g,f.token);
+        if (fn != 0i64) { pass fn; }
+        drop unmap_closed(g,f.token,t);
+    }
+    drop leave(g);
+    atomic_from_ptr::<int32>(@t.disabled).store(f.prior =>! int32);
+    pass 0i64;
+};

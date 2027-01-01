@@ -6,6 +6,10 @@ use "./start_tls.npk".*;
 
 pub struct:Object = {
     Image:im;
+    int64:reservation; int64:extent;
+    int64:handle; int64:refs; int64:resident;
+    int64:rank; int64:started; int64:closing; int64:left;
+    uint64:uses;
     int64:path; int64:name; int64:parent;
     int64:dev; int64:ino;
     int64[38]:tags; int64:seen; int64:gnu;
@@ -20,11 +24,17 @@ pub struct:Object = {
 // Keep the large indexed storage separate. Loading a scalar from Graph
 // otherwise also reads every object in unoptimized Nitpick builds.
 pub struct:Workspace = {
+    Late[64]:late;
+    int64[64]:live; int64[64]:globals; int64[64]:scope;
     int64[64]:pending;
     Object[64]:objects;
 };
 
 pub struct:Graph = {
+    int64:arguments;
+    int64:serial; int64:sequence; int64:initial;
+    int64:visible; int64:width;
+    int64:owner; int32:gate; int32:depth;
     int64:count; int64:paths; int64:temp; int64:env;
     int64:reason; int64:detail; int64:match_id;
     int64:resolver; int64:absent;
@@ -98,6 +108,8 @@ pub func:map_file = bool(Object->:obj, int64:file, int64:size, int64:temp) never
     if (length == 0i64) { pass false; }
     int64:start = sys(9i64,0i64,length+a-4096i64,0i64,34i64,-1i64,0i64) ?| 0i64;
     if (start == 0i64) { pass false; }
+    obj.reservation = start;
+    obj.extent = length+a-4096i64;
     int64:base = (start+a-1i64) & (0i64-a);
     for (int64:i in 0i64...count) {
         wild int64->:p = #wild_ptr<int64>(temp + 64i64 + i*56i64);
@@ -135,6 +147,13 @@ func:tls_part = bool(Object->:obj, Layout->:plan, wild int64->:p) never fails {
         p[4i64] < 0i64 || p[5i64] < p[4i64] || p[5i64] > 1073741824i64 ||
         v < 0i64 || v >= 1073741824i64 || p[1i64] < 0i64 ||
         (p[4i64] != 0i64 && !(raw contains(@obj.im,v,p[4i64],6i64,p[1i64])))) { pass false; }
+    if (obj.module_id > 64i64) {
+        wild Late->:table = #wild_ptr<Late>(<-(@plan.late));
+        obj.tls_size = p[5i64];
+        table[obj.module_id-65i64] = Late{generation:obj.handle,source:obj.im.base+v,
+                                           bytes:p[4i64],size:p[5i64],alignment:a};
+        pass true;
+    }
     int64:total = (<-(@plan.distance)) + p[5i64];
     int64:distance = total + ((0i64-v-total) & (a-1i64));
     int64:index = <-(@plan.count);
@@ -191,5 +210,6 @@ pub func:segments = bool(Object->:obj, Layout->:plan, bool:main_file) never fail
             im.length = p[5i64];
         }
     }
+    if (!tls) { obj.module_id = 0i64; }
     pass interp == main_file && im.bytes != 0i64;
 };

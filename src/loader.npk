@@ -1,5 +1,5 @@
 // ld-npk.so.1. The kernel has mapped the interpreter and main PIE.
-// All bookkeeping except the startup layout dies before transfer to dcrt1.
+// Keep the graph for later dlopen transactions, separate from sealed startup data.
 mod:loader;
 use "./ld_image.npk".*;
 use "./ld_dynamic.npk".*;
@@ -56,30 +56,54 @@ func:start = bool(Graph->:g, Layout->:plan, wild int64->:initial, int64:base) ne
     int64:len = sys(89i64,"/proc/self/exe\0".ptr =>! wild uint8->,g.paths,4096i64) ?| -1i64;
     if (len <= 0i64 || len >= 4096i64) { pass false; }
     g.count = 1i64;
+    g.serial = 1i64;
     Object->:app = @g.pool.objects[0i64];
+    app.handle = g.serial;
     app.path = g.paths;
     app.name = g.paths;
     app.parent = -1i64;
     plan.alignment = 16i64;
     g.detail = app.name;
-    pass (raw main_image(app,ph,n,plan.entry)) && (raw segments(app,plan,true)) &&
-         (raw metadata(app,true)) && (raw dependencies(g,plan)) && (raw bind_all(g,plan));
+    if (!(raw main_image(app,ph,n,plan.entry)) || !(raw segments(app,plan,true)) ||
+        !(raw metadata(app,true)) || !(raw dependencies(g,plan,0i64))) { pass false; }
+    for (int64:i in 0i64...g.count) {
+        g.pool.objects[i].resident = 1i64;
+        g.pool.scope[i] = i;
+        g.pool.globals[i] = i;
+    }
+    g.width = g.count;
+    g.visible = g.count;
+    if (!(raw bind_all(g,plan,0i64))) { pass false; }
+    g.initial = g.count;
+    if (g.env != 0i64) {
+        // Keep the startup path even if the caller later edits environ.
+        wild uint8->:src = #wild_ptr<uint8>(g.env);
+        int64:len = 0i64;
+        while (src[len] != 0u8) unbounded { len = len+1i64; }
+        g.env = sys(9i64,0i64,len+1i64,3i64,34i64,-1i64,0i64) ?| 0i64;
+        if (g.env == 0i64) { pass false; }
+        wild uint8->:dst = #wild_ptr<uint8>(g.env);
+        for (int64:i in 0i64...len) { dst[i] = src[i]; }
+    }
+    pass true;
 };
 
-pub func:c_load = int64(wild int64->:initial, int64:base, int64:resolver, int64:absent) never fails {
+pub func:c_load = int64(int64:initial, int64:base, int64:resolver, int64:absent) never fails {
     if (#size_of<Layout>() > 8192i64) { pass 0i64; }
-    int64:size = 69i64*4096i64+#size_of<Graph>()+#size_of<Workspace>();
+    int64:size = 133i64*4096i64+#size_of<Graph>()+#size_of<Workspace>();
     int64:p = sys(9i64,0i64,size,3i64,34i64,-1i64,0i64) ?| 0i64;
     if (p == 0i64) { pass 0i64; }
     Layout->:plan = (#wild_ptr<Layout>(p)) =>! Layout->;
-    Graph->:g = (#wild_ptr<Graph>(p+69i64*4096i64)) =>! Graph->;
-    g.pool = (#wild_ptr<Workspace>(p+69i64*4096i64+#size_of<Graph>())) =>! Workspace->;
+    Graph->:g = (#wild_ptr<Graph>(p+133i64*4096i64)) =>! Graph->;
+    g.pool = (#wild_ptr<Workspace>(p+133i64*4096i64+#size_of<Graph>())) =>! Workspace->;
+    plan.graph = p+133i64*4096i64;
+    plan.late = plan.graph+#size_of<Graph>();
+    g.arguments = initial;
     g.resolver = resolver;
     g.absent = absent;
     g.temp = p+8192i64;
     g.paths = p+16384i64;
-    if (!(raw start(g,plan,initial,base))) { drop diagnose(g); pass 0i64; }
-    if ((sys(11i64,p+8192i64,size-8192i64) ?| -1i64) != 0i64 ||
-        (sys(10i64,p,8192i64,1i64) ?| -1i64) != 0i64) { pass 0i64; }
+    if (!(raw start(g,plan,#wild_ptr<int64>(initial),base))) { drop diagnose(g); pass 0i64; }
+    if ((sys(10i64,p,8192i64,1i64) ?| -1i64) != 0i64) { pass 0i64; }
     pass p;
 };

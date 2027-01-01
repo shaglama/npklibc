@@ -1,4 +1,4 @@
-// Initial dependency graph. Nodes are appended once, in breadth-first
+// Startup and dlopen graphs. Append new nodes once, in breadth-first
 // order. Their parent records which search chain first reached them.
 mod:ld_paths;
 use "./ld_image.npk".*;
@@ -117,55 +117,78 @@ func:locate = int64(Graph->:g, int64:parent, int64:name, int64:path) never fails
     pass -1i64;
 };
 
-func:admit = bool(Graph->:g, int64:file, int64:parent, int64:name, Layout->:plan) never fails {
+func:save = bool(int64:dst, int64:src) never fails {
+    wild uint8->:out = #wild_ptr<uint8>(dst);
+    wild uint8->:input = #wild_ptr<uint8>(src);
+    for (int64:i in 0i64...4096i64) {
+        out[i] = input[i];
+        if (input[i] == 0u8) { pass true; }
+    }
+    pass false;
+};
+
+func:admit = bool(Graph->:g, int64:file, int64:parent, int64:name, Layout->:plan, bool:existing) never fails {
     if ((sys(5i64,file,g.temp) ?| -1i64) != 0i64) { pass false; }
     wild int64->:stat = #wild_ptr<int64>(g.temp);
     if ((stat[3i64] & 61440i64) != 32768i64) { pass false; }
     for (int64:i in 0i64...g.count) {
-        if (g.pool.objects[i].dev == stat[0i64] && g.pool.objects[i].ino == stat[1i64]) {
-            g.match_id = i;
-            pass true;
+        int64:k = g.pool.live[i];
+        if (g.pool.objects[k].dev == stat[0i64] && g.pool.objects[k].ino == stat[1i64]) {
+            g.match_id = k;
+            pass g.pool.objects[k].closing == 0i64;
         }
     }
-    if (g.count >= 64i64) { pass false; }
-    Object->:obj = @g.pool.objects[g.count];
-    obj.path = g.paths+g.count*4096i64;
-    obj.name = name;
+    if (existing) { g.reason = 1i64; pass false; }
+    if (g.count >= 64i64 || g.serial == 9223372036854775807i64) { pass false; }
+    int64:k = 1i64;
+    while (g.pool.objects[k].handle != 0i64) unbounded { k = k+1i64; }
+    Object->:obj = @g.pool.objects[k];
+    // Publish to the transaction before mapping, so failure can reclaim
+    // even a partially mapped image. Own both strings across dlclose.
+    g.pool.live[g.count] = k;
+    g.count = g.count+1i64;
+    g.serial = g.serial+1i64;
+    obj.handle = g.serial;
+    obj.path = g.paths+k*4096i64;
+    obj.name = obj.path+65i64*4096i64;
+    if (!(raw save(obj.path,g.paths+64i64*4096i64)) || !(raw save(obj.name,name))) { pass false; }
+    if (g.initial != 0i64) { obj.module_id = k+65i64; }
     obj.parent = parent;
     obj.dev = stat[0i64];
     obj.ino = stat[1i64];
     if (!(raw map_file(obj,file,stat[6i64],g.temp)) || !(raw segments(obj,plan,false)) ||
         !(raw metadata(obj,false))) { pass false; }
-    g.match_id = g.count;
-    g.count = g.count+1i64;
+    g.match_id = k;
     pass true;
 };
 
-func:needed = bool(Graph->:g, int64:parent, int64:name, Layout->:plan) never fails {
+pub func:needed = bool(Graph->:g, int64:parent, int64:name, Layout->:plan, bool:existing) never fails {
     if (name == 0i64) { pass false; }
     wild uint8->:s = #wild_ptr<uint8>(name);
     if (s[0i64] == 0u8) { pass false; }
     for (int64:i in 0i64...g.count) {
-        Object->:prev = @g.pool.objects[i];
+        int64:k = g.pool.live[i];
+        Object->:prev = @g.pool.objects[k];
         if ((raw same(prev.name,name)) ||
             ((raw tagged(prev,14i64)) && (raw same(prev.strings+prev.tags[14i64],name)))) {
-            g.match_id = i;
-            pass true;
+            g.match_id = k;
+            pass prev.closing == 0i64;
         }
     }
     // The extra path slot lets us check an alias even with a full graph.
-    int64:file = raw locate(g,parent,name,g.paths+g.count*4096i64);
+    int64:file = raw locate(g,parent,name,g.paths+64i64*4096i64);
     g.detail = name;
     if (file < 0i64) { g.reason = 1i64; pass false; }
-    bool:ok = raw admit(g,file,parent,name,plan);
+    bool:ok = raw admit(g,file,parent,name,plan,existing);
     discard(sys(3i64,file) ?| -1i64);
     pass ok;
 };
 
-pub func:dependencies = bool(Graph->:g, Layout->:plan) never fails {
-    int64:i = 0i64;
+pub func:dependencies = bool(Graph->:g, Layout->:plan, int64:first) never fails {
+    int64:i = first;
     while (i < g.count) unbounded {
-        Object->:obj = @g.pool.objects[i];
+        int64:kid = g.pool.live[i];
+        Object->:obj = @g.pool.objects[kid];
         wild int64->:tags = #wild_ptr<int64>(obj.im.base+obj.im.dynamic);
         for (int64:j in 0i64...(obj.im.bytes/16i64)) {
             int64:k = tags[2i64*j];
@@ -173,12 +196,13 @@ pub func:dependencies = bool(Graph->:g, Layout->:plan) never fails {
             if (k == 1i64) {
                 g.detail = obj.name;
                 int64:name = raw name_at(obj,tags[2i64*j+1i64]);
-                if (!(raw needed(g,i,name,plan))) { pass false; }
+                if (!(raw needed(g,kid,name,plan,false))) { pass false; }
                 bool:known = false;
                 for (int64:k in 0i64...obj.edge_count) {
                     if (obj.edges[k] == g.match_id) { known = true; break; }
                 }
                 if (!known) {
+                    obj.uses = obj.uses | (1u64 << (g.match_id =>! uint64));
                     obj.edges[obj.edge_count] = g.match_id;
                     obj.edge_count = obj.edge_count+1i64;
                 }

@@ -1,4 +1,4 @@
-; Static programs have a single image and no DSO unloading.
+; Register with the same module retention policy in both entry points.
 @__cxa_thread_atexit = alias i32 (ptr, ptr, ptr), ptr @__cxa_thread_atexit_impl
 
 ; Pop before calling. A destructor may register more objects or call exit.

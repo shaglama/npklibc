@@ -37,9 +37,53 @@ static int problem(const char *key)
     const char *s=dlerror();
     return s && strstr(s,key) && !dlerror();
 }
+#ifdef NPK
+/* Keep one worker alive across more generations than the slot count. */
+static void *persistent(void *unused)
+{
+    for (int i=0;i<70;i++) {
+        pthread_barrier_wait(&gate);
+        void *h=dlopen("plugin.so",RTLD_NOW);
+        if (!h || h!=plugin) _Exit(53);
+        slot instance=(slot)dlsym(h,"instance");
+        int *p=instance ? instance() : NULL;
+        if (!p || *p!=7) _Exit(54);
+        *p=88;
+        if (dlclose(h)) _Exit(55);
+        pthread_barrier_wait(&gate);
+    }
+    return unused;
+}
+static int repeat(void)
+{
+    pthread_t thread;
+    if (pthread_barrier_init(&gate,NULL,2) || pthread_create(&thread,NULL,persistent,NULL)) return 56;
+    for (int i=0;i<70;i++) {
+        n=0;
+        events[0]=0;
+        if (dlopen("broken.so",RTLD_NOW) || !problem("not_provided")) return 57;
+        if (dlopen("invalid.so",RTLD_NOW) || !problem("invalid.so")) return 58;
+        plugin=dlopen("plugin.so",RTLD_NOW);
+        if (!plugin) return 59;
+        pthread_barrier_wait(&gate);
+        for (int j=0;j<8;j++) {
+            void *copy=dlopen("plugin.so",RTLD_NOW);
+            if (copy!=plugin || !dlsym(copy,"answer") || dlclose(copy)) return 60;
+        }
+        pthread_barrier_wait(&gate);
+        if (dlclose(plugin) || memcmp(events,"LPpl",4)) return 61;
+    }
+    return pthread_join(thread,NULL) || pthread_barrier_destroy(&gate);
+}
+#endif
+
 int main(int argc,char **argv)
 {
     if (argc!=2 || dlerror()) return 1;
+#ifdef NPK
+    if (!strcmp(argv[1],"repeat")) return repeat();
+    if (dlsym(RTLD_NEXT,"dlopen")!=(void *)dlopen) return 31;
+#endif
     void *main_image=dlopen(NULL,RTLD_NOW);
     if (!main_image || dlsym(main_image,"supply")!=(void *)supply || dlclose(main_image)) return 2;
     if (dlopen("missing-704.so",RTLD_NOW) || !problem("missing-704.so")) return 3;
@@ -47,7 +91,22 @@ int main(int argc,char **argv)
     plugin=dlopen("plugin.so",RTLD_LAZY|RTLD_LOCAL);
     if (!plugin) { fprintf(stderr,"%s\n",dlerror()); return 5; }
     if (strcmp(events,"LP")) return 6;
-    if (argv[1][0]=='x') return 0;
+    if (!strcmp(argv[1],"exit")) return 0;
+#ifdef NPK
+    if (!strcmp(argv[1],"deferred")) {
+        call retain=(call)dlsym(plugin,"retain");
+        if (!retain || retain() || dlclose(plugin) || strcmp(events,"LP")) return 32;
+        return 0;
+    }
+    if (!strcmp(argv[1],"keep")) {
+        void *h=dlopen("plugin.so",RTLD_NOW|RTLD_NODELETE);
+        call tick=(call)dlsym(h,"tick");
+        if (h!=plugin || !tick || tick()!=1 || dlclose(h) || dlclose(plugin)) return 33;
+        h=dlopen("plugin.so",RTLD_NOW|RTLD_NOLOAD);
+        if (h!=plugin || tick()!=2 || dlclose(h) || strcmp(events,"LP")) return 34;
+        return 0;
+    }
+#endif
     void *other=dlopen("alias.so",RTLD_NOW);
     if (other!=plugin || strcmp(events,"LP")) return 7;
     call answer=(call)dlsym(plugin,"answer"),leaf=(call)dlsym(plugin,"leaf");

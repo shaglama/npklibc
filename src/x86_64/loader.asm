@@ -30,7 +30,7 @@ _start:
     test rax, rax
     jz npk_trap
     mov r15, rax
-    mov r14d, 0x4e504b32
+    mov r14d, 0x4e504b33
     xor edx, edx
     mov rsp, r12
     jmp [r15]                    ; AT_ENTRY with the original stack

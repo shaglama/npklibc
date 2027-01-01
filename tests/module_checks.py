@@ -2,9 +2,10 @@
 from pathlib import Path
 import os
 import shutil
+import struct
 import subprocess
 
-from cc import LOCAL, MUSL, WARNINGS
+from cc import LOCAL, MUSL, WARNINGS, compile_c
 from loader_checks import build, library, program, launch, PACK
 from sqlite_checks import FLAGS
 
@@ -13,16 +14,17 @@ SRC = Path("tests/modules")
 
 def obj(out, cc, source, name, *extra, native=False):
     flags = ["-std=c17"] if cc == "npkcee" else WARNINGS
+    level = "-O0" if out.parent.name=="O0" else "-O2"
     headers = [] if native else LOCAL
     path = out/(name+".o")
-    build(cc, *flags, "-fPIC", "-fno-builtin", "-"+out.parent.name if out.parent.name=="O0" else "-O2",
+    build(cc, *flags, "-fPIC", "-fno-builtin", level,
           "-U_FORTIFY_SOURCE", *headers, *extra, "-c", source, "-o", path)
     return path
 
 
 def plugins(out, cc, ld, native=False):
     def compile(name):
-        return obj(out, cc, SRC/"plugin.c", name, "-D"+name.upper(), native=native)
+        return obj(out, cc, SRC/"plugin.c", name, "-D"+name.upper(), *([] if native else ["-DNPK"]), native=native)
 
     leaf = out/"leaf.so"
     plugin = out/"plugin.so"
@@ -52,6 +54,24 @@ def references(root):
         launch(app, name+" modules", b"LPpl" if name=="musl" else b"LPplLPpl")
 
 
+def more(root, out, cc, ld):
+    # Reuse the startup cycle and version fixtures in a later transaction.
+    counter, left, right = (out/(name+".so") for name in ("counter", "left", "right"))
+    def graph(part):
+        return obj(out, cc, "tests/loader/graph.c", part, "-D"+part.upper())
+    library(ld, counter, graph("counter"))
+    lobj = graph("left")
+    library(ld, left, lobj, counter, runpath="$ORIGIN")
+    library(ld, right, graph("right"), left, counter, runpath="$ORIGIN")
+    library(ld, left, lobj, right, counter, runpath="$ORIGIN")
+    cost = out/"cost.so"
+    library(ld, cost, obj(out, cc, "tests/binding/version.c", "cost"),
+            flags=["--version-script=tests/binding/version.map"])
+    library(ld, out/"customer.so", obj(out, cc, "tests/binding/client.c", "customer"), cost, runpath="$ORIGIN")
+    program(root, ld, out/"more", obj(out, cc, SRC/"more.c", "more"), search="$ORIGIN:$ORIGIN/..")
+    launch(out/"more", "module cycles and versions", b"KRLlrkKRLlrk")
+
+
 def applications(root, out, cc, ld):
     flags = ["-Ibuild/lua", "-Ibuild/sqlite"]
     lua = obj(out, cc, "build/lua/onelua.c", "lua", "-w", "-DMAKE_LIB", "-DLUA_USE_POSIX", "-DLUA_USE_DLOPEN")
@@ -72,6 +92,9 @@ def applications(root, out, cc, ld):
 def exercise(root, suite=False, apps=True):
     if not suite:
         references(root)
+        path = root/"modules-static"
+        compile_c(SRC/"more.c", path, "npklibc", root.name, flags=["-DSTATIC"])
+        launch(path, "static dlfcn diagnostic", b"")
     for cc in (["npkcee"] if suite else ["gcc", "clang"]):
         for ld in (["npkld"] if suite else ["ld.lld", "ld.bfd"]):
             out = root/f"modules-{cc}-{ld}"
@@ -84,6 +107,16 @@ def exercise(root, suite=False, apps=True):
                     search="$ORIGIN:$ORIGIN/..", flags=["-E"])
             launch(app, "modules", b"LPplLPpl")
             launch(app, "resident modules", b"LPpl", "exit")
+            launch(app, "nodelete", b"LPpl", "keep")
+            launch(app, "deferred module callback", b"LPXpl", "deferred")
+            # Spoil PT_DYNAMIC after the image has passed load mapping.
+            damaged = bytearray((out/"plugin.so").read_bytes())
+            count, = struct.unpack_from("<H", damaged, 56)
+            pos = next(64+56*i for i in range(count) if struct.unpack_from("<I", damaged, 64+56*i)[0]==2)
+            struct.pack_into("<Q", damaged, pos+32, 7)
+            (out/"invalid.so").write_bytes(damaged)
+            launch(app, "repeated module transactions", b"LPpl"*70, "repeat")
+            more(root, out, cc, ld)
             print(f"{root} {cc} {ld} module lookup, errors, TLS and reload passed", flush=True)
             if apps and (suite or (root.name=="O2" and cc=="gcc" and ld=="ld.lld")):
                 applications(root, out, cc, ld)

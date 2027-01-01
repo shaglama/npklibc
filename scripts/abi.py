@@ -8,7 +8,7 @@ import wide_abi
 
 # Literal IR types keep the public signatures independent of compiler output.
 SIGNATURES = {
-    "loader": {"__npk_load": "i64 ptr i64 i64 i64"},
+    "loader": {"__npk_load": "i64 addr i64 i64 i64"},
     "relocate": {"__npk_relocate": "i64 ptr i64 i64 ptr"},
     "accounts": {
         "getpwuid": "addr i32:heap current &__npk_passwd_path &pwentry",
@@ -151,8 +151,8 @@ SIGNATURES = {
     "pthreads": {
         "pthread_atfork": "i32 addr addr addr:hooks registry",
         "__npk_fork_count": "i64:hooks", "__npk_fork_hook": "addr i64 i64 i32:hooks",
-        "__npk_fork_enter": "i64:registry keys __npk_shared current",
-        "__npk_fork_leave": "void i32 i64:registry keys __npk_shared current",
+        "__npk_fork_enter": "i64:registry keys __npk_shared current tls_image",
+        "__npk_fork_leave": "void i32 i64:registry keys __npk_shared current tls_image",
         "pthread_cancel": "i32 i64:&__npk_cancel_signal &npk_restore registry current",
         "pthread_kill": "i32 i64 i32:registry current",
         "thrd_join": "i32 i64 ptr:registry current", "thrd_detach": "i32 i64:registry current",
@@ -246,7 +246,10 @@ SIGNATURES = {
         "pthread_setspecific": "i32 i32 addr:keys current",
         "__npk_key_pop": "addr ptr:keys current",
     },
-    "lifecycle": {"__npk_lifecycle": "addr i64 ptr:tls_image"},
+    "modules": {"__npk_dl_pin": "i32 addr:current tls_image",
+                "__npk_dl_step": "addr i64 i64 i64 addr ptr:current tls_image",
+                "__npk_dlerror": "addr:current"},
+    "lifecycle": {"__npk_lifecycle": "addr i64 ptr:tls_image current"},
     "tls": {
         "__tls_get_addr": "addr ptr:current tls_image",
         "__npk_tls_init": "addr ptr i64 i64:current tls_image",
@@ -560,13 +563,15 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None, unlock
         name += "_l"
     else:
         print(f'declare {result} @{symbol}({", ".join(n_args)})')
-    internal = {"__npk_fork_count", "__npk_fork_hook", "__npk_fork_enter", "__npk_fork_leave",
+    internal = {"__npk_dl_step", "__npk_dlerror", "__npk_fork_count", "__npk_fork_hook", "__npk_fork_enter", "__npk_fork_leave",
                 "__npk_flag_take", "__npk_create_result", "__npk_atomic_compare", "__npk_atomic_native",
                 "__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_cleanup_take", "__npk_cancel_finish",
                 "__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
                 "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
     scope = "internal " if name.startswith("vexec") or name in internal else ""
+    if name == "__npk_dl_pin":
+        scope = "hidden "
     # Specialize shared rounding and inline the completed-once check
     # at the C callback boundary, retaining the Nitpick checks.
     inline = " alwaysinline" if name in ("__npk_once_done", "__npk_whole", "__npk_quick", "__npk_ordinary", "__npk_fast_plane") else ""
@@ -588,6 +593,16 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None, unlock
         print("  %above = icmp ugt ptr %a0, %a1")
         print("  %back = zext i1 %above to i8")
         values.append("i8 %back")
+    # Keep module callbacks mapped if they escape their original handle.
+    for index in {"atexit": [0], "at_quick_exit": [0], "__cxa_thread_atexit_impl": [0],
+                  "pthread_key_create": [1], "pthread_atfork": [0, 1, 2]}.get(name, ()):
+        failure = {"pthread_key_create": 11, "pthread_atfork": 12}.get(name, -1)
+        print(f"""  %pin{index} = call i32 @__npk_dl_pin(ptr %a{index})
+  %mapped{index} = icmp eq i32 %pin{index}, 0
+  br i1 %mapped{index}, label %pinned{index}, label %closing{index}
+closing{index}:
+  ret i32 {failure}
+pinned{index}:""")
     shared_abi.enter(name, context.split())
     for arg in context.split():
         if arg in shared_abi.LOCAL:
@@ -892,12 +907,13 @@ def emit(unit, ir):
     if unit == "pthreads":
         print("declare void @__npk_cancel_signal()")
         print("declare void @npk_restore()")
-        modules = ["tls", "lifecycle", "thread_lock", "thread_cancel", "thread_attr", "thread_keys", "thread_once", "thread_mutex", "thread_cond",
+        modules = ["tls", "modules", "lifecycle", "thread_lock", "thread_cancel", "thread_attr", "thread_keys", "thread_once", "thread_mutex", "thread_cond",
                    "thread_rw", "thread_barrier", "thread_sem", "thread_c", "thread_atomic", "pthreads"]
         for suffix, sig in (("init", "ptr"), ("destroy", "ptr"),
                             ("setpshared", "ptr, i32"), ("getpshared", "ptr, ptr")):
             print(f"@pthread_barrierattr_{suffix} = alias i32 ({sig}), ptr @pthread_rwlockattr_{suffix}")
         for struct, shape in {
+            "modules.Request": "i64, i64, i64, i64, i64, i64, i64",
             "pthreads.Hooks": "i64, [384 x i64]",
             "thread_lock.Shared": "i32, i32, i32",
             "pthreads.Registry": "i32, i32, i64, i64, i64, i64",
@@ -929,6 +945,7 @@ def emit(unit, ir):
         print("@tls_image = internal global [6 x i64] zeroinitializer")
         print("declare ptr @llvm.thread.pointer()")
     if unit == "finish":
+        print("declare i32 @__npk_dl_pin(ptr)")
         if '%"npk.finish.Handlers" = type { i64, [64 x i64] }' not in ir:
             sys.exit("unexpected exit list layout")
         for name in ("normal", "quick"):
@@ -978,6 +995,7 @@ def emit(unit, ir):
         import math_abi
         math_abi.conversions(wide=unit == "language")
     if unit == "pthreads":
+        print(Path("src/x86_64/modules.ll").read_text())
         print(Path("src/x86_64/tls.ll").read_text())
         print(Path("src/x86_64/atomic.ll").read_text())
     if unit in {"util", "finish", "io", "core", "pthreads"}:

@@ -7,8 +7,14 @@ pub struct:Actions = {
     int64:init; int64:before; int64:starts;
     int64:fini; int64:after; int64:stops;
 };
+// Slots are stable while referenced. A fresh generation invalidates
+// cached addresses in threads that outlive an unload and reload.
+pub struct:Late = {
+    int64:generation; int64:source; int64:bytes; int64:size; int64:alignment;
+};
 pub struct:Layout = {
     int64:entry;
+    int64:graph; int64:late;
     int64:distance;
     int64:alignment;
     int64:count;

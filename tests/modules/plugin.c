@@ -16,6 +16,10 @@ __attribute__((constructor)) static void init(void) { event('!'); }
 extern int answer(void);
 int use(void) { return answer(); }
 #else
+#ifdef NPK
+static void deferred(void) { event('X'); }
+int retain(void) { return atexit(deferred); }
+#endif
 extern int leaf(void);
 extern int supply(void);
 _Thread_local int counter=7;
