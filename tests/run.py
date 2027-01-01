@@ -20,6 +20,7 @@ import lua_checks
 import tls_checks
 import pie_checks
 import loader_checks
+import binding_checks
 import thread_checks
 import network_checks
 import message_checks
@@ -501,6 +502,10 @@ def threads(root):
     thread_checks.exercise(root, executable, run)
 
 
+def binding(root):
+    binding_checks.exercise(root)
+
+
 def loader(root):
     loader_checks.exercise(root)
 
@@ -525,6 +530,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, loader, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, binding, loader, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)
