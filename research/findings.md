@@ -1225,3 +1225,61 @@ done
 objdump -d --disassemble=advance build/bench/binding/dynamic.so
 objdump -d --disassemble=__tls_get_addr build/O2/libnpkc.so.1
 ```
+
+## N36 — Runtime modules
+
+### What the compiler did with noinline
+
+[The small case](boundary.npk) calls a function marked `noinline` on the negative branch. The [pinned Nitpick compiler](../.github/ci/pins.env) at `2ab8d2c4` accepts the source but emits the definition without that LLVM attribute. LLVM 20.1.8 at O2 leaves zero calls to `slow`. With `--force-attribute=npk.boundary.slow:noinline` it leaves one. The [benchmark script](../scripts/bench.sh) prints both counts. Repeat this on each pin change.
+
+This matters for [TLS](../src/tls.npk). The first access may need a mapping and a template copy. A cached access checks a generation and returns an offset within an existing block. Keeping the allocator separate made it possible to inline both lookup helpers into `__tls_get_addr`. The [build](../scripts/build.sh) applies three LLVM attributes to the O2 pthreads unit only. All runtime checks stay enabled. The same change set lets `dlsym` skip the callback cursor and avoids walking the dependency graph for a leaf handle.
+
+[Paired runs](2026-12-31-modules-paired.csv) compare the [first working loader](https://github.com/shaglama/npklibc/commit/ce078546dcb2e245834431c7c508b1a1840f598a) (`base`) with the [tuned build](https://github.com/shaglama/npklibc/commit/ef29bc758fe3ed4896284d3eb2d7560b5b59ed42) (`trial`). Select the libc directory with `LD_LIBRARY_PATH` for the same [module client](modules.c) and [startup general-dynamic client](binding.c). Alternate the two builds, discard two warm-up pairs and take the median of 14 pairs on each CPU. Times are ns per operation.
+
+| Operation | CPU 0 base | CPU 0 trial | CPU 3 base | CPU 3 trial |
+| --- | ---: | ---: | ---: | ---: |
+| Lookup | 82.25 | 74.44 | 81.90 | 75.75 |
+| Cached plugin TLS call | 8.00 | 4.65 | 7.87 | 4.63 |
+| Startup TLS call | 6.29 | 4.66 | 6.26 | 4.60 |
+| Resident reopen and close | 106.38 | 105.98 | 105.60 | 106.34 |
+| Fresh load through final close | 50,942 | 51,899 | 50,416 | 50,476 |
+
+Plugin TLS time fell about 41% and startup TLS returned to the range in [N35](#n35--shared-binding). Reopen and reload showed no consistent improvement. The O2 shared library's `size` text column grew by 856 bytes. An [earlier isolated trial](2026-12-31-modules-hot.csv) compared outlining the installer alone (`outline`) with also inlining both helpers (`hot`). Cached plugin calls took 5.49 and 4.04 ns on CPU 0, 5.48 and 4.04 ns on CPU 3. Use the clean builds above for the overall comparison. When the compiler emits the attribute, remove the override and rerun the isolated probe and both TLS clients before deciding whether the other hints still help.
+
+### Comparisons with the system loaders
+
+On December 31, 2026 local time, the same Xeon Gold 6146 guest as [N35](#n35--shared-binding) ran Linux 7.0.0-56-generic, glibc 2.43 and musl 1.2.5-3build1. [The driver](modules.py) uses one GCC 15.2 O2 PIC caller object and one LLD 20.1.8 plugin across all three runtimes with builtins disabled. It rotates the order, drops the first round and takes the median of seven processes. Each reports thread CPU time. Raw trials on [CPU 0](2026-12-31-modules-cpu0.csv) and [CPU 3](2026-12-31-modules-cpu3.csv) include outliers. Both CPUs share the guest. These are local measurements with other work running.
+
+| Operation | CPU | npklibc | musl | glibc |
+| --- | ---: | ---: | ---: | ---: |
+| `dlsym` hit, ns | 0 | 73.79 | 35.04 | 66.91 |
+| | 3 | 75.15 | 34.61 | 68.31 |
+| Reopen and close, ns | 0 | 105.71 | 82.00 | 108.20 |
+| | 3 | 105.66 | 81.64 | 106.49 |
+| Cached TLS call, ns | 0 | 4.48 | 2.93 | 3.42 |
+| | 3 | 4.59 | 2.94 | 3.47 |
+| Full reload, µs | 0 | 47.92 | — | 46.21 |
+| | 3 | 48.42 | — | 45.18 |
+
+Lookup checks 100,000 results against the first address. Reopen checks 100,000 handle pairs with an original reference held. The cached path calls through a function pointer two million times, increments a volatile thread-local value and checks the sum. Full reload opens a library, finds a data symbol, changes 41 to 42 and closes it 500 times. Each load must start at 41. The musl run keeps the module resident, so it has no equivalent reload number.
+
+On these inputs reopening was within 3% of glibc and full reload took 4–7% longer. Both references still lead on symbol lookup and cached TLS. A useful next experiment is to separate locking and handle validation from name hashing, then vary the number of open objects and recheck unload and error isolation.
+
+**String control.** [Seven samples per size](2026-12-31-modules-concat.csv) gave median times of 1,583, 1,566 and 9,833 ns at 2,047, 2,048 and 2,049 bytes. The [N01 boundary](#n01--the-string-construction-boundary) still costs 6.28× at the last step. The loader writes paths and errors directly into bounded buffers. Rerun the same control when the Nitpick string builder is available.
+
+### Reproduce runtime module timings
+
+After `scripts/bench.sh` with LLVM 20 on PATH, select two CPUs available to the process.
+
+```sh
+grep 'define.*npk.boundary.slow' build/bench/boundary.ll
+for variant in regular forced; do
+    awk '/call.*npk.boundary.slow/ {n++} END {print n+0}' "build/bench/boundary-$variant.ll"
+done
+for cpu in 0 3; do
+    taskset -c "$cpu" python3 research/modules.py
+    cp build/bench/modules/samples.csv "build/bench/modules/cpu$cpu.csv"
+done
+readelf -rW build/bench/modules/sample.so
+objdump -d --disassemble=__tls_get_addr build/O2/libnpkc.so.1
+```
