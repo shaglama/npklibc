@@ -82,6 +82,12 @@ int main(int argc,char **argv)
     if (argc!=2 || dlerror()) return 1;
 #ifdef NPK
     if (!strcmp(argv[1],"repeat")) return repeat();
+    if (!strcmp(argv[1],"TPOFF64.so") || !strcmp(argv[1],"TLSDESC.so")) {
+        if (dlopen(argv[1],RTLD_NOW) || !problem(argv[1]) || n) return 35;
+        void *good=dlopen("plugin.so",RTLD_NOW);
+        if (!good || dlclose(good) || strcmp(events,"LPpl")) return 36;
+        return 0;
+    }
     if (dlsym(RTLD_NEXT,"dlopen")!=(void *)dlopen) return 31;
 #endif
     void *main_image=dlopen(NULL,RTLD_NOW);

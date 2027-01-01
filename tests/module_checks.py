@@ -5,7 +5,9 @@ import shutil
 import struct
 import subprocess
 
-from cc import LOCAL, MUSL, WARNINGS, compile_c
+from cc import LOCAL, MUSL, WARNINGS
+from elf import check
+from pie_checks import link
 from loader_checks import build, library, program, launch, PACK
 from sqlite_checks import FLAGS
 
@@ -72,6 +74,16 @@ def more(root, out, cc, ld):
     launch(out/"more", "module cycles and versions", b"KRLlrkKRLlrk")
 
 
+def rejected_tls(out, ld):
+    for flag, kind in (("-ftls-model=initial-exec", "TPOFF64"), ("-mtls-dialect=gnu2", "TLSDESC")):
+        module = out/(kind+".so")
+        source = obj(out, "gcc", SRC/"plugin.c", kind, "-DNPK", flag)
+        library(ld, module, source, out/"leaf.so", runpath="$ORIGIN")
+        relocs = subprocess.check_output(["readelf", "-rW", module], text=True)
+        check("R_X86_64_"+kind in relocs, f"{ld} missing late {kind} test relocation")
+        launch(out/"driver", "reject late "+kind, b"LPpl", module.name)
+
+
 def applications(root, out, cc, ld):
     flags = ["-Ibuild/lua", "-Ibuild/sqlite"]
     lua = obj(out, cc, "build/lua/onelua.c", "lua", "-w", "-DMAKE_LIB", "-DLUA_USE_POSIX", "-DLUA_USE_DLOPEN")
@@ -92,15 +104,17 @@ def applications(root, out, cc, ld):
 def exercise(root, suite=False, apps=True):
     if not suite:
         references(root)
-        path = root/"modules-static"
-        compile_c(SRC/"more.c", path, "npklibc", root.name, flags=["-DSTATIC"])
-        launch(path, "static dlfcn diagnostic", b"")
     for cc in (["npkcee"] if suite else ["gcc", "clang"]):
         for ld in (["npkld"] if suite else ["ld.lld", "ld.bfd"]):
             out = root/f"modules-{cc}-{ld}"
             if out.exists():
                 shutil.rmtree(out)
             out.mkdir()
+            source = obj(out, cc, SRC/"more.c", "static", "-DSTATIC")
+            for fixed in (True, False):
+                path = out/("static" if fixed else "pie")
+                link(root, source, path, ld, fixed=fixed)
+                launch(path, path.name+" dlfcn diagnostic", b"")
             plugins(out, cc, ld)
             app = out/"driver"
             program(root, ld, app, obj(out, cc, SRC/"main.c", "driver", "-DNPK"),
@@ -117,6 +131,8 @@ def exercise(root, suite=False, apps=True):
             (out/"invalid.so").write_bytes(damaged)
             launch(app, "repeated module transactions", b"LPpl"*70, "repeat")
             more(root, out, cc, ld)
+            if cc == "gcc":
+                rejected_tls(out, ld)
             print(f"{root} {cc} {ld} module lookup, errors, TLS and reload passed", flush=True)
             if apps and (suite or (root.name=="O2" and cc=="gcc" and ld=="ld.lld")):
                 applications(root, out, cc, ld)

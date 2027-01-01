@@ -200,11 +200,15 @@ def exercise(root, suite=False):
             program(root, ld, app, main, bridge, search="$ORIGIN:$ORIGIN/..")
             launch(app, "direct dependency", library_path=alt.absolute())
             graph(root, folder, ld, compile_obj)
-            for unit in ("price", "receipt"):
+            for unit in ("price", "receipt", "quote"):
                 build(*flags, "-c", f"examples/{unit}.c", "-o", folder/(unit+".o"))
             lib = folder/"libprice.so"
             library(ld, lib, folder/"price.o")
             demo = folder/"receipt"
             program(root, ld, demo, folder/"receipt.o", lib, search="$ORIGIN:$ORIGIN/..")
             launch(demo, "receipt", b"5 items, $8.00\n")
+            quote = folder/"quote"
+            program(root, ld, quote, folder/"quote.o", search="$ORIGIN:$ORIGIN/..")
+            launch(quote, "runtime quote", b"notebook $3.25\n", "libprice.so")
+            launch(quote, "missing price plugin", b"", "none.so", status=1, error=b"not found: none.so\n")
             print(f"{root} {cc} {ld} shared libc, TLS, relocations, search and cycles passed", flush=True)
