@@ -96,11 +96,21 @@ pub func:metadata = bool(Object->:obj, bool:main_file) never fails {
         if (k == 1i64 || k == 1879048185i64) { continue; } // NEEDED or unused RELACOUNT hint
         if (k == 1879047925i64) { obj.gnu = v; continue; }
         if (k == 1879048187i64 && (v & ~134217857i64) == 0i64) { continue; } // PIE, ORIGIN, NOW
-        // No REL, TEXTREL, versions, lazy resolver or DSO callbacks.
-        if (k > 37i64 || k == 12i64 || k == 13i64 || (k >= 17i64 && k <= 19i64) ||
+        // Keep the sparse GNU version tags separate from the base table.
+        if (k == 1879048176i64 || (k >= 1879048188i64 && k <= 1879048191i64)) {
+            if (v == 0i64) { pass false; }
+            if (k == 1879048176i64 && obj.versym == 0i64) { obj.versym = v; continue; }
+            if (k == 1879048188i64 && obj.definitions == 0i64) { obj.definitions = v; continue; }
+            if (k == 1879048189i64 && obj.defined_count == 0i64) { obj.defined_count = v; continue; }
+            if (k == 1879048190i64 && obj.needs == 0i64) { obj.needs = v; continue; }
+            if (k == 1879048191i64 && obj.needed_count == 0i64) { obj.needed_count = v; continue; }
+            pass false;
+        }
+        // Reject REL, TEXTREL and preinitialization in a library.
+        if (k > 37i64 || (k >= 17i64 && k <= 19i64) ||
             k == 22i64 || k == 31i64 || k == 34i64 ||
             (k == 30i64 && (v & ~27i64) != 0i64) ||
-            (!main_file && ((k >= 25i64 && k <= 28i64) || k == 32i64 || k == 33i64)) ||
+            (!main_file && (k == 32i64 || k == 33i64)) ||
             (raw tagged(obj,k))) { pass false; }
         obj.seen = obj.seen | (1i64 << k);
         obj.tags[k] = v;

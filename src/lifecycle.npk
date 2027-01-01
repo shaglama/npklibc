@@ -1,0 +1,43 @@
+// State belongs to the executable. Advance before the indirect call so
+// exit during startup and nested exit during teardown cannot replay it.
+mod:lifecycle;
+use "./start_tls.npk".*;
+use "./tls.npk".*;
+
+struct:Cursor = { int64:next; int64:part; int64:started; int64:left; };
+
+pub func:c_lifecycle = int64(int64:closing, wild Cursor->:c, Image->:image) never fails {
+    if (image.templates == 0i64) { pass 0i64; }
+    wild Layout->:plan = #wild_ptr<Layout>(image.templates);
+    if (closing == 0i64) {
+        while (c.next < plan.used) unbounded {
+            wild Actions->:set = @plan.order[c.next];
+            if (c.part == 0i64) {
+                c.started = c.next+1i64;
+                c.left = set.stops;
+                c.part = 1i64;
+                if (set.init != 0i64) { pass set.init; }
+            }
+            if (c.part <= set.starts) {
+                wild int64->:fns = #wild_ptr<int64>(set.before);
+                c.part = c.part+1i64;
+                pass fns[c.part-2i64];
+            }
+            c.next = c.next+1i64;
+            c.part = 0i64;
+        }
+    } else {
+        while (c.started > 0i64) unbounded {
+            wild Actions->:set = @plan.order[c.started-1i64];
+            if (c.left > 0i64) {
+                wild int64->:fns = #wild_ptr<int64>(set.after);
+                c.left = c.left-1i64;
+                pass fns[c.left];
+            }
+            c.started = c.started-1i64;
+            if (c.started > 0i64) { c.left = plan.order[c.started-1i64].stops; }
+            if (set.fini != 0i64) { pass set.fini; }
+        }
+    }
+    pass 0i64;
+};

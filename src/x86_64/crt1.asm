@@ -17,7 +17,12 @@ align 16
 tcb: resb 432                   ; tls.Thread, also used before reading PT_TLS
 environ: resq 1
 __npk_vdso: resq 1
+%ifdef SHARED
+extern __npk_lifecycle
+cursor: resq 4                  ; lifecycle.Cursor
+%else
 fini_cursor: resq 1
+%endif
 __dso_handle: resq 1            ; static image token for __cxa_thread_atexit
 page_size: resd 1
 
@@ -101,7 +106,7 @@ _start:
 %ifdef SHARED
     ; The interpreter has fixed up this image. r15 points at the sealed
     ; startup layout and the first word must name this entry.
-    cmp r14d, 0x4e504b31
+    cmp r14d, 0x4e504b32
     jne .failed
     lea rax, [_start]
     cmp [r15], rax
@@ -151,6 +156,20 @@ _start:
     mov r10d, 8
     syscall
     add rsp, 8
+%ifdef SHARED
+.next_start:
+    xor edi, edi
+    lea rsi, [cursor]
+    call __npk_lifecycle wrt ..plt
+    test rax, rax
+    jz .started
+    mov rdi, [r12]
+    lea rsi, [r12 + 8]
+    mov rdx, [environ]
+    call rax
+    jmp .next_start
+.started:
+%else
     mov rax, [rsp + 40]
     mov [fini_cursor], rax
     xor r13d, r13d
@@ -170,6 +189,7 @@ _start:
     add r13, 16
     cmp r13, 32
     jb .array
+%endif
     add rsp, 48
     mov rdi, [r12]
     lea rsi, [r12 + 8]
@@ -195,6 +215,14 @@ _start:
 __npk_fini:
     sub rsp, 8
 .next:
+%ifdef SHARED
+    mov edi, 1
+    lea rsi, [cursor]
+    call __npk_lifecycle wrt ..plt
+    test rax, rax
+    jz .done
+    call rax
+%else
     mov rax, [fini_cursor]
     lea rcx, [__fini_array_start]
     cmp rax, rcx
@@ -202,6 +230,7 @@ __npk_fini:
     sub rax, 8
     mov [fini_cursor], rax
     call [rax]
+%endif
     jmp .next
 .done:
     add rsp, 8

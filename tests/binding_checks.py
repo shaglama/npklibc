@@ -139,8 +139,14 @@ def scope(root, folder, ld, compile):
     library(ld, cost, compile("version"), flags=["--version-script="+str(SRC/"version.map")])
     library(ld, client, compile("client"), cost, runpath="$ORIGIN")
     library(ld, old, compile("scope", "-DUNVERSIONED"))
-    library(ld, deep, compile("scope", "-DDEEP"))
-    library(ld, left, compile("scope", "-DLEFT"), deep, runpath="$ORIGIN")
+    # Keep definitions across translation units so O2 cannot fold away
+    # the references whose binding order this test needs to observe.
+    library(ld, deep, compile("scope", "-DDEEP"), compile("scope", "-DDEEP_CALL", suffix="-deep"))
+    library(ld, left, compile("scope", "-DLEFT"), compile("scope", "-DDEFS", suffix="-defs"), deep,
+            runpath="$ORIGIN")
+    for path, name in ((left, "offered"), (deep, "choose")):
+        rel = subprocess.check_output(["readelf", "-rW", path], text=True)
+        check(" "+name+" " in rel, f"{path} lost reference to {name}")
     library(ld, right, compile("scope", "-DRIGHT"))
     app = folder/"scope"
     for flags in ([], ["-DOVERRIDE"]):

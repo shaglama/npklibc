@@ -1,5 +1,5 @@
 // ld-npk.so.1. The kernel has mapped the interpreter and main PIE.
-// All bookkeeping except the TLS layout dies before transfer to dcrt1.
+// All bookkeeping except the startup layout dies before transfer to dcrt1.
 mod:loader;
 use "./ld_image.npk".*;
 use "./ld_dynamic.npk".*;
@@ -19,6 +19,7 @@ func:diagnose = NIL(Graph->:g) never fails {
     }
     if (g.reason == 1i64) { drop message("ld-npk: not found: "); }
     else if (g.reason == 2i64) { drop message("ld-npk: undefined symbol: "); }
+    else if (g.reason == 3i64) { drop message("ld-npk: version not found: "); }
     else { drop message("ld-npk: invalid object: "); }
     wild uint8->:p = #wild_ptr<uint8>(g.detail);
     int64:i = 0i64;
@@ -62,20 +63,22 @@ func:start = bool(Graph->:g, Layout->:plan, wild int64->:initial, int64:base) ne
     plan.alignment = 16i64;
     g.detail = app.name;
     pass (raw main_image(app,ph,n,plan.entry)) && (raw segments(app,plan,true)) &&
-         (raw metadata(app,true)) && (raw dependencies(g,plan)) && (raw bind_all(g));
+         (raw metadata(app,true)) && (raw dependencies(g,plan)) && (raw bind_all(g,plan));
 };
 
-pub func:c_load = int64(wild int64->:initial, int64:base) never fails {
-    if (#size_of<Layout>() > 4096i64) { pass 0i64; }
-    int64:size = 68i64*4096i64+#size_of<Graph>();
+pub func:c_load = int64(wild int64->:initial, int64:base, int64:resolver, int64:absent) never fails {
+    if (#size_of<Layout>() > 8192i64) { pass 0i64; }
+    int64:size = 69i64*4096i64+#size_of<Graph>();
     int64:p = sys(9i64,0i64,size,3i64,34i64,-1i64,0i64) ?| 0i64;
     if (p == 0i64) { pass 0i64; }
     Layout->:plan = (#wild_ptr<Layout>(p)) =>! Layout->;
-    Graph->:g = (#wild_ptr<Graph>(p+68i64*4096i64)) =>! Graph->;
-    g.temp = p+4096i64;
-    g.paths = p+12288i64;
+    Graph->:g = (#wild_ptr<Graph>(p+69i64*4096i64)) =>! Graph->;
+    g.resolver = resolver;
+    g.absent = absent;
+    g.temp = p+8192i64;
+    g.paths = p+16384i64;
     if (!(raw start(g,plan,initial,base))) { drop diagnose(g); pass 0i64; }
-    if ((sys(11i64,p+4096i64,size-4096i64) ?| -1i64) != 0i64 ||
-        (sys(10i64,p,4096i64,1i64) ?| -1i64) != 0i64) { pass 0i64; }
+    if ((sys(11i64,p+8192i64,size-8192i64) ?| -1i64) != 0i64 ||
+        (sys(10i64,p,8192i64,1i64) ?| -1i64) != 0i64) { pass 0i64; }
     pass p;
 };

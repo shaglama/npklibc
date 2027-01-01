@@ -114,6 +114,7 @@ pub func:make_record = int64(int64:stack_low, Image->:image, int64:spare) never 
         wild Layout->:plan = #wild_ptr<Layout>(image.templates);
         for (int64:j in 0i64...plan.count) {
             Chunk:c = plan.parts[j];
+            if (c.bytes == 0i64) { continue; }
             uint8[]:src = #wild_slice<uint8>(#wild_ptr<uint8>(c.source), c.bytes);
             uint8[]:dst = #wild_slice<uint8>(#wild_ptr<uint8>(tp - c.distance), c.bytes);
             for (int64:i in 0i64...src.len) { dst[i] = src[i]; }
@@ -205,4 +206,20 @@ pub func:c_tls_pop = int64(int64->:arg, wild Thread->:t) never fails {
         discard(sys(11i64, p, #size_of<Page>()) ?| 0i64);
     }
     pass fn;
+};
+
+// GD and LD supply a pair of machine words. All startup modules have
+// fixed variant II offsets, so the same read-only vector serves every
+// thread. Derive the actual address from this caller's thread pointer.
+pub func:c_tls_get_addr = int64(wild int64->:key, wild Thread->:t, Image->:image) never fails {
+    int64:id = key[0i64];
+    int64:offset = key[1i64];
+    if (id <= 0i64 || offset < 0i64) { pass 0i64; }
+    if (image.templates == 0i64) {
+        if (id != 1i64 || offset >= image.distance) { pass 0i64; }
+        pass t.address-image.distance+offset;
+    }
+    wild Layout->:plan = #wild_ptr<Layout>(image.templates);
+    if (id > plan.count || offset >= plan.parts[id-1i64].size) { pass 0i64; }
+    pass t.address-plan.parts[id-1i64].distance+offset;
 };

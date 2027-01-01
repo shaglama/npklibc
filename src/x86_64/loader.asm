@@ -24,14 +24,27 @@ _start:
     js npk_trap
     mov rdi, r12
     lea rsi, [__ehdr_start]
+    lea rdx, [.descriptor]
+    lea rcx, [.undefined]
     call __npk_load
     test rax, rax
     jz npk_trap
     mov r15, rax
-    mov r14d, 0x4e504b31
+    mov r14d, 0x4e504b32
     xor edx, edx
     mov rsp, r12
     jmp [r15]                    ; AT_ENTRY with the original stack
+
+; TLSDESC calls pass the pair in RAX and preserve all other registers.
+; A resolved reference holds the constant offset from FS. An absent
+; weak reference needs a thread-specific offset that yields NULL.
+.descriptor:
+    mov rax, [rax + 8]
+    ret
+.undefined:
+    mov rax, [rax + 8]
+    sub rax, [fs:0]
+    ret
 
 ; Raw syscall bridge. No cancellation or libc errno before process entry.
 npk_sys6:

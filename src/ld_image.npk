@@ -11,12 +11,17 @@ pub struct:Object = {
     int64[38]:tags; int64:seen; int64:gnu;
     int64:buckets; int64:chains; int64:modulus; int64:first;
     int64:symbols; int64:strings; int64:strsize;
-    int64:tls_size; int64:tls_distance;
+    int64:tls_size; int64:tls_distance; int64:module_id;
+    int64:edge_count; int64[64]:edges; int64:visit;
+    int64:versym; int64:definitions; int64:defined_count;
+    int64:needs; int64:needed_count; int64:versions;
 };
 
 pub struct:Graph = {
     int64:count; int64:paths; int64:temp; int64:env;
-    int64:reason; int64:detail;
+    int64:reason; int64:detail; int64:match_id;
+    int64:resolver; int64:absent;
+    int64[64]:pending;
     Object[64]:objects;
 };
 
@@ -130,11 +135,23 @@ func:tls_part = bool(Object->:obj, Layout->:plan, wild int64->:p) never fails {
     if (a > plan.alignment) { plan.alignment = a; }
     obj.tls_size = p[5i64];
     obj.tls_distance = plan.distance;
-    if (p[4i64] != 0i64) {
-        plan.parts[plan.count] = Chunk{source:obj.im.base+v, bytes:p[4i64], distance:plan.distance};
-        plan.count = plan.count+1i64;
-    }
+    plan.parts[plan.count] = Chunk{source:obj.im.base+v, bytes:p[4i64],
+                                   distance:plan.distance, size:p[5i64]};
+    plan.count = plan.count+1i64;
+    obj.module_id = plan.count;
     pass true;
+};
+
+// GNU ld can round RELRO past the last byte of the writable load
+// to the end of its last mapped page. Never admit another page.
+func:seal_end = bool(Image->:im, int64:stop) never fails {
+    for (int64:i in 0i64...im.count) {
+        wild int64->:p = #wild_ptr<int64>(im.base+64i64+56i64*i);
+        if (p[0i64] != (1i64 | (6i64 << 32i64)) || p[5i64] == 0i64) { continue; }
+        int64:last = p[2i64]+p[5i64];
+        if (stop > p[2i64] && (stop <= last || stop == ((last+4095i64) & -4096i64))) { pass true; }
+    }
+    pass false;
 };
 
 pub func:segments = bool(Object->:obj, Layout->:plan, bool:main_file) never fails {
@@ -162,7 +179,7 @@ pub func:segments = bool(Object->:obj, Layout->:plan, bool:main_file) never fail
         if (kind == 1685382482i64) {
             if (im.length != 0i64 || p[5i64] <= 0i64 || p[5i64] > 1073741824i64 ||
                 !(raw contains(im,p[2i64],1i64,6i64,-1i64)) ||
-                !(raw contains(im,p[2i64]+p[5i64]-1i64,1i64,6i64,-1i64))) { pass false; }
+                !(raw seal_end(im,p[2i64]+p[5i64]))) { pass false; }
             im.seal = p[2i64];
             im.length = p[5i64];
         }

@@ -1,12 +1,17 @@
 /* Breadth-first resolution, executable overrides and local bindings. */
 #if defined(DEEP)
 int choose(void) { return 10; }
+#elif defined(DEEP_CALL)
+extern int choose(void);
 int deep(void) { return choose(); }
+#elif defined(DEFS)
+int offered(void) { return 3; }
+__attribute__((visibility("protected"))) int stable(void) { return 4; }
 #elif defined(LEFT)
 extern int deep(void);
-int offered(void) { return 3; }
+extern int offered(void);
+extern int stable(void);
 int public_call(void) { return offered(); }
-__attribute__((visibility("protected"))) int stable(void) { return 4; }
 int protected_call(void) { return stable(); }
 int descend(void) { return deep(); }
 #elif defined(RIGHT)
