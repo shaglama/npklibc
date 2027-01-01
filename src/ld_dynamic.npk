@@ -1,0 +1,112 @@
+// Dynamic metadata for the initial graph. All offsets used by the
+// relocation pass refer to immutable file-backed tables.
+mod:ld_dynamic;
+use "./ld_image.npk".*;
+use "./relocate.npk".*;
+
+pub func:tagged = bool(Object->:obj, int64:k) never fails {
+    pass (obj.seen & (1i64 << k)) != 0i64;
+};
+
+pub func:name_at = int64(Object->:obj, int64:offset) never fails {
+    if (offset < 0i64 || offset >= obj.strsize) { pass 0i64; }
+    pass obj.strings + offset;
+};
+
+pub func:same = bool(int64:left, int64:right) never fails {
+    wild uint8->:a = #wild_ptr<uint8>(left);
+    wild uint8->:b = #wild_ptr<uint8>(right);
+    int64:i = 0i64;
+    while (a[i] == b[i]) unbounded {
+        if (a[i] == 0u8) { pass true; }
+        i = i+1i64;
+    }
+    pass false;
+};
+
+func:stream = bool(Object->:obj, int64:k, int64:size, int64:width) never fails {
+    if (obj.tags[size] == 0i64) { pass true; }
+    pass (raw tagged(obj,k)) && (obj.tags[k] & 7i64) == 0i64 &&
+         obj.tags[size] % width == 0i64 &&
+         (raw contains(@obj.im,obj.tags[k],obj.tags[size],4i64,-1i64));
+};
+
+// SysV gives nchain directly. With only GNU hash the last nonempty
+// bucket leads to the final defined symbol. Bound every chain read by
+// its containing LOAD, including the case of an empty export set.
+func:symbol_count = int64(Object->:obj) never fails {
+    int64:at = obj.tags[4i64];
+    if (at != 0i64) {
+        if ((at & 3i64) != 0i64 || !(raw contains(@obj.im,at,8i64,4i64,-1i64))) { pass 0i64; }
+        wild uint32->:h = #wild_ptr<uint32>(obj.im.base+at);
+        int64:n = h[1i64] => int64;
+        int64:m = h[0i64] => int64;
+        if (m == 0i64 || !(raw contains(@obj.im,at,(2i64+m+n)*4i64,4i64,-1i64))) { pass 0i64; }
+        pass n;
+    }
+    at = obj.gnu;
+    if (at == 0i64 || (at & 7i64) != 0i64 ||
+        !(raw contains(@obj.im,at,16i64,4i64,-1i64))) { pass 0i64; }
+    wild uint32->:h = #wild_ptr<uint32>(obj.im.base+at);
+    int64:buckets = h[0i64] => int64;
+    int64:first = h[1i64] => int64;
+    int64:words = h[2i64] => int64;
+    at = at + 16i64 + 8i64*words;
+    if (buckets == 0i64 || words == 0i64 || first == 0i64 ||
+        !(raw contains(@obj.im,at,buckets*4i64,4i64,-1i64))) { pass 0i64; }
+    wild uint32->:index = #wild_ptr<uint32>(obj.im.base+at);
+    int64:last = 0i64;
+    for (int64:i in 0i64...buckets) {
+        int64:v = index[i] => int64;
+        if (v > last) { last = v; }
+    }
+    if (last == 0i64) { pass first; }
+    if (last < first) { pass 0i64; }
+    at = at + (buckets+last-first)*4i64;
+    while (raw contains(@obj.im,at,4i64,4i64,-1i64)) unbounded {
+        wild uint32->:chain = #wild_ptr<uint32>(obj.im.base+at);
+        last = last+1i64;
+        if ((chain[0i64] & 1u32) != 0u32) { pass last; }
+        at = at+4i64;
+    }
+    pass 0i64;
+};
+
+pub func:metadata = bool(Object->:obj, bool:main_file) never fails {
+    wild int64->:tags = #wild_ptr<int64>(obj.im.base+obj.im.dynamic);
+    bool:ended = false;
+    for (int64:i in 0i64...(obj.im.bytes/16i64)) {
+        int64:k = tags[2i64*i];
+        int64:v = tags[2i64*i+1i64];
+        if (k == 0i64) { ended = true; break; }
+        if (v < 0i64) { pass false; }
+        if (k == 1i64 || k == 1879048185i64) { continue; } // NEEDED or unused RELACOUNT hint
+        if (k == 1879047925i64) { obj.gnu = v; continue; }
+        if (k == 1879048187i64 && (v & ~134217857i64) == 0i64) { continue; } // PIE, ORIGIN, NOW
+        // No REL, TEXTREL, versions, lazy resolver or DSO callbacks.
+        if (k > 37i64 || k == 12i64 || k == 13i64 || (k >= 17i64 && k <= 19i64) ||
+            k == 22i64 || k == 31i64 || k == 34i64 ||
+            (k == 30i64 && (v & ~27i64) != 0i64) ||
+            (!main_file && ((k >= 25i64 && k <= 28i64) || k == 32i64 || k == 33i64)) ||
+            (raw tagged(obj,k))) { pass false; }
+        obj.seen = obj.seen | (1i64 << k);
+        obj.tags[k] = v;
+    }
+    int64:str = obj.tags[5i64];
+    int64:sym = obj.tags[6i64];
+    obj.strsize = obj.tags[10i64];
+    if (!ended || str == 0i64 || sym == 0i64 || (sym & 7i64) != 0i64 ||
+        obj.strsize == 0i64 || obj.tags[11i64] != 24i64 ||
+        !(raw contains(@obj.im,str,obj.strsize,4i64,-1i64))) { pass false; }
+    obj.strings = obj.im.base+str;
+    wild uint8->:s = #wild_ptr<uint8>(obj.strings);
+    if (s[0i64] != 0u8 || s[obj.strsize-1i64] != 0u8 || obj.tags[14i64] >= obj.strsize ||
+        obj.tags[15i64] >= obj.strsize || obj.tags[29i64] >= obj.strsize) { pass false; }
+    obj.symbols = raw symbol_count(obj);
+    if (obj.symbols == 0i64 || !(raw contains(@obj.im,sym,obj.symbols*24i64,4i64,-1i64))) { pass false; }
+    if ((obj.tags[8i64] > 0i64 && obj.tags[9i64] != 24i64) ||
+        (obj.tags[2i64] > 0i64 && obj.tags[20i64] != 7i64) ||
+        (obj.tags[35i64] > 0i64 && obj.tags[37i64] != 8i64)) { pass false; }
+    pass (raw stream(obj,7i64,8i64,24i64)) && (raw stream(obj,23i64,2i64,24i64)) &&
+         (raw stream(obj,36i64,35i64,8i64));
+};

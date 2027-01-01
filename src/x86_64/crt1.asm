@@ -1,4 +1,4 @@
-; Linux x86-64 static entry. Save the kernel's initial stack for argv
+; Linux x86-64 entry. Save the kernel's initial stack for argv
 ; and environ. Give the C program its own stack with a guard page.
 bits 64
 default rel
@@ -83,7 +83,7 @@ _start:
     js .failed
     ; Nitpick can now use checked frames. A program without a static
     ; TLS image keeps this bootstrap record for the life of main.
-    ; Use the linker's bounds for both modes. All references before
+    ; Use the linker's bounds for all modes. All references before
     ; relocation are PC-relative. Keep the stack aligned for calls.
     lea rax, [__fini_array_end]
     push rax
@@ -98,6 +98,16 @@ _start:
     lea rax, [__preinit_array_start]
     push rax
     lea rsi, [__ehdr_start]
+%ifdef SHARED
+    ; The interpreter has fixed up this image. r15 points at the sealed
+    ; startup layout and the first word must name this entry.
+    cmp r14d, 0x4e504b31
+    jne .failed
+    lea rax, [_start]
+    cmp [r15], rax
+    jne .failed
+    mov rdx, r15
+%else
 %ifdef STATIC_PIE
     mov rdi, r13
     lea rdx, [_start]
@@ -111,8 +121,14 @@ _start:
     jne .failed
     xor esi, esi
 %endif
+    xor edx, edx
+%endif
     mov rdi, r13
+%ifdef SHARED
+    call __npk_tls_init wrt ..plt
+%else
     call __npk_tls_init
+%endif
     test rax, rax
     jz .failed
     lea rsi, [tcb]
@@ -160,10 +176,20 @@ _start:
     mov rdx, [environ]
     call main
     mov edi, eax
+%ifdef SHARED
+    call exit wrt ..plt
+%else
     call exit
+%endif
 .failed:
     mov edi, 126
+%ifdef SHARED
+    mov eax, 231
+    syscall
+    ud2
+%else
     jmp _Exit
+%endif
 
 ; Remove the next finalizer before invoking it, even on nested exit.
 __npk_fini:

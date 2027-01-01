@@ -11,6 +11,7 @@ import wide_checks
 import lua_checks
 import tls_checks
 import pie_checks
+import loader_checks
 import thread_checks
 import network_checks
 import message_checks
@@ -21,6 +22,7 @@ import system_programs
 from run import executable, file_case, require, run, variadic, check_diagnostics
 
 root = Path("build/suite")
+loader_checks.exercise(root, suite=True)
 pie_checks.exercise(root, suite=True)
 sqlite_checks.exercise(root, executable, suite=True)
 resolver_checks.exercise(root, executable, run, suite=True)

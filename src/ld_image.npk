@@ -1,0 +1,169 @@
+// Linux ELF64 startup images. Read program headers before reserving the
+// complete span. Fixed file mappings only replace pages in that reservation.
+mod:ld_image;
+use "./relocate.npk".*;
+use "./start_tls.npk".*;
+
+pub struct:Object = {
+    Image:im;
+    int64:path; int64:name; int64:parent;
+    int64:dev; int64:ino;
+    int64[38]:tags; int64:seen; int64:gnu;
+    int64:symbols; int64:strings; int64:strsize;
+    int64:tls_size; int64:tls_distance;
+};
+
+pub struct:Graph = {
+    int64:count; int64:paths; int64:temp; int64:env;
+    int64:reason; int64:detail;
+    Object[64]:objects;
+};
+
+// Valid files have Ehdr and the whole Phdr table in the first R load.
+// 128 headers, at most 1 GiB per image and at most 2 MiB alignment.
+func:header = int64(int64:base, int64:file_size) never fails {
+    wild uint16->:e = #wild_ptr<uint16>(base);
+    wild int64->:h = #wild_ptr<int64>(base);
+    if (e[0i64] != 17791u16 || e[1i64] != 17996u16 || e[2i64] != 258u16 ||
+        e[8i64] != 3u16 || e[9i64] != 62u16 || h[4i64] != 64i64 ||
+        e[26i64] != 64u16 || e[27i64] != 56u16) { pass 0i64; }
+    int64:n = e[28i64] => int64;
+    if (n > 128i64 || 64i64 + n*56i64 > file_size) { pass 0i64; }
+    pass n;
+};
+
+func:span = int64(int64:base, int64:count, int64:size, int64->:alignment) never fails {
+    int64:top = 0i64;
+    for (int64:i in 0i64...count) {
+        wild int64->:p = #wild_ptr<int64>(base + 64i64 + i*56i64);
+        if ((p[0i64] & 4294967295i64) != 1i64) { continue; }
+        int64:flags = p[0i64] >> 32i64;
+        int64:v = p[2i64];
+        int64:a = p[6i64];
+        if (flags < 4i64 || flags > 6i64 || p[1i64] < 0i64 || p[1i64] > size ||
+            p[4i64] < 0i64 || p[4i64] > size-p[1i64] || p[5i64] < p[4i64] ||
+            v < top || v >= 1073741824i64 || p[5i64] > 1073741824i64-v ||
+            (p[5i64] != p[4i64] && flags != 6i64) ||
+            a < 0i64 || a > 2097152i64 || (a & (a-1i64)) != 0i64) { pass 0i64; }
+        if (a < 4096i64) { a = 4096i64; }
+        if (((p[1i64] ^ v) & (a-1i64)) != 0i64) { pass 0i64; }
+        if (a > <-alignment) { <-alignment = a; }
+        if (top == 0i64 && (p[1i64] != 0i64 || v != 0i64 || flags != 4i64 ||
+                            p[4i64] < 64i64 + count*56i64)) { pass 0i64; }
+        top = (v + p[5i64] + 4095i64) & -4096i64;
+    }
+    pass top;
+};
+
+func:map_load = bool(int64:file, int64:base, wild int64->:p) never fails {
+    int64:delta = p[2i64] & 4095i64;
+    int64:lo = base + p[2i64] - delta;
+    int64:top = base + p[2i64] + p[5i64];
+    int64:access = 1i64;
+    if ((p[0i64] >> 32i64) == 5i64) { access = 5i64; }
+    if ((p[0i64] >> 32i64) == 6i64) { access = 3i64; }
+    if (p[4i64] > 0i64) {
+        if ((sys(9i64,lo,delta+p[4i64],access,18i64,file,p[1i64]-delta) ?| 0i64) != lo) { pass false; }
+        int64:last = base + p[2i64] + p[4i64];
+        lo = (last+4095i64) & -4096i64;
+        // Clear only the file-backed tail. Fresh anonymous pages are zero.
+        int64:stop = is (lo < top) : lo : top;
+        wild uint8->:tail = #wild_ptr<uint8>(last);
+        for (int64:j in 0i64...(stop-last)) { tail[j] = 0u8; }
+    }
+    if (top > lo && (sys(9i64,lo,top-lo,access,50i64,-1i64,0i64) ?| 0i64) != lo) { pass false; }
+    pass true;
+};
+
+pub func:map_file = bool(Object->:obj, int64:file, int64:size, int64:temp) never fails {
+    if (size < 64i64 || size > 1073741824i64) { pass false; }
+    int64:n = is (size < 8192i64) : size : 8192i64;
+    if ((sys(17i64,file,temp,n,0i64) ?| -1i64) != n) { pass false; }
+    int64:count = raw header(temp,n);
+    int64:a = 4096i64;
+    int64:length = raw span(temp,count,size,@a);
+    if (length == 0i64) { pass false; }
+    int64:start = sys(9i64,0i64,length+a-4096i64,0i64,34i64,-1i64,0i64) ?| 0i64;
+    if (start == 0i64) { pass false; }
+    int64:base = (start+a-1i64) & (0i64-a);
+    for (int64:i in 0i64...count) {
+        wild int64->:p = #wild_ptr<int64>(temp + 64i64 + i*56i64);
+        if ((p[0i64] & 4294967295i64) == 1i64 && p[5i64] > 0i64 &&
+            !(raw map_load(file,base,p))) { pass false; }
+    }
+    // Verify that the mapped headers agree with the checked snapshot.
+    wild int64->:before = #wild_ptr<int64>(temp);
+    wild int64->:after = #wild_ptr<int64>(base);
+    for (int64:i in 0i64...(8i64+count*7i64)) {
+        if (before[i] != after[i]) { pass false; }
+    }
+    obj.im.base = base;
+    obj.im.count = count;
+    pass true;
+};
+
+pub func:main_image = bool(Object->:obj, int64:ph, int64:n, int64:entry) never fails {
+    if (ph <= 64i64 || (ph & 4095i64) != 64i64 || n <= 0i64 || n > 128i64) { pass false; }
+    obj.im.base = ph - 64i64;
+    obj.im.count = n;
+    wild int64->:e = #wild_ptr<int64>(obj.im.base);
+    int64:a = 4096i64;
+    pass (raw header(obj.im.base,8192i64)) == n && e[3i64] == entry-obj.im.base &&
+         (raw span(obj.im.base,n,1073741824i64,@a)) > 0i64 &&
+         (raw contains(@obj.im,e[3i64],1i64,5i64,-1i64));
+};
+
+// Allocate downward from FS, maintaining the residue of p_vaddr.
+func:tls_part = bool(Object->:obj, Layout->:plan, wild int64->:p) never fails {
+    int64:a = p[6i64];
+    int64:v = p[2i64];
+    if (a == 0i64) { a = 1i64; }
+    if (a < 1i64 || a > 2097152i64 || (a & (a-1i64)) != 0i64 ||
+        p[4i64] < 0i64 || p[5i64] < p[4i64] || p[5i64] > 1073741824i64 ||
+        v < 0i64 || v >= 1073741824i64 || p[1i64] < 0i64 ||
+        (p[4i64] != 0i64 && !(raw contains(@obj.im,v,p[4i64],6i64,p[1i64])))) { pass false; }
+    int64:total = plan.distance + p[5i64];
+    plan.distance = total + ((0i64-v-total) & (a-1i64));
+    if (plan.distance > 1073741824i64) { pass false; }
+    if (a > plan.alignment) { plan.alignment = a; }
+    obj.tls_size = p[5i64];
+    obj.tls_distance = plan.distance;
+    if (p[4i64] != 0i64) {
+        plan.parts[plan.count] = Chunk{source:obj.im.base+v, bytes:p[4i64], distance:plan.distance};
+        plan.count = plan.count+1i64;
+    }
+    pass true;
+};
+
+pub func:segments = bool(Object->:obj, Layout->:plan, bool:main_file) never fails {
+    Image->:im = @obj.im;
+    bool:interp = false;
+    bool:tls = false;
+    for (int64:i in 0i64...im.count) {
+        wild int64->:p = #wild_ptr<int64>(im.base + 64i64 + 56i64*i);
+        int64:kind = p[0i64] & 4294967295i64;
+        if (kind == 3i64) {
+            if (!main_file || interp) { pass false; }
+            interp = true;
+        }
+        if (kind == 7i64) {
+            if (tls || !(raw tls_part(obj,plan,p))) { pass false; }
+            tls = true;
+        }
+        if (kind == 2i64) {
+            if (im.bytes != 0i64 || p[1i64] < 0i64 || p[4i64] < 16i64 || p[4i64] > 65536i64 ||
+                (p[2i64] & 7i64) != 0i64 || (p[4i64] & 15i64) != 0i64 ||
+                !(raw contains(im,p[2i64],p[4i64],6i64,p[1i64]))) { pass false; }
+            im.dynamic = p[2i64];
+            im.bytes = p[4i64];
+        }
+        if (kind == 1685382482i64) {
+            if (im.length != 0i64 || p[5i64] <= 0i64 || p[5i64] > 1073741824i64 ||
+                !(raw contains(im,p[2i64],1i64,6i64,-1i64)) ||
+                !(raw contains(im,p[2i64]+p[5i64]-1i64,1i64,6i64,-1i64))) { pass false; }
+            im.seal = p[2i64];
+            im.length = p[5i64];
+        }
+    }
+    pass interp == main_file && im.bytes != 0i64;
+};

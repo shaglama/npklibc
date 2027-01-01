@@ -1,6 +1,9 @@
 /* A -> B -> A is a real DT_NEEDED cycle. Both edges also reach the
    same counter via two names for one inode. */
-#if defined(COUNTER)
+#if defined(MISSING)
+int leaf(void) { return 0; }
+int *slot(void) { return 0; }
+#elif defined(COUNTER)
 static int n;
 int tick(void) { return ++n; }
 #elif defined(LEFT)

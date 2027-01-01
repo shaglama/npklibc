@@ -1,0 +1,117 @@
+// Eager, unversioned startup relocations for x86-64 PIC objects.
+mod:ld_bind;
+use "./ld_image.npk".*;
+use "./ld_dynamic.npk".*;
+use "./relocate.npk".*;
+
+struct:Value = { int64:address; int64:distance; int64:size; };
+
+func:defined = bool(Object->:obj, wild int64->:sym, bool:tls, Value->:out) never fails {
+    int64:kind = (sym[0i64] >> 32i64) & 15i64;
+    int64:section = (sym[0i64] >> 48i64) & 65535i64;
+    int64:v = sym[1i64];
+    if (tls) {
+        if (kind != 6i64 || v < 0i64 || v >= obj.tls_size) { pass false; }
+        out.distance = obj.tls_distance;
+        out.size = obj.tls_size;
+        out.address = v;
+        pass true;
+    }
+    if (kind > 2i64 || v < 0i64 || v > 9223372036854775807i64-obj.im.base) { pass false; }
+    out.address = is (section == 65521i64) : v : obj.im.base+v;
+    pass true;
+};
+
+func:lookup = bool(Graph->:g, Object->:obj, int64:index, bool:tls, Value->:out) never fails {
+    if (index == 0i64) {
+        out.size = obj.tls_size;
+        out.distance = obj.tls_distance;
+        pass true;
+    }
+    if (index < 0i64 || index >= obj.symbols) { pass false; }
+    wild int64->:sym = #wild_ptr<int64>(obj.im.base+obj.tags[6i64]+index*24i64);
+    int64:binding = (sym[0i64] >> 36i64) & 15i64;
+    if ((sym[0i64] >> 48i64) != 0i64 && (binding == 0i64 || ((sym[0i64] >> 40i64) & 3i64) != 0i64 ||
+        (obj.tags[30i64] & 2i64) != 0i64 || (raw tagged(obj,16i64)))) {
+        pass raw defined(obj,sym,tls,out);
+    }
+    int64:name = raw name_at(obj,sym[0i64] & 4294967295i64);
+    if (name == 0i64 || (binding != 1i64 && binding != 2i64)) { pass false; }
+    for (int64:i in 0i64...g.count) {
+        Object->:provider = @g.objects[i];
+        int64:table = provider.im.base+provider.tags[6i64];
+        for (int64:j in 1i64...provider.symbols) {
+            wild int64->:candidate = #wild_ptr<int64>(table+j*24i64);
+            int64:info = candidate[0i64];
+            int64:scope = (info >> 36i64) & 15i64;
+            int64:visibility = (info >> 40i64) & 3i64;
+            if ((info >> 48i64) == 0i64 || (scope != 1i64 && scope != 2i64) ||
+                visibility == 1i64 || visibility == 2i64) { continue; }
+            int64:offset = info & 4294967295i64;
+            if (offset >= provider.strsize) { pass false; }
+            if (raw same(provider.strings+offset,name)) {
+                pass raw defined(provider,candidate,tls,out);
+            }
+        }
+    }
+    if (binding == 2i64 && !tls) { pass true; }
+    g.reason = 2i64;
+    g.detail = name;
+    pass false;
+};
+
+func:explicit = bool(Graph->:g, Object->:obj, int64:at, int64:size) never fails {
+    if (size == 0i64) { pass true; }
+    wild int64->:records = #wild_ptr<int64>(obj.im.base+at);
+    Window:w = Window{first:0i64,last:-1i64};
+    for (int64:i in 0i64...(size/24i64)) {
+        int64:dst = records[i*3i64];
+        int64:info = records[i*3i64+1i64];
+        int64:addend = records[i*3i64+2i64];
+        if (info == 0i64) { continue; }
+        if ((dst < w.first || dst > w.last) && !(raw window(@obj.im,@w,dst))) { pass false; }
+        int64:kind = info & 4294967295i64;
+        int64:base = obj.im.base;
+        if (info != 8i64) { // RELATIVE needs no symbol
+            if (kind != 1i64 && kind != 6i64 && kind != 7i64 && kind != 18i64) { pass false; }
+            Value:v = Value{address:0i64,distance:0i64,size:0i64};
+            if (!(raw lookup(g,obj,info >> 32i64,kind == 18i64,@v))) { pass false; }
+            base = v.address;
+            if (kind == 6i64 || kind == 7i64) { addend = 0i64; } // GLOB_DAT / JUMP_SLOT
+            if (kind == 18i64) { // TPOFF64, relative to the final thread pointer
+                if (addend < 0i64-base || addend >= v.size-base) { pass false; }
+                drop store(obj.im.base+dst,base+addend-v.distance);
+                continue;
+            }
+        }
+        if (addend < 0i64-base || addend > 9223372036854775807i64-base) { pass false; }
+        drop store(obj.im.base+dst,base+addend);
+    }
+    pass true;
+};
+
+func:arrays = bool(Object->:obj) never fails {
+    int64[6]:bounds = [0i64,0i64,0i64,0i64,0i64,0i64];
+    for (int64:i in 0i64...3i64) {
+        int64:loc = is (i == 0i64) : 32i64 : 24i64+i;
+        int64:size = is (i == 0i64) : 33i64 : 26i64+i;
+        if ((raw tagged(obj,loc)) != (raw tagged(obj,size)) ||
+            obj.tags[loc] > 1073741824i64 || obj.tags[size] > 1073741824i64) { pass false; }
+        bounds[i*2i64] = obj.im.base+obj.tags[loc];
+        bounds[i*2i64+1i64] = bounds[i*2i64]+obj.tags[size];
+    }
+    pass raw callbacks(@obj.im,(@bounds[0i64]) =>! wild int64->);
+};
+
+pub func:bind_all = bool(Graph->:g) never fails {
+    for (int64:i in 0i64...g.count) {
+        Object->:obj = @g.objects[i];
+        g.detail = obj.name;
+        Tables:t = Tables{rela:0i64,explicit_size:0i64,relr:obj.tags[36i64],packed_size:obj.tags[35i64]};
+        if ((t.packed_size != 0i64 && (!(raw walk(@obj.im,@t,false)) || !(raw walk(@obj.im,@t,true)))) ||
+            !(raw explicit(g,obj,obj.tags[7i64],obj.tags[8i64])) ||
+            !(raw explicit(g,obj,obj.tags[23i64],obj.tags[2i64])) ||
+            (i == 0i64 && !(raw arrays(obj))) || !(raw protect(@obj.im))) { pass false; }
+    }
+    pass true;
+};

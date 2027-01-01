@@ -181,7 +181,7 @@ def exercise(root, suite=False):
             launch(app, "inherited RPATH", library_path=alt.absolute())
             leaf.unlink()
             reject(app, "missing transitive dependency", "not found", leaf.name)
-            library(ld, leaf, compile_obj("graph", "-DCOUNTER", suffix="missing"))
+            library(ld, leaf, compile_obj("graph", "-DMISSING", suffix="missing"))
             reject(app, "missing symbol", "undefined symbol", "amount")
             graph(root, folder, ld, compile_obj)
             print(f"{root} {cc} {ld} shared libc, TLS, relocations, search and cycles passed", flush=True)

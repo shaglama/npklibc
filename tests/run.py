@@ -1,5 +1,5 @@
 #!/usr/bin/env python3
-"""Check the static artifacts, entry path and observable C behavior."""
+"""Check the libc artifacts, entry path and observable C behavior."""
 from itertools import product
 from pathlib import Path
 import resource
@@ -19,6 +19,7 @@ import wide_checks
 import lua_checks
 import tls_checks
 import pie_checks
+import loader_checks
 import thread_checks
 import network_checks
 import message_checks
@@ -500,6 +501,10 @@ def threads(root):
     thread_checks.exercise(root, executable, run)
 
 
+def loader(root):
+    loader_checks.exercise(root)
+
+
 def pie(root):
     pie_checks.exercise(root)
 
@@ -520,6 +525,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, loader, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

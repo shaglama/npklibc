@@ -1,5 +1,5 @@
 #!/usr/bin/env bash
-# Build an archive and a separate entry object. No system libc is linked.
+# Build fixed, static PIE and interpreter-driven startup artifacts. No system libc is linked.
 set -euo pipefail
 cd "$(dirname "$0")/.."
 source scripts/common.sh
@@ -15,13 +15,14 @@ compile_unit() {
     llvm-link --only-needed --internalize "$stem.abi.ll" "$stem.ll" -o "$stem.bc"
     # Keep the freestanding loops from turning into calls back to libc.
     opt "$level" -disable-simplify-libcalls -verify-each "$stem.bc" -o "$stem.opt.bc"
-    if [[ $unit != relocate ]]; then
+    if [[ $unit != relocate && $unit != loader ]]; then
         llc "$level" -filetype=obj -relocation-model=static -function-sections "$stem.opt.bc" -o "$stem.o"
     fi
     if [[ $source_dir == src ]]; then
         llc "$level" -filetype=obj -relocation-model=pic -function-sections "$stem.opt.bc" -o "$out/pic/$unit.o"
     fi
 }
+compile_unit loader src
 compile_unit relocate src
 pic=("$out/pic/relocate.o")
 objects=()
@@ -36,8 +37,15 @@ for unit in crt1 floor fenv thread_entry; do
     "${ASM:-nasm}" -f elf64 "src/x86_64/$unit.asm" -o "$out/$unit.o"
 done
 "${ASM:-nasm}" -f elf64 -DSTATIC_PIE src/x86_64/crt1.asm -o "$out/rcrt1.o"
+"${ASM:-nasm}" -f elf64 -DSHARED src/x86_64/crt1.asm -o "$out/dcrt1.o"
+"${ASM:-nasm}" -f elf64 src/x86_64/loader.asm -o "$out/loader_entry.o"
 floor=("$out/floor.o" "$out/fenv.o" "$out/thread_entry.o")
 rm -f "$out/libc.a" "$out/libc-pie.a"
 "${AR:-ar}" rcsD "$out/libc.a" "${objects[@]}" "${floor[@]}"
 "${AR:-ar}" rcsD "$out/libc-pie.a" "${pic[@]}" "${floor[@]}"
-echo "Built $out/{crt1.o,libc.a} and $out/{rcrt1.o,libc-pie.a}"
+shared=(-shared -Bsymbolic -z text -z now -z relro)
+ld.lld "${shared[@]}" -z defs -e _start -soname ld-npk.so.1 -o "$out/ld-npk.so.1" \
+    "$out/loader_entry.o" "$out/pic/loader.o"
+ld.lld "${shared[@]}" --hash-style=both -soname libnpkc.so.1 -o "$out/libnpkc.so.1" \
+    "${pic[@]:1}" "${floor[@]}"
+echo "Built $out/{crt1.o,libc.a,rcrt1.o,libc-pie.a,dcrt1.o,ld-npk.so.1,libnpkc.so.1}"

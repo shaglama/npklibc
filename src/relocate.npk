@@ -7,22 +7,22 @@ fixed int64:RO = 4i64;
 fixed int64:RX = 5i64;
 fixed int64:RW = 6i64;
 
-struct:Image = {
+pub struct:Image = {
     int64:base; int64:count;
     int64:dynamic; int64:bytes;
     int64:seal; int64:length;
 };
 
-struct:Tables = {
+pub struct:Tables = {
     int64:rela; int64:explicit_size;
     int64:relr; int64:packed_size;
 };
 
-struct:Window = { int64:first; int64:last; };
+pub struct:Window = { int64:first; int64:last; };
 
 // RO/RX ranges must be backed by bytes in the file. A relocation
 // destination may also be in the zero-filled part of a writable load.
-func:segment = int64(Image->:im, int64:at, int64:n, int64:flags, int64:offset) never fails {
+pub func:segment = int64(Image->:im, int64:at, int64:n, int64:flags, int64:offset) never fails {
     if (at < 0i64 || n < 0i64 || at >= LIMIT || n > LIMIT - at) { pass 0i64; }
     for (int64:i in 0i64...im.count) {
         int64:addr = im.base + 64i64 + 56i64*i;
@@ -35,7 +35,7 @@ func:segment = int64(Image->:im, int64:at, int64:n, int64:flags, int64:offset) n
     pass 0i64;
 };
 
-func:contains = bool(Image->:im, int64:at, int64:n, int64:flags, int64:offset) never fails {
+pub func:contains = bool(Image->:im, int64:at, int64:n, int64:flags, int64:offset) never fails {
     pass (raw segment(im, at, n, flags, offset)) != 0i64;
 };
 
@@ -147,7 +147,7 @@ func:tables = bool(Image->:im, Tables->:t, wild int64->:bounds) never fails {
 };
 
 // Cache start offsets that fit a full word and cannot straddle PT_DYNAMIC.
-func:window = bool(Image->:im, Window->:w, int64:at) never fails {
+pub func:window = bool(Image->:im, Window->:w, int64:at) never fails {
     int64:addr = raw segment(im, at, 8i64, RW, -1i64);
     if (addr == 0i64) { pass false; }
     wild int64->:p = #wild_ptr<int64>(addr);
@@ -163,7 +163,7 @@ func:window = bool(Image->:im, Window->:w, int64:at) never fails {
 
 // Packed C structs can leave a pointer unaligned. Do not promise LLVM
 // word alignment for those fields.
-func:store = NIL(int64:addr, int64:value) never fails {
+pub func:store = NIL(int64:addr, int64:value) never fails {
     if ((addr & 7i64) == 0i64) {
         wild int64->:word = #wild_ptr<int64>(addr);
         word[0i64] = value;
@@ -192,7 +192,7 @@ func:implicit = bool(Image->:im, Window->:w, int64:at, bool:apply) never fails {
     pass true;
 };
 
-func:walk = bool(Image->:im, Tables->:t, bool:apply) never fails {
+pub func:walk = bool(Image->:im, Tables->:t, bool:apply) never fails {
     // Process RELR before RELA. A bitmap advances 63 words even when
     // the last several bits are clear.
     Window:w = Window{first:0i64, last:-1i64};
@@ -243,7 +243,7 @@ func:walk = bool(Image->:im, Tables->:t, bool:apply) never fails {
     pass true;
 };
 
-func:callbacks = bool(Image->:im, wild int64->:bounds) never fails {
+pub func:callbacks = bool(Image->:im, wild int64->:bounds) never fails {
     for (int64:i in 0i64...3i64) {
         int64:address = bounds[2i64*i];
         int64:n = bounds[2i64*i+1i64] - address;
@@ -260,7 +260,7 @@ func:callbacks = bool(Image->:im, wild int64->:bounds) never fails {
 // A high-alignment TLS template can put a hole between two RW loads
 // in GNU ld's RELRO interval. Protect only mapped pages. Leave a final
 // partial page writable for ordinary data.
-func:protect = bool(Image->:im) never fails {
+pub func:protect = bool(Image->:im) never fails {
     if (im.length == 0i64) { pass true; }
     int64:start = im.seal & -4096i64;
     int64:stop = (im.seal + im.length) & -4096i64;

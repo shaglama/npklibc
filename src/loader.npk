@@ -1,0 +1,81 @@
+// ld-npk.so.1. The kernel has mapped the interpreter and main PIE.
+// All bookkeeping except the TLS layout dies before transfer to dcrt1.
+mod:loader;
+use "./ld_image.npk".*;
+use "./ld_dynamic.npk".*;
+use "./ld_paths.npk".*;
+use "./ld_bind.npk".*;
+use "./start_tls.npk".*;
+
+func:message = NIL(string:s) never fails {
+    discard(sys(1i64,2i64,s.ptr =>! wild uint8->,s.len) ?| 0i64);
+    pass NIL;
+};
+
+func:diagnose = NIL(Graph->:g) never fails {
+    if (g.detail == 0i64) {
+        drop message("ld-npk: unsupported startup\n");
+        pass NIL;
+    }
+    if (g.reason == 1i64) { drop message("ld-npk: not found: "); }
+    else if (g.reason == 2i64) { drop message("ld-npk: undefined symbol: "); }
+    else { drop message("ld-npk: invalid object: "); }
+    wild uint8->:p = #wild_ptr<uint8>(g.detail);
+    int64:i = 0i64;
+    while (i < 4095i64 && p[i] != 0u8) unbounded { i = i+1i64; }
+    discard(sys(1i64,2i64,g.detail,i) ?| 0i64);
+    drop message("\n");
+    pass NIL;
+};
+
+func:start = bool(Graph->:g, Layout->:plan, wild int64->:initial, int64:base) never fails {
+    int64:pos = initial[0i64]+2i64;
+    while (initial[pos] != 0i64) unbounded {
+        if (raw prefix(initial[pos],"LD_LIBRARY_PATH=")) { g.env = initial[pos]+16i64; }
+        pos = pos+1i64;
+    }
+    pos = pos+1i64;
+    int64:ph = 0i64;
+    int64:n = 0i64;
+    int64:flags = 0i64;
+    for (int64:i in 0i64...64i64) {
+        int64:k = initial[pos];
+        if (k == 0i64) { break; }
+        int64:v = initial[pos+1i64];
+        if (k == 3i64) { ph = v; }
+        if (k == 4i64 && v == 56i64) { flags = flags | 1i64; }
+        if (k == 5i64) { n = v; }
+        if (k == 6i64 && v == 4096i64) { flags = flags | 2i64; }
+        if (k == 7i64 && v == base) { flags = flags | 4i64; }
+        if (k == 9i64) { plan.entry = v; }
+        if (k == 23i64 && v == 0i64) { flags = flags | 8i64; }
+        pos = pos+2i64;
+    }
+    if (flags != 15i64 || plan.entry == 0i64) { pass false; }
+    int64:len = sys(89i64,"/proc/self/exe\0".ptr =>! wild uint8->,g.paths,4096i64) ?| -1i64;
+    if (len <= 0i64 || len >= 4096i64) { pass false; }
+    g.count = 1i64;
+    Object->:app = @g.objects[0i64];
+    app.path = g.paths;
+    app.name = g.paths;
+    app.parent = -1i64;
+    plan.alignment = 16i64;
+    g.detail = app.name;
+    pass (raw main_image(app,ph,n,plan.entry)) && (raw segments(app,plan,true)) &&
+         (raw metadata(app,true)) && (raw dependencies(g,plan)) && (raw bind_all(g));
+};
+
+pub func:c_load = int64(wild int64->:initial, int64:base) never fails {
+    if (#size_of<Layout>() > 4096i64) { pass 0i64; }
+    int64:size = 68i64*4096i64+#size_of<Graph>();
+    int64:p = sys(9i64,0i64,size,3i64,34i64,-1i64,0i64) ?| 0i64;
+    if (p == 0i64) { pass 0i64; }
+    Layout->:plan = (#wild_ptr<Layout>(p)) =>! Layout->;
+    Graph->:g = (#wild_ptr<Graph>(p+68i64*4096i64)) =>! Graph->;
+    g.temp = p+4096i64;
+    g.paths = p+12288i64;
+    if (!(raw start(g,plan,initial,base))) { drop diagnose(g); pass 0i64; }
+    if ((sys(11i64,p+4096i64,size-4096i64) ?| -1i64) != 0i64 ||
+        (sys(10i64,p,4096i64,1i64) ?| -1i64) != 0i64) { pass 0i64; }
+    pass p;
+};
