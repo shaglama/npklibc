@@ -55,6 +55,12 @@ def exercise(root, suite=False):
                     (Path(folder)/(prefix+leaf)).unlink(missing_ok=True)
         print(f"{root} {name} matched all {len(expected)} bytes", flush=True)
 
+    for cc in (["npkcee"] if suite else ["gcc", "clang"]):
+        out = root/f"aio-pressure-{cc}"
+        compile_c("tests/aio_pressure.c", out, "npklibc", "O2" if suite else root.name, cc=cc)
+        subprocess.run([out], env={}, timeout=30, check=True)
+    print(f"{root} AIO launch failure and 64-worker recovery passed", flush=True)
+
     for out in callers(root, suite, "handoff", "examples/handoff.c"):
         for size in (0, 2047, 2048, 2049, 4080, 4081, 65539):
             data = (b"a\0b\nc\n"*(size//6+1))[:size]
