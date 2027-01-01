@@ -748,3 +748,92 @@ pub func:c_mq_timedreceive = int64(int32:a0, wild uint8->:a1, int64:a2, wild uin
     if (r.is_error) { fail r.err; }
     pass r.value;
 };
+
+// Remaining POSIX process, timing, locking and memory management syscalls.
+pub func:c_times = int64(wild uint8->:a0) {
+    Result<int64>:r = sys(100i64, a0);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_uname = int32(wild uint8->:a0) {
+    Result<int64>:r = sys(63i64, a0);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_wait4 = int32(int32:a0, wild uint8->:a1, int32:a2, wild uint8->:a3) {
+    Result<int64>:r = sys(4096i64 + 61i64, a0, a1, a2, a3);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_wait3 = int32(wild uint8->:a0, int32:a1, wild uint8->:a2) {
+    Result<int64>:r = sys(4096i64 + 61i64, -1i64, a0, a1, a2);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_waitid = int32(int32:a0, int32:a1, wild uint8->:a2, int32:a3) {
+    int64:who = (a1 =>! uint32) => int64;
+    Result<int64>:r = sys(4096i64 + 247i64, a0, who, a2, a3, 0i64);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
+
+pub func:c_flock = int32(int32:a0, int32:a1) {
+    Result<int64>:r = sys(73i64, a0, a1);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
+
+pub func:c_msync = int32(int64:a0, int64:a1, int32:a2) {
+    Result<int64>:r = sys(4096i64 + 26i64, a0, a1, a2);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
+
+pub func:c_mlock = int32(int64:a0, int64:a1) {
+    Result<int64>:r = sys(149i64, a0, a1);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
+
+pub func:c_munlock = int32(int64:a0, int64:a1) {
+    Result<int64>:r = sys(150i64, a0, a1);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
+
+pub func:c_mlockall = int32(int32:a0) {
+    Result<int64>:r = sys(151i64, a0);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
+
+pub func:c_munlockall = int32() {
+    Result<int64>:r = sys(152i64);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
+
+pub func:c_madvise = int32(int64:a0, int64:a1, int32:a2) {
+    Result<int64>:r = sys(28i64, a0, a1, a2);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
+
+// Linux SYS_getpriority returns 20 - nice so valid negative values stay positive.
+pub func:c_getpriority = int32(int32:a0, int32:a1) {
+    int64:who = (a1 =>! uint32) => int64;
+    Result<int64>:r = sys(140i64, a0, who);
+    if (r.is_error) { fail r.err; }
+    pass (20i64 - r.value) =>! int32;
+};
+
+pub func:c_setpriority = int32(int32:a0, int32:a1, int32:a2) {
+    int64:who = (a1 =>! uint32) => int64;
+    Result<int64>:r = sys(141i64, a0, who, a2);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};

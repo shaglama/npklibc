@@ -1,0 +1,423 @@
+// POSIX process, terminal, PTY, filesystem, lock and advice utilities.
+mod:posix;
+use "./accounts.npk".*;
+use "./bytes.npk".*;
+use "./env.npk".*;
+use "./files.npk".*;
+use "./heap.npk".*;
+use "./strings.npk".*;
+use "./tls.npk".*;
+
+pub func:c_nice = int32(int32:inc, Errors->:err) never fails {
+    Result<int64>:cur = sys(140i64, 0i64, 0i64);
+    if (cur.is_error) { pass raw failed(err); }
+    int64:target = (20i64 - cur.value) + (inc => int64);
+    if (target < -20i64) { target = -20i64; }
+    if (target > 19i64) { target = 19i64; }
+    Result<int64>:set = sys(141i64, 0i64, 0i64, target);
+    if (set.is_error) {
+        err.code = is (err.kernel == 13i32) : 1i32 : err.kernel;
+        pass -1i32;
+    }
+    Result<int64>:after = sys(140i64, 0i64, 0i64);
+    if (after.is_error) { pass raw failed(err); }
+    pass (20i64 - after.value) =>! int32;
+};
+
+pub func:c_tcgetpgrp = int32(int32:file, Errors->:err) never fails {
+    int32:pgrp = 0i32;
+    Result<int64>:r = sys(16i64, file, 21519i64, @pgrp);
+    if (r.is_error) { pass raw failed(err); }
+    pass pgrp;
+};
+
+pub func:c_tcsetpgrp = int32(int32:file, int32:pgrp, Errors->:err) never fails {
+    int32:v = pgrp;
+    Result<int64>:r = sys(16i64, file, 21520i64, @v);
+    if (r.is_error) { pass raw failed(err); }
+    pass 0i32;
+};
+
+pub func:c_tcgetsid = int32(int32:file, Errors->:err) never fails {
+    int32:sid = 0i32;
+    Result<int64>:r = sys(16i64, file, 21545i64, @sid);
+    if (r.is_error) { pass raw failed(err); }
+    pass sid;
+};
+
+pub func:c_gethostname = int32(wild uint8->:name, uint64:len, Errors->:err) never fails {
+    uint8[390]:uts = [
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    Result<int64>:r = sys(63i64, @uts[0i64]);
+    if (r.is_error) { pass raw failed(err); }
+    wild uint8->:node = (@uts[65i64]) =>! wild uint8->;
+    int64:n = raw c_strnlen(node, 65u64);
+    if (len <= (n =>! uint64)) {
+        if (len > 0u64) {
+            int64:copy = (len - 1u64) =>! int64;
+            if (copy > 0i64) { discard(raw c_memcpy(name, node, copy)); }
+            name[copy] = 0u8;
+        }
+        err.code = 36i32;
+        pass -1i32;
+    }
+    discard(raw c_memcpy(name, node, n));
+    name[n] = 0u8;
+    pass 0i32;
+};
+
+func:format_fd_proc = int64(int32:file, wild uint8->:buf) never fails {
+    int64:i = 24i64;
+    buf[i] = 0u8;
+    int64:v = file => int64;
+    while (true) unbounded {
+        i = i - 1i64;
+        buf[i] = 48u8 + ((v % 10i64) =>! uint8);
+        v = v / 10i64;
+        if (v == 0i64) { break; }
+    }
+    i = i - 14i64;
+    discard(raw c_memcpy(@buf[i], "/proc/self/fd/".ptr =>! wild uint8->, 14i64));
+    pass i;
+};
+
+pub func:c_ttyname_r = int32(int32:file, wild uint8->:buf, uint64:buflen, Errors->:err) never fails {
+    int64[5]:term = [0i64, 0i64, 0i64, 0i64, 0i64];
+    Result<int64>:t = sys(16i64, file, 21505i64, @term[0i64]);
+    if (t.is_error) { pass err.kernel; }
+    uint8[25]:proc = [
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8];
+    int64:start = raw format_fd_proc(file, (@proc[0i64]) =>! wild uint8->);
+    uint8[512]:path = [
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    Result<int64>:link = sys(89i64, @proc[start], @path[0i64], 512i64);
+    if (link.is_error) { pass err.kernel; }
+    if (link.value <= 0i64 || link.value >= 512i64) { pass 36i32; }
+    path[link.value] = 0u8;
+    int64[18]:st_fd = [0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64];
+    int64[18]:st_path = [0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64];
+    Result<int64>:s1 = sys(5i64, file, @st_fd[0i64]);
+    if (s1.is_error) { pass err.kernel; }
+    Result<int64>:s2 = sys(262i64, -100i64, @path[0i64], @st_path[0i64], 0i64);
+    if (s2.is_error) { pass 19i32; }
+    wild int32->:m = (@st_path[0i64]) =>! wild int32->;
+    if (st_fd[0i64] != st_path[0i64] || st_fd[1i64] != st_path[1i64] || (m[6i64] & 61440i32) != 8192i32) {
+        pass 19i32;
+    }
+    if (buflen < ((link.value + 1i64) =>! uint64)) { pass 34i32; }
+    discard(raw c_memcpy(buf, (@path[0i64]) =>! wild uint8->, link.value + 1i64));
+    pass 0i32;
+};
+
+pub func:c_ttyname = wild uint8->(int32:file, wild uint8->:ttybuf, Errors->:err) never fails {
+    int32:rc = raw c_ttyname_r(file, ttybuf, 256u64, err);
+    if (rc != 0i32) { err.code = rc; pass NULL; }
+    pass ttybuf;
+};
+
+pub func:c_ctermid = wild uint8->(wild uint8->:s, wild uint8->:devtty) never fails {
+    if (s == NULL) { pass devtty; }
+    discard(raw c_memcpy(s, devtty, 9i64));
+    pass s;
+};
+
+pub func:c_getlogin_r = int32(wild uint8->:buf, uint64:buflen, int64->:env, Heap->:h,
+                              Thread->:self, int64:pwpath, int64:logname_key) never fails {
+    int32:saved = self.code;
+    int64:area = 0i64;
+    wild uint8->:found = NULL;
+    uint8[20]:login_path = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    discard(raw c_memcpy((@login_path[0i64]) =>! wild uint8->, "/proc/self/loginuid".ptr =>! wild uint8->, 19i64));
+    Result<int64>:lfd = sys(257i64, -100i64, @login_path[0i64], 524288i64, 0i64);
+    if (!lfd.is_error) {
+        uint8[24]:raw_uid = [
+            0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+            0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+        int64:got = sys(0i64, lfd.value, @raw_uid[0i64], 23i64) ?| -1i64;
+        discard(sys(3i64, lfd.value) ?| 0i64);
+        if (got > 0i64) {
+            uint64:owner = 0u64;
+            bool:ok = true;
+            int64:digits = 0i64;
+            for (int64:i in 0i64...got) {
+                uint8:ch = raw_uid[i];
+                if (ch == 10u8 || ch == 0u8) { break; }
+                if (ch < 48u8 || ch > 57u8 || digits >= 10i64) { ok = false; break; }
+                owner = owner * 10u64 + ((ch - 48u8) => uint64);
+                digits = digits + 1i64;
+            }
+            if (ok && digits > 0i64 && owner < 4294967295u64) {
+                area = raw c_malloc(4144i64, h, @self.code);
+                if (area != 0i64) {
+                    int64:res = 0i64;
+                    discard(raw c_getpwuid_r(owner =>! uint32, area, area + 48i64, 4096i64, @res, h, self, pwpath));
+                    if (res != 0i64) {
+                        wild Entry->:pw = #wild_ptr<Entry>(res);
+                        if (pw.name != 0i64) { found = #wild_ptr<uint8>(pw.name); }
+                    }
+                }
+            }
+        }
+    }
+    if (found == NULL) {
+        int64:v = raw c_getenv(logname_key, env);
+        if (v != 0i64) {
+            wild uint8->:s = #wild_ptr<uint8>(v);
+            if (s[0i64] != 0u8) { found = s; }
+        }
+    }
+    int32:rc = 6i32;
+    if (found != NULL) {
+        int64:n = raw c_strlen(found);
+        if (buflen < ((n + 1i64) =>! uint64)) { rc = 34i32; }
+        else {
+            discard(raw c_memcpy(buf, found, n + 1i64));
+            rc = 0i32;
+        }
+    }
+    if (area != 0i64) { drop dispose(h, area); }
+    self.code = saved;
+    pass rc;
+};
+
+pub func:c_getlogin = wild uint8->(wild uint8->:loginbuf, int64->:env, Heap->:h,
+                                   Thread->:self, int64:pwpath, int64:logname_key) never fails {
+    int32:rc = raw c_getlogin_r(loginbuf, 256u64, env, h, self, pwpath, logname_key);
+    if (rc != 0i32) { self.code = rc; pass NULL; }
+    pass loginbuf;
+};
+
+pub func:c_posix_openpt = int32(int32:flags, Errors->:err) never fails {
+    uint8[10]:ptmx = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    discard(raw c_memcpy((@ptmx[0i64]) =>! wild uint8->, "/dev/ptmx".ptr =>! wild uint8->, 9i64));
+    Result<int64>:r = sys(257i64, -100i64, @ptmx[0i64], flags, 0i64);
+    if (r.is_error) { pass raw failed(err); }
+    pass r.value =>! int32;
+};
+
+pub func:c_grantpt = int32(int32:file, Errors->:err) never fails {
+    int32:pty = 0i32;
+    Result<int64>:r = sys(16i64, file, 2147767344i64, @pty);
+    if (r.is_error) {
+        err.code = is (err.kernel == 25i32) : 22i32 : err.kernel;
+        pass -1i32;
+    }
+    pass 0i32;
+};
+
+pub func:c_unlockpt = int32(int32:file, Errors->:err) never fails {
+    int32:unlock = 0i32;
+    Result<int64>:r = sys(16i64, file, 1074025521i64, @unlock);
+    if (r.is_error) {
+        err.code = is (err.kernel == 25i32) : 22i32 : err.kernel;
+        pass -1i32;
+    }
+    pass 0i32;
+};
+
+pub func:c_ptsname_r = int32(int32:file, wild uint8->:buf, uint64:buflen, Errors->:err) never fails {
+    int32:pty = 0i32;
+    Result<int64>:r = sys(16i64, file, 2147767344i64, @pty);
+    if (r.is_error) { pass err.kernel; }
+    uint8[32]:tmp = [
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    int64:i = 31i64;
+    tmp[i] = 0u8;
+    int64:v = (pty =>! uint32) => int64;
+    while (true) unbounded {
+        i = i - 1i64;
+        tmp[i] = 48u8 + ((v % 10i64) =>! uint8);
+        v = v / 10i64;
+        if (v == 0i64) { break; }
+    }
+    i = i - 9i64;
+    discard(raw c_memcpy((@tmp[i]) =>! wild uint8->, "/dev/pts/".ptr =>! wild uint8->, 9i64));
+    int64:n = 31i64 - i;
+    if (buflen < ((n + 1i64) =>! uint64)) { pass 34i32; }
+    discard(raw c_memcpy(buf, (@tmp[i]) =>! wild uint8->, n + 1i64));
+    pass 0i32;
+};
+
+pub func:c_ptsname = wild uint8->(int32:file, wild uint8->:ptsbuf, Errors->:err) never fails {
+    int32:rc = raw c_ptsname_r(file, ptsbuf, 32u64, err);
+    if (rc != 0i32) { err.code = rc; pass NULL; }
+    pass ptsbuf;
+};
+
+func:convert_statvfs = NIL(wild int64->:sf, wild int64->:out) never fails {
+    out[0i64] = sf[1i64];
+    out[1i64] = is (sf[9i64] != 0i64) : sf[9i64] : sf[1i64];
+    out[2i64] = sf[2i64];
+    out[3i64] = sf[3i64];
+    out[4i64] = sf[4i64];
+    out[5i64] = sf[5i64];
+    out[6i64] = sf[6i64];
+    out[7i64] = sf[6i64];
+    out[8i64] = sf[7i64];
+    out[9i64] = sf[10i64] & (~32i64);
+    out[10i64] = sf[8i64];
+    out[11i64] = 0i64;
+    out[12i64] = 0i64;
+    out[13i64] = 0i64;
+    pass NIL;
+};
+
+pub func:c_statvfs = int32(wild uint8->:path, wild int64->:out, Errors->:err) never fails {
+    int64[15]:sf = [0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64];
+    Result<int64>:r = sys(137i64, path, @sf[0i64]);
+    if (r.is_error) { pass raw failed(err); }
+    drop convert_statvfs((@sf[0i64]) =>! wild int64->, out);
+    pass 0i32;
+};
+
+pub func:c_fstatvfs = int32(int32:file, wild int64->:out, Errors->:err) never fails {
+    int64[15]:sf = [0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64];
+    Result<int64>:r = sys(138i64, file, @sf[0i64]);
+    if (r.is_error) { pass raw failed(err); }
+    drop convert_statvfs((@sf[0i64]) =>! wild int64->, out);
+    pass 0i32;
+};
+
+func:pathconf_value = int64(int32:name, int64:namelen, Errors->:err) never fails {
+    if (name == 0i32) { pass 127i64; }
+    if (name == 1i32 || name == 2i32) { pass 255i64; }
+    if (name == 3i32) { pass is (namelen > 0i64) : namelen : 255i64; }
+    if (name == 4i32 || name == 5i32) { pass 4096i64; }
+    if (name == 6i32 || name == 7i32 || name == 9i32 || name == 10i32 || name == 20i32) { pass 1i64; }
+    if (name == 8i32) { pass 0i64; }
+    if (name == 11i32 || name == 19i32) { pass -1i64; }
+    if (name == 13i32) { pass 64i64; }
+    err.code = 22i32;
+    pass -1i64;
+};
+
+pub func:c_pathconf = int64(wild uint8->:path, int32:name, Errors->:err) never fails {
+    int64[15]:sf = [0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64];
+    Result<int64>:r = sys(137i64, path, @sf[0i64]);
+    if (r.is_error) { discard(raw failed(err)); pass -1i64; }
+    pass raw pathconf_value(name, sf[8i64], err);
+};
+
+pub func:c_fpathconf = int64(int32:file, int32:name, Errors->:err) never fails {
+    int64[15]:sf = [0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64];
+    Result<int64>:r = sys(138i64, file, @sf[0i64]);
+    if (r.is_error) { discard(raw failed(err)); pass -1i64; }
+    pass raw pathconf_value(name, sf[8i64], err);
+};
+
+pub func:c_confstr = int64(int32:name, wild uint8->:buf, uint64:len, Errors->:err) never fails {
+    if (name != 0i32) { err.code = 22i32; pass 0i64; }
+    wild uint8->:val = "/bin:/usr/bin".ptr =>! wild uint8->;
+    int64:n = 13i64;
+    if (buf != NULL && len > 0u64) {
+        int64:copy = is (len > 13u64) : n : ((len - 1u64) =>! int64);
+        if (copy > 0i64) { discard(raw c_memcpy(buf, val, copy)); }
+        buf[copy] = 0u8;
+    }
+    pass n + 1i64;
+};
+
+pub func:c_lockf = int32(int32:file, int32:cmd, int64:len, Errors->:err) never fails {
+    if (cmd < 0i32 || cmd > 3i32) { err.code = 22i32; pass -1i32; }
+    int64[4]:fl = [0i64, 0i64, len, 0i64];
+    wild int16->:head = (@fl[0i64]) =>! wild int16->;
+    head[0i64] = is (cmd == 0i32) : 2i16 : 1i16;
+    head[1i64] = 1i16;
+    if (cmd == 3i32) {
+        Result<int64>:g = sys(72i64, file, 5i64, @fl[0i64]);
+        if (g.is_error) { pass raw failed(err); }
+        if (head[0i64] == 2i16) { pass 0i32; }
+        wild int32->:words = (@fl[0i64]) =>! wild int32->;
+        int64:me = sys(39i64) ?| -1i64;
+        if ((words[6i64] => int64) == me) { pass 0i32; }
+        err.code = 13i32;
+        pass -1i32;
+    }
+    int64:call = is (cmd == 1i32) : 4096i64 + 72i64 : 72i64;
+    int64:op = is (cmd == 1i32) : 7i64 : 6i64;
+    Result<int64>:r = sys(call, file, op, @fl[0i64]);
+    if (r.is_error) {
+        if (cmd == 1i32 && err.kernel == 125i32) { pass -4095i32; }
+        pass raw failed(err);
+    }
+    pass 0i32;
+};
+
+pub func:c_posix_fadvise = int32(int32:file, int64:offset, int64:len, int32:advice, Errors->:err) never fails {
+    Result<int64>:r = sys(221i64, file, offset, len, advice);
+    if (r.is_error) { pass err.kernel; }
+    pass 0i32;
+};
+
+pub func:c_posix_fallocate = int32(int32:file, int64:offset, int64:len, Errors->:err) never fails {
+    if (offset < 0i64 || len <= 0i64) { pass 22i32; }
+    Result<int64>:r = sys(285i64, file, 0i64, offset, len);
+    if (r.is_error) { pass err.kernel; }
+    pass 0i32;
+};
+
+pub func:c_posix_madvise = int32(int64:addr, int64:len, int32:advice, Errors->:err) never fails {
+    if (advice < 0i32 || advice > 4i32) { pass 22i32; }
+    // Never map POSIX_MADV_DONTNEED to Linux MADV_DONTNEED, which discards private pages.
+    if (advice == 4i32) { pass 0i32; }
+    Result<int64>:r = sys(28i64, addr, len, advice);
+    if (r.is_error) { pass err.kernel; }
+    pass 0i32;
+};
+
+pub func:c_sync = int32() never fails {
+    discard(sys(162i64) ?| 0i64);
+    pass 0i32;
+};

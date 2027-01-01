@@ -1,0 +1,352 @@
+// Iterative POSIX directory tree traversal for ftw and nftw.
+mod:walk;
+use "./bytes.npk".*;
+use "./directory.npk".*;
+use "./files.npk".*;
+use "./heap.npk".*;
+use "./strings.npk".*;
+
+// Frame: one active directory level on the walk stack (48 bytes).
+struct:Frame = {
+    int64:dir;
+    int64:cookie;
+    int64:path_len;
+    int64:dev;
+    int64:ino;
+    int64:base;
+};
+
+// State matches [16 x i64] allocated on stack in core.ll (128 bytes).
+pub struct:WalkState = {
+    int64:phase;
+    int64:frames;
+    int64:depth;
+    int64:fcap;
+    int64:path;
+    int64:pcap;
+    int64:plen;
+    int64:open_fds;
+    int64:fd_limit;
+    int64:root_dev;
+    int64:orig_cwd;
+    int64:cur_type;
+    int64:pending_dir;
+    int64:pending_dev;
+    int64:pending_ino;
+    int64:pending_base;
+};
+
+func:walk_cleanup = NIL(WalkState->:w, int32:flags, Heap->:h, Errors->:err) never fails {
+    int32:saved = err.code;
+    if (w.pending_dir != 0i64) {
+        discard(raw c_closedir(w.pending_dir, h, err));
+        w.pending_dir = 0i64;
+    }
+    if (w.frames != 0i64) {
+        wild Frame->:fs = #wild_ptr<Frame>(w.frames);
+        while (w.depth > 0i64) decreases w.depth {
+            w.depth = w.depth - 1i64;
+            if (fs[w.depth].dir != 0i64) {
+                discard(raw c_closedir(fs[w.depth].dir, h, err));
+                fs[w.depth].dir = 0i64;
+            }
+        }
+        drop dispose(h, w.frames);
+        w.frames = 0i64;
+    }
+    if (w.path != 0i64) {
+        drop dispose(h, w.path);
+        w.path = 0i64;
+    }
+    if ((flags & 4i32) != 0i32 && w.orig_cwd >= 0i64) {
+        discard(sys(81i64, w.orig_cwd) ?| 0i64);
+        discard(sys(3i64, w.orig_cwd) ?| 0i64);
+        w.orig_cwd = -1i64;
+    }
+    err.code = saved;
+    pass NIL;
+};
+
+func:ensure_path = bool(WalkState->:w, int64:need, Heap->:h, Errors->:err) never fails {
+    if (need <= w.pcap) { pass true; }
+    int64:cap = is (w.pcap == 0i64) : 256i64 : w.pcap * 2i64;
+    while (cap < need) unbounded { cap = cap * 2i64; }
+    int64:p = raw c_realloc(w.path, cap, h, @err.code);
+    if (p == 0i64) { pass false; }
+    w.path = p;
+    w.pcap = cap;
+    pass true;
+};
+
+func:compute_base = int64(wild uint8->:s, int64:n) never fails {
+    int64:i = n;
+    while (i > 0i64 && s[i - 1i64] != 47u8) decreases i { i = i - 1i64; }
+    pass i;
+};
+
+func:evict_fd = NIL(WalkState->:w, Heap->:h, Errors->:err) never fails {
+    if (w.open_fds < w.fd_limit || w.frames == 0i64) { pass NIL; }
+    wild Frame->:fs = #wild_ptr<Frame>(w.frames);
+    for (int64:i in 0i64...w.depth) {
+        if (fs[i].dir != 0i64) {
+            wild Directory->:d = #wild_ptr<Directory>(fs[i].dir);
+            fs[i].cookie = raw c_telldir(d);
+            discard(raw c_closedir(fs[i].dir, h, err));
+            fs[i].dir = 0i64;
+            w.open_fds = w.open_fds - 1i64;
+            pass NIL;
+        }
+    }
+    pass NIL;
+};
+
+func:is_ancestor = bool(WalkState->:w, int64:dev, int64:ino) never fails {
+    if (w.frames == 0i64) { pass false; }
+    wild Frame->:fs = #wild_ptr<Frame>(w.frames);
+    for (int64:i in 0i64...w.depth) {
+        if (fs[i].dev == dev && fs[i].ino == ino) { pass true; }
+    }
+    pass false;
+};
+
+func:push_frame = bool(WalkState->:w, int64:dir, int64:path_len, int64:dev, int64:ino, int64:base,
+                       Heap->:h, Errors->:err) never fails {
+    if (w.depth == w.fcap) {
+        int64:cap = is (w.fcap == 0i64) : 16i64 : w.fcap * 2i64;
+        int64:p = raw c_realloc(w.frames, cap * 48i64, h, @err.code);
+        if (p == 0i64) { pass false; }
+        w.frames = p;
+        w.fcap = cap;
+    }
+    wild Frame->:fs = #wild_ptr<Frame>(w.frames);
+    fs[w.depth] = Frame{dir: dir, cookie: 0i64, path_len: path_len, dev: dev, ino: ino, base: base};
+    w.depth = w.depth + 1i64;
+    if (dir != 0i64) { w.open_fds = w.open_fds + 1i64; }
+    pass true;
+};
+
+func:open_dir_at = int64(WalkState->:w, int32:flags, wild uint8->:p, Heap->:h, Errors->:err) never fails {
+    int64:at = is ((flags & 4i32) != 0i32) : w.orig_cwd : -100i64;
+    Result<int64>:r = sys(257i64, at, p, 589824i64, 0i64);
+    if (r.is_error) { discard(raw failed(err)); pass 0i64; }
+    int64:d = raw c_fdopendir(r.value =>! int32, h, err);
+    if (d == 0i64) { discard(sys(3i64, r.value) ?| 0i64); }
+    pass d;
+};
+
+func:chdir_to = NIL(WalkState->:w, int32:flags, wild uint8->:p) never fails {
+    if ((flags & 4i32) == 0i32) { pass NIL; }
+    Result<int64>:dirfd = sys(257i64, w.orig_cwd, p, 589824i64, 0i64);
+    if (!dirfd.is_error) {
+        discard(sys(81i64, dirfd.value) ?| 0i64);
+        discard(sys(3i64, dirfd.value) ?| 0i64);
+    }
+    pass NIL;
+};
+
+func:chdir_to_parent = NIL(WalkState->:w, int32:flags, int64:base) never fails {
+    if ((flags & 4i32) == 0i32) { pass NIL; }
+    wild uint8->:s = #wild_ptr<uint8>(w.path);
+    if (base == 0i64) {
+        if (w.orig_cwd >= 0i64) { discard(sys(81i64, w.orig_cwd) ?| 0i64); }
+        pass NIL;
+    }
+    int64:cut = base;
+    while (cut > 1i64 && s[cut - 1i64] == 47u8) decreases cut { cut = cut - 1i64; }
+    uint8:saved = s[cut];
+    s[cut] = 0u8;
+    drop chdir_to(w, flags, s);
+    s[cut] = saved;
+    pass NIL;
+};
+
+// Inspect w.path (length w.plen) at the current level. Returns:
+//  0 = skip item (mount boundary or cycle)
+//  1 = emit callback now (cur_type, statbuf, ftwbuf populated; pending_dir set if pre-order FTW_D)
+//  2 = descended immediately (FTW_DEPTH pre-descent without callback yet)
+// -1 = fatal error
+func:inspect = int32(WalkState->:w, int32:flags, int32:is_nftw, wild int64->:st, wild int32->:ftwbuf,
+                     Heap->:h, Errors->:err) never fails {
+    wild uint8->:p = #wild_ptr<uint8>(w.path);
+    int64:base = raw compute_base(p, w.plen);
+    int64:level = w.depth;
+    bool:phys = (flags & 1i32) != 0i32;
+    int64:at = is ((flags & 4i32) != 0i32) : w.orig_cwd : -100i64;
+    Result<int64>:sr = sys(262i64, at, p, st, is (phys) : 256i64 : 0i64);
+    if (sr.is_error) {
+        int32:e = err.kernel;
+        if (!phys) {
+            Result<int64>:lr = sys(262i64, at, p, st, 256i64);
+            if (!lr.is_error) {
+                wild int32->:lm = st =>! wild int32->;
+                if ((lm[6i64] & 61440i32) == 40960i32) {
+                    if (level == 0i64) { w.root_dev = st[0i64]; }
+                    else if ((flags & 2i32) != 0i32 && st[0i64] != w.root_dev) { pass 0i32; }
+                    w.cur_type = is (is_nftw != 0i32) : 6i64 : 3i64;
+                    ftwbuf[0i64] = base =>! int32;
+                    ftwbuf[1i64] = level =>! int32;
+                    drop chdir_to_parent(w, flags, base);
+                    pass 1i32;
+                }
+            }
+        }
+        if (level == 0i64) { err.code = e; pass -1i32; }
+        discard(raw c_memset(st =>! wild uint8->, 0i32, 144i64));
+        w.cur_type = 3i64;
+        ftwbuf[0i64] = base =>! int32;
+        ftwbuf[1i64] = level =>! int32;
+        drop chdir_to_parent(w, flags, base);
+        pass 1i32;
+    }
+    if (level == 0i64) { w.root_dev = st[0i64]; }
+    else if ((flags & 2i32) != 0i32 && st[0i64] != w.root_dev) { pass 0i32; }
+    wild int32->:m = st =>! wild int32->;
+    int32:kind = m[6i64] & 61440i32;
+    if (kind == 40960i32) {
+        w.cur_type = 4i64;
+        ftwbuf[0i64] = base =>! int32;
+        ftwbuf[1i64] = level =>! int32;
+        drop chdir_to_parent(w, flags, base);
+        pass 1i32;
+    }
+    if (kind != 16384i32) {
+        w.cur_type = 0i64;
+        ftwbuf[0i64] = base =>! int32;
+        ftwbuf[1i64] = level =>! int32;
+        drop chdir_to_parent(w, flags, base);
+        pass 1i32;
+    }
+    if (!phys && (raw is_ancestor(w, st[0i64], st[1i64]))) { pass 0i32; }
+    drop evict_fd(w, h, err);
+    int32:saved_e = err.code;
+    int64:dir = raw open_dir_at(w, flags, p, h, err);
+    if (dir == 0i64) {
+        if (err.code == 12i32) { pass -1i32; }
+        err.code = saved_e;
+        w.cur_type = 2i64;
+        ftwbuf[0i64] = base =>! int32;
+        ftwbuf[1i64] = level =>! int32;
+        drop chdir_to_parent(w, flags, base);
+        pass 1i32;
+    }
+    if ((flags & 8i32) != 0i32) {
+        if (!(raw push_frame(w, dir, w.plen, st[0i64], st[1i64], base, h, err))) {
+            discard(raw c_closedir(dir, h, err));
+            pass -1i32;
+        }
+        drop chdir_to(w, flags, p);
+        pass 2i32;
+    }
+    w.cur_type = 1i64;
+    w.pending_dir = dir;
+    w.pending_dev = st[0i64];
+    w.pending_ino = st[1i64];
+    w.pending_base = base;
+    ftwbuf[0i64] = base =>! int32;
+    ftwbuf[1i64] = level =>! int32;
+    drop chdir_to_parent(w, flags, base);
+    pass 1i32;
+};
+
+pub func:c_nftw_step = int32(WalkState->:w, wild uint8->:root, int32:nopenfd, int32:flags,
+                             int32:is_nftw, wild int64->:st, wild int32->:ftwbuf,
+                             int32:answer, Heap->:h, Errors->:err) never fails {
+    if (w.phase == 0i64) {
+        w.orig_cwd = -1i64;
+        w.fd_limit = is (nopenfd < 1i32) : 1i64 : nopenfd => int64;
+        if ((flags & 4i32) != 0i32) {
+            uint8[2]:dot = [46u8, 0u8];
+            Result<int64>:cwd = sys(257i64, -100i64, @dot[0i64], 589824i64, 0i64);
+            if (cwd.is_error) { pass raw failed(err); }
+            w.orig_cwd = cwd.value;
+        }
+        int64:rlen = raw c_strlen(root);
+        if (rlen == 0i64) { err.code = 2i32; drop walk_cleanup(w, flags, h, err); pass -1i32; }
+        while (rlen > 1i64 && root[rlen - 1i64] == 47u8) decreases rlen { rlen = rlen - 1i64; }
+        if (!(raw ensure_path(w, rlen + 1i64, h, err))) { drop walk_cleanup(w, flags, h, err); pass -1i32; }
+        wild uint8->:dst = #wild_ptr<uint8>(w.path);
+        discard(raw c_memcpy(dst, root, rlen));
+        dst[rlen] = 0u8;
+        w.plen = rlen;
+        w.phase = 1i64;
+        int32:first = raw inspect(w, flags, is_nftw, st, ftwbuf, h, err);
+        if (first < 0i32) { drop walk_cleanup(w, flags, h, err); pass -1i32; }
+        if (first == 1i32) { pass -2i32; }
+        if (first == 0i32) { drop walk_cleanup(w, flags, h, err); pass 0i32; }
+    } else {
+        if (answer != 0i32) { drop walk_cleanup(w, flags, h, err); pass answer; }
+        if (w.pending_dir != 0i64) {
+            int64:dir = w.pending_dir;
+            w.pending_dir = 0i64;
+            if (!(raw push_frame(w, dir, w.plen, w.pending_dev, w.pending_ino, w.pending_base, h, err))) {
+                discard(raw c_closedir(dir, h, err));
+                drop walk_cleanup(w, flags, h, err);
+                pass -1i32;
+            }
+            drop chdir_to(w, flags, #wild_ptr<uint8>(w.path));
+        }
+    }
+
+    while (w.depth > 0i64) unbounded {
+        wild Frame->:fs = #wild_ptr<Frame>(w.frames);
+        int64:top = w.depth - 1i64;
+        int64:dir_len = fs[top].path_len;
+        wild uint8->:pbuf = #wild_ptr<uint8>(w.path);
+        pbuf[dir_len] = 0u8;
+        w.plen = dir_len;
+        if (fs[top].dir == 0i64) {
+            drop evict_fd(w, h, err);
+            int64:reopened = raw open_dir_at(w, flags, pbuf, h, err);
+            if (reopened == 0i64) { drop walk_cleanup(w, flags, h, err); pass -1i32; }
+            wild Directory->:rd = #wild_ptr<Directory>(reopened);
+            discard(raw c_seekdir(rd, fs[top].cookie, err));
+            fs[top].dir = reopened;
+            w.open_fds = w.open_fds + 1i64;
+        }
+        int32:saved_e = err.code;
+        err.code = 0i32;
+        int64:entry = raw c_readdir(fs[top].dir, err);
+        if (entry == 0i64) {
+            if (err.code != 0i32) { drop walk_cleanup(w, flags, h, err); pass -1i32; }
+            err.code = saved_e;
+            discard(raw c_closedir(fs[top].dir, h, err));
+            fs[top].dir = 0i64;
+            w.open_fds = w.open_fds - 1i64;
+            int64:d_base = fs[top].base;
+            w.depth = w.depth - 1i64;
+            if ((flags & 8i32) != 0i32) {
+                bool:phys = (flags & 1i32) != 0i32;
+                int64:at = is ((flags & 4i32) != 0i32) : w.orig_cwd : -100i64;
+                Result<int64>:ps = sys(262i64, at, pbuf, st, is (phys) : 256i64 : 0i64);
+                if (ps.is_error) { discard(raw c_memset(st =>! wild uint8->, 0i32, 144i64)); }
+                w.cur_type = 5i64;
+                ftwbuf[0i64] = d_base =>! int32;
+                ftwbuf[1i64] = w.depth =>! int32;
+                drop chdir_to_parent(w, flags, d_base);
+                pass -2i32;
+            }
+            continue;
+        }
+        err.code = saved_e;
+        wild uint8->:name = #wild_ptr<uint8>(entry + 19i64);
+        if (name[0i64] == 46u8 && (name[1i64] == 0u8 || (name[1i64] == 46u8 && name[2i64] == 0u8))) {
+            continue;
+        }
+        int64:nlen = raw c_strlen(name);
+        bool:need_slash = dir_len > 0i64 && pbuf[dir_len - 1i64] != 47u8;
+        int64:sep = is (need_slash) : 1i64 : 0i64;
+        if (!(raw ensure_path(w, dir_len + sep + nlen + 1i64, h, err))) {
+            drop walk_cleanup(w, flags, h, err);
+            pass -1i32;
+        }
+        pbuf = #wild_ptr<uint8>(w.path);
+        if (need_slash) { pbuf[dir_len] = 47u8; }
+        discard(raw c_memcpy(@pbuf[dir_len + sep], name, nlen + 1i64));
+        w.plen = dir_len + sep + nlen;
+        int32:step = raw inspect(w, flags, is_nftw, st, ftwbuf, h, err);
+        if (step < 0i32) { drop walk_cleanup(w, flags, h, err); pass -1i32; }
+        if (step == 1i32) { pass -2i32; }
+    }
+    drop walk_cleanup(w, flags, h, err);
+    pass 0i32;
+};

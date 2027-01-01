@@ -108,7 +108,7 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 | 704 | 703 | done | [dlopen, dlsym, dlclose, dlerror and module integration](../docs/abi.md#runtime-modules) | [Lua and SQLite reload, reference counts, dependency cycles, TLS reuse and per-thread errors](../docs/testing.md#runtime-modules) |
 | 705 | 605 408 | done | [Account records, US locale data, iconv, regex and word expansion](../docs/abi.md#unix-text) | [Private databases, 729 locale combinations, conversion retries, match spans, disabled command substitution](../docs/testing.md#unix-text-and-accounts) and [findtext](../examples/findtext.c) |
 | 706 | 607 605 | done | [POSIX shared memory, named semaphores, message queues, AIO and scheduling](../docs/abi.md#posix-ipc-and-scheduling) | [Cross-process visibility, unlink lifetime, notifications, timeouts, cancellation and resource refusal](../docs/testing.md#posix-ipc-and-scheduling) and [handoff](../examples/handoff.c) |
-| 707 | 705 706 608 | open | Remaining POSIX utilities used by shell and build tools | Run a small shell and a configure script in a scratch sysroot, classify each missing interface |
+| 707 | 705 706 608 | done | [POSIX shell and build utilities, dash 0.5.12 and scratch sysroot configure](../docs/abi.md#shell-and-build-utilities) | [Differential utility tests, manifest, dash across link modes, self-hosted dash and zlib configure and gap ledger](../docs/testing.md#shell-and-build-utilities) and [manifest](../examples/manifest.c) |
 
 ## 8. Completeness and performance review
 

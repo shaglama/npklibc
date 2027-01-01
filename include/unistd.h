@@ -65,6 +65,9 @@ unsigned alarm(unsigned);
 pid_t getpid(void);
 pid_t getppid(void);
 pid_t fork(void);
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 500)
+pid_t vfork(void);
+#endif
 int execve(const char *, char *const [], char *const []);
 int pause(void);
 int execv(const char *, char *const []);
@@ -89,8 +92,41 @@ pid_t getpgid(pid_t);
 int setpgid(pid_t, pid_t);
 pid_t getsid(pid_t);
 pid_t setsid(void);
+pid_t tcgetpgrp(int);
+int tcsetpgrp(int, pid_t);
+int gethostname(char *, size_t);
+char *ttyname(int);
+int ttyname_r(int, char *, size_t);
+char *getlogin(void);
+int getlogin_r(char *, size_t);
+void sync(void);
+int nice(int);
+#define F_ULOCK 0
+#define F_LOCK 1
+#define F_TLOCK 2
+#define F_TEST 3
+int lockf(int, int, off_t);
 int isatty(int);
+long pathconf(const char *, int);
+long fpathconf(int, int);
+size_t confstr(int, char *, size_t);
 long sysconf(int);
+#define _CS_PATH 0
+#define _PC_LINK_MAX 0
+#define _PC_MAX_CANON 1
+#define _PC_MAX_INPUT 2
+#define _PC_NAME_MAX 3
+#define _PC_PATH_MAX 4
+#define _PC_PIPE_BUF 5
+#define _PC_CHOWN_RESTRICTED 6
+#define _PC_NO_TRUNC 7
+#define _PC_VDISABLE 8
+#define _PC_SYNC_IO 9
+#define _PC_ASYNC_IO 10
+#define _PC_PRIO_IO 11
+#define _PC_FILESIZEBITS 13
+#define _PC_SYMLINK_MAX 19
+#define _PC_2_SYMLINKS 20
 #define _SC_ARG_MAX 0
 #define _SC_CHILD_MAX 1
 #define _SC_CLK_TCK 2

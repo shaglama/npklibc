@@ -24,6 +24,7 @@ import binding_checks
 import module_checks
 import unix_checks
 import ipc_checks
+import shell_checks
 import thread_checks
 import network_checks
 import message_checks
@@ -32,6 +33,13 @@ import sqlite_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
+mempcpy memccpy memrchr stpcpy stpncpy strchrnul ffs strsignal psignal
+times uname gethostname wait3 wait4 waitid vfork killpg siginterrupt sigwait sigwaitinfo sigtimedwait
+getpriority setpriority nice tcgetpgrp tcsetpgrp tcgetsid ttyname ttyname_r ctermid getlogin getlogin_r
+posix_openpt grantpt unlockpt ptsname ptsname_r
+flock lockf sync statvfs fstatvfs pathconf fpathconf confstr
+posix_fadvise posix_fallocate msync mlock munlock mlockall munlockall posix_madvise madvise
+scandir alphasort ftw nftw getopt_long getopt_long_only
 ioctl __npk_ioctl mremap __npk_mremap utime utimes
 getpwuid_r getpwuid getpwnam_r getpwnam setpwent endpwent getpwent_r getpwent fgetpwent_r fgetpwent putpwent
 getgrgid_r getgrgid getgrnam_r getgrnam setgrent endgrent getgrent_r getgrent fgetgrent_r fgetgrent putgrent
@@ -547,9 +555,13 @@ def system(root):
     system_programs.applications(root, executable)
 
 
+def shell(root):
+    shell_checks.exercise(root, executable)
+
+
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, shell, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

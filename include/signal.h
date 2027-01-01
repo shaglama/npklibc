@@ -41,7 +41,12 @@ __npk_handler signal(int, __npk_handler);
 int raise(int);
 #if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE) || defined(_DEFAULT_SOURCE)
 #include <sys/types.h>
-#include <bits/sigevent.h>
+#include <bits/timespec.h>
+#include <bits/siginfo.h>
+#define NSIG 65
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE)
+#define _NSIG 65
+#endif
 #define SI_QUEUE (-1)
 #define SI_MESGQ (-3)
 #define SI_ASYNCIO (-4)
@@ -64,13 +69,6 @@ int pthread_sigmask(int, const sigset_t *restrict, sigset_t *restrict);
 #define SIGSTKSZ 8192
 #define MINSIGSTKSZ 2048
 typedef struct { void *ss_sp; int ss_flags; size_t ss_size; } stack_t;
-typedef struct {
-    int si_signo, si_errno, si_code, __pad;
-    pid_t si_pid;
-    uid_t si_uid;
-    union { int si_status; union sigval si_value; int si_int; void *si_ptr; };
-    int __reserved[24];
-} siginfo_t;
 struct sigaction {
     union { __npk_handler sa_handler; void (*sa_sigaction)(int, siginfo_t *, void *); };
     unsigned long sa_flags;
@@ -89,5 +87,21 @@ int sigaction(int, const struct sigaction *restrict, struct sigaction *restrict)
 int sigaltstack(const stack_t *restrict, stack_t *restrict);
 int kill(pid_t, int);
 int pause(void);
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 199309L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 500)
+int sigwaitinfo(const sigset_t *restrict, siginfo_t *restrict);
+int sigtimedwait(const sigset_t *restrict, siginfo_t *restrict, const struct timespec *restrict);
+#endif
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 199506L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 500)
+int sigwait(const sigset_t *restrict, int *restrict);
+#endif
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 500)
+int killpg(pid_t, int);
+#endif
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 500)
+int siginterrupt(int, int);
+#endif
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 700)
+void psignal(int, const char *);
+#endif
 #endif
 #endif

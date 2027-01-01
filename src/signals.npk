@@ -97,3 +97,47 @@ pub func:c_signal = int64(int32:sig, int64:handler, wild int64->:handlers, int64
                          handlers, entry, restore, gate, err)) != 0i32) { pass -1i64; }
     pass prev[0i64];
 };
+
+pub func:c_killpg = int32(int32:pgrp, int32:sig, Errors->:err) never fails {
+    if (pgrp < 0i32) { err.code = 22i32; pass -1i32; }
+    pass raw c_kill(0i32 - pgrp, sig, err);
+};
+
+pub func:c_siginterrupt = int32(int32:sig, int32:flag, wild int64->:handlers, int64:entry, int64:restore, wild int32->:gate, Errors->:err) never fails {
+    int64[4]:act = [0i64, 0i64, 0i64, 0i64];
+    if ((raw c_sigaction(sig, NULL, (@act[0i64]) =>! wild int64->, handlers, entry, restore, gate, err)) != 0i32) {
+        pass -1i32;
+    }
+    if (flag != 0i32) { act[1i64] = act[1i64] & (~268435456i64); }
+    else { act[1i64] = act[1i64] | 268435456i64; }
+    pass raw c_sigaction(sig, (@act[0i64]) =>! wild int64->, NULL, handlers, entry, restore, gate, err);
+};
+
+pub func:c_sigtimedwait = int32(wild int64->:set, wild uint8->:info, wild uint8->:timeout, Errors->:err) never fails {
+    int64:mask = (<-set) & (~2147483648i64);
+    Result<int64>:r = sys(4096i64 + 128i64, @mask, info, timeout, 8i64);
+    if (r.is_error) {
+        if (err.kernel == 125i32) { pass -4095i32; }
+        pass raw failed(err);
+    }
+    pass r.value =>! int32;
+};
+
+pub func:c_sigwaitinfo = int32(wild int64->:set, wild uint8->:info, Errors->:err) never fails {
+    pass raw c_sigtimedwait(set, info, NULL, err);
+};
+
+pub func:c_sigwait = int32(wild int64->:set, int32->:out, Errors->:err) never fails {
+    int64:mask = (<-set) & (~2147483648i64);
+    while (true) unbounded {
+        Result<int64>:r = sys(4096i64 + 128i64, @mask, 0i64, 0i64, 8i64);
+        if (!r.is_error) {
+            (<-out) = r.value =>! int32;
+            pass 0i32;
+        }
+        if (err.kernel == 4i32) { continue; }
+        if (err.kernel == 125i32) { pass -4095i32; }
+        pass err.kernel;
+    }
+    pass 0i32;
+};

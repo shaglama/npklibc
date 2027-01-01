@@ -10,6 +10,7 @@ fetch "$ZLIB_URL" .tools/programs/zlib.tar.gz "$ZLIB_SHA256"
 fetch "$CHIBICC_URL" .tools/programs/chibicc.tar.gz "$CHIBICC_SHA256"
 fetch "$LUA_URL" .tools/programs/lua.tar.gz "$LUA_SHA256"
 fetch "$SQLITE_URL" .tools/programs/sqlite.zip "$SQLITE_SHA256"
+fetch "$DASH_URL" .tools/programs/dash.tar.gz "$DASH_SHA256"
 rm -rf build/sqlite
 python3 - <<'PY'
 from pathlib import Path
@@ -30,6 +31,9 @@ tar -xzf .tools/programs/chibicc.tar.gz --strip-components=1 -C build/chibicc
 rm -rf build/zlib
 mkdir -p build/zlib
 tar -xzf .tools/programs/zlib.tar.gz --strip-components=1 -C build/zlib
+rm -rf build/dash
+mkdir -p build/dash
+tar -xzf .tools/programs/dash.tar.gz --strip-components=1 -C build/dash
 fetch "$MUSL_URL" .tools/debs/musl-dev.deb "$MUSL_SHA256"
 fetch "$MUSL_RUNTIME_URL" .tools/debs/musl.deb "$MUSL_RUNTIME_SHA256"
 rm -rf build/musl

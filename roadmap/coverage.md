@@ -76,6 +76,8 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 
 [Package 706](../docs/testing.md#posix-ipc-and-scheduling) adds 37 entry points. Five manage [named semaphores and shared memory](../src/ipc.npk), ten implement [message queues](../include/mqueue.h), eight implement [asynchronous I/O](../include/aio.h) and fourteen cover [scheduler policy and affinity](../include/sched.h) for processes and threads. The [handoff example](../examples/handoff.c) combines shared memory, a queue and a named semaphore. See [limits and lifetimes](../docs/abi.md#posix-ipc-and-scheduling) and [timings](../research/findings.md#n38--posix-ipc).
 
+[Package 707](../docs/testing.md#shell-and-build-utilities) closes Stage 7 with 60 public entry points and nine new headers (`alloca.h`, `paths.h`, `getopt.h`, `ftw.h`, `sys/times.h`, `sys/utsname.h`, `sys/statvfs.h`, `sys/file.h`, `sys/param.h`) covering byte/string helpers, signal waits and names, process waits and priority, PTY and terminal job control, filesystem statistics, locks, option parsing and directory tree walks. Untouched upstream `dash 0.5.12` builds and runs on npklibc across fixed static, static PIE and shared modes (GCC, Clang and `npkcee`/`npkld`) and drives both its own Autoconf `configure` script and `zlib`'s `configure --static` build inside a scratch sysroot. See the [classified gap inventory](../docs/abi.md#interface-gap-classification), [manifest](../examples/manifest.c) and [timings](../research/findings.md#n39--shell-utilities-and-compiler-library-attributes).
+
 ## Remaining work
 
 | Area | First package | Remaining work and profiles |
@@ -85,19 +87,20 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 | ctype.h, locale.h, langinfo.h | 007, 506, 507, 605, 705 | 804 for additional profiles, linguistic collation and runtime locale data |
 | stddef.h, stdint.h, limits.h, inttypes.h, assert.h, stdbool.h, stdlib.h | 101–110, 407, 409, 502, 507, 508 | 803 for remaining C23 changes |
 | float.h, stdarg.h, stdalign.h, stdnoreturn.h, iso646.h, stdatomic.h | 301, 501, 604, 802 | Check compiler ownership and implement remaining macros |
-| unistd.h, fcntl.h, sys/types.h, sys/stat.h, sys/mman.h, sys/uio.h | 006, 102, 201, 202, 401, 407, 408, 607, 609, 705, 706 | 707, 804 for remaining POSIX I/O, VM, metadata and process options |
-| stdio.h | 203–207, 302–305, 407, 503, 508, 509, 605 | 803, 804 for C23 and positional arguments |
-| dirent.h, libgen.h, glob.h, fnmatch.h, sys/wait.h, spawn.h, sys/resource.h, termios.h | 401–408 | 707 and 804 for Unix options |
-| time.h, sys/time.h, utime.h, signal.h, setjmp.h | 403–406, 506, 605, 609, 706 | TZif rule tails and remaining POSIX variants in 804 |
+| unistd.h, fcntl.h, sys/types.h, sys/stat.h, sys/mman.h, sys/uio.h | 006, 102, 201, 202, 401, 407, 408, 607, 609, 705, 706, 707 | 804 for remaining POSIX I/O, VM, metadata and process options |
+| stdio.h | 203–207, 302–305, 407, 503, 508, 509, 605, 707 | 803, 804 for C23 and positional arguments |
+| dirent.h, libgen.h, glob.h, fnmatch.h, sys/wait.h, spawn.h, sys/resource.h, termios.h | 401–408, 707 | 804 for remaining Unix and BSD/GNU options |
+| time.h, sys/time.h, utime.h, signal.h, setjmp.h | 403–406, 506, 605, 609, 706, 707 | TZif rule tails and remaining POSIX variants in 804 |
 | math.h, fenv.h, complex.h, tgmath.h | 501, 504, 505 | 802 for the C17 audit and 803 for C23 |
 | wchar.h, wctype.h, uchar.h | 507, 508, 705 | 803 for C23 qualifiers and 804 for further locale data |
 | pthread.h, sched.h, threads.h, semaphore.h | 602–605, 706 | Priority protocols, shared mutexes and conditions and profile audit in 804 |
 | sys/socket.h, sys/un.h, netinet/in.h, netinet/tcp.h, arpa/inet.h | 606, 607 | More options and protocols in 804 |
 | poll.h, sys/poll.h, sys/select.h, sys/epoll.h | 606 | Additional Linux flags and profile audit in 804 |
 | netdb.h | 608 | Database enumeration, reentrant extensions and protocol and network databases remain open |
-| sys/ioctl.h | 609 | Selected Linux descriptor and window requests. More device constants and Unix options in 707 and 804 |
+| sys/ioctl.h | 609, 707 | Selected Linux descriptor, terminal and PTY requests. More device constants and Unix options in 804 |
 | pwd.h, grp.h | 609, 705 | 804 for account backends, process-wide credential changes and extensions |
 | dlfcn.h | 704 | 804 for remaining profiles, lookup extensions and deferred binding |
 | iconv.h, regex.h, wordexp.h | 705 | 804 for more encodings, collating symbols, Unicode classes, capture ties and parameter operators |
 | aio.h, mqueue.h | 706 | Optional prioritized I/O, notification resource failure and extension profiles in 804 |
+| alloca.h, paths.h, getopt.h, ftw.h, sys/times.h, sys/utsname.h, sys/statvfs.h, sys/file.h, sys/param.h | 707 | 804 for BSD/GNU extensions (`optreset`, LFS64 aliases, `GLOB_ALTDIRFUNC`) and profile audit |
 | stdbit.h, stdckdint.h | 803 | Compiler coordination and C23 conformance |

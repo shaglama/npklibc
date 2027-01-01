@@ -58,6 +58,28 @@ pub func:c_strrchr = wild uint8->(wild uint8->:s, int32:c) never fails {
     }
 };
 
+pub func:c_strchrnul = wild uint8->(wild uint8->:s, int32:c) never fails {
+    uint8:b = (c & 255i32) =>! uint8;
+    int64:i = 0i64;
+    while (true) unbounded {
+        if (s[i] == b || s[i] == 0u8) { pass @s[i]; }
+        i = i + 1i64;
+    }
+};
+
+pub func:c_stpcpy = wild uint8->(wild uint8->:dst, wild uint8->:src) never fails {
+    int64:n = raw c_strlen(src);
+    discard(raw c_memcpy(dst, src, n + 1i64));
+    pass @dst[n];
+};
+
+pub func:c_stpncpy = wild uint8->(wild uint8->:dst, wild uint8->:src, int64:n) never fails {
+    int64:len = raw c_strnlen(src, n =>! uint64);
+    if (len > 0i64) { discard(raw c_memcpy(dst, src, len)); }
+    if (len < n) { discard(raw c_memset(@dst[len], 0i32, n - len)); }
+    pass @dst[len];
+};
+
 pub func:c_strcpy = wild uint8->(wild uint8->:dst, wild uint8->:src) never fails {
     int64:i = 0i64;
     while (true) unbounded {

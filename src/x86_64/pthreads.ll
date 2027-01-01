@@ -7,6 +7,7 @@ declare void @exit(i32) noreturn
 @thrd_current = alias i64 (), ptr @pthread_self
 @thrd_equal = alias i32 (i64, i64), ptr @pthread_equal
 @tss_get = alias ptr (i32), ptr @pthread_getspecific
+@vfork = alias i32 (), ptr @fork
 
 define i32 @pthread_create(ptr %out, ptr %attr, ptr %fn, ptr %arg) "split-stack" {
   %rc = tail call i32 @create_worker(ptr %out, ptr %attr, ptr %fn, ptr %arg, i32 0)

@@ -24,6 +24,8 @@ use "./signals.npk".*;
 use "./execute.npk".*;
 use "./spawn.npk".*;
 use "./resources.npk".*;
+use "./posix.npk".*;
+use "./walk.npk".*;
 use "./wio.npk".*;
 use "./stream.npk".*;
 use "./thread_lock.npk".*;

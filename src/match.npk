@@ -1,6 +1,7 @@
 mod:match;
 use "./strings.npk".*;
 use "./ctype.npk".*;
+use "./env.npk".*;
 
 func:fold = uint8(uint8:c, int32:flags) never fails {
     if ((flags & 16i32) != 0i32 && c >= 65u8 && c <= 90u8) { pass c + 32u8; }
@@ -65,6 +66,163 @@ pub func:c_getopt = int32(int32:argc, wild int64->:argv, wild uint8->:spec,
         discard(sys(1i64, 2i64, "\n".ptr =>! wild uint8->, 1i64) ?| 0i64);
     }
     pass is (quiet && missing) : 58i32 : 63i32;
+};
+
+// Rotate argv[mid .. end-1] ahead of argv[first .. mid-1] in place.
+func:rotate_argv = NIL(wild int64->:argv, int64:first, int64:mid, int64:endpos) never fails {
+    if (first >= mid || mid >= endpos) { pass NIL; }
+    int64:count = endpos - mid;
+    for (int64:k in 0i64...count) {
+        int64:val = argv[mid + k];
+        int64:p = mid + k;
+        while (p > first + k) unbounded {
+            argv[p] = argv[p - 1i64];
+            p = p - 1i64;
+        }
+        argv[first + k] = val;
+    }
+    pass NIL;
+};
+
+func:match_long = int32(int32:argc, wild int64->:argv, wild uint8->:word, int64:prefix,
+                        wild int64->:longopts, wild int32->:longindex, bool:quiet,
+                        int64->:arg, int32->:idx, int32->:report, int32->:opt) never fails {
+    if (longopts == NULL) { pass -2i32; }
+    wild uint8->:name = @word[prefix];
+    int64:nlen = 0i64;
+    while (name[nlen] != 0u8 && name[nlen] != 61u8) unbounded { nlen = nlen + 1i64; }
+    int64:exact = -1i64;
+    int64:partial = -1i64;
+    int64:matches = 0i64;
+    int64:i = 0i64;
+    while (true) unbounded {
+        int64:entry_name = longopts[i * 4i64];
+        if (entry_name == 0i64) { break; }
+        wild uint8->:cand = #wild_ptr<uint8>(entry_name);
+        if ((raw c_strncmp(cand, name, nlen =>! uint64)) == 0i32) {
+            if (cand[nlen] == 0u8) { exact = i; break; }
+            matches = matches + 1i64;
+            partial = i;
+        }
+        i = i + 1i64;
+    }
+    int64:chosen = is (exact >= 0i64) : exact : (is (matches == 1i64) : partial : -1i64);
+    if (chosen < 0i64) {
+        if (matches > 1i64) {
+            (<-idx) = (<-idx) + 1i32;
+            (<-opt) = 0i32;
+            if (!quiet && (<-report) != 0i32) {
+                discard(sys(1i64, 2i64, "ambiguous option\n".ptr =>! wild uint8->, 17i64) ?| 0i64);
+            }
+            pass 63i32;
+        }
+        pass -2i32;
+    }
+    int32:has_arg = longopts[chosen * 4i64 + 1i64] =>! int32;
+    int64:flag_ptr = longopts[chosen * 4i64 + 2i64];
+    int32:val = longopts[chosen * 4i64 + 3i64] =>! int32;
+    bool:has_eq = name[nlen] == 61u8;
+    int64:p = argv[(<-idx) => int64];
+    (<-idx) = (<-idx) + 1i32;
+    if (has_eq) {
+        if (has_arg == 0i32) {
+            (<-opt) = is (flag_ptr == 0i64) : val : 0i32;
+            if (!quiet && (<-report) != 0i32) {
+                discard(sys(1i64, 2i64, "unexpected argument\n".ptr =>! wild uint8->, 20i64) ?| 0i64);
+            }
+            pass 63i32;
+        }
+        (<-arg) = p + prefix + nlen + 1i64;
+    } else if (has_arg == 1i32) {
+        if ((<-idx) < argc) {
+            (<-arg) = argv[(<-idx) => int64];
+            (<-idx) = (<-idx) + 1i32;
+        } else {
+            (<-opt) = is (flag_ptr == 0i64) : val : 0i32;
+            if (!quiet && (<-report) != 0i32) {
+                discard(sys(1i64, 2i64, "missing argument\n".ptr =>! wild uint8->, 17i64) ?| 0i64);
+            }
+            pass is (quiet) : 58i32 : 63i32;
+        }
+    }
+    if (longindex != NULL) { longindex[0i64] = chosen =>! int32; }
+    if (flag_ptr != 0i64) {
+        wild int32->:fp = #wild_ptr<int32>(flag_ptr);
+        fp[0i64] = val;
+        pass 0i32;
+    }
+    pass val;
+};
+
+pub func:c_getopt_long = int32(int32:argc, wild int64->:argv, wild uint8->:spec,
+                               wild int64->:longopts, wild int32->:longindex, int32:long_only,
+                               int64->:arg, int32->:idx, int32->:report, int32->:opt,
+                               int64->:cursor, int32->:skipped, int64->:env, int64:posix_key) never fails {
+    (<-arg) = 0i64;
+    if ((<-idx) <= 0i32) { (<-idx) = 1i32; (<-cursor) = 0i64; (<-skipped) = 0i32; }
+    if ((<-idx) >= argc) { (<-skipped) = 0i32; pass -1i32; }
+    int32:mode = 0i32;
+    int64:spec_at = 0i64;
+    if (spec[0i64] == 43u8) { mode = 1i32; spec_at = 1i64; }
+    else if (spec[0i64] == 45u8) { mode = 2i32; spec_at = 1i64; }
+    bool:quiet = spec[spec_at] == 58u8;
+    int64:k = (<-idx) => int64;
+    if ((<-cursor) == 0i64) {
+        (<-skipped) = 0i32;
+        wild uint8->:w = #wild_ptr<uint8>(argv[k]);
+        if (w[0i64] != 45u8 || w[1i64] == 0u8) {
+            if (mode == 0i32 && (raw c_getenv(posix_key, env)) != 0i64) { mode = 1i32; }
+            if (mode == 1i32) { pass -1i32; }
+            if (mode == 2i32) { (<-arg) = argv[k]; (<-idx) = (<-idx) + 1i32; pass 1i32; }
+            int64:scan = k + 1i64;
+            while (scan < (argc => int64)) unbounded {
+                wild uint8->:cand = #wild_ptr<uint8>(argv[scan]);
+                if (cand[0i64] == 45u8 && cand[1i64] != 0u8) { break; }
+                scan = scan + 1i64;
+            }
+            if (scan >= (argc => int64)) { pass -1i32; }
+            wild uint8->:hit = #wild_ptr<uint8>(argv[scan]);
+            if (hit[1i64] == 45u8 && hit[2i64] == 0u8) {
+                drop rotate_argv(argv, k, scan, scan + 1i64);
+                (<-idx) = (<-idx) + 1i32;
+                pass -1i32;
+            }
+            (<-skipped) = (scan - k) =>! int32;
+            (<-idx) = scan =>! int32;
+            k = scan;
+        } else if (w[1i64] == 45u8 && w[2i64] == 0u8) {
+            (<-idx) = (<-idx) + 1i32;
+            pass -1i32;
+        }
+    }
+    int64:start_idx = (<-idx) => int64;
+    wild uint8->:word = #wild_ptr<uint8>(argv[start_idx]);
+    int32:rc = -2i32;
+    if ((<-cursor) == 0i64 && word[0i64] == 45u8 && word[1i64] == 45u8 && word[2i64] != 0u8) {
+        rc = raw match_long(argc, argv, word, 2i64, longopts, longindex, quiet, arg, idx, report, opt);
+        if (rc == -2i32) {
+            (<-idx) = (<-idx) + 1i32;
+            (<-opt) = 0i32;
+            if (!quiet && (<-report) != 0i32) {
+                discard(sys(1i64, 2i64, "unknown option\n".ptr =>! wild uint8->, 15i64) ?| 0i64);
+            }
+            rc = 63i32;
+        }
+    } else if ((<-cursor) == 0i64 && long_only != 0i32 && word[0i64] == 45u8 && word[1i64] != 0u8) {
+        rc = raw match_long(argc, argv, word, 1i64, longopts, longindex, quiet, arg, idx, report, opt);
+    }
+    if (rc == -2i32) {
+        wild uint8->:short_spec = @spec[spec_at];
+        rc = raw c_getopt(argc, argv, short_spec, arg, idx, report, opt, cursor);
+    }
+    if ((<-cursor) == 0i64 && (<-skipped) > 0i32) {
+        int64:nonopt = start_idx - ((<-skipped) => int64);
+        int64:endpos = (<-idx) => int64;
+        drop rotate_argv(argv, nonopt, start_idx, endpos);
+        (<-idx) = (nonopt + (endpos - start_idx)) =>! int32;
+        (<-skipped) = 0i32;
+    }
+    pass rc;
 };
 
 pub func:category = bool(wild uint8->:p, int32:c) never fails {
