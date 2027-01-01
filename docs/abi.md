@@ -264,6 +264,45 @@ Keep each [control block](../include/aio.h), buffer and descriptor valid through
 
 With `_GNU_SOURCE`, [sched.h](../include/sched.h) supplies a 1,024-bit CPU set and fixed and sized bit operations. Process and pthread [affinity queries](https://man7.org/linux/man-pages/man2/sched_getaffinity.2.html) clear the unused tail and return zero on success. The kernel may restrict a request to the CPUs available to the process. Dynamic CPU allocation macros, affinity attributes, deadline scheduling parameters and privileged policy transitions remain outside the tested subset.
 
+## Shell and build utilities
+
+Package 707 adds 60 public entry points and nine headers ([alloca.h](../include/alloca.h), [paths.h](../include/paths.h), [getopt.h](../include/getopt.h), [ftw.h](../include/ftw.h), [sys/times.h](../include/sys/times.h), [sys/utsname.h](../include/sys/utsname.h), [sys/statvfs.h](../include/sys/statvfs.h), [sys/file.h](../include/sys/file.h) and [sys/param.h](../include/sys/param.h)) alongside POSIX and GNU additions in existing headers so real POSIX shells and `configure` scripts build and execute in a scratch sysroot.
+
+### Processes, signals and terminals
+
+- `vfork` is an alias of `fork` in [pthreads.ll](../src/x86_64/pthreads.ll). Running the ordinary fork protocol preserves split-stack limits, TLS state, allocator locks, stream ownership and `pthread_atfork` hooks safely without parent stack sharing.
+- `wait3`, `wait4` and `waitid` issue cancellation-guarded Linux wait syscalls (`wait4` and `waitid`). `sigwait`, `sigwaitinfo`, `sigtimedwait`, `msync` and blocking `lockf(..., F_LOCK, ...)` are also deferred cancellation points. `sigwait` retries on `EINTR` and returns a positive error code without changing `errno`.
+- `killpg` rejects negative process group IDs with `EINVAL` before forwarding to `kill(-pgrp, sig)`. `siginterrupt` updates `SA_RESTART` through `sigaction`.
+- `getpriority` decodes Linux's `20 - nice` syscall return value. `nice` clamps the target to `[−20, 19]`, maps `EACCES` to `EPERM` per POSIX and returns the resulting priority.
+- `strsignal` serves signals 1–31 from a checked-in [C-locale table](../src/x86_64/signals.txt) and formats real-time signals 34–64 (`Real-time signal N`) and unknown numbers (`Unknown signal N`) in per-thread storage. `psignal` writes to `stderr` with recursive stream locking and preserves `errno`.
+- `gethostname` reads `uname`'s `nodename`. If `len` cannot hold the name plus NUL, it writes a NUL-terminated prefix (when `len > 0`) and fails with `ENAMETOOLONG`.
+- `tcgetpgrp`, `tcsetpgrp` and `tcgetsid` wrap `TIOCGPGRP`, `TIOCSPGRP` and `TIOCGSID`. `posix_openpt` opens `/dev/ptmx`; `grantpt` and `unlockpt` validate a PTY master descriptor and map `ENOTTY` to `EINVAL`; `ptsname_r` returns positive error codes without modifying `errno`; `ttyname_r` verifies `st_dev`, `st_ino` and `S_ISCHR` via `/proc/self/fd`. `ttyname`, `ptsname` and `getlogin` use per-thread buffers.
+- `getlogin_r` checks `/proc/self/loginuid` against the local passwd database (`__npk_passwd_path`) before falling back to `LOGNAME`, returning `ENXIO` if neither provides a name.
+- `ctermid` returns `"/dev/tty"` in static storage or copies it into the caller's `L_ctermid`-byte buffer.
+
+### Filesystems, locks, options and tree walks
+
+- `statvfs` and `fstatvfs` translate Linux `statfs`/`fstatfs` into the 112-byte LP64 `struct statvfs` and clear kernel-internal `ST_VALID` (`0x20`). `pathconf` and `fpathconf` validate the target via `statfs`/`fstatfs` and report `_PC_NAME_MAX` from `f_namelen`. `confstr` supplies `_CS_PATH` (`"/bin:/usr/bin"`) and fails with `EINVAL` on unknown keys.
+- `flock` wraps Linux `flock(2)`. `lockf` maps `F_ULOCK`, `F_LOCK`, `F_TLOCK` and `F_TEST` onto `fcntl` record locks (`F_TEST` fails with `EACCES` when another process holds the lock).
+- `posix_fadvise`, `posix_fallocate` and `posix_madvise` return `0` or a positive error number directly and leave `errno` unchanged. `posix_madvise` treats `POSIX_MADV_DONTNEED` as a no-op so private anonymous pages are never discarded; `madvise` passes Linux advice directly under `_GNU_SOURCE` or `_DEFAULT_SOURCE`.
+- `scandir` and `nftw`/`ftw` run iterative Nitpick state machines ([directory.npk](../src/directory.npk), [walk.npk](../src/walk.npk)) with C ABI callback adapters in [core.ll](../src/x86_64/core.ll). `nftw` bounds open descriptors via `telldir`/`seekdir` eviction when `nopenfd` is smaller than tree depth, tracks ancestor `(dev, ino)` pairs to break symlink cycles when `FTW_PHYS` is clear, resolves relative paths against the saved original working directory under `FTW_CHDIR` and restores the caller's working directory on every exit path.
+- `getopt_long` and `getopt_long_only` ([match.npk](../src/match.npk)) support unambiguous prefix abbreviations, `=value` and separate arguments, `optional_argument`, `flag`, `longindex`, `+`/`-`/`:` option prefixes, `POSIXLY_CORRECT` and in-place argument permutation including clustered short options with separate arguments.
+- `alloca.h` maps `alloca` to `__builtin_alloca`. Under `_GNU_SOURCE` or `_DEFAULT_SOURCE`, `string.h` includes `strings.h`.
+
+### Interface gap classification
+
+Running untouched `dash 0.5.12`, its Autoconf `configure` script, `zlib`'s `configure --static` and surveying GNU `make` against the scratch sysroot classified every remaining missing interface:
+
+| Interface | Source | Classification | Disposition |
+| --- | --- | --- | --- |
+| `sigsetmask` | `dash` configure | Withdrawn BSD signal mask | Not planned; `dash` uses POSIX `sigprocmask` |
+| `stat64`, `fstat64`, `lstat64`, `open64`, `readdir64`, `glob64`, `dirent64`, `glob64_t` | `dash` configure | LFS64 transitional aliases | Tracked in 804; LP64 types are already 64-bit and `dash` aliases them automatically |
+| `GLOB_NOMAGIC`, `GLOB_ALTDIRFUNC`, `glob_t.gl_flags` | `dash --enable-glob` | BSD/GNU `glob.h` extensions | Tracked in 804; default `dash` build uses POSIX `fnmatch` and directory streams |
+| `minix/config.h` | `dash` configure | Non-Linux OS header | Out of scope |
+| `tmmintrin.h` (SIMD intrinsics) | `zlib` default SIMD path under `-nostdinc` | Compiler-owned target header | Reconcile compiler header search in 802; portable C path passes `-DZ_NO_ADLER32_SIMD -DZ_NO_PCLMUL` |
+| `eaccess`, `euidaccess`, `getloadavg`, `optreset`, `sys_siglist` | GNU `make` / BSD utilities | GNU and BSD extensions | Tracked in 804; POSIX `faccessat(..., AT_EACCESS)`, `strsignal` and GNU `optind = 0` cover portable callers |
+| `gettext`, `dcgettext`, `textdomain`, `bindtextdomain` | GNU `make` i18n | Optional GNU `libintl` | Tracked in 804 / outside core C17 and POSIX |
+
 ## C threads and atomics
 
 The [C thread API](../include/threads.h) uses the same stacks, TLS, identities, key generations, mutexes, conditions and once controls as pthreads. The [launch adapter](../src/x86_64/thread_entry.asm) preserves the routine type on the new stack. The [C callback](../src/x86_64/pthreads.ll) returns an `int`, including negative results. Both return and `thrd_exit` preserve all 32 bits for `thrd_join`. The [C result mapping](../src/thread_c.npk) distinguishes a failed allocation during creation (`thrd_nomem`) from a failed key assignment (`thrd_error`). C absolute waits use `TIME_UTC`. `thrd_sleep` takes a relative duration and returns −1 on interruption, −2 for other errors.

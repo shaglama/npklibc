@@ -1374,3 +1374,41 @@ for cpu in 0 3; do
 done
 sed -n '1p;/^concat,/p' build/bench/samples.csv
 ```
+
+## N39 — Shell utilities and compiler library attributes
+
+[Raw samples](2027-01-01-shell.csv) and [pre-optimization baseline](2027-01-01-shell-before.csv) from January 1, 2027 on the Xeon Gold 6146 guest, Linux 7.0.0-56-generic, GCC 15.2.0, LLVM 20.1.8 and [Nitpick 2ab8d2c4](https://github.com/alternative-intelligence-cp/nitpick/commit/2ab8d2c4b258d516400371dc8211d513b915d3cf). The [runner](shell.py) compiles [shell.c](shell.c) statically at `-O2` with builtins disabled against npklibc, glibc 2.43 and musl 1.2.5-3build1, pins execution to one logical CPU, rotates library order and discards the first warm-up trial. Values are median thread CPU nanoseconds per call across seven trials.
+
+| CPU | Operation | Before | npklibc | glibc | musl |
+| --- | --- | ---: | ---: | ---: | ---: |
+| 0 | `stpcpy`, 2,048 bytes | 1,244.5 | 626.2 | 30.2 | 213.4 |
+| 3 | `stpcpy`, 2,048 bytes | 1,082.8 | 629.1 | 33.6 | 215.2 |
+| 0 | `mempcpy`, 2,048 bytes | 55.1 | 55.4 | 22.9 | 36.7 |
+| 3 | `mempcpy`, 2,048 bytes | 46.7 | 55.8 | 23.4 | 36.6 |
+| 0 | `getopt_long`, 6 arguments | 229.5 | 201.7 | 105.9 | 90.1 |
+| 3 | `getopt_long`, 6 arguments | 195.5 | 201.3 | 107.6 | 93.0 |
+| 0 | `scandir` + `alphasort`, 64 files | 38,423 | 34,397 | 26,623 | 91,311 |
+| 3 | `scandir` + `alphasort`, 64 files | 32,787 | 34,076 | 26,453 | 80,222 |
+
+**Utilities and optimization.** The first `c_stpcpy` implementation copied one byte at a time. Rewriting `c_stpcpy` and `c_stpncpy` in [strings.npk](../src/strings.npk) to call `c_strlen`/`c_strnlen` followed by the checked slice `c_memcpy`/`c_memset` cut 2,048-byte `stpcpy` latency by 1.99× on CPU 0 and 1.72× on CPU 3. The remaining gap against glibc and musl is `c_strlen`'s scalar byte scan, which belongs to Package 805. Deferring the `POSIXLY_CORRECT` environment lookup in [match.npk](../src/match.npk) until a non-option argument is seen avoids repeated `environ` scans during option-only arguments; the remaining cost vs native libraries includes acquiring the shared environment gate on each `getopt_long` call. `scandir` with `alphasort` on a 64-file directory finished 2.4–2.7× faster than musl and within 29% of glibc.
+
+**LLVM 20 `ctermid` `nocapture` fold and `npkcee -fno-builtin`.** Running `tests/posix_proc.c` under `npkcee -O2 -fno-builtin` uncovered a double compiler finding, reduced in [ctermid_fold.c](ctermid_fold.c):
+
+- LLVM 20.1.8's `InferFunctionAttrs` marks `LibFunc_ctermid`'s pointer parameter `nocapture`, even though POSIX `ctermid(s)` returns `s` when `s != NULL`. At `-O2`, both `clang -O2` (without `-fno-builtin`) and `npkcee -O2 -fno-builtin` fold `ctermid(buf) == buf` unconditionally to `0`.
+- Under `-fno-builtin`, `clang` attaches `"no-builtins"` to external declarations as well as defined functions, suppressing `InferFunctionAttrs` on `declare ptr @ctermid(ptr)`. `npkcee` currently attaches `"no-builtins"` only to defined functions, leaving external declarations exposed to libcall attribute inference.
+
+Reproduce with `clang -std=c17 -O2 -S -emit-llvm research/ctermid_fold.c -o -` and `npkcee -std=c17 -O2 -fno-builtin -S -emit-llvm research/ctermid_fold.c -o -`. [tests/posix_proc.c](../tests/posix_proc.c) invokes `ctermid` through a volatile function pointer for the pointer-identity check while still testing the direct call.
+
+**String control.** The [standalone Nitpick concatenation control](2027-01-01-shell-concat.csv) measured medians of 2,251.1, 2,158.0 and 12,545.8 ns at 2,047, 2,048 and 2,049 bytes (a 5.8× jump at 2,049 bytes). None of the new POSIX utilities or `examples/manifest.c` use repeated Nitpick string concatenation.
+
+### Reproduce shell utility measurements
+
+Run `scripts/bench.sh`, then pin `research/shell.py` to two allowed CPUs:
+
+```sh
+for cpu in 0 3; do
+    taskset -c "$cpu" python3 research/shell.py
+    cp build/bench/shell/samples.csv "build/bench/shell/cpu$cpu.csv"
+done
+sed -n '1p;/^concat,/p' build/bench/samples.csv
+```
