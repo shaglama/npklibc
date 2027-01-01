@@ -251,7 +251,18 @@ LC_ALL= LANG=C.UTF-8 LC_CTYPE=C.UTF-8 LC_TIME=POSIX build/O2/locale-gcc
 # LC_TIME=C  Thursday, 29 February 2024
 ```
 
-Both built-in profiles use English calendar names, a decimal point and bytewise collation. The [locale notes](docs/abi.md#locales) cover masks, snapshots, accepted names and per-thread selection. The C locale accepts ASCII. C.UTF-8 adds strict UTF-8 conversion and Unicode 17 character properties.
+All three profiles use English calendar names, a decimal point and bytewise collation. `en_US.UTF-8` adds [US grouping, currency and responses](data/en_US.json). The [locale notes](docs/abi.md#locales) cover masks, snapshots, accepted names and per-thread selection. The C locale accepts ASCII. Both UTF-8 profiles add strict UTF-8 conversion and Unicode 17 character properties.
+
+### Search a list of files
+
+After `scripts/test.sh`, [findtext](examples/findtext.c) prints the filename, line number and text of each matching line. The first argument is an extended regular expression. Quote the second argument so npklibc expands the file patterns itself.
+
+```sh
+build/O2/findtext-npklibc-gcc '^int main\(' 'examples/find*.c'
+# examples/findtext.c:35:int main(int argc,char **argv)
+```
+
+Use spaces between patterns and double quotes inside the list for a filename containing spaces. The program returns 0 for a match, 1 for no matches and 2 on error. [Word expansion](docs/abi.md#word-expansion) always rejects command substitution.
 
 ### Count UTF-8 text
 
@@ -339,7 +350,7 @@ build/demo/hello
 | Utilities | Integer conversions, division, absolute values, `rand`, `srand`, `qsort` and `bsearch` |
 | Environment | `getenv`, `setenv`, `unsetenv`, `putenv`, `clearenv` |
 | Characters | All 14 byte classification and case conversion functions and their explicit locale forms in [ctype.h](include/ctype.h) |
-| Locales | C and C.UTF-8, [locale objects](include/locale.h), [category data](include/langinfo.h), `strcoll`, `strxfrm` and locale-specific calls |
+| Locales | C, C.UTF-8 and en_US.UTF-8, [locale objects](include/locale.h), [category data](include/langinfo.h), `strcoll`, `strxfrm` and locale-specific calls |
 | Unicode | [UTF-8 conversions](include/uchar.h), [wide strings and memory](include/wchar.h), [classification and case mapping](include/wctype.h), and display widths |
 | Files | `open`, `openat`, `fcntl`, descriptor duplication, pipes, [vectored I/O and 64-bit offsets](docs/abi.md#vectors-and-messages), metadata, temporary files and [Linux error numbers](include/errno.h) |
 | Streams | Byte and [wide streams](include/wchar.h), buffered I/O, positioning, pushback, dynamic lines, memory streams and unlocked byte calls in [stdio.h](include/stdio.h) |
@@ -351,6 +362,8 @@ build/demo/hello
 | Directories | Directory streams, relative operations, links, permissions, `realpath`, `getopt`, `fnmatch` and `glob` |
 | Time | Clocks, sleep, interval timers, Gregorian calendar, selected local zone rules, `strftime`, `wcsftime` and `strptime` |
 | Processes | Signals, alternate stacks, non-local jumps, `fork`, the exec family, waits, spawn actions, `system` and `popen` |
+| Unix text | [Streaming character conversion](include/iconv.h), [basic and extended regular expressions](include/regex.h) and [word expansion](include/wordexp.h) within the [documented subset](docs/abi.md#unix-text) |
+| Accounts | [Local users](include/pwd.h), [groups and membership](include/grp.h), enumeration and record I/O |
 | System | User and group IDs, resource limits, selected `sysconf` queries and terminal modes |
 | Diagnostics | C locale `strerror`, POSIX and GNU `strerror_r`, and `perror` |
 
@@ -358,13 +371,13 @@ Use this with small test programs. Headers are partial. Keep the headers and obj
 
 **Recompile callers that use `fpos_t`.** It grew from 8 to 16 bytes so a saved position can hold both the file offset and the conversion state.
 
-The nine [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating point, real and complex math, type-generic calls, built-in locales, multibyte conversion, wide I/O and [static Lua](docs/testing.md#static-lua). See the [math accuracy results](research/advanced-math.md), [wide I/O measurements](research/findings.md#n22--wide-streams-and-formatted-io) and [Lua measurements](research/findings.md#n23--lua-small-heap-spans-and-checked-shift-loops). The nine [Stage 6 packages](roadmap/work.md#6-concurrency-and-network-programs) cover static TLS, pthread lifecycle and synchronization, unnamed semaphores, C threads, atomics, cancellation, shared libc state, sockets, event waits, positioned and vectored I/O, message batches, ancillary data, [name resolution](docs/abi.md#name-resolution) and [static SQLite](docs/testing.md#static-sqlite). [Stage 7](roadmap/work.md#7-broader-unix-and-shared-libraries) adds static PIE, [shared startup and versioned lookup](docs/testing.md#shared-binding-and-lifecycle), dynamic TLS, library callbacks and [runtime modules](docs/testing.md#runtime-modules). Named semaphores, positional arguments and binary compatibility with existing system libraries remain open.
+The nine [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating point, real and complex math, type-generic calls, built-in locales, multibyte conversion, wide I/O and [static Lua](docs/testing.md#static-lua). See the [math accuracy results](research/advanced-math.md), [wide I/O measurements](research/findings.md#n22--wide-streams-and-formatted-io) and [Lua measurements](research/findings.md#n23--lua-small-heap-spans-and-checked-shift-loops). The nine [Stage 6 packages](roadmap/work.md#6-concurrency-and-network-programs) cover static TLS, pthread lifecycle and synchronization, unnamed semaphores, C threads, atomics, cancellation, shared libc state, sockets, event waits, positioned and vectored I/O, message batches, ancillary data, [name resolution](docs/abi.md#name-resolution) and [static SQLite](docs/testing.md#static-sqlite). [Stage 7](roadmap/work.md#7-broader-unix-and-shared-libraries) adds static PIE, [shared startup and versioned lookup](docs/testing.md#shared-binding-and-lifecycle), dynamic TLS, library callbacks, [runtime modules](docs/testing.md#runtime-modules) and [Unix text and account services](docs/testing.md#unix-text-and-accounts). Named semaphores, positional arguments and binary compatibility with existing system libraries remain open.
 
 ## Test it
 
 - `scripts/test.sh` runs the same checks as hosted CI. It also needs Clang, the C++ front ends for both compilers, curl, tar, dpkg-deb, MPFR 4 and GNU MPC (`libmpfr.so.6` and `libmpc.so.3` for the Python oracles) and glibc development files with the static archive. It verifies downloads of musl, QOI, xxHash, zlib, chibicc, Lua and SQLite. Python needs its standard `sqlite3` module for an independent check of reopened files. Process tests use `/bin/sh`, GNU `as`, `/proc/self/fd` and a pseudo-terminal. Worker tests need Linux `clone` and futexes.
 - `scripts/suite.sh` builds and debugs the example with the six sister tools when their binaries are available in adjacent checkouts or on PATH. It builds the interpreter and shared libc with npkld and runs the shared tests with npkcee callers. It also needs the test dependencies above and permission to trace child processes. It compares npkcee and GCC builds of the same tests, image filter, checksum utility, minigzip, directory walker and chibicc. It runs the Lua language tests and byte counter under npkcee, plus the SQLite engine, shell and transaction tests. The local thread checks include the histogram and parallel sort.
-- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real and complex math, system calls, locale operations, collation, UTF-8 conversion, wide streams and formatting, character properties, calendar conversion, filename matching, Lua workloads, [static TLS](research/findings.md#n24--static-tls), [pthread lifecycle](research/findings.md#n25--pthread-lifecycle), [synchronization](research/findings.md#n26--pthread-synchronization), [barriers and semaphore handoffs](research/findings.md#n27--locks-barriers-and-semaphores), [shared library costs](research/findings.md#n28--cancellation-and-shared-state), [socket and address conversion costs](research/findings.md#n29--networking), [vectors and messages](research/findings.md#n30--vectors-and-messages), [endpoint lookups](research/findings.md#n31--name-resolution), [SQLite and its byte operations](research/findings.md#n32--static-sqlite), [shared startup](research/findings.md#n34--shared-startup), [shared TLS access](research/findings.md#n35--shared-binding), [runtime loading](research/findings.md#n36--runtime-modules) and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
+- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real and complex math, system calls, locale operations, collation, UTF-8 conversion, wide streams and formatting, character properties, calendar conversion, filename matching, Lua workloads, [static TLS](research/findings.md#n24--static-tls), [pthread lifecycle](research/findings.md#n25--pthread-lifecycle), [synchronization](research/findings.md#n26--pthread-synchronization), [barriers and semaphore handoffs](research/findings.md#n27--locks-barriers-and-semaphores), [shared library costs](research/findings.md#n28--cancellation-and-shared-state), [socket and address conversion costs](research/findings.md#n29--networking), [vectors and messages](research/findings.md#n30--vectors-and-messages), [endpoint lookups](research/findings.md#n31--name-resolution), [SQLite and its byte operations](research/findings.md#n32--static-sqlite), [shared startup](research/findings.md#n34--shared-startup), [shared TLS access](research/findings.md#n35--shared-binding), [runtime loading](research/findings.md#n36--runtime-modules), [iconv and regular expressions](research/findings.md#n37--unix-text) and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
 
 ## Where it fits
 
