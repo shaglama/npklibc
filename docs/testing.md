@@ -366,7 +366,7 @@ The client opens a hard link, checks reference counts, looks up a dependency, ch
 
 ## Unix text and accounts
 
-The [package 705 runner](../tests/unix_checks.py) builds each caller against static glibc, musl and npklibc. It runs every binary in a fresh directory with a controlled environment. The hosted job uses GCC and Clang with npklibc at O0 and O2. The [sister suite](../scripts/suite.sh) adds npkcee and npkld. To rerun just this group after a build, use LLVM 20 on PATH and run
+The [package 705 runner](../tests/unix_checks.py) builds each caller against static glibc, musl and npklibc. It runs every binary in a fresh directory with a controlled environment. The hosted job uses GCC and Clang with npklibc at O0 and O2. The [sister suite](../scripts/suite.sh) adds npkcee and npkld. At O2 each of the four transcripts also runs as a static PIE with packed relative relocations and as a shared executable. The pairs are GCC with LLD, Clang with GNU ld and npkcee with npkld. Shared objects bind their own hidden paths, so the shared callers skip database tests that require a link-time path override. To rerun just this group after a build, use LLVM 20 on PATH and run
 
 ```sh
 PYTHONPATH=tests python3 -c 'from pathlib import Path; import unix_checks; unix_checks.exercise(Path("build/O2"))'

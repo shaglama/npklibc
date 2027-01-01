@@ -3,7 +3,9 @@ from pathlib import Path
 import subprocess
 from tempfile import TemporaryDirectory
 
-from cc import compile_c
+from cc import LOCAL, compile_c
+from loader_checks import program
+from pie_checks import PACK, link
 
 
 def fixtures(root):
@@ -16,14 +18,37 @@ def fixtures(root):
         + b"z"*4097 + b"\nalias:x:11:ana")
 
 
+def binaries(root, name, level, targets):
+    source = f"tests/{name}.c"
+    for lib,cc in [("glibc","gcc"),("musl","gcc")]+targets:
+        out = root/f"{name}-{lib}-{cc}"
+        compile_c(source,out,lib,level,cc=cc,flags=["-DNPK"] if lib=="npklibc" else [])
+        yield out
+        if lib!="npklibc" or level!="O2":
+            continue
+        ld = {"gcc":"ld.lld", "clang":"ld.bfd", "npkcee":"npkld"}[cc]
+        for mode in ("pie","shared"):
+            exe = root/f"{name}-{cc}-{mode}"
+            obj = exe.with_suffix(".o")
+            flags = ["-fPIE"] if mode=="pie" else ["-fPIC","-ftls-model=initial-exec"]
+            # The shared library binds its own hidden account paths. Keep
+            # fixture-specific lookups in the two static configurations.
+            if mode=="pie" or name in ("convert","regex"):
+                flags.append("-DNPK")
+            subprocess.run([cc,"-std=c17",*LOCAL,"-fno-builtin","-O2",*flags,"-c",source,"-o",obj],check=True)
+            if mode=="pie":
+                link(root,obj,exe,ld,flags=PACK)
+            else:
+                program(root,ld,exe,obj,search=str(root.absolute()))
+            yield exe
+
+
 def exercise(root, suite=False):
     level = "O2" if suite else root.name
     targets = [("npklibc","npkcee")] if suite else [("npklibc","gcc"),("npklibc","clang")]
     for name in ("groups","convert","regex","words"):
         expected = None
-        for lib,cc in [("glibc","gcc"),("musl","gcc")]+targets:
-            out = root/f"{name}-{lib}-{cc}"
-            compile_c(f"tests/{name}.c",out,lib,level,cc=cc,flags=["-DNPK"] if lib=="npklibc" else [])
+        for out in binaries(root,name,level,targets):
             with TemporaryDirectory(dir=root) as tmp:
                 fixtures(Path(tmp))
                 p = subprocess.run([out.absolute()],cwd=tmp,env={"LC_ALL":"C","VALUE":"one two","HOME":"/home/demo"},timeout=15,capture_output=True)
