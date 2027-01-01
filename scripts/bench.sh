@@ -36,3 +36,10 @@ python3 research/sqlite_bench.py
 python3 research/sqlite_bench.py --bytes
 python3 research/pie.py
 python3 research/loader.py
+.tools/npk/npkc research/field.npk --extra-picky=no-wildx -o build/bench/field.ll
+for level in O0 O2; do
+    opt "-$level" build/bench/field.ll -o "build/bench/field-$level.bc"
+    llc "-$level" -filetype=obj -relocation-model=pic "build/bench/field-$level.bc" -o "build/bench/field-$level.o"
+    nm -S "build/bench/field-$level.o" | grep 'npk.field.'
+done
+python3 research/binding.py

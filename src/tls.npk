@@ -112,8 +112,9 @@ pub func:make_record = int64(int64:stack_low, Image->:image, int64:spare) never 
     // Fresh mappings and successfully discarded private pages start zeroed.
     if (image.templates != 0i64) {
         wild Layout->:plan = #wild_ptr<Layout>(image.templates);
-        for (int64:j in 0i64...plan.count) {
+        for (int64:j in 0i64...(<-(@plan.count))) {
             Chunk:c = plan.parts[j];
+            if (c.bytes == 0i64) { continue; }
             uint8[]:src = #wild_slice<uint8>(#wild_ptr<uint8>(c.source), c.bytes);
             uint8[]:dst = #wild_slice<uint8>(#wild_ptr<uint8>(tp - c.distance), c.bytes);
             for (int64:i in 0i64...src.len) { dst[i] = src[i]; }
@@ -144,9 +145,11 @@ pub func:c_tls_init = int64(wild int64->:aux, int64:bias, int64:templates, wild 
     image.templates = templates;
     if (templates != 0i64) {
         wild Layout->:plan = #wild_ptr<Layout>(templates);
-        if (plan.distance < image.distance || plan.alignment < image.alignment) { pass 0i64; }
-        image.distance = plan.distance;
-        image.alignment = plan.alignment;
+        int64:distance = <-(@plan.distance);
+        int64:alignment = <-(@plan.alignment);
+        if (distance < image.distance || alignment < image.alignment) { pass 0i64; }
+        image.distance = distance;
+        image.alignment = alignment;
     }
     int64:tp = boot.address;
     if (image.distance == 0i64) {
@@ -205,4 +208,23 @@ pub func:c_tls_pop = int64(int64->:arg, wild Thread->:t) never fails {
         discard(sys(11i64, p, #size_of<Page>()) ?| 0i64);
     }
     pass fn;
+};
+
+// GD and LD supply a pair of machine words. All startup modules have
+// fixed variant II offsets, so the same read-only vector serves every
+// thread. Derive the actual address from this caller's thread pointer.
+pub func:c_tls_get_addr = int64(wild int64->:key, wild Thread->:t, Image->:image) never fails {
+    int64:id = key[0i64];
+    int64:offset = key[1i64];
+    if (id <= 0i64 || offset < 0i64) { pass 0i64; }
+    if (image.templates == 0i64) {
+        if (id != 1i64 || offset >= image.distance) { pass 0i64; }
+        pass t.address-image.distance+offset;
+    }
+    wild Layout->:plan = #wild_ptr<Layout>(image.templates);
+    // Load this field alone to avoid materializing the whole layout at O0.
+    if (id > (<-(@plan.count))) { pass 0i64; }
+    wild Chunk->:part = @plan.parts[id-1i64];
+    if (offset >= part.size) { pass 0i64; }
+    pass t.address-part.distance+offset;
 };

@@ -8,7 +8,7 @@ import wide_abi
 
 # Literal IR types keep the public signatures independent of compiler output.
 SIGNATURES = {
-    "loader": {"__npk_load": "i64 ptr i64"},
+    "loader": {"__npk_load": "i64 ptr i64 i64 i64"},
     "relocate": {"__npk_relocate": "i64 ptr i64 i64 ptr"},
     "accounts": {
         "getpwuid": "addr i32:heap current &__npk_passwd_path &pwentry",
@@ -246,7 +246,9 @@ SIGNATURES = {
         "pthread_setspecific": "i32 i32 addr:keys current",
         "__npk_key_pop": "addr ptr:keys current",
     },
+    "lifecycle": {"__npk_lifecycle": "addr i64 ptr:tls_image"},
     "tls": {
+        "__tls_get_addr": "addr ptr:current tls_image",
         "__npk_tls_init": "addr ptr i64 i64:current tls_image",
         "__npk_tls_create": "addr addr:tls_image",
         "__npk_tls_release": "i32 addr:current",
@@ -890,7 +892,7 @@ def emit(unit, ir):
     if unit == "pthreads":
         print("declare void @__npk_cancel_signal()")
         print("declare void @npk_restore()")
-        modules = ["tls", "thread_lock", "thread_cancel", "thread_attr", "thread_keys", "thread_once", "thread_mutex", "thread_cond",
+        modules = ["tls", "lifecycle", "thread_lock", "thread_cancel", "thread_attr", "thread_keys", "thread_once", "thread_mutex", "thread_cond",
                    "thread_rw", "thread_barrier", "thread_sem", "thread_c", "thread_atomic", "pthreads"]
         for suffix, sig in (("init", "ptr"), ("destroy", "ptr"),
                             ("setpshared", "ptr, i32"), ("getpshared", "ptr, ptr")):

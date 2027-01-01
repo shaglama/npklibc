@@ -104,7 +104,7 @@ Read each row as an ID, the IDs it needs, the current state, a change and the ev
 | --- | --- | --- | --- | --- |
 | 701 | 601 202 | done | [Static PIE startup before the first C call](../docs/abi.md#static-pie) | [Randomized bases, RELA and RELR, TLS, constructor and finalizer order, RELRO, rejected metadata and the SQLite shell](../docs/testing.md#static-pie) |
 | 702 | 701 | done | [PIC shared libc, ELF interpreter, dependencies and search paths](../docs/abi.md#shared-startup) | [Three linkers, eager relocations, TLS, search order, missing dependencies, cycles and aliases](../docs/testing.md#shared-startup) |
-| 703 | 702 605 | open | Symbol lookup, versions, dynamic TLS, constructors and destructors | Interposition order, late thread access, teardown and invalid ELF fixtures |
+| 703 | 702 605 | done | [Symbol lookup, versions, dynamic TLS, constructors and destructors](../docs/abi.md#shared-binding-and-lifecycle) | [Interposition order, late thread access, teardown and invalid ELF fixtures](../docs/testing.md#shared-binding-and-lifecycle) |
 | 704 | 703 | open | dlopen, dlsym, dlclose, dlerror and module integration | Reload shared modules in Lua and SQLite, reference counts and per-thread errors |
 | 705 | 605 408 | open | Remaining passwd interfaces, group, locale data, iconv, regex and word expansion | Hermetic databases, conversion state, matching corpus and disabled command substitution |
 | 706 | 607 605 | open | POSIX IPC, named semaphores, shared memory, queues, AIO and scheduling | Cross-process visibility, unlink lifetime, timeouts and resource refusal |

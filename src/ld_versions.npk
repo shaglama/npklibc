@@ -1,0 +1,191 @@
+// GNU version numbers are local to an object. Translate them to names
+// before lookup. Positive entries define names, negative entries need them.
+mod:ld_versions;
+use "./ld_image.npk".*;
+use "./ld_dynamic.npk".*;
+use "./relocate.npk".*;
+
+// Both hashes fit in a wider accumulator. This keeps overflow checks
+// enabled even when the 32-bit GNU recurrence would wrap.
+pub struct:Hashes = { int64:elf; int64:gnu; };
+
+pub func:hashes = NIL(int64:name, Hashes->:h) never fails {
+    wild uint8->:s = #wild_ptr<uint8>(name);
+    int64:i = 0i64;
+    while (s[i] != 0u8) unbounded {
+        int64:c = s[i] => int64;
+        int64:v = h.elf*16i64+c;
+        h.elf = (v & 268435455i64) ^ ((v >> 28i64) << 4i64);
+        h.gnu = (h.gnu*33i64+c) & 4294967295i64;
+        i = i+1i64;
+    }
+    pass NIL;
+};
+
+
+func:record = bool(Object->:obj, int64:at, int64:n) never fails {
+    pass (at & 3i64) == 0i64 && (raw contains(@obj.im,at,n,4i64,-1i64));
+};
+
+func:checked_name = int64(Object->:obj, uint32:offset, uint32:hash) never fails {
+    int64:name = raw name_at(obj,offset => int64);
+    if (name == 0i64 || (#wild_ptr<uint8>(name))[0i64] == 0u8) { pass 0i64; }
+    Hashes:h = Hashes{elf:0i64,gnu:5381i64};
+    drop hashes(name,@h);
+    pass is (h.elf == (hash => int64)) : name : 0i64;
+};
+
+// Validate an entire Verdef chain including any parent Verdaux names.
+// The parent versions do not substitute for the requested version.
+func:definitions = bool(Object->:obj) never fails {
+    int64:at = obj.definitions;
+    wild int64->:names = #wild_ptr<int64>(obj.versions);
+    for (int64:i in 0i64...obj.defined_count) {
+        if (!(raw record(obj,at,20i64))) { pass false; }
+        wild uint16->:v = #wild_ptr<uint16>(obj.im.base+at);
+        wild uint32->:d = #wild_ptr<uint32>(obj.im.base+at);
+        int64:index = v[2i64] => int64;
+        int64:n = v[3i64] => int64;
+        int64:aux = d[3i64] => int64;
+        int64:next = d[4i64] => int64;
+        if (v[0i64] != 1u16 || index == 0i64 || index >= 32768i64 || names[index] != 0i64 ||
+            ((v[1i64] & 1u16) != 0u16) != (index == 1i64) || n == 0i64 || aux < 20i64 ||
+            (next == 0i64) != (i+1i64 == obj.defined_count)) { pass false; }
+        for (int64:j in 0i64...n) {
+            if ((next != 0i64 && aux+8i64 > next) || !(raw record(obj,at+aux,8i64))) { pass false; }
+            wild uint32->:a = #wild_ptr<uint32>(obj.im.base+at+aux);
+            if (j == 0i64) {
+                names[index] = raw checked_name(obj,a[0i64],d[2i64]);
+                if (names[index] == 0i64) { pass false; }
+            } else if (a[0i64] == 0u32 || (a[0i64] => int64) >= obj.strsize) { pass false; }
+            int64:step = a[1i64] => int64;
+            if ((step == 0i64) != (j+1i64 == n) || (step > 0i64 && step < 8i64)) { pass false; }
+            aux = aux+step;
+        }
+        at = at+next;
+    }
+    pass true;
+};
+
+func:dependency = int64(Graph->:g, Object->:obj, int64:name) never fails {
+    for (int64:i in 0i64...obj.edge_count) {
+        int64:k = obj.edges[i];
+        Object->:lib = @g.pool.objects[k];
+        if ((raw same(lib.name,name)) || ((raw tagged(lib,14i64)) &&
+            (raw same(lib.strings+lib.tags[14i64],name)))) { pass k; }
+    }
+    pass -1i64;
+};
+
+func:provided = bool(Object->:lib, int64:name) never fails {
+    // The first pass checked these records and their names.
+    int64:at = lib.im.base+lib.definitions;
+    wild int64->:names = #wild_ptr<int64>(lib.versions);
+    for (int64:i in 0i64...lib.defined_count) {
+        wild uint16->:v = #wild_ptr<uint16>(at);
+        wild uint32->:d = #wild_ptr<uint32>(at);
+        int64:index = v[2i64] => int64;
+        if (index > 1i64 && (raw same(names[index],name))) { pass true; }
+        at = at+(d[4i64] => int64);
+    }
+    pass false;
+};
+
+// Verneed is a requirement on a specific dependency, even when a
+// definition earlier in global scope wins the actual relocation.
+func:requirements = bool(Graph->:g, Object->:obj) never fails {
+    int64:at = obj.needs;
+    wild int64->:names = #wild_ptr<int64>(obj.versions);
+    for (int64:i in 0i64...obj.needed_count) {
+        if (!(raw record(obj,at,16i64))) { pass false; }
+        wild uint16->:v = #wild_ptr<uint16>(obj.im.base+at);
+        wild uint32->:d = #wild_ptr<uint32>(obj.im.base+at);
+        int64:n = v[1i64] => int64;
+        int64:file = raw name_at(obj,d[1i64] => int64);
+        int64:aux = d[2i64] => int64;
+        int64:next = d[3i64] => int64;
+        if (v[0i64] != 1u16 || n == 0i64 || file == 0i64 || aux < 16i64 ||
+            (next == 0i64) != (i+1i64 == obj.needed_count)) { pass false; }
+        int64:provider = raw dependency(g,obj,file);
+        if (provider < 0i64) { pass false; }
+        for (int64:j in 0i64...n) {
+            if ((next != 0i64 && aux+16i64 > next) || !(raw record(obj,at+aux,16i64))) { pass false; }
+            wild uint32->:a = #wild_ptr<uint32>(obj.im.base+at+aux);
+            int64:index = ((a[1i64] >> 16u32) & 32767u32) => int64;
+            int64:name = raw checked_name(obj,a[2i64],a[0i64]);
+            int64:step = a[3i64] => int64;
+            if (index < 2i64 || names[index] != 0i64 || name == 0i64 ||
+                (step == 0i64) != (j+1i64 == n) || (step > 0i64 && step < 16i64)) { pass false; }
+            if ((a[1i64] & 2u32) == 0u32 && !(raw provided(@g.pool.objects[provider],name))) {
+                g.reason = 3i64;
+                g.detail = name;
+                pass false;
+            }
+            names[index] = 0i64-name;
+            aux = aux+step;
+        }
+        at = at+next;
+    }
+    pass true;
+};
+
+func:indices = bool(Object->:obj) never fails {
+    wild int64->:names = #wild_ptr<int64>(obj.versions);
+    wild uint16->:ids = #wild_ptr<uint16>(obj.im.base+obj.versym);
+    wild int64->:syms = #wild_ptr<int64>(obj.im.base+obj.tags[6i64]);
+    for (int64:i in 0i64...obj.symbols) {
+        int64:index = (ids[i] & 32767u16) => int64;
+        if (index < 2i64) {
+            if ((ids[i] & 32768u16) != 0u16) { pass false; }
+            continue;
+        }
+        bool:undefined = (syms[3i64*i] >> 48i64) == 0i64;
+        if (names[index] == 0i64 || undefined != (names[index] < 0i64)) { pass false; }
+    }
+    pass true;
+};
+
+pub func:versions = bool(Graph->:g) never fails {
+    for (int64:i in 0i64...g.count) {
+        Object->:obj = @g.pool.objects[i];
+        g.detail = obj.name;
+        if ((obj.definitions == 0i64) != (obj.defined_count == 0i64) ||
+            (obj.needs == 0i64) != (obj.needed_count == 0i64) ||
+            obj.defined_count > 32767i64 || obj.needed_count > 32767i64) { pass false; }
+        if (obj.versym == 0i64) {
+            if (obj.definitions != 0i64 || obj.needs != 0i64) { pass false; }
+            continue;
+        }
+        if ((obj.versym & 1i64) != 0i64 ||
+            !(raw contains(@obj.im,obj.versym,2i64*obj.symbols,4i64,-1i64))) { pass false; }
+        // Anonymous pages commit only where a version index is used.
+        obj.versions = sys(9i64,0i64,262144i64,3i64,34i64,-1i64,0i64) ?| 0i64;
+        if (obj.versions == 0i64 || !(raw definitions(obj))) { pass false; }
+    }
+    for (int64:i in 0i64...g.count) {
+        Object->:obj = @g.pool.objects[i];
+        if (obj.versym == 0i64) { continue; }
+        g.detail = obj.name;
+        if (!(raw requirements(g,obj)) || !(raw indices(obj))) { pass false; }
+    }
+    pass true;
+};
+
+pub func:version_name = int64(Object->:obj, int64:index) never fails {
+    if (obj.versym == 0i64) { pass 0i64; }
+    wild uint16->:ids = #wild_ptr<uint16>(obj.im.base+obj.versym);
+    int64:id = (ids[index] & 32767u16) => int64;
+    if (id < 2i64) { pass 0i64; }
+    int64:name = (#wild_ptr<int64>(obj.versions))[id];
+    pass is (name < 0i64) : 0i64-name : name;
+};
+
+pub func:matches = bool(Object->:obj, int64:index, int64:wanted) never fails {
+    if (obj.versym == 0i64) { pass true; }
+    uint16:id = (#wild_ptr<uint16>(obj.im.base+obj.versym))[index];
+    if ((id & 32767u16) == 0u16) { pass false; }
+    if (wanted == 0i64) { pass (id & 32768u16) == 0u16; }
+    // Unversioned executable definitions may interpose on a versioned import.
+    if (id == 1u16) { pass obj.parent == -1i64; }
+    pass raw same(raw version_name(obj,index),wanted);
+};

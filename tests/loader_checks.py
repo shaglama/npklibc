@@ -99,7 +99,7 @@ def graph(root, folder, ld, compile_obj):
     library(ld, importer, compile_obj("graph", "-DIMPORT", suffix="import"), flags=["--hash-style=gnu"])
     path = folder/"cycle"
     program(root, ld, path, objects["APP"], left, importer, search="$ORIGIN:$ORIGIN/..")
-    launch(path, "cyclic graph and inode identity", b"")
+    launch(path, "cyclic graph and inode identity", b"KRLlrk")
 
 
 def reject(path, label, reason, name, **kw):

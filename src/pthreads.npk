@@ -1,5 +1,6 @@
 mod:pthreads;
 use "./tls.npk".*;
+use "./lifecycle.npk".*;
 use "./thread_attr.npk".*;
 use "./thread_cancel.npk".*;
 use "./thread_lock.npk".*;

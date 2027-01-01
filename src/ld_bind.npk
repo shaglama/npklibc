@@ -1,10 +1,12 @@
-// Eager, unversioned startup relocations for x86-64 PIC objects.
+// Eager startup relocations for x86-64 PIC objects.
 mod:ld_bind;
+use "./ld_versions.npk".*;
 use "./ld_image.npk".*;
+use "./start_tls.npk".*;
 use "./ld_dynamic.npk".*;
 use "./relocate.npk".*;
 
-struct:Value = { int64:address; int64:distance; int64:size; };
+struct:Value = { int64:address; int64:distance; int64:size; int64:module_id; };
 
 func:defined = bool(Object->:obj, wild int64->:sym, bool:tls, Value->:out) never fails {
     int64:kind = (sym[0i64] >> 32i64) & 15i64;
@@ -13,6 +15,7 @@ func:defined = bool(Object->:obj, wild int64->:sym, bool:tls, Value->:out) never
     if (tls) {
         if (kind != 6i64 || v < 0i64 || v >= obj.tls_size) { pass false; }
         out.distance = obj.tls_distance;
+        out.module_id = obj.module_id;
         out.size = obj.tls_size;
         out.address = v;
         pass true;
@@ -22,27 +25,10 @@ func:defined = bool(Object->:obj, wild int64->:sym, bool:tls, Value->:out) never
     pass true;
 };
 
-// Both hashes fit in a wider accumulator. This keeps overflow checks
-// enabled even when the 32-bit GNU recurrence would wrap.
-struct:Hashes = { int64:elf; int64:gnu; };
-
-func:hashes = NIL(int64:name, Hashes->:h) never fails {
-    wild uint8->:s = #wild_ptr<uint8>(name);
-    int64:i = 0i64;
-    while (s[i] != 0u8) unbounded {
-        int64:c = s[i] => int64;
-        int64:v = h.elf*16i64+c;
-        h.elf = (v & 268435455i64) ^ ((v >> 28i64) << 4i64);
-        h.gnu = (h.gnu*33i64+c) & 4294967295i64;
-        i = i+1i64;
-    }
-    pass NIL;
-};
-
 // Return a symbol address, zero for a miss, or -1 for bad metadata.
 // A SysV chain can contain arbitrary indices. Limit even a cycle to
 // the symbol count. GNU chains advance monotonically within a bucket.
-func:find = int64(Object->:obj, int64:name, Hashes->:h) never fails {
+func:find = int64(Object->:obj, int64:name, int64:wanted, Hashes->:h) never fails {
     wild uint32->:buckets = #wild_ptr<uint32>(obj.buckets);
     wild uint32->:chains = #wild_ptr<uint32>(obj.chains);
     bool:gnu = obj.first != 0i64;
@@ -62,7 +48,7 @@ func:find = int64(Object->:obj, int64:name, Hashes->:h) never fails {
                 visibility != 1i64 && visibility != 2i64) {
                 int64:offset = info & 4294967295i64;
                 if (offset >= obj.strsize) { pass -1i64; }
-                if (raw same(obj.strings+offset,name)) { pass addr; }
+                if ((raw same(obj.strings+offset,name)) && (raw matches(obj,j,wanted))) { pass addr; }
             }
         }
         if (gnu) {
@@ -77,6 +63,7 @@ func:lookup = bool(Graph->:g, Object->:obj, int64:index, bool:tls, Value->:out) 
     if (index == 0i64) {
         out.size = obj.tls_size;
         out.distance = obj.tls_distance;
+        out.module_id = obj.module_id;
         pass true;
     }
     if (index < 0i64 || index >= obj.symbols) { pass false; }
@@ -90,16 +77,44 @@ func:lookup = bool(Graph->:g, Object->:obj, int64:index, bool:tls, Value->:out) 
     if (name == 0i64 || (binding != 1i64 && binding != 2i64)) { pass false; }
     Hashes:h = Hashes{elf:0i64,gnu:5381i64};
     drop hashes(name,@h);
+    int64:wanted = raw version_name(obj,index);
     for (int64:i in 0i64...g.count) {
-        Object->:provider = @g.objects[i];
-        int64:addr = raw find(provider,name,@h);
+        Object->:provider = @g.pool.objects[i];
+        int64:addr = raw find(provider,name,wanted,@h);
         if (addr < 0i64) { pass false; }
         if (addr != 0i64) { pass raw defined(provider,#wild_ptr<int64>(addr),tls,out); }
     }
-    if (binding == 2i64 && !tls) { pass true; }
+    if (binding == 2i64) { pass true; }
     g.reason = 2i64;
     g.detail = name;
     pass false;
+};
+
+func:tls_record = bool(Graph->:g, Object->:obj, int64:kind, int64:dst,
+                       int64:addend, Value->:v) never fails {
+    int64:place = obj.im.base+dst;
+    if (kind == 16i64) { // DTPMOD64
+        if (addend != 0i64) { pass false; }
+        drop store(place,v.module_id);
+        pass true;
+    }
+    if (v.module_id != 0i64 && (addend < 0i64-v.address || addend >= v.size-v.address)) { pass false; }
+    int64:offset = v.address+addend;
+    if (kind == 17i64) { // DTPOFF64
+        drop store(place,offset);
+        pass true;
+    }
+    if (kind == 18i64) { // TPOFF64
+        drop store(place,offset-v.distance);
+        pass true;
+    }
+    // TLSDESC is a pair, both words in one writable range.
+    Window:w = Window{first:0i64,last:-1i64};
+    if ((dst & 7i64) != 0i64 || !(raw window(@obj.im,@w,dst)) || dst+8i64 > w.last) { pass false; }
+    int64:fn = is (v.module_id == 0i64) : g.absent : g.resolver;
+    drop store(place,fn);
+    drop store(place+8i64,offset-v.distance);
+    pass true;
 };
 
 func:explicit = bool(Graph->:g, Object->:obj, int64:at, int64:size) never fails {
@@ -115,16 +130,17 @@ func:explicit = bool(Graph->:g, Object->:obj, int64:at, int64:size) never fails 
         int64:kind = info & 4294967295i64;
         int64:base = obj.im.base;
         if (info != 8i64) { // RELATIVE needs no symbol
-            if (kind != 1i64 && kind != 6i64 && kind != 7i64 && kind != 18i64) { pass false; }
-            Value:v = Value{address:0i64,distance:0i64,size:0i64};
-            if (!(raw lookup(g,obj,info >> 32i64,kind == 18i64,@v))) { pass false; }
-            base = v.address;
-            if (kind == 6i64 || kind == 7i64) { addend = 0i64; } // GLOB_DAT / JUMP_SLOT
-            if (kind == 18i64) { // TPOFF64, relative to the final thread pointer
-                if (addend < 0i64-base || addend >= v.size-base) { pass false; }
-                drop store(obj.im.base+dst,base+addend-v.distance);
+            bool:tls = (kind >= 16i64 && kind <= 18i64) || kind == 36i64;
+            if (kind != 1i64 && kind != 6i64 && kind != 7i64 && !tls) { pass false; }
+            Value:v = Value{address:0i64,distance:0i64,size:0i64,module_id:0i64};
+            if (!(raw lookup(g,obj,info >> 32i64,tls,@v))) { pass false; }
+            if (tls) {
+                if ((info >> 32i64) == 0i64 && obj.module_id == 0i64) { pass false; }
+                if (!(raw tls_record(g,obj,kind,dst,addend,@v))) { pass false; }
                 continue;
             }
+            base = v.address;
+            if (kind == 6i64 || kind == 7i64) { addend = 0i64; } // GLOB_DAT / JUMP_SLOT
         }
         if (addend < 0i64-base || addend > 9223372036854775807i64-base) { pass false; }
         drop store(obj.im.base+dst,base+addend);
@@ -142,18 +158,62 @@ func:arrays = bool(Object->:obj) never fails {
         bounds[i*2i64] = obj.im.base+obj.tags[loc];
         bounds[i*2i64+1i64] = bounds[i*2i64]+obj.tags[size];
     }
+    for (int64:i in 12i64...14i64) {
+        if ((raw tagged(obj,i)) && !(raw contains(@obj.im,obj.tags[i],1i64,5i64,-1i64))) { pass false; }
+    }
     pass raw callbacks(@obj.im,(@bounds[0i64]) =>! wild int64->);
 };
 
-pub func:bind_all = bool(Graph->:g) never fails {
+// Postorder visits dependencies before their users. Ignore a back edge
+// into the current path. A diamond or cycle schedules each object once.
+func:schedule = NIL(Graph->:g, Layout->:plan) never fails {
+    Object->:app = @g.pool.objects[0i64];
+    plan.order[0i64].before = app.im.base+app.tags[32i64];
+    plan.order[0i64].starts = app.tags[33i64]/8i64;
+    int64:used = 1i64;
+    int64:depth = 1i64;
+    g.pool.pending[0i64] = 0i64;
+    while (depth != 0i64) unbounded {
+        Object->:obj = @g.pool.objects[g.pool.pending[depth-1i64]];
+        obj.visit = obj.visit+1i64;
+        if (obj.visit <= obj.edge_count) {
+            int64:child = obj.edges[obj.edge_count-obj.visit];
+            if (g.pool.objects[child].visit == 0i64) {
+                g.pool.pending[depth] = child;
+                depth = depth+1i64;
+            }
+            continue;
+        }
+        int64:base = obj.im.base;
+        Actions->:a = @plan.order[used];
+        if (raw tagged(obj,12i64)) { a.init = base+obj.tags[12i64]; }
+        if (raw tagged(obj,13i64)) { a.fini = base+obj.tags[13i64]; }
+        a.before = base+obj.tags[25i64];
+        a.starts = obj.tags[27i64]/8i64;
+        a.after = base+obj.tags[26i64];
+        a.stops = obj.tags[28i64]/8i64;
+        used = used+1i64;
+        depth = depth-1i64;
+    }
+    plan.used = used;
+    pass NIL;
+};
+
+pub func:bind_all = bool(Graph->:g, Layout->:plan) never fails {
+    if (!(raw versions(g))) { pass false; }
     for (int64:i in 0i64...g.count) {
-        Object->:obj = @g.objects[i];
+        Object->:obj = @g.pool.objects[i];
         g.detail = obj.name;
         Tables:t = Tables{rela:0i64,explicit_size:0i64,relr:obj.tags[36i64],packed_size:obj.tags[35i64]};
         if ((t.packed_size != 0i64 && (!(raw walk(@obj.im,@t,false)) || !(raw walk(@obj.im,@t,true)))) ||
             !(raw explicit(g,obj,obj.tags[7i64],obj.tags[8i64])) ||
             !(raw explicit(g,obj,obj.tags[23i64],obj.tags[2i64])) ||
-            (i == 0i64 && !(raw arrays(obj))) || !(raw protect(@obj.im))) { pass false; }
+            !(raw arrays(obj)) || !(raw protect(@obj.im))) { pass false; }
     }
+    for (int64:i in 0i64...g.count) {
+        int64:map = g.pool.objects[i].versions;
+        if (map != 0i64) { discard(sys(11i64,map,262144i64) ?| -1i64); }
+    }
+    drop schedule(g,plan);
     pass true;
 };

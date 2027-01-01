@@ -1,0 +1,2 @@
+COST_1 { global: price; };
+COST_2 { global: price; local: *; } COST_1;

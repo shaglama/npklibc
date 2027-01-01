@@ -20,6 +20,7 @@ import lua_checks
 import tls_checks
 import pie_checks
 import loader_checks
+import binding_checks
 import thread_checks
 import network_checks
 import message_checks
@@ -72,7 +73,7 @@ pthread_attr_getinheritsched pthread_attr_setinheritsched pthread_attr_getschedp
 pthread_attr_getschedpolicy pthread_attr_setschedpolicy
 __npk_launch __npk_start __npk_end
 __stack_chk_fail __stack_chk_fail_local __cxa_thread_atexit __cxa_thread_atexit_impl
-__npk_tls_init __npk_tls_create __npk_tls_release __npk_tls_dtors
+__tls_get_addr __npk_lifecycle __npk_tls_init __npk_tls_create __npk_tls_release __npk_tls_dtors
 flockfile ftrylockfile funlockfile getc_unlocked getchar_unlocked putc_unlocked putchar_unlocked
 wprintf fwprintf swprintf vwprintf vfwprintf vswprintf
 wscanf fwscanf swscanf vwscanf vfwscanf vswscanf
@@ -501,6 +502,10 @@ def threads(root):
     thread_checks.exercise(root, executable, run)
 
 
+def binding(root):
+    binding_checks.exercise(root)
+
+
 def loader(root):
     loader_checks.exercise(root)
 
@@ -525,6 +530,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, loader, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, binding, loader, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

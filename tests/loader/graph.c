@@ -1,5 +1,17 @@
 /* A -> B -> A is a real DT_NEEDED cycle. Both edges also reach the
    same counter via two names for one inode. */
+#if defined(COUNTER) || defined(LEFT) || defined(RIGHT)
+#include <unistd.h>
+#if defined(COUNTER)
+#define MARK "Kk"
+#elif defined(LEFT)
+#define MARK "Ll"
+#else
+#define MARK "Rr"
+#endif
+__attribute__((constructor)) static void start(void) { (void)write(1,MARK,1); }
+__attribute__((destructor)) static void stop(void) { (void)write(1,&MARK[1],1); }
+#endif
 #if defined(IMPORT)
 extern int tick(void);
 __attribute__((visibility("hidden"))) int (*volatile callback)(void)=tick;
