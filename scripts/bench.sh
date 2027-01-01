@@ -43,3 +43,4 @@ for level in O0 O2; do
     nm -S "build/bench/field-$level.o" | grep 'npk.field.'
 done
 python3 research/binding.py
+python3 research/modules.py
