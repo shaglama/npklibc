@@ -5,7 +5,7 @@
 
 **npklibc is an experimental C standard library written in [Nitpick](https://github.com/alternative-intelligence-cp/nitpick) for x86-64 Linux.** It runs the [SQLite 3.50.4 engine and shell](#run-a-sqlite-transaction), Lua 5.4.7, the chibicc C compiler, [an XXH64 checksum tool](examples/xxh64.c), zlib’s minigzip and [QOI image I/O](tests/qoi_file.c) without linking the host C library.
 
-The [build](roadmap/work.md) produces headers and two static link options. Pair `crt1.o` with `libc.a` for a fixed address, or `rcrt1.o` with `libc-pie.a` for a position-independent executable (PIE). We test the same C source against glibc and musl, and keep [reproducers](research/findings.md) for things we learn about Nitpick along the way.
+The [build](roadmap/work.md) produces headers and three link options. For a static executable, pair `crt1.o` with `libc.a` for a fixed address or `rcrt1.o` with `libc-pie.a` for a position-independent executable (PIE). For a [shared build](#load-a-shared-library), use `dcrt1.o`, `ld-npk.so.1` and `libnpkc.so.1`. We test the same C source against glibc and musl, and keep [reproducers](research/findings.md) for things we learn about Nitpick along the way.
 
 ## Try it
 
@@ -42,9 +42,29 @@ build/relocate
 
 The [Nitpick startup code](docs/abi.md#static-pie) relocates this single executable without an interpreter. Omit `-z pack-relative-relocs` for ordinary RELA entries. Both encodings work with LLD, GNU ld and npkld. See the [startup measurements](research/findings.md#n33--static-pie) for costs and executable sizes.
 
+### Load a shared library
+
+The [receipt program](examples/receipt.c) buys three pencils and two notebooks. [The pricing library](examples/price.c) calls `strcmp` in the shared libc. Linux starts our [ELF interpreter](docs/abi.md#shared-startup) to load both libraries before the program runs.
+
+```sh
+for name in price receipt; do
+    gcc -std=c17 -O2 -fPIC -ftls-model=initial-exec -ffreestanding -fno-builtin \
+        -fno-stack-protector -nostdinc -Iinclude -c "examples/$name.c" -o "build/$name.o"
+done
+"$LLVM_BIN/ld.lld" -shared -z now -z relro -z text -soname libprice.so \
+    -o build/O2/libprice.so build/price.o
+"$LLVM_BIN/ld.lld" -pie -z now -z relro -z text --allow-shlib-undefined \
+    -dynamic-linker "$PWD/build/O2/ld-npk.so.1" -rpath '$ORIGIN' -o build/O2/receipt \
+    build/O2/dcrt1.o build/receipt.o build/O2/libprice.so build/O2/libnpkc.so.1
+build/O2/receipt
+# 5 items, $8.00
+```
+
+Keep the quotes around `$ORIGIN`. They let the loader expand it to the executable's directory. The kernel uses the absolute interpreter path, so relink if you move the checkout. Use trusted libraries built for this ABI. [Startup lookup](docs/testing.md#shared-startup) covers initial dependencies, eager binding and initial-exec TLS. Late loading and library constructors are still on the roadmap.
+
 ### Run a SQLite transaction
 
-After `scripts/test.sh`, try the [inventory example](examples/inventory.sql). Use `build/O2/sqlite3-pie-gcc` to run the same transaction under static PIE. It rolls back a sale of two notebooks, commits a sale of one pencil and prints the remaining stock. Prices are stored in cents.
+After `scripts/test.sh`, try the [inventory example](examples/inventory.sql). Run `python3 tests/shared_sqlite.py` for the [optional shared build](docs/testing.md#shared-startup), then use `build/O2/shared-sqlite-gcc/shell` in place of the static shell. Use `build/O2/sqlite3-pie-gcc` to run the same transaction under static PIE. It rolls back a sale of two notebooks, commits a sale of one pencil and prints the remaining stock. Prices are stored in cents.
 
 ```sh
 build/O2/sqlite3-npklibc-gcc -batch -bail -init /dev/null :memory: < examples/inventory.sql
@@ -313,13 +333,13 @@ Use this with small test programs. Headers are partial. Keep the headers and obj
 
 **Recompile callers that use `fpos_t`.** It grew from 8 to 16 bytes so a saved position can hold both the file offset and the conversion state.
 
-The nine [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating point, real and complex math, type-generic calls, built-in locales, multibyte conversion, wide I/O and [static Lua](docs/testing.md#static-lua). See the [math accuracy results](research/advanced-math.md), [wide I/O measurements](research/findings.md#n22--wide-streams-and-formatted-io) and [Lua measurements](research/findings.md#n23--lua-small-heap-spans-and-checked-shift-loops). The nine [Stage 6 packages](roadmap/work.md#6-concurrency-and-network-programs) cover static TLS, pthread lifecycle and synchronization, unnamed semaphores, C threads, atomics, cancellation, shared libc state, sockets, event waits, positioned and vectored I/O, message batches, ancillary data, [name resolution](docs/abi.md#name-resolution) and [static SQLite](docs/testing.md#static-sqlite). [Stage 7](roadmap/work.md#7-broader-unix-and-shared-libraries) adds static PIE. Named semaphores, positional arguments, shared-object constructors, dynamic TLS, shared libraries and binary compatibility with existing system libraries remain open.
+The nine [Stage 5 packages](roadmap/work.md#5-floating-point-locale-and-wide-interfaces) cover floating point, real and complex math, type-generic calls, built-in locales, multibyte conversion, wide I/O and [static Lua](docs/testing.md#static-lua). See the [math accuracy results](research/advanced-math.md), [wide I/O measurements](research/findings.md#n22--wide-streams-and-formatted-io) and [Lua measurements](research/findings.md#n23--lua-small-heap-spans-and-checked-shift-loops). The nine [Stage 6 packages](roadmap/work.md#6-concurrency-and-network-programs) cover static TLS, pthread lifecycle and synchronization, unnamed semaphores, C threads, atomics, cancellation, shared libc state, sockets, event waits, positioned and vectored I/O, message batches, ancillary data, [name resolution](docs/abi.md#name-resolution) and [static SQLite](docs/testing.md#static-sqlite). [Stage 7](roadmap/work.md#7-broader-unix-and-shared-libraries) adds static PIE and startup loading of shared libraries. Named semaphores, positional arguments, shared-object constructors, dynamic TLS, `dlopen` and binary compatibility with existing system libraries remain open.
 
 ## Test it
 
 - `scripts/test.sh` runs the same checks as hosted CI. It also needs Clang, the C++ front ends for both compilers, curl, tar, dpkg-deb, MPFR 4 and GNU MPC (`libmpfr.so.6` and `libmpc.so.3` for the Python oracles) and glibc development files with the static archive. It verifies downloads of musl, QOI, xxHash, zlib, chibicc, Lua and SQLite. Python needs its standard `sqlite3` module for an independent check of reopened files. Process tests use `/bin/sh`, GNU `as`, `/proc/self/fd` and a pseudo-terminal. Worker tests need Linux `clone` and futexes.
-- `scripts/suite.sh` builds and debugs the example with the six sister tools when their binaries are available in adjacent checkouts or on PATH. It also needs the test dependencies above and permission to trace child processes. It compares npkcee and GCC builds of the same tests, image filter, checksum utility, minigzip, directory walker and chibicc. It runs the Lua language tests and byte counter under npkcee, plus the SQLite engine, shell and transaction tests. The local thread checks include the histogram and parallel sort.
-- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real and complex math, system calls, locale operations, collation, UTF-8 conversion, wide streams and formatting, character properties, calendar conversion, filename matching, Lua workloads, [static TLS](research/findings.md#n24--static-tls), [pthread lifecycle](research/findings.md#n25--pthread-lifecycle), [synchronization](research/findings.md#n26--pthread-synchronization), [barriers and semaphore handoffs](research/findings.md#n27--locks-barriers-and-semaphores), [shared library costs](research/findings.md#n28--cancellation-and-shared-state), [socket and address conversion costs](research/findings.md#n29--networking), [vectors and messages](research/findings.md#n30--vectors-and-messages), [endpoint lookups](research/findings.md#n31--name-resolution), [SQLite and its byte operations](research/findings.md#n32--static-sqlite) and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
+- `scripts/suite.sh` builds and debugs the example with the six sister tools when their binaries are available in adjacent checkouts or on PATH. It builds the interpreter and shared libc with npkld and runs the shared tests with npkcee callers. It also needs the test dependencies above and permission to trace child processes. It compares npkcee and GCC builds of the same tests, image filter, checksum utility, minigzip, directory walker and chibicc. It runs the Lua language tests and byte counter under npkcee, plus the SQLite engine, shell and transaction tests. The local thread checks include the histogram and parallel sort.
+- `scripts/bench.sh` measures byte operations, allocation, file streams, formatting, scanning, real number conversion, real and complex math, system calls, locale operations, collation, UTF-8 conversion, wide streams and formatting, character properties, calendar conversion, filename matching, Lua workloads, [static TLS](research/findings.md#n24--static-tls), [pthread lifecycle](research/findings.md#n25--pthread-lifecycle), [synchronization](research/findings.md#n26--pthread-synchronization), [barriers and semaphore handoffs](research/findings.md#n27--locks-barriers-and-semaphores), [shared library costs](research/findings.md#n28--cancellation-and-shared-state), [socket and address conversion costs](research/findings.md#n29--networking), [vectors and messages](research/findings.md#n30--vectors-and-messages), [endpoint lookups](research/findings.md#n31--name-resolution), [SQLite and its byte operations](research/findings.md#n32--static-sqlite), [shared startup](research/findings.md#n34--shared-startup) and Nitpick string construction separately. See the [first measurements](research/findings.md) and [test procedure](docs/testing.md).
 
 ## Where it fits
 
