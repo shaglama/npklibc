@@ -115,7 +115,8 @@ int main(int argc,char **argv)
     }
     if (!strcmp(argv[1],"retain") || !strcmp(argv[1],"retain_quick") || !strcmp(argv[1],"retain_fork")) {
         call retain=(call)dlsym(plugin,argv[1]);
-        if (!retain || retain() || dlclose(plugin) || strcmp(events,"LP")) return 32;
+        /* On early unload, leave without dispatching an unmapped callback. */
+        if (!retain || retain() || dlclose(plugin) || strcmp(events,"LP")) _Exit(32);
         if (!strcmp(argv[1],"retain_quick")) quick_exit(0);
         if (!strcmp(argv[1],"retain_fork")) {
             pid_t child=fork();
