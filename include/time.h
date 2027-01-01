@@ -1,6 +1,8 @@
 #ifndef NPKLIBC_TIME_H
 #define NPKLIBC_TIME_H
-#include <stddef.h>
+#include <bits/features.h>
+#include <bits/size_t.h>
+#include <bits/null.h>
 #include <bits/timespec.h>
 #include <bits/clock.h>
 #define CLOCKS_PER_SEC 1000000L
@@ -8,8 +10,13 @@
 struct tm {
     int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year;
     int tm_wday, tm_yday, tm_isdst;
+#if __NPK_POSIX_ANY || __NPK_BSD
     long tm_gmtoff;
     const char *tm_zone;
+#else
+    long __tm_gmtoff;
+    const char *__tm_zone;
+#endif
 };
 clock_t clock(void);
 int timespec_get(struct timespec *, int);
@@ -21,17 +28,17 @@ struct tm *localtime(const time_t *);
 char *asctime(const struct tm *);
 char *ctime(const time_t *);
 size_t strftime(char *restrict, size_t, const char *restrict, const struct tm *restrict);
-#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE) || __STDC_VERSION__ >= 202311L
+#if __NPK_POSIX_ANY || __NPK_C23
 struct tm *gmtime_r(const time_t *restrict, struct tm *restrict);
 struct tm *localtime_r(const time_t *restrict, struct tm *restrict);
 #endif
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || __STDC_VERSION__ >= 202311L
+#if __NPK_DEFAULT || __NPK_C23
 time_t timegm(struct tm *);
 #endif
-#if defined(_GNU_SOURCE) || defined(_XOPEN_SOURCE)
+#if __NPK_GNU || __NPK_HAS_XOPEN
 char *strptime(const char *restrict, const char *restrict, struct tm *restrict);
 #endif
-#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+#if __NPK_POSIX_ANY
 typedef int clockid_t;
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
@@ -48,10 +55,10 @@ char *asctime_r(const struct tm *restrict, char *restrict);
 char *ctime_r(const time_t *, char *);
 void tzset(void);
 #endif
-#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 700)
+#if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_XOPEN(700)
 #include <bits/locale.h>
 size_t strftime_l(char *restrict, size_t, const char *restrict, const struct tm *restrict, locale_t);
-#ifdef _GNU_SOURCE
+#if __NPK_GNU
 char *strptime_l(const char *restrict, const char *restrict, struct tm *restrict, locale_t);
 #endif
 #endif

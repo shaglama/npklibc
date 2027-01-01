@@ -1,5 +1,6 @@
 #ifndef NPKLIBC_LIMITS_H
 #define NPKLIBC_LIMITS_H
+#include <bits/features.h>
 #define CHAR_BIT 8
 #define SCHAR_MAX 127
 #define SCHAR_MIN (-SCHAR_MAX - 1)
@@ -24,11 +25,11 @@
 #define LLONG_MIN (-LLONG_MAX - 1LL)
 #define ULLONG_MAX 18446744073709551615ULL
 #define MB_LEN_MAX 4
-#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE)
+#if __NPK_GNU || __NPK_HAS_POSIX
 #define SSIZE_MAX LONG_MAX
 #endif
-#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
-#if defined(_GNU_SOURCE) || _POSIX_C_SOURCE >= 199506L || _XOPEN_SOURCE >= 500
+#if __NPK_POSIX_ANY
+#if __NPK_GNU || __NPK_POSIX(199506L) || __NPK_XOPEN(500)
 #include <bits/pthread.h>
 #endif
 #define SEM_VALUE_MAX INT_MAX
@@ -40,7 +41,7 @@
 #define PATH_MAX 4096
 #define PIPE_BUF 4096
 #endif
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+#if __NPK_POSIX_ANY || __NPK_DEFAULT
 #define IOV_MAX 1024
 #define _XOPEN_IOV_MAX 16
 #endif

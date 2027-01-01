@@ -33,7 +33,7 @@ int aio_cancel(int, struct aiocb *);
 int aio_suspend(const struct aiocb *const [], int, const struct timespec *);
 int lio_listio(int, struct aiocb *restrict const *restrict, int, struct sigevent *restrict);
 
-#if defined(_GNU_SOURCE) || defined(_LARGEFILE64_SOURCE)
+#if __NPK_LFS64
 #define aiocb64 aiocb
 #define aio_read64 aio_read
 #define aio_write64 aio_write

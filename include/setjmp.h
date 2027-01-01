@@ -1,9 +1,11 @@
 #ifndef NPKLIBC_SETJMP_H
 #define NPKLIBC_SETJMP_H
+#include <bits/features.h>
 typedef long jmp_buf[11];
 int setjmp(jmp_buf) __attribute__((returns_twice));
+#define setjmp setjmp
 _Noreturn void longjmp(jmp_buf, int);
-#if defined(_GNU_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+#if __NPK_POSIX_ANY
 typedef long sigjmp_buf[11];
 int sigsetjmp(sigjmp_buf, int) __attribute__((returns_twice));
 _Noreturn void siglongjmp(sigjmp_buf, int);

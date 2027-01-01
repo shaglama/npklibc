@@ -99,7 +99,7 @@ speed_t cfgetispeed(const struct termios *);
 speed_t cfgetospeed(const struct termios *);
 int cfsetispeed(struct termios *, speed_t);
 int cfsetospeed(struct termios *, speed_t);
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE)
+#if __NPK_DEFAULT
 void cfmakeraw(struct termios *);
 #endif
 #endif

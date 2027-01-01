@@ -1,5 +1,6 @@
 #ifndef NPKLIBC_WCTYPE_H
 #define NPKLIBC_WCTYPE_H
+#include <bits/features.h>
 #include <bits/wint.h>
 typedef unsigned long wctype_t;
 typedef const int *wctrans_t;
@@ -23,7 +24,7 @@ int iswctype(wint_t, wctype_t);
 wctrans_t wctrans(const char *);
 wint_t towctrans(wint_t, wctrans_t);
 
-#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 700)
+#if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_XOPEN(700)
 #include <bits/locale.h>
 int iswalnum_l(wint_t, locale_t);
 int iswalpha_l(wint_t, locale_t);

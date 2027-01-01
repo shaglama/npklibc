@@ -12,7 +12,8 @@
     CHECK(fn(fmod)(maximum,smallest)==0 && isnan(fn(fmod)(2,0))); \
     CHECK(fn(ceil)(-1.75)==-1 && fn(floor)(-1.25)==-2 && fn(trunc)(1.75)==1); \
     CHECK(fn(round)(-2.5)==-3 && fn(round)(2.5)==3 && fn(round)(smallest)==0); \
-    CHECK(fn(lround)(-3.5)==-4 && fn(llround)(3.5)==4 && fn(llrint)(2.5)==2); \
+    CHECK(fn(lround)(-3.5)==-4 && fn(llround)(3.5)==4 && fn(lrint)(-1.5)==-2 && fn(llrint)(2.5)==2); \
+    CHECK(fn(rint)(2.5)==2 && fn(nearbyint)(2.5)==2); \
     CHECK(signbit(fn(trunc)(-0.5)) && fn(ceil)(smallest)==1); \
     CHECK(fn(modf)(-3.25,&whole)==-0.25 && whole==-3); \
     CHECK(signbit(fn(modf)(-INFINITY,&whole)) && isinf(whole)); \
@@ -41,6 +42,7 @@ int main(void) {
     CHECK(ilogb(0)==FP_ILOGB0 && fetestexcept(FE_INVALID));
     CHECK(nexttoward(1.0,1.0L+LDBL_EPSILON)>1.0);
     CHECK(nexttowardf(1.0f,1.0L-LDBL_EPSILON)<1.0f);
+    CHECK(nexttowardl(1.0L,1.0L+LDBL_EPSILON)>1.0L);
     CHECK(!fesetround(FE_DOWNWARD) && scalbn(DBL_MAX,1)==DBL_MAX);
     CHECK(!fesetround(FE_UPWARD) && scalbn(DBL_TRUE_MIN,-1)==DBL_TRUE_MIN);
     CHECK(!fesetround(FE_TONEAREST) && !feclearexcept(FE_ALL_EXCEPT));

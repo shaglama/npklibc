@@ -1,6 +1,6 @@
 #ifndef NPKLIBC_ICONV_H
 #define NPKLIBC_ICONV_H
-#include <stddef.h>
+#include <bits/size_t.h>
 
 typedef void *iconv_t;
 iconv_t iconv_open(const char *, const char *);

@@ -1,19 +1,20 @@
 #ifndef NPKLIBC_THREADS_H
 #define NPKLIBC_THREADS_H
-#include <bits/pthread.h>
+#include <bits/features.h>
+#include <bits/thread_types.h>
 #include <time.h>
 
-typedef pthread_t thrd_t;
-typedef pthread_key_t tss_t;
-typedef pthread_mutex_t mtx_t;
-typedef pthread_cond_t cnd_t;
-typedef pthread_once_t once_flag;
+typedef __npk_thread_t thrd_t;
+typedef __npk_key_t tss_t;
+typedef __npk_mutex_t mtx_t;
+typedef __npk_cond_t cnd_t;
+typedef __npk_once_t once_flag;
 typedef int (*thrd_start_t)(void *);
 typedef void (*tss_dtor_t)(void *);
 
-#define TSS_DTOR_ITERATIONS PTHREAD_DESTRUCTOR_ITERATIONS
+#define TSS_DTOR_ITERATIONS 4
 #define ONCE_FLAG_INIT 0
-#if !defined(__cplusplus) && __STDC_VERSION__ <= 201710L
+#if !defined(__cplusplus) && (!defined(__STDC_VERSION__) || __STDC_VERSION__ <= 201710L)
 #define thread_local _Thread_local
 #endif
 enum { thrd_success, thrd_busy, thrd_error, thrd_nomem, thrd_timedout };

@@ -20,7 +20,7 @@ struct in6_addr {
     } __address;
 };
 #define s6_addr __address.__bytes
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE)
+#if __NPK_DEFAULT
 #define s6_addr16 __address.__pairs
 #define s6_addr32 __address.__words
 #endif
@@ -32,7 +32,7 @@ struct sockaddr_in6 {
     uint32_t sin6_scope_id;
 };
 struct ipv6_mreq { struct in6_addr ipv6mr_multiaddr; unsigned int ipv6mr_interface; };
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE)
+#if __NPK_DEFAULT
 struct ip_mreq { struct in_addr imr_multiaddr, imr_interface; };
 #endif
 

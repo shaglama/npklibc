@@ -60,6 +60,16 @@ static int exercise(void) {
     case 47: break;
     default: return 106;
     }
+    switch (_setjmp(outer)) {
+    case 0:
+        switch (_setjmp(inner)) {
+        case 0: _longjmp(inner,0);
+        case 1: _longjmp(outer,53);
+        default: return 107;
+        }
+    case 53: break;
+    default: return 108;
+    }
     struct sigaction timer = {.sa_handler=tick};
     CHECK(!sigemptyset(&timer.sa_mask) && !sigaction(SIGALRM,&timer,NULL));
     /* Keep a second tick available if the child is descheduled between

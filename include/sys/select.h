@@ -2,6 +2,7 @@
 #define NPKLIBC_SYS_SELECT_H
 #include <bits/timespec.h>
 #include <bits/timeval.h>
+#include <bits/sigset.h>
 #include <signal.h>
 
 #define FD_SETSIZE 1024

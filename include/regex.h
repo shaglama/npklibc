@@ -1,6 +1,7 @@
 #ifndef NPKLIBC_REGEX_H
 #define NPKLIBC_REGEX_H
-#include <stddef.h>
+#include <bits/features.h>
+#include <bits/size_t.h>
 typedef long regoff_t;
 typedef struct { regoff_t rm_so, rm_eo; } regmatch_t;
 typedef struct {
@@ -15,7 +16,7 @@ typedef struct {
 #define REG_NOSUB 8
 #define REG_NOTBOL 1
 #define REG_NOTEOL 2
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_BSD_SOURCE)
+#if __NPK_BSD
 #define REG_STARTEND 4
 #endif
 #define REG_NOERROR 0

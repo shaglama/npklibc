@@ -1,6 +1,6 @@
 #ifndef NPKLIBC_GLOB_H
 #define NPKLIBC_GLOB_H
-#include <stddef.h>
+#include <bits/size_t.h>
 typedef struct {
     size_t gl_pathc;
     char **gl_pathv;

@@ -17,6 +17,7 @@ import module_checks
 import unix_checks
 import ipc_checks
 import shell_checks
+import profile_checks
 import thread_checks
 import network_checks
 import message_checks
@@ -27,6 +28,7 @@ import system_programs
 from run import executable, file_case, require, run, variadic, check_diagnostics
 
 root = Path("build/suite")
+profile_checks.exercise(root, suite=True)
 shell_checks.exercise(root, executable, suite=True)
 ipc_checks.exercise(root, suite=True)
 unix_checks.exercise(root, suite=True)

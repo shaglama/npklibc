@@ -1,6 +1,7 @@
 #ifndef NPKLIBC_SYS_EPOLL_H
 #define NPKLIBC_SYS_EPOLL_H
 #include <bits/timespec.h>
+#include <bits/sigset.h>
 #include <stdint.h>
 #include <signal.h>
 

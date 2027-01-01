@@ -1,5 +1,6 @@
 #ifndef NPKLIBC_NETDB_H
 #define NPKLIBC_NETDB_H
+#include <bits/features.h>
 #include <netinet/in.h>
 
 struct hostent {
@@ -17,7 +18,7 @@ struct servent {
 struct servent *getservbyname(const char *, const char *);
 struct servent *getservbyport(int, const char *);
 
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_BSD_SOURCE)
+#if __NPK_BSD
 #define h_addr h_addr_list[0]
 #define HOST_NOT_FOUND 1
 #define TRY_AGAIN 2
@@ -34,7 +35,7 @@ struct hostent *gethostbyaddr(const void *, socklen_t, int);
 #define NI_MAXSERV 32
 #endif
 
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || _POSIX_C_SOURCE >= 200112L || _XOPEN_SOURCE >= 600
+#if __NPK_DEFAULT || __NPK_POSIX(200112L) || __NPK_XOPEN(600)
 struct addrinfo {
     int ai_flags, ai_family, ai_socktype, ai_protocol;
     socklen_t ai_addrlen;
@@ -64,7 +65,7 @@ struct addrinfo {
 #define EAI_MEMORY (-10)
 #define EAI_SYSTEM (-11)
 #define EAI_OVERFLOW (-12)
-#ifdef _GNU_SOURCE
+#if __NPK_GNU
 #define EAI_NODATA (-5)
 #define EAI_ADDRFAMILY (-9)
 #endif

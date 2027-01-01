@@ -7,11 +7,11 @@
 ssize_t readv(int, const struct iovec *, int);
 ssize_t writev(int, const struct iovec *, int);
 
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_BSD_SOURCE)
+#if __NPK_BSD
 ssize_t preadv(int, const struct iovec *, int, off_t);
 ssize_t pwritev(int, const struct iovec *, int, off_t);
 #endif
-#ifdef _GNU_SOURCE
+#if __NPK_GNU
 #define RWF_HIPRI 0x01
 #define RWF_DSYNC 0x02
 #define RWF_SYNC 0x04
@@ -24,7 +24,7 @@ ssize_t pwritev(int, const struct iovec *, int, off_t);
 ssize_t preadv2(int, const struct iovec *, int, off_t, int);
 ssize_t pwritev2(int, const struct iovec *, int, off_t, int);
 #endif
-#if defined(_GNU_SOURCE) || defined(_LARGEFILE64_SOURCE)
+#if __NPK_LFS64
 ssize_t preadv64(int, const struct iovec *, int, off64_t);
 ssize_t pwritev64(int, const struct iovec *, int, off64_t);
 ssize_t preadv64v2(int, const struct iovec *, int, off64_t, int);

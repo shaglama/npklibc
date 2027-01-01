@@ -1,6 +1,6 @@
 #ifndef NPKLIBC_WORDEXP_H
 #define NPKLIBC_WORDEXP_H
-#include <stddef.h>
+#include <bits/size_t.h>
 typedef struct {
     size_t we_wordc;
     char **we_wordv;
