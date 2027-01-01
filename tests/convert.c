@@ -20,8 +20,32 @@ static void transcode(const char *from,const char *to,const char *a,size_t n,con
     CHECK(!iconv_close(cd));
 }
 
+/* The run can end on a multibyte lead, at a short output buffer, or
+   exactly at the end. No byte outside the converted prefix may change. */
+static void boundary(void)
+{
+    char src[2052],buf[4104];
+    iconv_t cd=iconv_open("UTF-16LE","UTF-8");
+    CHECK(cd!=(iconv_t)-1);
+    for (size_t k=2047;k<=2049;k++) {
+        memset(src,'Z',k);
+        memcpy(src+k,"\xc2\xa2!",3);
+        memset(buf,0x55,sizeof buf);
+        char *in=src,*out=buf+1;
+        size_t left=k+3,space=2*k-1;
+        CHECK(iconv(cd,&in,&left,&out,&space)==FAIL && errno==E2BIG);
+        CHECK(left==4 && space==1 && out==buf+2*k-1 && in==src+k-1 && *out==0x55);
+        space=6;
+        CHECK(!iconv(cd,&in,&left,&out,&space) && !left && !space);
+        for (size_t j=0;j<k;j++) CHECK(buf[1+2*j]=='Z' && !buf[2+2*j]);
+        CHECK(!memcmp(buf+1+2*k,"\xa2\0!\0",4) && *out==0x55 && buf[0]==0x55);
+    }
+    CHECK(!iconv_close(cd));
+}
+
 int main(void)
 {
+    boundary();
     const char text[]="A\0\xc2\xa2\xe2\x82\xac\xf0\x9f\x98\x80";
     const char small[]="A\0\0\0\xa2\0\xac\x20\x3d\xd8\0\xde";
     const char wide[]="\0\0\0A\0\0\0\0\0\0\0\xa2\0\0\x20\xac\0\x01\xf6\0";

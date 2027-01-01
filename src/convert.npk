@@ -176,6 +176,27 @@ pub func:c_iconv = int64(int64:cd, wild int64->:input, wild uint64->:left,
             output[0i64] = output[0i64]+k;
             space[0i64] = space[0i64]-(k =>! uint64);
         }
+        // Widen an ASCII run directly. A short buffer or a non-ASCII
+        // lead byte falls through to the same scalar path as before.
+        if (d.reader == 1i32 && (d.writer == 4i32 || d.writer == 5i32)) {
+            uint64:n = space[0i64]/2u64;
+            if (left[0i64] < n) { n = left[0i64]; }
+            wild uint8->:src = raw octets(input[0i64]);
+            wild uint8->:dst = raw octets(output[0i64]);
+            int64:lo = (d.writer-4i32) => int64;
+            int64:hi = 1i64-lo;
+            int64:i = 0i64;
+            while ((i =>! uint64) < n && src[i] < 128u8) unbounded {
+                dst[2i64*i+lo] = src[i];
+                dst[2i64*i+hi] = 0u8;
+                i = i+1i64;
+            }
+            input[0i64] = input[0i64]+i;
+            left[0i64] = left[0i64]-(i =>! uint64);
+            output[0i64] = output[0i64]+2i64*i;
+            space[0i64] = space[0i64]-((2i64*i) =>! uint64);
+            if (left[0i64] == 0u64) { break; }
+        }
         uint32:v = 0u32;
         int64:a = raw read_one(d.reader,input[0i64],left[0i64],@v,pages,err);
         if (a < 0i64) { (<-err) = is (a == -2i64) : 22i32 : 84i32; pass -1i64; }
