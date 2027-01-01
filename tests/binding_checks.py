@@ -135,6 +135,8 @@ def events(root, folder, ld, compile, descriptors):
     obj = compile("events", "-DPREINIT")
     opts = ["-mtls-dialect=gnu2"] if descriptors else []
     base, parent = pair(folder, ld, compile, opts, PACK if descriptors else [])
+    check(any(h[0] == 7 and h[5] == 0 and h[6] > 0 for _, h in headers(parent)),
+          f"{parent} lost its zero-fill-only PT_TLS")
     dyn = subprocess.check_output(["readelf", "-dW", base], text=True)
     check("(INIT)" in dyn and "(FINI)" in dyn, f"{ld} legacy callbacks missing")
     rel = subprocess.check_output(["readelf", "-rW", parent], text=True)
@@ -150,8 +152,10 @@ def events(root, folder, ld, compile, descriptors):
     else:
         damaged(app, base, callback_errors)
         damaged(app, parent, tls_errors)
-    library(ld, parent, compile("parent", *opts, "-DEARLY"), base, runpath="$ORIGIN")
-    launch(app, "exit from constructor", b"PIABDdbai", status=27)
+    early = folder/"early"
+    early.mkdir(exist_ok=True)
+    library(ld, early/parent.name, compile("parent", *opts, "-DEARLY", suffix="-early"), base, runpath="$ORIGIN/..")
+    launch(app, "exit from constructor", b"PIABDdbai", status=27, library_path=str(early.absolute()))
 
 
 def scope(root, folder, ld, compile):
@@ -181,8 +185,12 @@ def scope(root, folder, ld, compile):
     # Preserve the SONAME and the default, but remove the old interface.
     script = folder/"new.map"
     script.write_text("COST_2 { global: price; local: *; };\n")
-    library(ld, cost, compile("version", "-DNEW_ONLY"), flags=["--version-script="+str(script)])
-    reject(app, "missing version despite executable override", "version not found", "COST_1")
+    newer = folder/"newer"
+    newer.mkdir()
+    library(ld, newer/cost.name, compile("version", "-DNEW_ONLY", suffix="-new"),
+            flags=["--version-script="+str(script)])
+    reject(app, "missing version despite executable override", "version not found", "COST_1",
+           library_path=str(newer.absolute()))
 
 
 def exercise(root, suite=False):

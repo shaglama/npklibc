@@ -3,8 +3,8 @@
 extern _Thread_local int amount;
 extern int base(void);
 extern int *value(void);
-static _Thread_local int n=1;
-static _Thread_local int empty;
+/* This DSO needs a module ID even though its whole TLS image is .tbss. */
+static _Thread_local volatile int empty;
 #ifdef NPK
 extern _Thread_local int missing __attribute__((weak));
 #endif
@@ -16,7 +16,7 @@ int *visit(void)
     int *volatile absent=&missing;
     if (absent) return NULL;
 #endif
-    if (n++!=1 || empty++ || base()!=40 || amount!=24 || &amount!=value()) return NULL;
+    if (empty++ || base()!=40 || amount!=24 || &amount!=value()) return NULL;
     return &amount;
 }
 __attribute__((constructor)) static void ready(void)
