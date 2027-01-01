@@ -7,6 +7,21 @@ void *memmove(void *, const void *, size_t);
 void *memset(void *, int, size_t);
 int memcmp(const void *, const void *, size_t);
 void *memchr(const void *, int, size_t);
+#if __STDC_VERSION__ >= 202311L || defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_POSIX_C_SOURCE) || defined(_XOPEN_SOURCE)
+void *memccpy(void *restrict, const void *restrict, int, size_t);
+#endif
+#ifdef _GNU_SOURCE
+void *mempcpy(void *restrict, const void *restrict, size_t);
+void *memrchr(const void *, int, size_t);
+#endif
+#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 200809L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 700)
+char *stpcpy(char *restrict, const char *restrict);
+char *stpncpy(char *restrict, const char *restrict, size_t);
+char *strsignal(int);
+#endif
+#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 202405L)
+char *strchrnul(const char *, int);
+#endif
 
 char *strerror(int);
 #if defined(_GNU_SOURCE)
@@ -47,5 +62,8 @@ size_t strxfrm(char *restrict, const char *restrict, size_t);
 int strcoll_l(const char *, const char *, locale_t);
 size_t strxfrm_l(char *restrict, const char *restrict, size_t, locale_t);
 char *strerror_l(int, locale_t);
+#endif
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE)
+#include <strings.h>
 #endif
 #endif

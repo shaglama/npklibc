@@ -14,11 +14,10 @@ func:lookup = wild uint8->(int32:code, wild int64->:messages) never fails {
     pass #wild_ptr<uint8>(p);
 };
 
-func:unknown = NIL(int32:code, wild uint8->:buf, uint64:n) never fails {
+func:format_code = NIL(wild uint8->:text, int64:tlen, int32:code, wild uint8->:buf, uint64:n) never fails {
     if (n == 0u64) { pass NIL; }
-    wild uint8->:text = "Unknown error ".ptr =>! wild uint8->;
     int64:i = 0i64;
-    while (i < "Unknown error ".len && ((i + 1i64) =>! uint64) < n) unbounded {
+    while (i < tlen && ((i + 1i64) =>! uint64) < n) unbounded {
         buf[i] = text[i];
         i = i + 1i64;
     }
@@ -36,6 +35,11 @@ func:unknown = NIL(int32:code, wild uint8->:buf, uint64:n) never fails {
         scale = scale / 10i64;
     }
     buf[i] = 0u8;
+    pass NIL;
+};
+
+func:unknown = NIL(int32:code, wild uint8->:buf, uint64:n) never fails {
+    drop format_code("Unknown error ".ptr =>! wild uint8->, "Unknown error ".len, code, buf, n);
     pass NIL;
 };
 
@@ -78,6 +82,45 @@ pub func:c_perror = int32(wild uint8->:label, int64->:output, wild int64->:messa
             0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
             0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
         wild uint8->:s = raw c_strerror_r(saved, (@temp[0i64]) =>! wild uint8->, 32u64, messages);
+        int64:len = raw c_strlen(s);
+        uint8:nl = 10u8;
+        if ((raw send(f, s, len, h, err)) == len) {
+            discard(raw send(f, (@nl) =>! wild uint8->, 1i64, h, err));
+        }
+    }
+    err.code = saved;
+    pass 0i32;
+};
+
+pub func:c_strsignal = wild uint8->(int32:sig, wild int64->:signames, wild uint8->:sigbuf) never fails {
+    if (sig >= 1i32 && sig <= 31i32) {
+        int64:p = signames[sig => int64];
+        if (p != 0i64) { pass #wild_ptr<uint8>(p); }
+    }
+    if (sig >= 34i32 && sig <= 64i32) {
+        drop format_code("Real-time signal ".ptr =>! wild uint8->, "Real-time signal ".len, sig - 34i32, sigbuf, 32u64);
+        pass sigbuf;
+    }
+    drop format_code("Unknown signal ".ptr =>! wild uint8->, "Unknown signal ".len, sig, sigbuf, 32u64);
+    pass sigbuf;
+};
+
+pub func:c_psignal = int32(int32:sig, wild uint8->:label, int64->:output, wild int64->:signames,
+                            Heap->:h, Errors->:err) never fails {
+    int32:saved = err.code;
+    wild Stream->:f = raw stream(<-output);
+    if (!(raw orient(f, -1i64, err))) { err.code = saved; pass 0i32; }
+    bool:ok = true;
+    if (label != NULL && label[0i64] != 0u8) {
+        int64:len = raw c_strlen(label);
+        ok = (raw send(f, label, len, h, err)) == len
+             && (raw send(f, ": ".ptr =>! wild uint8->, 2i64, h, err)) == 2i64;
+    }
+    if (ok) {
+        uint8[32]:temp = [
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8,
+            0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
+        wild uint8->:s = raw c_strsignal(sig, signames, (@temp[0i64]) =>! wild uint8->);
         int64:len = raw c_strlen(s);
         uint8:nl = 10u8;
         if ((raw send(f, s, len, h, err)) == len) {

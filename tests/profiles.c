@@ -32,6 +32,39 @@
 #include <regex.h>
 #include <wordexp.h>
 #include <iconv.h>
+#include <alloca.h>
+#include <paths.h>
+#include <getopt.h>
+#include <ftw.h>
+#include <sys/times.h>
+#include <sys/utsname.h>
+#include <sys/statvfs.h>
+#include <sys/file.h>
+#include <sys/wait.h>
+#include <sys/resource.h>
+#include <sys/ioctl.h>
+#include <termios.h>
+#include <dirent.h>
+_Static_assert(sizeof(struct tms)==32 && sizeof(struct utsname)==390, "times and utsname layout");
+_Static_assert(sizeof(struct statvfs)==112 && offsetof(struct statvfs,f_fsid)==64 &&
+               offsetof(struct statvfs,f_flag)==72 && offsetof(struct statvfs,f_namemax)==80, "statvfs layout");
+_Static_assert(sizeof(struct option)==32 && offsetof(struct option,has_arg)==8 &&
+               offsetof(struct option,flag)==16 && offsetof(struct option,val)==24, "getopt option layout");
+_Static_assert(sizeof(struct FTW)==8 && FTW_PHYS==1 && FTW_MOUNT==2 && FTW_CHDIR==4 && FTW_DEPTH==8, "ftw layout");
+_Static_assert(P_ALL==0 && P_PID==1 && P_PGID==2 && WEXITED==4 && WSTOPPED==2 && WNOWAIT==0x01000000, "waitid");
+_Static_assert(LOCK_SH==1 && LOCK_EX==2 && LOCK_NB==4 && LOCK_UN==8, "flock constants");
+_Static_assert(sizeof(_PATH_BSHELL) && sizeof(_PATH_DEVNULL) && sizeof(_PATH_TTY), "paths");
+_Static_assert(sizeof(&times) && sizeof(&uname) && sizeof(&statvfs) && sizeof(&fstatvfs) &&
+               sizeof(&flock) && sizeof(&ftw) && sizeof(&nftw) && sizeof(&scandir) &&
+               sizeof(&alphasort) && sizeof(&getopt_long) && sizeof(&getopt_long_only) &&
+               sizeof(&waitid) && sizeof(&getpriority) && sizeof(&setpriority) &&
+               sizeof(&tcgetpgrp) && sizeof(&tcsetpgrp) && sizeof(&tcgetsid) &&
+               sizeof(&gethostname) && sizeof(&ttyname) && sizeof(&ttyname_r) &&
+               sizeof(&getlogin) && sizeof(&getlogin_r) && sizeof(&pathconf) && sizeof(&fpathconf) &&
+               sizeof(&confstr) && sizeof(&sync) && sizeof(&nice) && sizeof(&lockf) &&
+               sizeof(&posix_fadvise) && sizeof(&posix_fallocate) && sizeof(&msync) &&
+               sizeof(&mlock) && sizeof(&munlock) && sizeof(&mlockall) && sizeof(&munlockall) &&
+               sizeof(&posix_madvise), "POSIX utilities");
 _Static_assert(sizeof(regmatch_t)==16 && sizeof(regex_t)==32 && sizeof(wordexp_t)==24, "Unix text layout");
 #if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || _POSIX_C_SOURCE >= 199506L || _XOPEN_SOURCE >= 500
 _Static_assert(sizeof(&getgrnam_r) && sizeof(&getpwuid_r), "reentrant lookup");
@@ -113,6 +146,10 @@ int pthread_condattr_getclock, pthread_condattr_setclock;
 /* These incompatible declarations should only compile when names are hidden. */
 #ifndef _GNU_SOURCE
 int pthread_getattr_np;
+int mempcpy, memrchr, wait3, wait4, vfork, madvise, ffs, siginterrupt, posix_openpt, grantpt, unlockpt, ptsname;
+#ifdef MADV_NORMAL
+#error MADV_NORMAL leaked
+#endif
 #ifdef PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP
 #error GNU mutex initializer leaked
 #endif
@@ -128,16 +165,22 @@ int strptime_l, strtol_l, strtoul_l, strtoll_l, strtoull_l, strtof_l, strtod_l, 
 #endif
 int clearenv, getpagesize, putenv, mkostemp;
 #if _POSIX_C_SOURCE >= 202405L
-_Static_assert(sizeof(&asprintf) && sizeof(&vasprintf) && sizeof(&pipe2) && sizeof(&dup3),
+_Static_assert(sizeof(&asprintf) && sizeof(&vasprintf) && sizeof(&pipe2) && sizeof(&dup3) &&
+               sizeof(&strchrnul) && sizeof(&ptsname_r),
                "POSIX 2024 extensions");
 _Static_assert(MAP_ANONYMOUS == 32, "POSIX 2024 anonymous mappings");
 #else
-int asprintf, vasprintf, pipe2, dup3;
+int asprintf, vasprintf, pipe2, dup3, strchrnul, ptsname_r;
 #ifdef MAP_ANONYMOUS
 #error anonymous mapping leaked
 #endif
 #endif
 #else
+_Static_assert(sizeof(&mempcpy) && sizeof(&memrchr) && sizeof(&strchrnul) && sizeof(&ffs) &&
+               sizeof(&wait3) && sizeof(&wait4) && sizeof(&vfork) && sizeof(&madvise) &&
+               sizeof(&siginterrupt) && sizeof(&posix_openpt) && sizeof(&grantpt) &&
+               sizeof(&unlockpt) && sizeof(&ptsname) && sizeof(&ptsname_r), "GNU POSIX utilities");
+_Static_assert(offsetof(struct utsname, domainname) == 325 && MADV_NORMAL == 0 && _NSIG == 65, "GNU utsname and madvise");
 _Static_assert(sizeof(&pthread_getattr_np) && sizeof(pthread_attr_t)==40, "thread attributes");
 _Static_assert(sizeof(char8_t)==1 && sizeof(&c8rtomb) && sizeof(&mbrtoc8), "UTF-8 units");
 _Static_assert(sizeof(&wcwidth) && sizeof(&wmempcpy) && sizeof(&wcschrnul), "wide extensions");
@@ -159,12 +202,20 @@ int strcoll_l, strxfrm_l, strcasecmp_l, strncasecmp_l, strerror_l, strftime_l, i
 #error POSIX locale names leaked
 #endif
 int dprintf, vdprintf, strerror_r, popen, pclose, sigaction, sigprocmask, localtime_r, clock_gettime;
+int stpcpy, stpncpy, strsignal, memccpy, ctermid, killpg, sigwait, sigwaitinfo, sigtimedwait, psignal;
+#if defined(NSIG) || defined(L_ctermid)
+#error POSIX signal or ctermid macro leaked
+#endif
 int fdopen, fileno, getdelim, getline, fmemopen, open_memstream, mkstemp, mkdtemp;
 int setenv, unsetenv, posix_memalign, strdup, strndup, strnlen, strtok_r;
 #ifdef SSIZE_MAX
 #error POSIX limit leaked
 #endif
 #else
+_Static_assert(NSIG == 65 && L_ctermid == 9, "POSIX signal and ctermid macros");
+_Static_assert(sizeof(&stpcpy) && sizeof(&stpncpy) && sizeof(&strsignal) && sizeof(&memccpy) &&
+               sizeof(&ctermid) && sizeof(&killpg) && sizeof(&sigwait) &&
+               sizeof(&sigwaitinfo) && sizeof(&sigtimedwait) && sizeof(&psignal), "POSIX 2008 utilities");
 _Static_assert(sizeof(&flockfile) && sizeof(&ftrylockfile) && sizeof(&funlockfile), "stream locks");
 _Static_assert(sizeof(&getc_unlocked) && sizeof(&getchar_unlocked) && sizeof(&putc_unlocked) && sizeof(&putchar_unlocked), "unlocked I/O");
 _Static_assert(sizeof(&wcsftime_l) && sizeof(&wcsdup) && sizeof(&mbsnrtowcs) && sizeof(&wcsnrtombs), "POSIX wide strings");

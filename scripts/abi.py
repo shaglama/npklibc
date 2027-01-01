@@ -103,13 +103,17 @@ SIGNATURES = {
         "memcpy": "ptr ptr ptr i64", "memmove": "ptr ptr ptr i64",
         "memset": "ptr ptr i32 i64", "memcmp": "i32 ptr ptr i64",
         "memchr": "ptr ptr i32 i64",
+        "mempcpy": "ptr ptr ptr i64", "memccpy": "ptr ptr ptr i32 i64",
+        "memrchr": "ptr ptr i32 i64",
     },
     "strings": {
         "strlen": "i64 ptr", "strnlen": "i64 ptr i64",
         "strcoll": "i32 ptr ptr", "strxfrm": "i64 ptr ptr i64",
         "strcmp": "i32 ptr ptr", "strncmp": "i32 ptr ptr i64",
         "strchr": "ptr ptr i32", "strrchr": "ptr ptr i32",
+        "strchrnul": "ptr ptr i32",
         "strcpy": "ptr ptr ptr", "strncpy": "ptr ptr ptr i64",
+        "stpcpy": "ptr ptr ptr", "stpncpy": "ptr ptr ptr i64",
     },
     "ctype": dict.fromkeys(
         "isalnum isalpha isblank iscntrl isdigit isgraph islower isprint "
@@ -172,6 +176,7 @@ SIGNATURES = {
     "util": {
         "abs": "i32 i32", "labs": "i64 i64", "div": "i64 i32 i32",
         "__npk_quotient": "i64 i64 i64 ptr", "srand": "void i32:seed", "rand": "i32:seed",
+        "ffs": "i32 i32",
     },
     "order": {
         "__npk_sort_step": "i32 ptr addr i64 i64 i32",
@@ -346,6 +351,8 @@ SIGNATURES = {
     "diagnostics": {
         "strerror": "ptr i32:messages scratch", "strerror_r": "ptr i32 ptr i64:messages",
         "__xpg_strerror_r": "i32 i32 ptr i64:messages", "perror": "void ptr:stderr messages heap errno",
+        "strsignal": "ptr i32:signames sigbuf",
+        "psignal": "void i32 ptr:stderr signames heap errno",
     },
     "scan": {
         **{prefix + "scanf": "i32 addr addr ptr:encoding streams work fp errno"
@@ -405,9 +412,15 @@ SIGNATURES = {
         "realpath": "addr ptr addr:heap errno",
         "basename": "ptr ptr:dot",
         "dirname": "ptr ptr:dot",
+        "alphasort": "i32 ptr ptr",
+        "__npk_scandir_step": "i32 ptr ptr i32 i32 i32 ptr:heap errno",
+    },
+    "walk": {
+        "__npk_nftw_step": "i32 ptr ptr i32 i32 i32 ptr ptr i32:heap errno",
     },
     "match": {
         "getopt": "i32 i32 ptr ptr:optarg optind opterr optopt optpos",
+        "__npk_getopt_long": "i32 i32 ptr ptr ptr ptr i32:optarg optind opterr optopt optpos optskip environ &posix_key",
         "fnmatch": "i32 ptr ptr i32",
         "strcasecmp": "i32 ptr ptr",
         "strncasecmp": "i32 ptr ptr i64",
@@ -450,6 +463,11 @@ SIGNATURES = {
         "raise": "i32 i32:errno",
         "sigaction": "i32 i32 ptr ptr:npk_handlers &npk_deliver &npk_restore __npk_shared errno",
         "signal": "addr i32 addr:npk_handlers &npk_deliver &npk_restore __npk_shared errno",
+        "killpg": "i32 i32 i32:errno",
+        "siginterrupt": "i32 i32 i32:npk_handlers &npk_deliver &npk_restore __npk_shared errno",
+        "sigtimedwait": "i32 ptr ptr ptr:errno",
+        "sigwaitinfo": "i32 ptr ptr:errno",
+        "sigwait": "i32 ptr ptr:errno",
     },
     "execute": {
         "execv": "i32 addr addr:environ errno",
@@ -489,6 +507,33 @@ SIGNATURES = {
         "cfsetospeed": "i32 ptr i32:errno",
         "sysconf": "i64 i32:errno",
     },
+    "posix": {
+        "nice": "i32 i32:errno",
+        "tcgetpgrp": "i32 i32:errno",
+        "tcsetpgrp": "i32 i32 i32:errno",
+        "tcgetsid": "i32 i32:errno",
+        "gethostname": "i32 ptr i64:errno",
+        "ttyname_r": "i32 i32 ptr i64:errno",
+        "ttyname": "ptr i32:ttybuf errno",
+        "ctermid": "ptr ptr:devtty",
+        "getlogin_r": "i32 ptr i64:environ heap current &__npk_passwd_path &logname_key",
+        "getlogin": "ptr:loginbuf environ heap current &__npk_passwd_path &logname_key",
+        "posix_openpt": "i32 i32:errno",
+        "grantpt": "i32 i32:errno",
+        "unlockpt": "i32 i32:errno",
+        "ptsname_r": "i32 i32 ptr i64:errno",
+        "ptsname": "ptr i32:ptsbuf errno",
+        "statvfs": "i32 ptr ptr:errno",
+        "fstatvfs": "i32 i32 ptr:errno",
+        "pathconf": "i64 ptr i32:errno",
+        "fpathconf": "i64 i32 i32:errno",
+        "confstr": "i64 i32 ptr i64:errno",
+        "lockf": "i32 i32 i32 i64:errno",
+        "posix_fadvise": "i32 i32 i64 i64 i32:errno",
+        "posix_fallocate": "i32 i32 i64 i64:errno",
+        "posix_madvise": "i32 addr i64 i32:errno",
+        "sync": "void",
+    },
     "vdso": {"__npk_resolve_clock": "addr addr ptr"},
     "io": {
         "sched_setparam": "i32 i32 ptr",
@@ -507,6 +552,20 @@ SIGNATURES = {
         "mq_timedsend": "i32 i32 ptr i64 i32 ptr",
         "mq_receive": "i64 i32 ptr i64 ptr",
         "mq_timedreceive": "i64 i32 ptr i64 ptr ptr",
+        "times": "i64 ptr",
+        "uname": "i32 ptr",
+        "wait4": "i32 i32 ptr i32 ptr",
+        "wait3": "i32 ptr i32 ptr",
+        "waitid": "i32 i32 i32 ptr i32",
+        "flock": "i32 i32 i32",
+        "msync": "i32 addr i64 i32",
+        "mlock": "i32 addr i64",
+        "munlock": "i32 addr i64",
+        "mlockall": "i32 i32",
+        "munlockall": "i32",
+        "madvise": "i32 addr i64 i32",
+        "getpriority": "i32 i32 i32",
+        "setpriority": "i32 i32 i32 i32",
         "pread": "i64 i32 ptr i64 i64", "pwrite": "i64 i32 ptr i64 i64",
         "readv": "i64 i32 ptr i32", "writev": "i64 i32 ptr i32",
         "preadv": "i64 i32 ptr i32 i64", "pwritev": "i64 i32 ptr i32 i64",
@@ -646,7 +705,8 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None, unlock
                 "__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_cleanup_take", "__npk_cancel_finish",
                 "__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
                 "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
-                "__npk_find_step", "__npk_glob_step", "__npk_resolve_clock", "__npk_clock_syscall"}
+                "__npk_find_step", "__npk_glob_step", "__npk_scandir_step", "__npk_nftw_step",
+                "__npk_getopt_long", "__npk_resolve_clock", "__npk_clock_syscall"}
     private_ipc = module in {"async_io", "ipc"} and name.startswith("__npk_")
     scope = "internal " if name.startswith("vexec") or name in internal or private_ipc else ""
     if name == "__npk_dl_pin":
@@ -736,7 +796,7 @@ finish:""")
     if name in {"getaddrinfo", "getnameinfo", "pthread_cancel", "pthread_setcancelstate", "pthread_setcanceltype", "pthread_testcancel",
                 "pthread_join", "thrd_join", "aio_suspend", "__npk_aio_end", "sem_wait", "sem_timedwait", "sem_clockwait",
                 "pthread_cond_wait", "pthread_cond_timedwait", "pthread_cond_clockwait",
-                "cnd_wait", "cnd_timedwait"}:
+                "cnd_wait", "cnd_timedwait", "sigtimedwait", "sigwaitinfo", "sigwait", "lockf"}:
         print("""  %status = extractvalue { i32, i32 } %r, 0
   %cancel = icmp eq i32 %status, -4095
   br i1 %cancel, label %unwind, label %normal
@@ -755,7 +815,7 @@ normal:""")
     print("failed:")
     if module in ("io", "net"):
         if name in {"read", "write", "__npk_openat", "creat", "__npk_fcntl", "fsync", "fdatasync",
-                    "nanosleep", "pause", "sigsuspend", "tcdrain", "wait", "waitpid",
+                    "nanosleep", "pause", "sigsuspend", "tcdrain", "wait", "waitpid", "wait3", "wait4", "waitid", "msync",
                     "pread", "pwrite", "readv", "writev", "preadv", "pwritev", "preadv2", "pwritev2",
                     "mq_send", "mq_timedsend", "mq_receive", "mq_timedreceive",
                     "sendmsg", "recvmsg", "sendmmsg", "recvmmsg",
@@ -812,6 +872,20 @@ def error_table():
     if [i for i, p in enumerate(messages) if p == "ptr null"] != [41, 58]:
         sys.exit("unexpected gaps in Linux errno table")
     print(f"@messages = internal constant [134 x ptr] [{', '.join(messages)}]")
+
+
+def signal_table():
+    names = ["ptr null"] * 32
+    for line in Path("src/x86_64/signals.txt").read_text().splitlines():
+        key, text = line.split(" ", 1)
+        code = int(key)
+        if not text.isascii() or '"' in text or "\\" in text or code < 1 or code > 31 or names[code] != "ptr null":
+            sys.exit(f"invalid signal entry {key}")
+        print(f'@sigmsg{code} = private constant [{len(text)+1} x i8] c"{text}\\00"')
+        names[code] = f"ptr @sigmsg{code}"
+    if any(p == "ptr null" for p in names[1:]):
+        sys.exit("missing entry in Linux signal table")
+    print(f"@signames = internal constant [32 x ptr] [{', '.join(names)}]")
 
 
 
@@ -915,9 +989,10 @@ def emit(unit, ir):
         wide_abi.tables()
     if unit == "core":
         modules = ["core", "resolver", "legacy_db", "accounts", "convert", "regex", "words", "heap", "env", "wstrings", "text", "files", "stdio", "wio", "extended", "render", "scan",
-                   "diagnostics", "directory", "match", "expand", "clocks",
-                   "signals", "execute", "spawn", "resources"]
+                   "diagnostics", "directory", "walk", "match", "expand", "clocks",
+                   "signals", "execute", "spawn", "resources", "posix"]
         for struct, shape in {
+            "walk.WalkState": ", ".join(["i64"] * 16),
             "words.Words": "i64, i64, i64",
             "regex.Program": "i64, i64, i64, i64",
             "accounts.Group": "i64, i64, i32, i64",
@@ -954,6 +1029,13 @@ def emit(unit, ir):
                  "Regular expression resource limit", "Invalid repetition", "Unknown error"])
         db_table("home_key", ["HOME"], 8)
         db_table("ifs_key", ["IFS"], 8)
+        db_table("logname_key", ["LOGNAME"], 8)
+        db_table("posix_key", ["POSIXLY_CORRECT"], 16)
+        print('@devtty = internal constant [9 x i8] c"/dev/tty\\00"')
+        print("@sigbuf = internal thread_local(initialexec) global [32 x i8] zeroinitializer")
+        print("@ttybuf = internal thread_local(initialexec) global [256 x i8] zeroinitializer")
+        print("@ptsbuf = internal thread_local(initialexec) global [32 x i8] zeroinitializer")
+        print("@loginbuf = internal thread_local(initialexec) global [256 x i8] zeroinitializer")
         db_table("__npk_passwd_path", ["/etc/passwd"], 32, "weak hidden")
         db_table("__npk_group_path", ["/etc/group"], 32, "weak hidden")
         for name in ("pwdb", "grdb"):
@@ -982,6 +1064,7 @@ def emit(unit, ir):
         print("@opterr = global i32 1")
         print("@optopt = global i32 63")
         print("@optpos = internal global i64 0")
+        print("@optskip = internal global i32 0")
         print("@npk_handlers = external global [65 x ptr]")
         print("declare void @npk_deliver()")
         print("declare void @npk_restore()")
@@ -991,6 +1074,7 @@ def emit(unit, ir):
         print(r'@shell = internal constant [30 x i8] c"/bin/sh\00-c\00PATH\00/bin:/usr/bin\00"')
         standard_streams(ir)
         error_table()
+        signal_table()
         if '%"npk.files.Errors" = type { i32, i32 }' not in ir:
             sys.exit("unexpected errno layout")
         print("@environ = external global ptr")

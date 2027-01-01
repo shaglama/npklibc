@@ -1,5 +1,6 @@
 #ifndef NPKLIBC_TERMIOS_H
 #define NPKLIBC_TERMIOS_H
+#include <sys/types.h>
 typedef unsigned char cc_t;
 typedef unsigned int tcflag_t, speed_t;
 #define NCCS 19
@@ -93,6 +94,7 @@ int tcflush(int, int);
 int tcflow(int, int);
 int tcdrain(int);
 int tcsendbreak(int, int);
+pid_t tcgetsid(int);
 speed_t cfgetispeed(const struct termios *);
 speed_t cfgetospeed(const struct termios *);
 int cfsetispeed(struct termios *, speed_t);

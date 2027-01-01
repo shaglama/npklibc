@@ -30,3 +30,14 @@ pub func:c_rand = int32(wild uint32->:state) never fails {
     }
     pass 0i32;
 };
+
+pub func:c_ffs = int32(int32:n) never fails {
+    if (n == 0i32) { pass 0i32; }
+    uint32:u = n =>! uint32;
+    int32:bit = 1i32;
+    while ((u & 1u32) == 0u32) unbounded {
+        u = u >> 1u32;
+        bit = bit + 1i32;
+    }
+    pass bit;
+};

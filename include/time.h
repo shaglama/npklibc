@@ -2,7 +2,7 @@
 #define NPKLIBC_TIME_H
 #include <stddef.h>
 #include <bits/timespec.h>
-typedef long clock_t;
+#include <bits/clock.h>
 #define CLOCKS_PER_SEC 1000000L
 #define TIME_UTC 1
 struct tm {

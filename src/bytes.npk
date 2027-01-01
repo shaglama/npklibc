@@ -86,3 +86,31 @@ pub func:c_memchr = wild uint8->(wild uint8->:s, int32:c, uint64:n) never fails 
     }
     pass NULL;
 };
+
+pub func:c_mempcpy = wild uint8->(wild uint8->:dst, wild uint8->:src, int64:n) never fails {
+    discard(raw c_memcpy(dst, src, n));
+    pass @dst[n];
+};
+
+pub func:c_memccpy = wild uint8->(wild uint8->:dst, wild uint8->:src, int32:c, uint64:n) never fails {
+    uint8:b = (c & 255i32) =>! uint8;
+    int64:i = 0i64;
+    while ((i =>! uint64) < n) unbounded {
+        uint8:v = src[i];
+        dst[i] = v;
+        i = i + 1i64;
+        if (v == b) { pass @dst[i]; }
+    }
+    pass NULL;
+};
+
+pub func:c_memrchr = wild uint8->(wild uint8->:s, int32:c, uint64:n) never fails {
+    uint8:b = (c & 255i32) =>! uint8;
+    uint64:rem = n;
+    while (rem > 0u64) unbounded {
+        rem = rem - 1u64;
+        int64:idx = rem =>! int64;
+        if (s[idx] == b) { pass @s[idx]; }
+    }
+    pass NULL;
+};

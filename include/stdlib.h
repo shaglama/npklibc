@@ -79,6 +79,15 @@ int mkostemp(char *, int);
 #if defined(_GNU_SOURCE) || defined(_XOPEN_SOURCE) || defined(_DEFAULT_SOURCE)
 char *realpath(const char *restrict, char *restrict);
 #endif
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 600)
+int posix_openpt(int);
+int grantpt(int);
+int unlockpt(int);
+char *ptsname(int);
+#endif
+#if defined(_GNU_SOURCE) || (defined(_POSIX_C_SOURCE) && _POSIX_C_SOURCE >= 202405L) || (defined(_XOPEN_SOURCE) && _XOPEN_SOURCE >= 800)
+int ptsname_r(int, char *, size_t);
+#endif
 int system(const char *);
 double atof(const char *);
 float strtof(const char *restrict, char **restrict);
