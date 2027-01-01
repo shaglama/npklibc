@@ -21,7 +21,7 @@ pub func:c_globfree = int32(Paths->:g, Heap->:h) never fails {
     pass 0i32;
 };
 
-func:add = bool(Paths->:g, int64:p, Heap->:h, Errors->:err) never fails {
+pub func:push_path = bool(Paths->:g, int64:p, Heap->:h, Errors->:err) never fails {
     if (p == 0i64) { pass false; }
     if (g.offset < 0i64 || g.offset > 17592186044414i64 - g.count) { drop dispose(h, p); pass false; }
     int64:at = g.count + g.offset;
@@ -57,7 +57,7 @@ func:join = int32(wild uint8->:prefix, wild uint8->:name, bool:directory, bool:l
             Result<int64>:exists = sys(262i64, -100i64, p, @st[0i64], 256i64);
             if (exists.is_error) { drop dispose(h, p); pass 0i32; }
             if ((flags & 2i32) == 0i32) {
-                if (!(raw add(out, p, h, err))) { pass 1i32; }
+                if (!(raw push_path(out, p, h, err))) { pass 1i32; }
                 pass 0i32;
             }
         }
@@ -67,7 +67,7 @@ func:join = int32(wild uint8->:prefix, wild uint8->:name, bool:directory, bool:l
             path[n + m + 1i64] = 0u8;
         } else if (directory) { drop dispose(h, p); pass 0i32; }
     }
-    if (!(raw add(out, p, h, err))) { pass 1i32; }
+    if (!(raw push_path(out, p, h, err))) { pass 1i32; }
     pass 0i32;
 };
 
@@ -130,8 +130,8 @@ func:begin = int32(Cursor->:s, wild uint8->:pat, int32:flags, Paths->:out, Heap-
     if (s.pattern == 0i64) { pass 1i32; }
     while (pat[s.i] == 47u8) unbounded { s.i = s.i + 1i64; }
     if (pat[s.i] == 0u8) {
-        if (s.i != 0i64 && !(raw add(out, raw c_strdup(pat, h, @err.code), h, err))) { pass 1i32; }
-    } else if (!(raw add(@s.cur, raw c_strndup(pat, s.i =>! uint64, h, @err.code), h, err))) { pass 1i32; }
+        if (s.i != 0i64 && !(raw push_path(out, raw c_strdup(pat, h, @err.code), h, err))) { pass 1i32; }
+    } else if (!(raw push_path(@s.cur, raw c_strndup(pat, s.i =>! uint64, h, @err.code), h, err))) { pass 1i32; }
     pass 0i32;
 };
 
@@ -186,7 +186,7 @@ pub func:c_glob_step = int32(Cursor->:s, wild uint8->:pat, int32:flags, Paths->:
     int64:old_count = s.before;
     if (out.count == old_count) {
         if ((flags & 16i32) == 0i32) { pass 3i32; }
-        if (!(raw add(out, raw c_strdup(pat, h, @err.code), h, err))) { pass 1i32; }
+        if (!(raw push_path(out, raw c_strdup(pat, h, @err.code), h, err))) { pass 1i32; }
     }
     if ((flags & 4i32) == 0i32) {
         wild int64->:v = #wild_ptr<int64>(out.items);

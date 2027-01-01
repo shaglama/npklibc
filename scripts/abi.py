@@ -10,6 +10,16 @@ import wide_abi
 SIGNATURES = {
     "loader": {"__npk_load": "i64 addr i64 i64 i64"},
     "relocate": {"__npk_relocate": "i64 ptr i64 i64 ptr"},
+    "words": {
+        "wordexp": "i32 addr ptr i32:environ &dot &home_key &ifs_key &__npk_passwd_path heap current errno",
+        "wordfree": "void ptr:heap",
+    },
+    "regex": {
+        "regcomp": "i32 ptr addr i32:encoding heap",
+        "regexec": "i32 ptr addr i64 ptr i32:heap",
+        "regerror": "i64 i32 addr addr i64:&regex_errors",
+        "regfree": "void ptr:heap",
+    },
     "convert": {
         "iconv_open": "addr addr addr:heap errno",
         "iconv": "i64 addr ptr ptr ptr ptr:codepages errno",
@@ -860,10 +870,12 @@ def emit(unit, ir):
         locale_abi.tables(words.split())
         wide_abi.tables()
     if unit == "core":
-        modules = ["core", "resolver", "legacy_db", "accounts", "convert", "heap", "env", "wstrings", "text", "files", "stdio", "wio", "extended", "render", "scan",
+        modules = ["core", "resolver", "legacy_db", "accounts", "convert", "regex", "words", "heap", "env", "wstrings", "text", "files", "stdio", "wio", "extended", "render", "scan",
                    "diagnostics", "directory", "match", "expand", "clocks",
                    "signals", "execute", "spawn", "resources"]
         for struct, shape in {
+            "words.Words": "i64, i64, i64",
+            "regex.Program": "i64, i64, i64, i64",
             "accounts.Group": "i64, i64, i32, i64",
             "accounts.Database": "i64, i64",
             "accounts.Entry": "i64, i64, i32, i32, i64, i64, i64",
@@ -891,6 +903,13 @@ def emit(unit, ir):
                     scalar = 0x110000
                 mappings.append(f"i32 {scalar}")
         print(f"@codepages = internal constant [{len(mappings)} x i32] [{', '.join(mappings)}]")
+        db_table("regex_errors", ["Success", "No match", "Invalid regular expression",
+                 "Invalid collating element", "Invalid character class", "Trailing backslash",
+                 "Invalid back reference", "Unmatched bracket", "Unmatched parenthesis",
+                 "Unmatched brace", "Invalid repetition bounds", "Invalid range",
+                 "Regular expression resource limit", "Invalid repetition", "Unknown error"])
+        db_table("home_key", ["HOME"], 8)
+        db_table("ifs_key", ["IFS"], 8)
         db_table("__npk_passwd_path", ["/etc/passwd"], 32, "weak hidden")
         db_table("__npk_group_path", ["/etc/group"], 32, "weak hidden")
         for name in ("pwdb", "grdb"):

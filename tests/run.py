@@ -36,6 +36,7 @@ getpwuid_r getpwuid getpwnam_r getpwnam setpwent endpwent getpwent_r getpwent fg
 getgrgid_r getgrgid getgrnam_r getgrnam setgrent endgrent getgrent_r getgrent fgetgrent_r fgetgrent putgrent
 __npk_passwd_path __npk_group_path getgrouplist setgroups initgroups
 iconv_open iconv iconv_close
+regcomp regexec regerror regfree wordexp wordfree
 getaddrinfo freeaddrinfo getnameinfo gai_strerror __npk_dbpaths
 gethostbyname gethostbyname2 gethostbyaddr __h_errno_location hstrerror getservbyname getservbyport
 pread pwrite readv writev preadv pwritev preadv2 pwritev2 pread64 pwrite64 preadv64 pwritev64 preadv64v2 pwritev64v2
@@ -542,6 +543,6 @@ def system(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, unix_checks.exercise, modules, binding, loader, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, locale_checks.exercise, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

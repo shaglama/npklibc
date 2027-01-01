@@ -72,6 +72,8 @@ static void databases(void)
     count=4;
     CHECK(getgrouplist("bob",11,ids,&count)==1 && count==1 && ids[0]==11 && ids[4]==101);
     CHECK(!unlink("group"));
+    CHECK(initgroups("ana",11)==-1 && errno==ENOENT);
+    CHECK(setgroups(65537,NULL)==-1 && (errno==EPERM || errno==EINVAL));
     errno=EDOM;
     CHECK(getgrgid_r(11,&v,buf,sizeof buf,&result)==ENOENT && !result && errno==EDOM);
     CHECK(!getgrent() && errno==ENOENT);

@@ -67,7 +67,7 @@ pub func:c_getopt = int32(int32:argc, wild int64->:argv, wild uint8->:spec,
     pass is (quiet && missing) : 58i32 : 63i32;
 };
 
-func:category = bool(wild uint8->:p, int32:c) never fails {
+pub func:category = bool(wild uint8->:p, int32:c) never fails {
     if ((raw c_strncmp(p, "alnum:]".ptr =>! wild uint8->, 7u64)) == 0i32) { pass (raw c_isalnum(c)) != 0i32; }
     if ((raw c_strncmp(p, "alpha:]".ptr =>! wild uint8->, 7u64)) == 0i32) { pass (raw c_isalpha(c)) != 0i32; }
     if ((raw c_strncmp(p, "blank:]".ptr =>! wild uint8->, 7u64)) == 0i32) { pass (raw c_isblank(c)) != 0i32; }

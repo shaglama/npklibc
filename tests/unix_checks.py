@@ -7,6 +7,8 @@ from cc import compile_c
 
 
 def fixtures(root):
+    for leaf in ("fb.txt","fa.txt",".fa.txt"):
+        (root/leaf).touch()
     (root/"passwd").write_bytes(b"# comment\nbad\nana:x:100:11:Ana #1:/a:/bin/sh\nbob::101:21::/:")
     (root/"group").write_bytes(
         b"# note\nwrong:x::\nbad:x:4294967296:ana\nextra:x:12:ana:extra\n"
@@ -17,18 +19,19 @@ def fixtures(root):
 def exercise(root, suite=False):
     level = "O2" if suite else root.name
     targets = [("npklibc","npkcee")] if suite else [("npklibc","gcc"),("npklibc","clang")]
-    for name in ("groups","convert"):
+    for name in ("groups","convert","regex","words"):
         expected = None
         for lib,cc in [("glibc","gcc"),("musl","gcc")]+targets:
             out = root/f"{name}-{lib}-{cc}"
             compile_c(f"tests/{name}.c",out,lib,level,cc=cc,flags=["-DNPK"] if lib=="npklibc" else [])
             with TemporaryDirectory(dir=root) as tmp:
                 fixtures(Path(tmp))
-                p = subprocess.run([out.absolute()],cwd=tmp,env={"LC_ALL":"C"},timeout=15,capture_output=True)
+                p = subprocess.run([out.absolute()],cwd=tmp,env={"LC_ALL":"C","VALUE":"one two","HOME":"/home/demo"},timeout=15,capture_output=True)
             if p.returncode or p.stderr or not p.stdout:
                 raise SystemExit(f"{out} failed ({p.returncode}, {p.stderr[:120]!r})")
             if expected is None:
                 expected = p.stdout
             if p.stdout!=expected:
-                raise SystemExit(f"{out} differs from glibc ({p.stdout[:80]!r})")
+                i = next((i for i,(x,y) in enumerate(zip(p.stdout,expected)) if x!=y),min(len(expected),len(p.stdout)))
+                raise SystemExit(f"{out} differs from glibc at byte {i} ({p.stdout[i:i+48]!r} vs {expected[i:i+48]!r})")
         print(f"{root} {name} matched all {len(expected)} bytes",flush=True)
