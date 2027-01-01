@@ -9,6 +9,7 @@ pub struct:Object = {
     int64:path; int64:name; int64:parent;
     int64:dev; int64:ino;
     int64[38]:tags; int64:seen; int64:gnu;
+    int64:buckets; int64:chains; int64:modulus; int64:first;
     int64:symbols; int64:strings; int64:strsize;
     int64:tls_size; int64:tls_distance;
 };
@@ -25,7 +26,8 @@ func:header = int64(int64:base, int64:file_size) never fails {
     wild uint16->:e = #wild_ptr<uint16>(base);
     wild int64->:h = #wild_ptr<int64>(base);
     if (e[0i64] != 17791u16 || e[1i64] != 17996u16 || e[2i64] != 258u16 ||
-        e[8i64] != 3u16 || e[9i64] != 62u16 || h[4i64] != 64i64 ||
+        (e[3i64] & 255u16) != 1u16 || e[8i64] != 3u16 || e[9i64] != 62u16 ||
+        e[10i64] != 1u16 || e[11i64] != 0u16 || h[4i64] != 64i64 ||
         e[26i64] != 64u16 || e[27i64] != 56u16) { pass 0i64; }
     int64:n = e[28i64] => int64;
     if (n > 128i64 || 64i64 + n*56i64 > file_size) { pass 0i64; }

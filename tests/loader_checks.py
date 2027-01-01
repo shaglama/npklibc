@@ -93,8 +93,12 @@ def graph(root, folder, ld, compile_obj):
     library(ld, left, objects["LEFT"], right, counter, runpath="$ORIGIN")
     alias.unlink()
     os.link(counter, alias)
+    # GNU ld can set GNU_HASH symoffset to one for an import-only
+    # object even when the last relocation references a higher index.
+    importer = folder/"import.so"
+    library(ld, importer, compile_obj("graph", "-DIMPORT", suffix="import"), flags=["--hash-style=gnu"])
     path = folder/"cycle"
-    program(root, ld, path, objects["APP"], left, search="$ORIGIN:$ORIGIN/..")
+    program(root, ld, path, objects["APP"], left, importer, search="$ORIGIN:$ORIGIN/..")
     launch(path, "cyclic graph and inode identity", b"")
 
 
@@ -106,6 +110,7 @@ def malformed(path, leaf):
     original = leaf.read_bytes()
     ph = headers(leaf)
     dynamic = next(p for _, p in ph if p[0] == 2)
+    tls = next(i for i, p in ph if p[0] == 7)
     loads = [(i, p) for i, p in ph if p[0] == 1]
     tags = {}
     for i in range(dynamic[2], dynamic[2]+dynamic[5], 16):
@@ -118,12 +123,16 @@ def malformed(path, leaf):
     try:
         for label, off, value in [
             ("wrong class", 4, b"\1"), ("machine", 18, b"\3\0"),
+            ("version", 20, b"\2"),
             ("writable code", next(i for i,p in loads if p[1] == 5)+4, struct.pack("<I", 7)),
             ("bad file offset", loads[-1][0]+8, struct.pack("<Q", 1 << 55)),
             ("oversized image", loads[-1][0]+40, struct.pack("<Q", 1 << 55)),
+            ("invalid TLS alignment", tls+48, struct.pack("<Q", 3)),
+            ("invalid TLS template", tls+32, struct.pack("<Q", 1 << 40)),
             ("bad string table", tags[5][0]+8, struct.pack("<Q", 1 << 55)),
             ("bad symbol width", tags[11][0]+8, struct.pack("<Q", 32)),
             ("unsupported relocation", roff+8, struct.pack("<Q", 37)),
+            ("dynamic metadata target", roff, struct.pack("<Q", dynamic[3])),
             ("read-only target", roff, struct.pack("<Q", 8)),
         ]:
             changed = bytearray(original)
@@ -169,6 +178,8 @@ def exercise(root, suite=False):
                 library(ld, bridge, bridge_obj, leaf, runpath="${ORIGIN}/deps",
                         flags=[*extra, "--hash-style=gnu"])
                 program(root, ld, app, main, bridge, search=search, flags=extra)
+                dynamic = subprocess.check_output(["readelf", "-dW", leaf], text=True)
+                check(("(RELR)" in dynamic) == bool(extra), f"{ld} packed relocation selection")
                 launch(app, "shared startup")
                 launch(app, "RELRO", b"I", "protect", status=-signal.SIGSEGV)
                 launch(app, "environment precedence", b"I:57:41:24\nF", library_path=alt.absolute())
@@ -183,5 +194,17 @@ def exercise(root, suite=False):
             reject(app, "missing transitive dependency", "not found", leaf.name)
             library(ld, leaf, compile_obj("graph", "-DMISSING", suffix="missing"))
             reject(app, "missing symbol", "undefined symbol", "amount")
+            # A slash in DT_NEEDED bypasses even a conflicting environment entry.
+            library(ld, leaf, leaf_obj, soname="$ORIGIN/deps/libleaf.so")
+            library(ld, bridge, bridge_obj, leaf)
+            program(root, ld, app, main, bridge, search="$ORIGIN:$ORIGIN/..")
+            launch(app, "direct dependency", library_path=alt.absolute())
             graph(root, folder, ld, compile_obj)
+            for unit in ("price", "receipt"):
+                build(*flags, "-c", f"examples/{unit}.c", "-o", folder/(unit+".o"))
+            lib = folder/"libprice.so"
+            library(ld, lib, folder/"price.o")
+            demo = folder/"receipt"
+            program(root, ld, demo, folder/"receipt.o", lib, search="$ORIGIN:$ORIGIN/..")
+            launch(demo, "receipt", b"5 items, $8.00\n")
             print(f"{root} {cc} {ld} shared libc, TLS, relocations, search and cycles passed", flush=True)

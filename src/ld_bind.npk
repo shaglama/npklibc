@@ -22,6 +22,57 @@ func:defined = bool(Object->:obj, wild int64->:sym, bool:tls, Value->:out) never
     pass true;
 };
 
+// Both hashes fit in a wider accumulator. This keeps overflow checks
+// enabled even when the 32-bit GNU recurrence would wrap.
+struct:Hashes = { int64:elf; int64:gnu; };
+
+func:hashes = NIL(int64:name, Hashes->:h) never fails {
+    wild uint8->:s = #wild_ptr<uint8>(name);
+    int64:i = 0i64;
+    while (s[i] != 0u8) unbounded {
+        int64:c = s[i] => int64;
+        int64:v = h.elf*16i64+c;
+        h.elf = (v & 268435455i64) ^ ((v >> 28i64) << 4i64);
+        h.gnu = (h.gnu*33i64+c) & 4294967295i64;
+        i = i+1i64;
+    }
+    pass NIL;
+};
+
+// Return a symbol address, zero for a miss, or -1 for bad metadata.
+// A SysV chain can contain arbitrary indices. Limit even a cycle to
+// the symbol count. GNU chains advance monotonically within a bucket.
+func:find = int64(Object->:obj, int64:name, Hashes->:h) never fails {
+    wild uint32->:buckets = #wild_ptr<uint32>(obj.buckets);
+    wild uint32->:chains = #wild_ptr<uint32>(obj.chains);
+    bool:gnu = obj.first != 0i64;
+    int64:hash = is (gnu) : h.gnu : h.elf;
+    int64:j = buckets[hash % obj.modulus] => int64;
+    for (int64:i in 0i64...obj.symbols) {
+        if (j == 0i64) { pass 0i64; }
+        if (j < obj.first || j >= obj.symbols) { pass -1i64; }
+        int64:addr = obj.im.base+obj.tags[6i64]+j*24i64;
+        int64:link = chains[j-obj.first] => int64;
+        if (!gnu || (link >> 1i64) == (hash >> 1i64)) {
+            wild int64->:candidate = #wild_ptr<int64>(addr);
+            int64:info = candidate[0i64];
+            int64:scope = (info >> 36i64) & 15i64;
+            int64:visibility = (info >> 40i64) & 3i64;
+            if ((info >> 48i64) != 0i64 && (scope == 1i64 || scope == 2i64) &&
+                visibility != 1i64 && visibility != 2i64) {
+                int64:offset = info & 4294967295i64;
+                if (offset >= obj.strsize) { pass -1i64; }
+                if (raw same(obj.strings+offset,name)) { pass addr; }
+            }
+        }
+        if (gnu) {
+            if ((link & 1i64) != 0i64) { pass 0i64; }
+            j = j+1i64;
+        } else { j = link; }
+    }
+    pass -1i64;
+};
+
 func:lookup = bool(Graph->:g, Object->:obj, int64:index, bool:tls, Value->:out) never fails {
     if (index == 0i64) {
         out.size = obj.tls_size;
@@ -37,22 +88,13 @@ func:lookup = bool(Graph->:g, Object->:obj, int64:index, bool:tls, Value->:out) 
     }
     int64:name = raw name_at(obj,sym[0i64] & 4294967295i64);
     if (name == 0i64 || (binding != 1i64 && binding != 2i64)) { pass false; }
+    Hashes:h = Hashes{elf:0i64,gnu:5381i64};
+    drop hashes(name,@h);
     for (int64:i in 0i64...g.count) {
         Object->:provider = @g.objects[i];
-        int64:table = provider.im.base+provider.tags[6i64];
-        for (int64:j in 1i64...provider.symbols) {
-            wild int64->:candidate = #wild_ptr<int64>(table+j*24i64);
-            int64:info = candidate[0i64];
-            int64:scope = (info >> 36i64) & 15i64;
-            int64:visibility = (info >> 40i64) & 3i64;
-            if ((info >> 48i64) == 0i64 || (scope != 1i64 && scope != 2i64) ||
-                visibility == 1i64 || visibility == 2i64) { continue; }
-            int64:offset = info & 4294967295i64;
-            if (offset >= provider.strsize) { pass false; }
-            if (raw same(provider.strings+offset,name)) {
-                pass raw defined(provider,candidate,tls,out);
-            }
-        }
+        int64:addr = raw find(provider,name,@h);
+        if (addr < 0i64) { pass false; }
+        if (addr != 0i64) { pass raw defined(provider,#wild_ptr<int64>(addr),tls,out); }
     }
     if (binding == 2i64 && !tls) { pass true; }
     g.reason = 2i64;

@@ -1,5 +1,5 @@
-// Static x86-64 TLS, variant II. Positive offsets from FS are private.
-// Initializers live at negative offsets fixed by the static linker.
+// x86-64 startup TLS, variant II. Positive offsets from FS are private.
+// Negative offsets come from the static linker or interpreter.
 mod:tls;
 use "./start_tls.npk".*;
 

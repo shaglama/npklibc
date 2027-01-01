@@ -42,6 +42,9 @@ func:symbol_count = int64(Object->:obj) never fails {
         int64:n = h[1i64] => int64;
         int64:m = h[0i64] => int64;
         if (m == 0i64 || !(raw contains(@obj.im,at,(2i64+m+n)*4i64,4i64,-1i64))) { pass 0i64; }
+        obj.buckets = obj.im.base+at+8i64;
+        obj.chains = obj.buckets+m*4i64;
+        obj.modulus = m;
         pass n;
     }
     at = obj.gnu;
@@ -60,7 +63,17 @@ func:symbol_count = int64(Object->:obj) never fails {
         int64:v = index[i] => int64;
         if (v > last) { last = v; }
     }
-    if (last == 0i64) { pass first; }
+    obj.buckets = obj.im.base+at;
+    obj.chains = obj.buckets+buckets*4i64;
+    obj.modulus = buckets;
+    obj.first = first;
+    if (last == 0i64) {
+        // With no exports BFD may leave symoffset at one. Allow the
+        // remaining imports up to the following string table.
+        int64:extent = obj.tags[5i64]-obj.tags[6i64];
+        if (extent > 0i64 && extent/24i64 > first) { pass extent/24i64; }
+        pass first;
+    }
     if (last < first) { pass 0i64; }
     at = at + (buckets+last-first)*4i64;
     while (raw contains(@obj.im,at,4i64,4i64,-1i64)) unbounded {

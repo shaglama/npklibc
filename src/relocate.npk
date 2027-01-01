@@ -1,4 +1,5 @@
-// One kernel-mapped, zero-origin ELF64 image, before static TLS exists.
+// One zero-origin ELF64 image, before static TLS exists. The interpreter
+// also uses the segment, RELR, callback and protection checks.
 // All offsets stay in link-time coordinates until a checked access.
 mod:relocate;
 
