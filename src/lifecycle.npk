@@ -10,7 +10,7 @@ pub func:c_lifecycle = int64(int64:closing, wild Cursor->:c, Image->:image) neve
     if (image.templates == 0i64) { pass 0i64; }
     wild Layout->:plan = #wild_ptr<Layout>(image.templates);
     if (closing == 0i64) {
-        while (c.next < plan.used) unbounded {
+        while (c.next < (<-(@plan.used))) unbounded {
             wild Actions->:set = @plan.order[c.next];
             if (c.part == 0i64) {
                 c.started = c.next+1i64;

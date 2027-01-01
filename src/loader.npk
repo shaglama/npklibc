@@ -56,7 +56,7 @@ func:start = bool(Graph->:g, Layout->:plan, wild int64->:initial, int64:base) ne
     int64:len = sys(89i64,"/proc/self/exe\0".ptr =>! wild uint8->,g.paths,4096i64) ?| -1i64;
     if (len <= 0i64 || len >= 4096i64) { pass false; }
     g.count = 1i64;
-    Object->:app = @g.objects[0i64];
+    Object->:app = @g.pool.objects[0i64];
     app.path = g.paths;
     app.name = g.paths;
     app.parent = -1i64;
@@ -68,11 +68,12 @@ func:start = bool(Graph->:g, Layout->:plan, wild int64->:initial, int64:base) ne
 
 pub func:c_load = int64(wild int64->:initial, int64:base, int64:resolver, int64:absent) never fails {
     if (#size_of<Layout>() > 8192i64) { pass 0i64; }
-    int64:size = 69i64*4096i64+#size_of<Graph>();
+    int64:size = 69i64*4096i64+#size_of<Graph>()+#size_of<Workspace>();
     int64:p = sys(9i64,0i64,size,3i64,34i64,-1i64,0i64) ?| 0i64;
     if (p == 0i64) { pass 0i64; }
     Layout->:plan = (#wild_ptr<Layout>(p)) =>! Layout->;
     Graph->:g = (#wild_ptr<Graph>(p+69i64*4096i64)) =>! Graph->;
+    g.pool = (#wild_ptr<Workspace>(p+69i64*4096i64+#size_of<Graph>())) =>! Workspace->;
     g.resolver = resolver;
     g.absent = absent;
     g.temp = p+8192i64;

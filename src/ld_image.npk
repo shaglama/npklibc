@@ -17,12 +17,18 @@ pub struct:Object = {
     int64:needs; int64:needed_count; int64:versions;
 };
 
+// Keep the large indexed storage separate. Loading a scalar from Graph
+// otherwise also reads every object in unoptimized Nitpick builds.
+pub struct:Workspace = {
+    int64[64]:pending;
+    Object[64]:objects;
+};
+
 pub struct:Graph = {
     int64:count; int64:paths; int64:temp; int64:env;
     int64:reason; int64:detail; int64:match_id;
     int64:resolver; int64:absent;
-    int64[64]:pending;
-    Object[64]:objects;
+    Workspace->:pool;
 };
 
 // Valid files have Ehdr and the whole Phdr table in the first R load.
@@ -129,16 +135,17 @@ func:tls_part = bool(Object->:obj, Layout->:plan, wild int64->:p) never fails {
         p[4i64] < 0i64 || p[5i64] < p[4i64] || p[5i64] > 1073741824i64 ||
         v < 0i64 || v >= 1073741824i64 || p[1i64] < 0i64 ||
         (p[4i64] != 0i64 && !(raw contains(@obj.im,v,p[4i64],6i64,p[1i64])))) { pass false; }
-    int64:total = plan.distance + p[5i64];
-    plan.distance = total + ((0i64-v-total) & (a-1i64));
-    if (plan.distance > 1073741824i64) { pass false; }
-    if (a > plan.alignment) { plan.alignment = a; }
+    int64:total = (<-(@plan.distance)) + p[5i64];
+    int64:distance = total + ((0i64-v-total) & (a-1i64));
+    int64:index = <-(@plan.count);
+    if (distance > 1073741824i64) { pass false; }
+    if (a > (<-(@plan.alignment))) { plan.alignment = a; }
     obj.tls_size = p[5i64];
-    obj.tls_distance = plan.distance;
-    plan.parts[plan.count] = Chunk{source:obj.im.base+v, bytes:p[4i64],
-                                   distance:plan.distance, size:p[5i64]};
-    plan.count = plan.count+1i64;
-    obj.module_id = plan.count;
+    obj.tls_distance = distance;
+    plan.parts[index] = Chunk{source:obj.im.base+v, bytes:p[4i64], distance:distance, size:p[5i64]};
+    obj.module_id = index+1i64;
+    plan.count = index+1i64;
+    plan.distance = distance;
     pass true;
 };
 

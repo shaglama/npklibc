@@ -5,8 +5,17 @@ extern int base(void);
 extern int *value(void);
 static _Thread_local int n=1;
 static _Thread_local int empty;
+#ifdef NPK
+extern _Thread_local int missing __attribute__((weak));
+#endif
 int *visit(void)
 {
+#ifdef NPK
+    /* Keep the actual weak relocation observable even if the optimizer
+       assumes the address of a thread-local object is non-null. */
+    int *volatile absent=&missing;
+    if (absent) return NULL;
+#endif
     if (n++!=1 || empty++ || base()!=40 || amount!=24 || &amount!=value()) return NULL;
     return &amount;
 }

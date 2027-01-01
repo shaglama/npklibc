@@ -82,7 +82,7 @@ func:search = int64(int64:list, int64:owner, int64:name, int64:path) never fails
 };
 
 func:locate = int64(Graph->:g, int64:parent, int64:name, int64:path) never fails {
-    Object->:obj = @g.objects[parent];
+    Object->:obj = @g.pool.objects[parent];
     wild uint8->:lib = #wild_ptr<uint8>(name);
     int64:n = 0i64;
     bool:direct = false;
@@ -101,7 +101,7 @@ func:locate = int64(Graph->:g, int64:parent, int64:name, int64:path) never fails
     if (!runpath) {
         int64:i = parent;
         while (i >= 0i64) unbounded {
-            Object->:ancestor = @g.objects[i];
+            Object->:ancestor = @g.pool.objects[i];
             if ((raw tagged(ancestor,15i64)) && !(raw tagged(ancestor,29i64))) {
                 int64:file = raw search(ancestor.strings+ancestor.tags[15i64],ancestor.path,name,path);
                 if (file >= 0i64) { pass file; }
@@ -110,7 +110,7 @@ func:locate = int64(Graph->:g, int64:parent, int64:name, int64:path) never fails
         }
     }
     if (g.env != 0i64) {
-        int64:file = raw search(g.env,g.objects[0i64].path,name,path);
+        int64:file = raw search(g.env,g.pool.objects[0i64].path,name,path);
         if (file >= 0i64) { pass file; }
     }
     if (runpath) { pass raw search(obj.strings+obj.tags[29i64],obj.path,name,path); }
@@ -122,13 +122,13 @@ func:admit = bool(Graph->:g, int64:file, int64:parent, int64:name, Layout->:plan
     wild int64->:stat = #wild_ptr<int64>(g.temp);
     if ((stat[3i64] & 61440i64) != 32768i64) { pass false; }
     for (int64:i in 0i64...g.count) {
-        if (g.objects[i].dev == stat[0i64] && g.objects[i].ino == stat[1i64]) {
+        if (g.pool.objects[i].dev == stat[0i64] && g.pool.objects[i].ino == stat[1i64]) {
             g.match_id = i;
             pass true;
         }
     }
     if (g.count >= 64i64) { pass false; }
-    Object->:obj = @g.objects[g.count];
+    Object->:obj = @g.pool.objects[g.count];
     obj.path = g.paths+g.count*4096i64;
     obj.name = name;
     obj.parent = parent;
@@ -146,7 +146,7 @@ func:needed = bool(Graph->:g, int64:parent, int64:name, Layout->:plan) never fai
     wild uint8->:s = #wild_ptr<uint8>(name);
     if (s[0i64] == 0u8) { pass false; }
     for (int64:i in 0i64...g.count) {
-        Object->:prev = @g.objects[i];
+        Object->:prev = @g.pool.objects[i];
         if ((raw same(prev.name,name)) ||
             ((raw tagged(prev,14i64)) && (raw same(prev.strings+prev.tags[14i64],name)))) {
             g.match_id = i;
@@ -165,7 +165,7 @@ func:needed = bool(Graph->:g, int64:parent, int64:name, Layout->:plan) never fai
 pub func:dependencies = bool(Graph->:g, Layout->:plan) never fails {
     int64:i = 0i64;
     while (i < g.count) unbounded {
-        Object->:obj = @g.objects[i];
+        Object->:obj = @g.pool.objects[i];
         wild int64->:tags = #wild_ptr<int64>(obj.im.base+obj.im.dynamic);
         for (int64:j in 0i64...(obj.im.bytes/16i64)) {
             int64:k = tags[2i64*j];

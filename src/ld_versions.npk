@@ -70,7 +70,7 @@ func:definitions = bool(Object->:obj) never fails {
 func:dependency = int64(Graph->:g, Object->:obj, int64:name) never fails {
     for (int64:i in 0i64...obj.edge_count) {
         int64:k = obj.edges[i];
-        Object->:lib = @g.objects[k];
+        Object->:lib = @g.pool.objects[k];
         if ((raw same(lib.name,name)) || ((raw tagged(lib,14i64)) &&
             (raw same(lib.strings+lib.tags[14i64],name)))) { pass k; }
     }
@@ -116,7 +116,7 @@ func:requirements = bool(Graph->:g, Object->:obj) never fails {
             int64:step = a[3i64] => int64;
             if (index < 2i64 || names[index] != 0i64 || name == 0i64 ||
                 (step == 0i64) != (j+1i64 == n) || (step > 0i64 && step < 16i64)) { pass false; }
-            if ((a[1i64] & 2u32) == 0u32 && !(raw provided(@g.objects[provider],name))) {
+            if ((a[1i64] & 2u32) == 0u32 && !(raw provided(@g.pool.objects[provider],name))) {
                 g.reason = 3i64;
                 g.detail = name;
                 pass false;
@@ -135,7 +135,10 @@ func:indices = bool(Object->:obj) never fails {
     wild int64->:syms = #wild_ptr<int64>(obj.im.base+obj.tags[6i64]);
     for (int64:i in 0i64...obj.symbols) {
         int64:index = (ids[i] & 32767u16) => int64;
-        if (index < 2i64) { continue; }
+        if (index < 2i64) {
+            if ((ids[i] & 32768u16) != 0u16) { pass false; }
+            continue;
+        }
         bool:undefined = (syms[3i64*i] >> 48i64) == 0i64;
         if (names[index] == 0i64 || undefined != (names[index] < 0i64)) { pass false; }
     }
@@ -144,7 +147,7 @@ func:indices = bool(Object->:obj) never fails {
 
 pub func:versions = bool(Graph->:g) never fails {
     for (int64:i in 0i64...g.count) {
-        Object->:obj = @g.objects[i];
+        Object->:obj = @g.pool.objects[i];
         g.detail = obj.name;
         if ((obj.definitions == 0i64) != (obj.defined_count == 0i64) ||
             (obj.needs == 0i64) != (obj.needed_count == 0i64) ||
@@ -160,7 +163,7 @@ pub func:versions = bool(Graph->:g) never fails {
         if (obj.versions == 0i64 || !(raw definitions(obj))) { pass false; }
     }
     for (int64:i in 0i64...g.count) {
-        Object->:obj = @g.objects[i];
+        Object->:obj = @g.pool.objects[i];
         if (obj.versym == 0i64) { continue; }
         g.detail = obj.name;
         if (!(raw requirements(g,obj)) || !(raw indices(obj))) { pass false; }
@@ -183,6 +186,6 @@ pub func:matches = bool(Object->:obj, int64:index, int64:wanted) never fails {
     if ((id & 32767u16) == 0u16) { pass false; }
     if (wanted == 0i64) { pass (id & 32768u16) == 0u16; }
     // Unversioned executable definitions may interpose on a versioned import.
-    if (id == 1u16) { pass true; }
+    if (id == 1u16) { pass obj.parent == -1i64; }
     pass raw same(raw version_name(obj,index),wanted);
 };

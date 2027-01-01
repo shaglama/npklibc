@@ -84,11 +84,30 @@ def callback_errors(tags, offset, data):
 
 def tls_errors(tags, offset, data):
     for i in range(offset(7), offset(7)+tags[8][1], 24):
-        if struct.unpack_from("<I", data, i+8)[0] == 17:
+        kind, index = struct.unpack_from("<II", data, i+8)
+        if kind == 17 and data[offset(6)+24*index+4] >> 4 == 1:  # strong TLS reference
             yield "TLS offset outside module", i+16, "Q", 1 << 40
             yield "unknown TLS symbol", i+8, "Q", (123456 << 32) | 16
             return
     raise SystemExit("missing DTPOFF record")
+
+
+def descriptor_errors(tags, offset, data):
+    # Use the last possible single-word destination in a writable load.
+    # A descriptor also needs the following eight bytes.
+    phoff = struct.unpack_from("<Q", data, 32)[0]
+    phnum = struct.unpack_from("<H", data, 56)[0]
+    loads = [struct.unpack_from("<II6Q", data, phoff+56*i) for i in range(phnum)]
+    end = max(h[3]+h[6] for h in loads if h[:2] == (1, 6))
+    for table, size in ((7, 8), (23, 2)):
+        if table not in tags:
+            continue
+        for i in range(offset(table), offset(table)+tags[size][1], 24):
+            if struct.unpack_from("<I", data, i+8)[0] == 36:
+                yield "partial TLS descriptor", i, "Q", end-8
+                yield "unmapped TLS descriptor", i, "Q", 1 << 46
+                return
+    raise SystemExit("missing TLSDESC record")
 
 
 def definition_errors(tags, offset, data):
@@ -98,6 +117,7 @@ def definition_errors(tags, offset, data):
     yield "definition hash", d+8, "I", 1
     yield "definition name", d+20, "I", 0xffffffff
     yield "symbol version extent", tags[0x6ffffff0][0], "Q", 1 << 48
+    yield "hidden global index", offset(0x6ffffff0)+2, "H", 0x8001
     yield "unknown definition", offset(0x6ffffff0)+2, "H", 0x7ffe
 
 
@@ -119,12 +139,15 @@ def events(root, folder, ld, compile, descriptors):
     check("(INIT)" in dyn and "(FINI)" in dyn, f"{ld} legacy callbacks missing")
     rel = subprocess.check_output(["readelf", "-rW", parent], text=True)
     kinds = ["TLSDESC"] if descriptors else ["DTPMOD64", "DTPOFF64"]
+    check(" missing " in rel, f"{ld} missing weak TLS reference")
     for kind in kinds:
         check("R_X86_64_"+kind in rel, f"{ld} missing {kind}")
     program(root, ld, app, obj, parent, search="$ORIGIN:$ORIGIN/..")
     launch(app, "descriptors" if descriptors else "dynamic TLS and callback order", TRACE)
     launch(app, "immediate exit", b"PIABDCM", "quick", status=19)
-    if not descriptors:
+    if descriptors:
+        damaged(app, parent, descriptor_errors)
+    else:
         damaged(app, base, callback_errors)
         damaged(app, parent, tls_errors)
     library(ld, parent, compile("parent", *opts, "-DEARLY"), base, runpath="$ORIGIN")
@@ -158,10 +181,7 @@ def scope(root, folder, ld, compile):
     # Preserve the SONAME and the default, but remove the old interface.
     script = folder/"new.map"
     script.write_text("COST_2 { global: price; local: *; };\n")
-    newer = folder/"new.c"
-    newer.write_text("int price(void) { return 42; }\n")
-    build("gcc", "-fPIC", "-c", newer, "-o", folder/"new.o")
-    library(ld, cost, folder/"new.o", flags=["--version-script="+str(script)])
+    library(ld, cost, compile("version", "-DNEW_ONLY"), flags=["--version-script="+str(script)])
     reject(app, "missing version despite executable override", "version not found", "COST_1")
 
 

@@ -79,7 +79,7 @@ func:lookup = bool(Graph->:g, Object->:obj, int64:index, bool:tls, Value->:out) 
     drop hashes(name,@h);
     int64:wanted = raw version_name(obj,index);
     for (int64:i in 0i64...g.count) {
-        Object->:provider = @g.objects[i];
+        Object->:provider = @g.pool.objects[i];
         int64:addr = raw find(provider,name,wanted,@h);
         if (addr < 0i64) { pass false; }
         if (addr != 0i64) { pass raw defined(provider,#wild_ptr<int64>(addr),tls,out); }
@@ -167,41 +167,42 @@ func:arrays = bool(Object->:obj) never fails {
 // Postorder visits dependencies before their users. Ignore a back edge
 // into the current path. A diamond or cycle schedules each object once.
 func:schedule = NIL(Graph->:g, Layout->:plan) never fails {
-    Object->:app = @g.objects[0i64];
+    Object->:app = @g.pool.objects[0i64];
     plan.order[0i64].before = app.im.base+app.tags[32i64];
     plan.order[0i64].starts = app.tags[33i64]/8i64;
-    plan.used = 1i64;
+    int64:used = 1i64;
     int64:depth = 1i64;
-    g.pending[0i64] = 0i64;
+    g.pool.pending[0i64] = 0i64;
     while (depth != 0i64) unbounded {
-        Object->:obj = @g.objects[g.pending[depth-1i64]];
+        Object->:obj = @g.pool.objects[g.pool.pending[depth-1i64]];
         obj.visit = obj.visit+1i64;
         if (obj.visit <= obj.edge_count) {
             int64:child = obj.edges[obj.edge_count-obj.visit];
-            if (g.objects[child].visit == 0i64) {
-                g.pending[depth] = child;
+            if (g.pool.objects[child].visit == 0i64) {
+                g.pool.pending[depth] = child;
                 depth = depth+1i64;
             }
             continue;
         }
         int64:base = obj.im.base;
-        Actions->:a = @plan.order[plan.used];
+        Actions->:a = @plan.order[used];
         if (raw tagged(obj,12i64)) { a.init = base+obj.tags[12i64]; }
         if (raw tagged(obj,13i64)) { a.fini = base+obj.tags[13i64]; }
         a.before = base+obj.tags[25i64];
         a.starts = obj.tags[27i64]/8i64;
         a.after = base+obj.tags[26i64];
         a.stops = obj.tags[28i64]/8i64;
-        plan.used = plan.used+1i64;
+        used = used+1i64;
         depth = depth-1i64;
     }
+    plan.used = used;
     pass NIL;
 };
 
 pub func:bind_all = bool(Graph->:g, Layout->:plan) never fails {
     if (!(raw versions(g))) { pass false; }
     for (int64:i in 0i64...g.count) {
-        Object->:obj = @g.objects[i];
+        Object->:obj = @g.pool.objects[i];
         g.detail = obj.name;
         Tables:t = Tables{rela:0i64,explicit_size:0i64,relr:obj.tags[36i64],packed_size:obj.tags[35i64]};
         if ((t.packed_size != 0i64 && (!(raw walk(@obj.im,@t,false)) || !(raw walk(@obj.im,@t,true)))) ||
@@ -210,7 +211,7 @@ pub func:bind_all = bool(Graph->:g, Layout->:plan) never fails {
             !(raw arrays(obj)) || !(raw protect(@obj.im))) { pass false; }
     }
     for (int64:i in 0i64...g.count) {
-        int64:map = g.objects[i].versions;
+        int64:map = g.pool.objects[i].versions;
         if (map != 0i64) { discard(sys(11i64,map,262144i64) ?| -1i64); }
     }
     drop schedule(g,plan);
