@@ -2,6 +2,8 @@
 #define NPKLIBC_NETINET_IN_H
 #include <sys/socket.h>
 #include <stdint.h>
+#include <bits/features.h>
+__NPK_BEGIN
 
 typedef uint16_t in_port_t;
 typedef uint32_t in_addr_t;
@@ -114,4 +116,5 @@ static inline int __npk_in6_scope(const struct in6_addr *a, int scope)
 #define IN6_IS_ADDR_MC_SITELOCAL(a) __npk_in6_scope((a),5)
 #define IN6_IS_ADDR_MC_ORGLOCAL(a) __npk_in6_scope((a),8)
 #define IN6_IS_ADDR_MC_GLOBAL(a) __npk_in6_scope((a),14)
+__NPK_END
 #endif

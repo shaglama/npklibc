@@ -1,6 +1,7 @@
 #ifndef NPKLIBC_NET_IF_H
 #define NPKLIBC_NET_IF_H
 #include <bits/features.h>
+__NPK_BEGIN
 #define IF_NAMESIZE 16
 struct if_nameindex {
     unsigned int if_index;
@@ -64,4 +65,5 @@ struct ifreq {
 #define ifr_newname ifr_ifru.ifru_newname
 #define ifr_data ifr_ifru.ifru_data
 #endif
+__NPK_END
 #endif

@@ -2,6 +2,7 @@
 #define NPKLIBC_NETDB_H
 #include <bits/features.h>
 #include <netinet/in.h>
+__NPK_BEGIN
 
 struct hostent {
     char *h_name;
@@ -97,11 +98,12 @@ struct addrinfo {
 #define EAI_NODATA (-5)
 #define EAI_ADDRFAMILY (-9)
 #endif
-int getaddrinfo(const char *restrict, const char *restrict, const struct addrinfo *restrict,
-                struct addrinfo **restrict);
+int getaddrinfo(const char *__restrict, const char *__restrict, const struct addrinfo *__restrict,
+                struct addrinfo **__restrict);
 void freeaddrinfo(struct addrinfo *);
 const char *gai_strerror(int);
-int getnameinfo(const struct sockaddr *restrict, socklen_t, char *restrict, socklen_t,
-                char *restrict, socklen_t, int);
+int getnameinfo(const struct sockaddr *__restrict, socklen_t, char *__restrict, socklen_t,
+                char *__restrict, socklen_t, int);
 #endif
+__NPK_END
 #endif

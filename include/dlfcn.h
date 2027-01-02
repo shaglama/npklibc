@@ -1,6 +1,7 @@
 #ifndef NPKLIBC_DLFCN_H
 #define NPKLIBC_DLFCN_H
 #include <bits/features.h>
+__NPK_BEGIN
 
 #define RTLD_LAZY 1
 #define RTLD_NOW 2
@@ -43,12 +44,13 @@ void *dlsym(void *, const char *);
 int dlclose(void *);
 char *dlerror(void);
 #if __NPK_GNU || __NPK_POSIX(202405L)
-int dladdr(const void *restrict, Dl_info_t *restrict);
+int dladdr(const void *__restrict, Dl_info_t *__restrict);
 #endif
 #if __NPK_GNU
-int dlinfo(void *restrict, int, void *restrict);
+int dlinfo(void *__restrict, int, void *__restrict);
 #endif
 #ifdef __cplusplus
 }
 #endif
+__NPK_END
 #endif

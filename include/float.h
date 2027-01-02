@@ -1,6 +1,7 @@
 #ifndef NPKLIBC_FLOAT_H
 #define NPKLIBC_FLOAT_H
 #include <bits/features.h>
+__NPK_BEGIN
 #if __NPK_C23
 #define __STDC_VERSION_FLOAT_H__ 202311L
 #endif
@@ -58,4 +59,5 @@ int __npk_rounds(void);
 #define DBL_SNAN (__builtin_nans(""))
 #define LDBL_SNAN (__builtin_nansl(""))
 #endif
+__NPK_END
 #endif

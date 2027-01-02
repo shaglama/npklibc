@@ -2,6 +2,7 @@
 #define NPKLIBC_RESOURCE_H
 #include <bits/features.h>
 #include <sys/time.h>
+__NPK_BEGIN
 typedef unsigned long rlim_t;
 #define RLIM_INFINITY (~0UL)
 #define RLIM_SAVED_MAX RLIM_INFINITY
@@ -52,4 +53,5 @@ int setrlimit64(int, const struct rlimit64 *);
 int prlimit64(pid_t, int, const struct rlimit64 *, struct rlimit64 *);
 #endif
 #endif
+__NPK_END
 #endif

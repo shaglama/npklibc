@@ -3,6 +3,7 @@
 #include <bits/features.h>
 #include <bits/null.h>
 #include <sys/types.h>
+__NPK_BEGIN
 
 #define STDIN_FILENO 0
 #define STDOUT_FILENO 1
@@ -102,9 +103,9 @@ int close(int);
 int posix_close(int, int);
 #endif
 #if __NPK_DEFAULT || __NPK_HAS_XOPEN
-void swab(const void *restrict, void *restrict, ssize_t);
+void swab(const void *__restrict, void *__restrict, ssize_t);
 #endif
-_Noreturn void _exit(int);
+__NPK_NORETURN void _exit(int);
 
 #include <bits/seek.h>
 #define F_OK 0
@@ -139,8 +140,8 @@ char *getcwd(char *, size_t);
 int link(const char *, const char *);
 int linkat(int, const char *, int, const char *, int);
 int symlinkat(const char *, int, const char *);
-ssize_t readlink(const char *restrict, char *restrict, size_t);
-ssize_t readlinkat(int, const char *restrict, char *restrict, size_t);
+ssize_t readlink(const char *__restrict, char *__restrict, size_t);
+ssize_t readlinkat(int, const char *__restrict, char *__restrict, size_t);
 int chown(const char *, uid_t, gid_t);
 int lchown(const char *, uid_t, gid_t);
 int fchown(int, uid_t, gid_t);
@@ -190,8 +191,8 @@ int setreuid(uid_t, uid_t);
 int setregid(gid_t, gid_t);
 #endif
 #if __NPK_GNU || __NPK_XOPEN(800)
-int getresuid(uid_t *restrict, uid_t *restrict, uid_t *restrict);
-int getresgid(gid_t *restrict, gid_t *restrict, gid_t *restrict);
+int getresuid(uid_t *__restrict, uid_t *__restrict, uid_t *__restrict);
+int getresgid(gid_t *__restrict, gid_t *__restrict, gid_t *__restrict);
 int setresuid(uid_t, uid_t, uid_t);
 int setresgid(gid_t, gid_t, gid_t);
 #endif
@@ -398,4 +399,5 @@ long sysconf(int);
 #define _SC_MINSIGSTKSZ 249
 #define _SC_SIGSTKSZ 250
 #endif
+__NPK_END
 #endif

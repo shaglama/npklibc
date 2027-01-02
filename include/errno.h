@@ -1,5 +1,7 @@
 #ifndef NPKLIBC_ERRNO_H
 #define NPKLIBC_ERRNO_H
+#include <bits/features.h>
+__NPK_BEGIN
 
 int *__errno_location(void);
 #define errno (*__errno_location())
@@ -141,4 +143,5 @@ int *__errno_location(void);
 #define ENOTSUP EOPNOTSUPP
 #define EFSBADCRC EBADMSG
 #define EFSCORRUPTED EUCLEAN
+__NPK_END
 #endif

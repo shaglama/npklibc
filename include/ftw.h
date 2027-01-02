@@ -1,6 +1,8 @@
 #ifndef NPKLIBC_FTW_H
 #define NPKLIBC_FTW_H
 #include <sys/stat.h>
+#include <bits/features.h>
+__NPK_BEGIN
 #define FTW_F 0
 #define FTW_D 1
 #define FTW_DNR 2
@@ -19,4 +21,5 @@ struct FTW {
 };
 int ftw(const char *, int (*)(const char *, const struct stat *, int), int);
 int nftw(const char *, int (*)(const char *, const struct stat *, int, struct FTW *), int, int);
+__NPK_END
 #endif

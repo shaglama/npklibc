@@ -69,4 +69,17 @@
 #define __NPK_XOPEN(v) (__NPK_XOPEN_VER >= (v))
 #define __NPK_POSIX_ANY (__NPK_GNU || __NPK_HAS_POSIX || __NPK_HAS_XOPEN)
 
+/* C and C++ programs share the declarations. */
+#ifdef __cplusplus
+#define __NPK_BEGIN extern "C" {
+#define __NPK_END }
+#define __NPK_NORETURN [[noreturn]]
+#define __NPK_BOOL bool
+#else
+#define __NPK_BEGIN
+#define __NPK_END
+#define __NPK_NORETURN _Noreturn
+#define __NPK_BOOL _Bool
+#endif
+
 #endif

@@ -1,5 +1,7 @@
 #ifndef NPKLIBC_COMPLEX_H
 #define NPKLIBC_COMPLEX_H
+#include <bits/features.h>
+__NPK_BEGIN
 #define complex _Complex
 #define _Complex_I (__extension__ 1.0fi)
 #define I _Complex_I
@@ -75,4 +77,5 @@ long double _Complex catanl(long double _Complex);
 long double _Complex casinhl(long double _Complex);
 long double _Complex cacoshl(long double _Complex);
 long double _Complex catanhl(long double _Complex);
+__NPK_END
 #endif

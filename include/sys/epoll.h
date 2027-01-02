@@ -4,6 +4,8 @@
 #include <bits/sigset.h>
 #include <stdint.h>
 #include <signal.h>
+#include <bits/features.h>
+__NPK_BEGIN
 
 #define EPOLL_CLOEXEC 02000000
 #define EPOLL_CTL_ADD 1
@@ -38,4 +40,5 @@ int epoll_ctl(int, int, int, struct epoll_event *);
 int epoll_wait(int, struct epoll_event *, int, int);
 int epoll_pwait(int, struct epoll_event *, int, int, const sigset_t *);
 int epoll_pwait2(int, struct epoll_event *, int, const struct timespec *, const sigset_t *);
+__NPK_END
 #endif

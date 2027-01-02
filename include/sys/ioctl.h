@@ -19,5 +19,8 @@
 #define SIOCGIFNAME 0x8910
 #define SIOCGIFINDEX 0x8933
 #include <bits/winsize.h>
+#include <bits/features.h>
+__NPK_BEGIN
 int ioctl(int, unsigned long, ...);
+__NPK_END
 #endif

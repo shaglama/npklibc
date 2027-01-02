@@ -1,6 +1,8 @@
 #ifndef NPKLIBC_UTMPX_H
 #define NPKLIBC_UTMPX_H
 #include <sys/types.h>
+#include <bits/features.h>
+__NPK_BEGIN
 struct utmpx {
     short ut_type;
     pid_t ut_pid;
@@ -36,4 +38,5 @@ struct utmpx *getutxent(void);
 struct utmpx *getutxid(const struct utmpx *);
 struct utmpx *getutxline(const struct utmpx *);
 struct utmpx *pututxline(const struct utmpx *);
+__NPK_END
 #endif

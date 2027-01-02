@@ -3,6 +3,8 @@
 #include <sys/types.h>
 
 #include <bits/timespec.h>
+#include <bits/features.h>
+__NPK_BEGIN
 struct stat {
     dev_t st_dev;
     ino_t st_ino;
@@ -57,10 +59,10 @@ struct stat {
 #define S_IWOTH 0002
 #define S_IXOTH 0001
 
-int stat(const char *restrict, struct stat *restrict);
+int stat(const char *__restrict, struct stat *__restrict);
 int fstat(int, struct stat *);
-int lstat(const char *restrict, struct stat *restrict);
-int fstatat(int, const char *restrict, struct stat *restrict, int);
+int lstat(const char *__restrict, struct stat *__restrict);
+int fstatat(int, const char *__restrict, struct stat *__restrict, int);
 mode_t umask(mode_t);
 int mkdir(const char *, mode_t);
 int mkdirat(int, const char *, mode_t);
@@ -93,9 +95,10 @@ struct stat64 {
     struct timespec st_atim, st_mtim, st_ctim;
     long __reserved[3];
 };
-int stat64(const char *restrict, struct stat64 *restrict);
+int stat64(const char *__restrict, struct stat64 *__restrict);
 int fstat64(int, struct stat64 *);
-int lstat64(const char *restrict, struct stat64 *restrict);
-int fstatat64(int, const char *restrict, struct stat64 *restrict, int);
+int lstat64(const char *__restrict, struct stat64 *__restrict);
+int fstatat64(int, const char *__restrict, struct stat64 *__restrict, int);
 #endif
+__NPK_END
 #endif

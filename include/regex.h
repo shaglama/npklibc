@@ -2,6 +2,7 @@
 #define NPKLIBC_REGEX_H
 #include <bits/features.h>
 #include <bits/size_t.h>
+__NPK_BEGIN
 typedef long regoff_t;
 typedef struct { regoff_t rm_so, rm_eo; } regmatch_t;
 typedef struct {
@@ -34,8 +35,9 @@ typedef struct {
 #define REG_ESPACE 12
 #define REG_BADRPT 13
 
-int regcomp(regex_t *restrict, const char *restrict, int);
-int regexec(const regex_t *restrict, const char *restrict, size_t, regmatch_t *restrict, int);
-size_t regerror(int, const regex_t *restrict, char *restrict, size_t);
+int regcomp(regex_t *__restrict, const char *__restrict, int);
+int regexec(const regex_t *__restrict, const char *__restrict, size_t, regmatch_t *__restrict, int);
+size_t regerror(int, const regex_t *__restrict, char *__restrict, size_t);
 void regfree(regex_t *);
+__NPK_END
 #endif

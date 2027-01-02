@@ -1,6 +1,7 @@
 #ifndef NPKLIBC_CTYPE_H
 #define NPKLIBC_CTYPE_H
 #include <bits/features.h>
+__NPK_BEGIN
 
 int isalnum(int);
 int isalpha(int);
@@ -34,4 +35,5 @@ int isxdigit_l(int, locale_t);
 int tolower_l(int, locale_t);
 int toupper_l(int, locale_t);
 #endif
+__NPK_END
 #endif

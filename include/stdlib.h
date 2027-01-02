@@ -4,6 +4,7 @@
 #include <bits/size_t.h>
 #include <bits/wchar_t.h>
 #include <bits/null.h>
+__NPK_BEGIN
 #if __NPK_C23
 #define __STDC_VERSION_STDLIB_H__ 202311L
 #include <bits/once.h>
@@ -18,10 +19,10 @@
 size_t __npk_mb_cur_max(void);
 #define MB_CUR_MAX (__npk_mb_cur_max())
 int mblen(const char *, size_t);
-int mbtowc(wchar_t *restrict, const char *restrict, size_t);
+int mbtowc(wchar_t *__restrict, const char *__restrict, size_t);
 int wctomb(char *, wchar_t);
-size_t mbstowcs(wchar_t *restrict, const char *restrict, size_t);
-size_t wcstombs(char *restrict, const wchar_t *restrict, size_t);
+size_t mbstowcs(wchar_t *__restrict, const char *__restrict, size_t);
+size_t wcstombs(char *__restrict, const wchar_t *__restrict, size_t);
 
 #define RAND_MAX 2147483647
 int rand(void);
@@ -55,10 +56,10 @@ void *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, 
 #define strtoll __npk_binary_strtoll
 #define strtoull __npk_binary_strtoull
 #endif
-long strtol(const char *restrict, char **restrict, int);
-unsigned long strtoul(const char *restrict, char **restrict, int);
-long long strtoll(const char *restrict, char **restrict, int);
-unsigned long long strtoull(const char *restrict, char **restrict, int);
+long strtol(const char *__restrict, char **__restrict, int);
+unsigned long strtoul(const char *__restrict, char **__restrict, int);
+long long strtoll(const char *__restrict, char **__restrict, int);
+unsigned long long strtoull(const char *__restrict, char **__restrict, int);
 int atoi(const char *);
 long atol(const char *);
 long long atoll(const char *);
@@ -97,10 +98,10 @@ int posix_memalign(void **, size_t, size_t);
 
 int atexit(void (*)(void));
 int at_quick_exit(void (*)(void));
-_Noreturn void exit(int);
-_Noreturn void quick_exit(int);
-_Noreturn void abort(void);
-_Noreturn void _Exit(int);
+__NPK_NORETURN void exit(int);
+__NPK_NORETURN void quick_exit(int);
+__NPK_NORETURN void abort(void);
+__NPK_NORETURN void _Exit(int);
 
 #if __NPK_GNU || __NPK_DEFAULT || __NPK_POSIX(200112L) || __NPK_HAS_XOPEN
 int mkstemp(char *);
@@ -112,7 +113,7 @@ char *mkdtemp(char *);
 int mkostemp(char *, int);
 #endif
 #if __NPK_DEFAULT || __NPK_HAS_XOPEN
-char *realpath(const char *restrict, char *restrict);
+char *realpath(const char *__restrict, char *__restrict);
 #endif
 #if __NPK_DEFAULT || __NPK_XOPEN(600)
 int posix_openpt(int);
@@ -125,7 +126,7 @@ int ptsname_r(int, char *, size_t);
 #endif
 int system(const char *);
 #if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_HAS_XOPEN
-int getsubopt(char **restrict, char *const *restrict, char **restrict);
+int getsubopt(char **__restrict, char *const *__restrict, char **__restrict);
 #endif
 #if __NPK_DEFAULT || __NPK_HAS_XOPEN
 long random(void);
@@ -148,22 +149,23 @@ char *l64a(long);
 int rand_r(unsigned *);
 #endif
 double atof(const char *);
-float strtof(const char *restrict, char **restrict);
-double strtod(const char *restrict, char **restrict);
-long double strtold(const char *restrict, char **restrict);
+float strtof(const char *__restrict, char **__restrict);
+double strtod(const char *__restrict, char **__restrict);
+long double strtold(const char *__restrict, char **__restrict);
 #if __NPK_C23
-int strfromf(char *restrict, size_t, const char *restrict, float);
-int strfromd(char *restrict, size_t, const char *restrict, double);
-int strfroml(char *restrict, size_t, const char *restrict, long double);
+int strfromf(char *__restrict, size_t, const char *__restrict, float);
+int strfromd(char *__restrict, size_t, const char *__restrict, double);
+int strfroml(char *__restrict, size_t, const char *__restrict, long double);
 #endif
 #if __NPK_GNU
 #include <bits/locale.h>
-long strtol_l(const char *restrict, char **restrict, int, locale_t);
-unsigned long strtoul_l(const char *restrict, char **restrict, int, locale_t);
-long long strtoll_l(const char *restrict, char **restrict, int, locale_t);
-unsigned long long strtoull_l(const char *restrict, char **restrict, int, locale_t);
-float strtof_l(const char *restrict, char **restrict, locale_t);
-double strtod_l(const char *restrict, char **restrict, locale_t);
-long double strtold_l(const char *restrict, char **restrict, locale_t);
+long strtol_l(const char *__restrict, char **__restrict, int, locale_t);
+unsigned long strtoul_l(const char *__restrict, char **__restrict, int, locale_t);
+long long strtoll_l(const char *__restrict, char **__restrict, int, locale_t);
+unsigned long long strtoull_l(const char *__restrict, char **__restrict, int, locale_t);
+float strtof_l(const char *__restrict, char **__restrict, locale_t);
+double strtod_l(const char *__restrict, char **__restrict, locale_t);
+long double strtold_l(const char *__restrict, char **__restrict, locale_t);
 #endif
+__NPK_END
 #endif

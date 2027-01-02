@@ -2,6 +2,7 @@
 #define NPKLIBC_DIRENT_H
 #include <bits/features.h>
 #include <sys/types.h>
+__NPK_BEGIN
 typedef struct __npk_dir DIR;
 struct dirent {
     ino_t d_ino;
@@ -37,7 +38,7 @@ ssize_t posix_getdents(int, void *, size_t, int);
 DIR *opendir(const char *);
 DIR *fdopendir(int);
 struct dirent *readdir(DIR *);
-int readdir_r(DIR *restrict, struct dirent *restrict, struct dirent **restrict);
+int readdir_r(DIR *__restrict, struct dirent *__restrict, struct dirent **__restrict);
 int closedir(DIR *);
 int dirfd(DIR *);
 void rewinddir(DIR *);
@@ -63,4 +64,5 @@ int alphasort64(const struct dirent64 **, const struct dirent64 **);
 int versionsort64(const struct dirent64 **, const struct dirent64 **);
 #endif
 #endif
+__NPK_END
 #endif

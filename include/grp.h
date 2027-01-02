@@ -2,6 +2,7 @@
 #define NPKLIBC_GRP_H
 #include <bits/features.h>
 #include <sys/types.h>
+__NPK_BEGIN
 struct group {
     char *gr_name, *gr_passwd;
     gid_t gr_gid;
@@ -10,9 +11,9 @@ struct group {
 struct group *getgrgid(gid_t);
 struct group *getgrnam(const char *);
 #if __NPK_DEFAULT || __NPK_POSIX(199506L) || __NPK_XOPEN(500)
-int getgrgid_r(gid_t, struct group *restrict, char *restrict, size_t, struct group **restrict);
-int getgrnam_r(const char *restrict, struct group *restrict, char *restrict, size_t,
-               struct group **restrict);
+int getgrgid_r(gid_t, struct group *__restrict, char *__restrict, size_t, struct group **__restrict);
+int getgrnam_r(const char *__restrict, struct group *__restrict, char *__restrict, size_t,
+               struct group **__restrict);
 #endif
 #if __NPK_BSD
 int getgrouplist(const char *, gid_t, gid_t *, int *);
@@ -30,7 +31,8 @@ struct group *fgetgrent(FILE *);
 int putgrent(const struct group *, FILE *);
 #endif
 #if __NPK_GNU
-int getgrent_r(struct group *restrict, char *restrict, size_t, struct group **restrict);
-int fgetgrent_r(FILE *restrict, struct group *restrict, char *restrict, size_t, struct group **restrict);
+int getgrent_r(struct group *__restrict, char *__restrict, size_t, struct group **__restrict);
+int fgetgrent_r(FILE *__restrict, struct group *__restrict, char *__restrict, size_t, struct group **__restrict);
 #endif
+__NPK_END
 #endif

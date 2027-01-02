@@ -2,6 +2,7 @@
 #define NPKLIBC_TERMIOS_H
 #include <bits/features.h>
 #include <sys/types.h>
+__NPK_BEGIN
 #if __NPK_DEFAULT || __NPK_POSIX(202405L)
 #include <bits/winsize.h>
 #endif
@@ -167,4 +168,5 @@ int cfsetospeed(struct termios *, speed_t);
 #if __NPK_DEFAULT
 void cfmakeraw(struct termios *);
 #endif
+__NPK_END
 #endif

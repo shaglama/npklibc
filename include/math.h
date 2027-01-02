@@ -1,6 +1,7 @@
 #ifndef NPKLIBC_MATH_H
 #define NPKLIBC_MATH_H
 #include <bits/features.h>
+__NPK_BEGIN
 #if __NPK_C23
 #define __STDC_VERSION_MATH_H__ 202311L
 #endif
@@ -276,4 +277,5 @@ void sincosl(long double, long double *, long double *);
 #define M_SQRT3l 1.732050807568877293527446341505872367L
 #define M_SQRT1_3l 0.5773502691896257645091487805019574556L
 #endif
+__NPK_END
 #endif

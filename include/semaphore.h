@@ -2,6 +2,7 @@
 #define NPKLIBC_SEMAPHORE_H
 #include <bits/features.h>
 #include <time.h>
+__NPK_BEGIN
 #if __NPK_GNU || __NPK_POSIX(202405L)
 #include <bits/open_flags.h>
 #endif
@@ -13,12 +14,13 @@ int sem_close(sem_t *);
 int sem_unlink(const char *);
 int sem_init(sem_t *, int, unsigned);
 int sem_destroy(sem_t *);
-int sem_getvalue(sem_t *restrict, int *restrict);
+int sem_getvalue(sem_t *__restrict, int *__restrict);
 int sem_post(sem_t *);
 int sem_wait(sem_t *);
 int sem_trywait(sem_t *);
-int sem_timedwait(sem_t *restrict, const struct timespec *restrict);
+int sem_timedwait(sem_t *__restrict, const struct timespec *__restrict);
 #if __NPK_GNU || __NPK_POSIX(202405L) || __NPK_XOPEN(800)
-int sem_clockwait(sem_t *restrict, clockid_t, const struct timespec *restrict);
+int sem_clockwait(sem_t *__restrict, clockid_t, const struct timespec *__restrict);
 #endif
+__NPK_END
 #endif

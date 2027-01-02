@@ -59,7 +59,6 @@
 #define PATH_MAX 4096
 #define PIPE_BUF 4096
 #define ARG_MAX 131072
-#define ATEXIT_MAX 64
 #define DELAYTIMER_MAX INT_MAX
 #define HOST_NAME_MAX 255
 #define LOGIN_NAME_MAX 256

@@ -226,7 +226,7 @@ The columns show the address, port and canonical name. Use `any` to request both
 
 ### Try thread-local storage
 
-After `scripts/test.sh`, the [freestanding C++ example](examples/tls.cpp) prints `OK` as three local `thread_local` objects are destroyed in reverse order. It uses the same static archive as the C examples, with no C++ library.
+After `scripts/test.sh`, the [freestanding C++ example](examples/tls.cpp) prints `OK` as three local `thread_local` objects are destroyed in reverse order. It uses the same static archive as the C examples, with no C++ library. The C headers also work in [larger freestanding C++ programs](docs/abi.md#c-programs).
 
 ```sh
 build/O2/tls-cpp-gcc

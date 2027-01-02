@@ -7,9 +7,9 @@ Generated from [inventory.json](inventory.json) by `scripts/inventory.py`. Every
 | Metric | Count |
 | --- | ---: |
 | Inventoried headers (present / unsupported / open) | 99 (98 / 1 / 0) |
-| Inventoried declarations (tested / unsupported / open) | 4009 (3980 / 29 / 0) |
+| Inventoried declarations (tested / unsupported / open) | 4008 (3979 / 29 / 0) |
 | Feature-guarded declarations with isolation checks | 570 |
-| Exported ABI symbols accounted for (public / private+startup) | 1477 (1390 / 87) |
+| Exported ABI symbols accounted for (public / private+startup) | 1478 (1390 / 88) |
 | Open items assigned to package 802 (C17 gaps) | 0 |
 | Open items assigned to package 803 (C23 delta) | 0 |
 | Open items assigned to package 804 (POSIX/GNU/BSD gaps) | 0 |
@@ -85,7 +85,7 @@ npklibc owns all 29 ISO C17 headers plus `<stdc-predef.h>` and the C23 headers `
 | `langinfo.h` | POSIX | npklibc | verified | 85 | 0 | 0 | - | nl_langinfo and nl_langinfo_l across C, C.UTF-8 and en_US.UTF-8, with the POSIX.1-2024 alternative month names |
 | `libgen.h` | POSIX | npklibc | verified | 2 | 0 | 0 | - | basename and dirname |
 | `libintl.h` | POSIX | npklibc | verified | 16 | 0 | 0 | - | POSIX.1-2024 message translation (gettext family with _l variants, textdomain, bindtextdomain, bind_textdomain_codeset) from GNU .mo files, with Plural-Forms, LANGUAGE and codeset conversion |
-| `limits.h` | C17 | shared-compiler | verified | 141 | 0 | 0 | - | All 19 C17 limits, C23 *_WIDTH macros and guarded POSIX limits |
+| `limits.h` | C17 | shared-compiler | verified | 140 | 0 | 0 | - | All 19 C17 limits, C23 *_WIDTH macros and guarded POSIX limits |
 | `locale.h` | C17 | npklibc | verified | 25 | 0 | 0 | - | All C17 and POSIX.1-2024 locale_t APIs; built-in C, C.UTF-8 and en_US.UTF-8 profiles; any other name selects message catalogs through LC_MESSAGES |
 | `math.h` | C17 | npklibc | verified | 247 | 0 | 0 | - | All 171 C17 real functions, classification macros, XSI Bessel functions, signgam and M_* constants, and C23 __STDC_VERSION_MATH_H__. The functions C23 adds are not provided |
 | `memory.h` | BSD/GNU | npklibc | verified | 0 | 0 | 0 | - | Compatibility alias forwarding to string.h |

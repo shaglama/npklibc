@@ -3,6 +3,8 @@
 #include <sys/types.h>
 #include <bits/timespec.h>
 #include <bits/sigevent.h>
+#include <bits/features.h>
+__NPK_BEGIN
 
 #define AIO_CANCELED 0
 #define AIO_NOTCANCELED 1
@@ -31,7 +33,7 @@ int aio_error(const struct aiocb *);
 ssize_t aio_return(struct aiocb *);
 int aio_cancel(int, struct aiocb *);
 int aio_suspend(const struct aiocb *const [], int, const struct timespec *);
-int lio_listio(int, struct aiocb *restrict const *restrict, int, struct sigevent *restrict);
+int lio_listio(int, struct aiocb *__restrict const *__restrict, int, struct sigevent *__restrict);
 
 #if __NPK_LFS64
 #define aiocb64 aiocb
@@ -44,4 +46,5 @@ int lio_listio(int, struct aiocb *restrict const *restrict, int, struct sigevent
 #define aio_suspend64 aio_suspend
 #define lio_listio64 lio_listio
 #endif
+__NPK_END
 #endif

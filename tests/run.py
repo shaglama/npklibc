@@ -38,6 +38,7 @@ import message_checks
 import resolver_checks
 import names_checks
 import rule_checks
+import cxx_checks
 import header_checks
 import sqlite_checks
 from cc import compile_c, LOCAL, WARNINGS
@@ -122,7 +123,7 @@ pthread_attr_getscope pthread_attr_setscope pthread_attr_getdetachstate pthread_
 pthread_attr_getinheritsched pthread_attr_setinheritsched pthread_attr_getschedparam pthread_attr_setschedparam
 pthread_attr_getschedpolicy pthread_attr_setschedpolicy
 __npk_launch __npk_start __npk_end __npk_vfork __npk_vfork_child
-__stack_chk_fail __stack_chk_fail_local __cxa_thread_atexit __cxa_thread_atexit_impl
+__stack_chk_fail __stack_chk_fail_local __cxa_atexit __cxa_thread_atexit __cxa_thread_atexit_impl
 dlopen dlsym dlclose dlerror __npk_dl_pin
 __tls_get_addr __npk_lifecycle __npk_tls_init __npk_tls_create __npk_tls_release __npk_tls_dtors
 flockfile ftrylockfile funlockfile getc_unlocked getchar_unlocked putc_unlocked putchar_unlocked
@@ -403,6 +404,10 @@ def termination(root):
         for mode, status, expected in (("q", 40, b"AB"), ("i", 41, b""),
                                        ("e", 43, b"BA"), ("m", 44, b"CBA")):
             require(run(path, mode, status=status) == expected, f"{path} {mode} handler order")
+        many = "".join("A" if i % 255 else "B" for i in range(699, 0, -1)).encode()
+        if lib != "musl":  # musl has room for 32 quick exit handlers
+            require(run(path, "l", status=45) == many + b"A", f"{path} many exit handlers")
+            require(run(path, "L", status=46) == many[:-1] + b"AB", f"{path} many quick exit handlers")
         run(path, "a", status=-6)
         p = subprocess.run([path, "f"], capture_output=True, timeout=5)
         require(p.returncode == -6 and not p.stdout and
@@ -410,7 +415,6 @@ def termination(root):
                 f"wrong assertion outcome {p}")
         if lib == "npklibc":
             require(run(path, "r", status=42) == b"RA", "recursive exit")
-            require(run(path, "l", status=45) == b"A" * 64, "exit handler capacity")
             p = subprocess.run([path, "a"], preexec_fn=inhibit_abort, capture_output=True, timeout=5)
             require(p.returncode == -signal.SIGABRT and not p.stdout, "blocked or ignored abort")
     compile_c("tests/finish.c", root / "disabled", "npklibc", root.name, flags=["-DNDEBUG"])
@@ -699,6 +703,6 @@ def feasibility(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, headers, rules, perf_guards, release, packaging, feasibility, profiles, shell, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, edges, pie, differential, sqlite, resolver, names, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, bessel.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, headers, cxx_checks.exercise, rules, perf_guards, release, packaging, feasibility, profiles, shell, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, edges, pie, differential, sqlite, resolver, names, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, bessel.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

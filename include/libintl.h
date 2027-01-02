@@ -2,6 +2,7 @@
 #define NPKLIBC_LIBINTL_H
 #include <bits/features.h>
 #include <bits/locale.h>
+__NPK_BEGIN
 /* NAME_MAX without the ".mo" of the catalog name */
 #define TEXTDOMAIN_MAX 252
 char *gettext(const char *);
@@ -19,4 +20,5 @@ char *dcngettext_l(const char *, const char *, const char *, unsigned long, int,
 char *textdomain(const char *);
 char *bindtextdomain(const char *, const char *);
 char *bind_textdomain_codeset(const char *, const char *);
+__NPK_END
 #endif

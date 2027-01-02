@@ -1,6 +1,7 @@
 #ifndef NPKLIBC_SYSLOG_H
 #define NPKLIBC_SYSLOG_H
 #include <bits/features.h>
+__NPK_BEGIN
 #define LOG_EMERG 0
 #define LOG_ALERT 1
 #define LOG_CRIT 2
@@ -47,4 +48,5 @@ int setlogmask(int);
 #include <bits/va_list.h>
 void vsyslog(int, const char *, va_list);
 #endif
+__NPK_END
 #endif

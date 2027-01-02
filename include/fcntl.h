@@ -4,6 +4,8 @@
 #include <bits/seek.h>
 
 #include <bits/open_flags.h>
+#include <bits/features.h>
+__NPK_BEGIN
 #define O_ACCMODE (03 | O_SEARCH)
 #define O_DIRECTORY 0200000
 #define O_NOFOLLOW 0400000
@@ -94,4 +96,5 @@ int posix_fallocate64(int, off64_t, off64_t);
 #if __NPK_GNU
 #define AT_EMPTY_PATH 0x1000
 #endif
+__NPK_END
 #endif

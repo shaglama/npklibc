@@ -2,6 +2,7 @@
 #define NPKLIBC_TGMATH_H
 #include <math.h>
 #include <complex.h>
+#ifndef __cplusplus
 
 /* Map integer arguments to double before combining ranks. All selector
    expressions are unevaluated. Only the selected call evaluates them.
@@ -75,4 +76,5 @@
 #define conj(x) __npk_complex(conj,__npk_rank(x))((x))
 #define cproj(x) __npk_complex(cproj,__npk_rank(x))((x))
 #define creal(x) __npk_complex(creal,__npk_rank(x))((x))
+#endif
 #endif

@@ -1,6 +1,7 @@
 #ifndef NPKLIBC_SIGNAL_H
 #define NPKLIBC_SIGNAL_H
 #include <bits/features.h>
+__NPK_BEGIN
 typedef int sig_atomic_t;
 typedef void (*__npk_handler)(int);
 #define SIG_DFL ((__npk_handler)0)
@@ -101,7 +102,7 @@ int raise(int);
 #define SIGRTMAX 64
 #if __NPK_GNU || __NPK_POSIX(199506L) || __NPK_XOPEN(500)
 int pthread_kill(pthread_t, int);
-int pthread_sigmask(int, const sigset_t *restrict, sigset_t *restrict);
+int pthread_sigmask(int, const sigset_t *__restrict, sigset_t *__restrict);
 #endif
 #define SIG_BLOCK 0
 #define SIG_UNBLOCK 1
@@ -130,20 +131,20 @@ int sigfillset(sigset_t *);
 int sigaddset(sigset_t *, int);
 int sigdelset(sigset_t *, int);
 int sigismember(const sigset_t *, int);
-int sigprocmask(int, const sigset_t *restrict, sigset_t *restrict);
+int sigprocmask(int, const sigset_t *__restrict, sigset_t *__restrict);
 int sigpending(sigset_t *);
 int sigsuspend(const sigset_t *);
-int sigaction(int, const struct sigaction *restrict, struct sigaction *restrict);
-int sigaltstack(const stack_t *restrict, stack_t *restrict);
+int sigaction(int, const struct sigaction *__restrict, struct sigaction *__restrict);
+int sigaltstack(const stack_t *__restrict, stack_t *__restrict);
 int kill(pid_t, int);
 int pause(void);
 #if __NPK_DEFAULT || __NPK_POSIX(199309L) || __NPK_XOPEN(500)
-int sigwaitinfo(const sigset_t *restrict, siginfo_t *restrict);
-int sigtimedwait(const sigset_t *restrict, siginfo_t *restrict, const struct timespec *restrict);
+int sigwaitinfo(const sigset_t *__restrict, siginfo_t *__restrict);
+int sigtimedwait(const sigset_t *__restrict, siginfo_t *__restrict, const struct timespec *__restrict);
 int sigqueue(pid_t, int, union sigval);
 #endif
 #if __NPK_DEFAULT || __NPK_POSIX(199506L) || __NPK_XOPEN(500)
-int sigwait(const sigset_t *restrict, int *restrict);
+int sigwait(const sigset_t *__restrict, int *__restrict);
 #endif
 #if __NPK_DEFAULT || __NPK_POSIX(200809L) || __NPK_XOPEN(500)
 int killpg(pid_t, int);
@@ -158,7 +159,8 @@ void psiginfo(const siginfo_t *, const char *);
 #if __NPK_GNU || __NPK_POSIX(202405L)
 #define SIG2STR_MAX 32
 int sig2str(int, char *);
-int str2sig(const char *restrict, int *restrict);
+int str2sig(const char *__restrict, int *__restrict);
 #endif
 #endif
+__NPK_END
 #endif

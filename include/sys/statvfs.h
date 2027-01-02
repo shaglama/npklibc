@@ -2,6 +2,7 @@
 #define NPKLIBC_SYS_STATVFS_H
 #include <bits/features.h>
 #include <sys/types.h>
+__NPK_BEGIN
 struct statvfs {
     unsigned long f_bsize;
     unsigned long f_frsize;
@@ -28,7 +29,7 @@ struct statvfs {
 #define ST_NOATIME 1024
 #define ST_NODIRATIME 2048
 #define ST_RELATIME 4096
-int statvfs(const char *restrict, struct statvfs *restrict);
+int statvfs(const char *__restrict, struct statvfs *__restrict);
 int fstatvfs(int, struct statvfs *);
 #if __NPK_LFS64
 struct statvfs64 {
@@ -45,7 +46,8 @@ struct statvfs64 {
     unsigned long f_namemax;
     int __f_spare[6];
 };
-int statvfs64(const char *restrict, struct statvfs64 *restrict);
+int statvfs64(const char *__restrict, struct statvfs64 *__restrict);
 int fstatvfs64(int, struct statvfs64 *);
 #endif
+__NPK_END
 #endif

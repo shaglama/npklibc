@@ -1,5 +1,7 @@
 #ifndef NPKLIBC_FMTMSG_H
 #define NPKLIBC_FMTMSG_H
+#include <bits/features.h>
+__NPK_BEGIN
 #define MM_HARD 1L
 #define MM_SOFT 2L
 #define MM_FIRM 4L
@@ -26,4 +28,5 @@
 #define MM_NOMSG 1
 #define MM_NOCON 4
 int fmtmsg(long, const char *, int, const char *, const char *, const char *);
+__NPK_END
 #endif

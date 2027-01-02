@@ -2,6 +2,7 @@
 #define NPKLIBC_WCTYPE_H
 #include <bits/features.h>
 #include <bits/wint.h>
+__NPK_BEGIN
 typedef unsigned long wctype_t;
 typedef const int *wctrans_t;
 
@@ -45,4 +46,5 @@ int iswctype_l(wint_t, wctype_t, locale_t);
 wctrans_t wctrans_l(const char *, locale_t);
 wint_t towctrans_l(wint_t, wctrans_t, locale_t);
 #endif
+__NPK_END
 #endif

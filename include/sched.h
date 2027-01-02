@@ -2,6 +2,8 @@
 #define NPKLIBC_SCHED_H
 #include <sys/types.h>
 #include <bits/timespec.h>
+#include <bits/features.h>
+__NPK_BEGIN
 #define SCHED_OTHER 0
 #define SCHED_FIFO 1
 #define SCHED_RR 2
@@ -71,4 +73,5 @@ static inline int __npk_cpu_op(size_t n, void *out, const void *a, const void *b
 #define CPU_OR(d,a,b) CPU_OR_S(sizeof(cpu_set_t),d,a,b)
 #define CPU_XOR(d,a,b) CPU_XOR_S(sizeof(cpu_set_t),d,a,b)
 #endif
+__NPK_END
 #endif

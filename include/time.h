@@ -5,6 +5,7 @@
 #include <bits/null.h>
 #include <bits/timespec.h>
 #include <bits/clock.h>
+__NPK_BEGIN
 #define CLOCKS_PER_SEC 1000000L
 #define TIME_UTC 1
 #if __NPK_C23
@@ -36,16 +37,16 @@ struct tm *gmtime(const time_t *);
 struct tm *localtime(const time_t *);
 char *asctime(const struct tm *);
 char *ctime(const time_t *);
-size_t strftime(char *restrict, size_t, const char *restrict, const struct tm *restrict);
+size_t strftime(char *__restrict, size_t, const char *__restrict, const struct tm *__restrict);
 #if __NPK_POSIX_ANY || __NPK_C23
-struct tm *gmtime_r(const time_t *restrict, struct tm *restrict);
-struct tm *localtime_r(const time_t *restrict, struct tm *restrict);
+struct tm *gmtime_r(const time_t *__restrict, struct tm *__restrict);
+struct tm *localtime_r(const time_t *__restrict, struct tm *__restrict);
 #endif
 #if __NPK_DEFAULT || __NPK_C23
 time_t timegm(struct tm *);
 #endif
 #if __NPK_GNU || __NPK_HAS_XOPEN
-char *strptime(const char *restrict, const char *restrict, struct tm *restrict);
+char *strptime(const char *__restrict, const char *__restrict, struct tm *__restrict);
 #endif
 #if __NPK_POSIX_ANY
 #include <bits/clockid.h>
@@ -66,12 +67,12 @@ int clock_settime(clockid_t, const struct timespec *);
 int clock_getcpuclockid(pid_t, clockid_t *);
 int clock_nanosleep(clockid_t, int, const struct timespec *, struct timespec *);
 int nanosleep(const struct timespec *, struct timespec *);
-char *asctime_r(const struct tm *restrict, char *restrict);
+char *asctime_r(const struct tm *__restrict, char *__restrict);
 char *ctime_r(const time_t *, char *);
 void tzset(void);
-int timer_create(clockid_t, struct sigevent *restrict, timer_t *restrict);
+int timer_create(clockid_t, struct sigevent *__restrict, timer_t *__restrict);
 int timer_delete(timer_t);
-int timer_settime(timer_t, int, const struct itimerspec *restrict, struct itimerspec *restrict);
+int timer_settime(timer_t, int, const struct itimerspec *__restrict, struct itimerspec *__restrict);
 int timer_gettime(timer_t, struct itimerspec *);
 int timer_getoverrun(timer_t);
 #endif
@@ -83,9 +84,10 @@ struct tm *getdate(const char *);
 #endif
 #if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_XOPEN(700)
 #include <bits/locale.h>
-size_t strftime_l(char *restrict, size_t, const char *restrict, const struct tm *restrict, locale_t);
+size_t strftime_l(char *__restrict, size_t, const char *__restrict, const struct tm *__restrict, locale_t);
 #if __NPK_GNU
-char *strptime_l(const char *restrict, const char *restrict, struct tm *restrict, locale_t);
+char *strptime_l(const char *__restrict, const char *__restrict, struct tm *__restrict, locale_t);
 #endif
 #endif
+__NPK_END
 #endif

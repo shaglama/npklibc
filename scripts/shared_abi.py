@@ -64,7 +64,7 @@ def enter(name, context):
     if uses_process_gate(name, context):
         print("  %gate = getelementptr i32, ptr @__npk_shared, i64 1")
         print("  call void @__npk_library_lock(ptr %gate)")
-    if name in ("atexit", "at_quick_exit", "__npk_pop"):
+    if name in ("atexit", "at_quick_exit", "__cxa_atexit", "__npk_pop"):
         print("  %gate = getelementptr i32, ptr @__npk_shared, i64 2")
         print("  call void @__npk_library_lock(ptr %gate)")
 
@@ -103,7 +103,7 @@ st_free:""")
     if name == "setlocale":
         print("  %new_locale = load i64, ptr %lc_state")
         print("  store atomic i64 %new_locale, ptr @process_locale release, align 8")
-    if uses_process_gate(name, context) or name in ("atexit", "at_quick_exit", "__npk_pop"):
+    if uses_process_gate(name, context) or name in ("atexit", "at_quick_exit", "__cxa_atexit", "__npk_pop"):
         print("  call void @__npk_library_unlock(ptr %gate)")
     # Stream transfers return through Nitpick first, so incomplete output,
     # temporary storage and implicit lock ownership have been handled.

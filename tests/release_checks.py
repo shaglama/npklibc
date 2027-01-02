@@ -190,6 +190,14 @@ def build_and_run_samples(prefix, version, executable_fn, suite, level):
             check(run_cmd([pcount, sample_txt], cwd=work).stdout == f"2 4 23 {sample_txt}\n".encode(),
                   f"{pcount} mismatch")
 
+            # Operations that call the compiler's own support library.
+            for mode in () if suite else ("static", "pie", "shared"):
+                helpers = work / f"helpers-{cc}-{mode}"
+                run_cmd([npk_cc, f"--cc={cc}", f"--ld={ld}", f"--mode={mode}", "-std=c17", opt,
+                         ROOT / "tests/helpers.c", "-o", helpers], cwd=work)
+                check(run_cmd([helpers], cwd=work).stdout == b"10c6f45449cb59c68de59 253116 5 5 0.1 0.7 3 16 0 7.59375 1.26765e+30 1 2\n",
+                      f"{helpers} compiler support library")
+
             manifest_bin = work / f"manifest-{cc}"
             run_cmd([npk_cc, f"--cc={cc}", f"--ld={ld}", "-std=c17", opt,
                      ROOT / "examples/manifest.c", "-o", manifest_bin], cwd=work)
@@ -233,7 +241,7 @@ def build_and_run_samples(prefix, version, executable_fn, suite, level):
             check(run_cmd([exe, mode], cwd=work).stdout == f"{mode.upper()}\n".encode(),
                   f"npk-ld {mode} mismatch")
 
-        # 4. Freestanding C++ via npk-c++ (GCC and Clang, static + PIE)
+        # 4. Freestanding C++ via npk-c++ (GCC and Clang)
         if not suite:
             for cxx in ("g++", "clang++"):
                 for mode in ("static", "pie"):
@@ -241,6 +249,11 @@ def build_and_run_samples(prefix, version, executable_fn, suite, level):
                     run_cmd([npk_cxx, f"--cxx={cxx}", f"--mode={mode}", "-std=c++17", opt,
                              ROOT / "examples/tls.cpp", "-o", exe], cwd=work)
                     check(run_cmd([exe], cwd=work).stdout == b"OK\n", f"{exe} C++ tls mismatch")
+                for mode in ("static", "pie", "shared"):
+                    exe = work / f"cxx-{cxx}-{mode}"
+                    run_cmd([npk_cxx, f"--cxx={cxx}", f"--mode={mode}", "-std=c++17", opt,
+                             ROOT / "tests/cxx.cpp", "-o", exe], cwd=work)
+                    check(run_cmd([exe], cwd=work).stdout == b"C++ ok\n", f"{exe} C++ mismatch")
 
         # 5. C23 sample + --cc-includes SIMD intrinsic reconciliation + direct --sysroot pre-include
         c23_src = work / "c23_sample.c"

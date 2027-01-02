@@ -2,6 +2,7 @@
 #define NPKLIBC_LANGINFO_H
 #include <bits/features.h>
 #include <locale.h>
+__NPK_BEGIN
 
 typedef int nl_item;
 #define CODESET 14
@@ -95,4 +96,5 @@ char *nl_langinfo(nl_item);
 #if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_XOPEN(700)
 char *nl_langinfo_l(nl_item, locale_t);
 #endif
+__NPK_END
 #endif

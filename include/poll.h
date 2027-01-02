@@ -1,6 +1,7 @@
 #ifndef NPKLIBC_POLL_H
 #define NPKLIBC_POLL_H
 #include <bits/features.h>
+__NPK_BEGIN
 typedef unsigned long nfds_t;
 struct pollfd { int fd; short events, revents; };
 #define POLLIN 1
@@ -22,4 +23,5 @@ int poll(struct pollfd *, nfds_t, int);
 #include <bits/timespec.h>
 int ppoll(struct pollfd *, nfds_t, const struct timespec *, const sigset_t *);
 #endif
+__NPK_END
 #endif

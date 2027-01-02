@@ -426,8 +426,8 @@ SIGNATURES = {
         "__npk_tls_pop": "addr ptr:current",
     },
     "finish": {
-        "atexit": "i32 addr:normal", "at_quick_exit": "i32 addr:quick",
-        "__npk_pop": "addr ptr", "abort": "void", "__npk_assert_fail": "void ptr ptr i32 ptr",
+        "atexit": "i32 addr:normal", "at_quick_exit": "i32 addr:quick", "__cxa_atexit": "i32 addr addr addr:normal", "__npk_exit_begin": "void:exit_owner",
+        "__npk_pop": "addr ptr ptr", "abort": "void", "__npk_assert_fail": "void ptr ptr i32 ptr",
     },
     "real_input": {"__npk_parse_real": "i32 addr addr addr i64:work fp errno"},
     "wnumbers": {
@@ -855,7 +855,7 @@ def wrapper(unit, module, name, sig, ir, explicit_locale=False, predicate=None, 
                 "__npk_flag_take", "__npk_create_result", "__npk_atomic_compare", "__npk_atomic_native",
                 "__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_cleanup_take", "__npk_cancel_finish",
                 "__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
-                "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_paired", "__npk_halves", "__npk_special", "__npk_bessel", "__npk_plane", "__npk_quick", "__npk_single", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
+                "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_paired", "__npk_halves", "__npk_special", "__npk_bessel", "__npk_plane", "__npk_quick", "__npk_single", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_exit_begin", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_scandir_step", "__npk_nftw_step",
                 "__npk_lsearch_step", "__npk_tree_step", "__npk_twalk_step", "__npk_tdestroy_step",
                 "__npk_vstrfmon", "__npk_vstrfmon_l",
@@ -888,7 +888,7 @@ def wrapper(unit, module, name, sig, ir, explicit_locale=False, predicate=None, 
         print("  %back = zext i1 %above to i8")
         values.append("i8 %back")
     # Keep module callbacks mapped if they escape their original handle.
-    for index in {"atexit": [0], "at_quick_exit": [0], "__cxa_thread_atexit_impl": [0],
+    for index in {"atexit": [0], "at_quick_exit": [0], "__cxa_atexit": [0], "__cxa_thread_atexit_impl": [0],
                   "pthread_key_create": [1], "pthread_atfork": [0, 1, 2]}.get(name, ()):
         failure = {"pthread_key_create": 11, "pthread_atfork": 12}.get(name, -1)
         print(f"""  %pin{index} = call i32 @__npk_dl_pin(ptr %a{index})
@@ -1146,7 +1146,7 @@ def sysconf_values():
             "V7_ILP32_OFF32 V7_ILP32_OFFBIG V7_LPBIG_OFFBIG V8_ILP32_OFF32 V8_ILP32_OFFBIG V8_LPBIG_OFFBIG "
             "2_CHAR_TERM 2_C_DEV 2_FORT_RUN 2_LOCALEDEF 2_SW_DEV 2_UPE "
             "XOPEN_CRYPT XOPEN_REALTIME XOPEN_REALTIME_THREADS XOPEN_UUCP "
-            "MQ_OPEN_MAX SEM_NSEMS_MAX SS_REPL_MAX THREAD_THREADS_MAX TIMER_MAX",
+            "ATEXIT_MAX MQ_OPEN_MAX SEM_NSEMS_MAX SS_REPL_MAX THREAD_THREADS_MAX TIMER_MAX",
         MEASURE: "ARG_MAX CHILD_MAX OPEN_MAX SIGQUEUE_MAX NPROCESSORS_CONF NPROCESSORS_ONLN PHYS_PAGES AVPHYS_PAGES "
                  "MINSIGSTKSZ SIGSTKSZ",
     }
@@ -1468,10 +1468,11 @@ def emit(unit, ir):
         print("declare ptr @llvm.thread.pointer()")
     if unit == "finish":
         print("declare i32 @__npk_dl_pin(ptr)")
-        if '%"npk.finish.Handlers" = type { i64, [64 x i64] }' not in ir:
+        if '%"npk.finish.Handlers" = type { i64, i64, [510 x i64] }' not in ir:
             sys.exit("unexpected exit list layout")
         for name in ("normal", "quick"):
-            print(f"@{name} = internal global {{ i64, [64 x i64] }} zeroinitializer")
+            print(f"@{name} = internal global {{ i64, i64, [510 x i64] }} zeroinitializer")
+        print("@exit_owner = internal global i64 0")
     if unit == "numbers":
         for prefix in ("", "__npk_binary_"):
             a, b = ("long", "ulong") if prefix else ("strtol", "strtoul")

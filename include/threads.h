@@ -3,6 +3,7 @@
 #include <bits/features.h>
 #include <bits/thread_types.h>
 #include <time.h>
+__NPK_BEGIN
 
 typedef __npk_thread_t thrd_t;
 typedef __npk_key_t tss_t;
@@ -22,7 +23,7 @@ enum { mtx_plain=0, mtx_recursive=1, mtx_timed=2 };
 int thrd_create(thrd_t *, thrd_start_t, void *);
 thrd_t thrd_current(void);
 int thrd_equal(thrd_t, thrd_t);
-_Noreturn void thrd_exit(int);
+__NPK_NORETURN void thrd_exit(int);
 int thrd_join(thrd_t, int *);
 int thrd_detach(thrd_t);
 int thrd_sleep(const struct timespec *, struct timespec *);
@@ -36,12 +37,13 @@ int mtx_init(mtx_t *, int);
 void mtx_destroy(mtx_t *);
 int mtx_lock(mtx_t *);
 int mtx_trylock(mtx_t *);
-int mtx_timedlock(mtx_t *restrict, const struct timespec *restrict);
+int mtx_timedlock(mtx_t *__restrict, const struct timespec *__restrict);
 int mtx_unlock(mtx_t *);
 int cnd_init(cnd_t *);
 void cnd_destroy(cnd_t *);
 int cnd_wait(cnd_t *, mtx_t *);
-int cnd_timedwait(cnd_t *restrict, mtx_t *restrict, const struct timespec *restrict);
+int cnd_timedwait(cnd_t *__restrict, mtx_t *__restrict, const struct timespec *__restrict);
 int cnd_signal(cnd_t *);
 int cnd_broadcast(cnd_t *);
+__NPK_END
 #endif

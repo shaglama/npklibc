@@ -3,6 +3,7 @@
 #include <bits/features.h>
 #include <bits/wchar_t.h>
 #include <stdint.h>
+__NPK_BEGIN
 typedef struct { intmax_t quot, rem; } imaxdiv_t;
 intmax_t imaxabs(intmax_t);
 imaxdiv_t imaxdiv(intmax_t, intmax_t);
@@ -13,10 +14,10 @@ imaxdiv_t imaxdiv(intmax_t, intmax_t);
 #define strtoimax __npk_binary_strtoimax
 #define strtoumax __npk_binary_strtoumax
 #endif
-intmax_t wcstoimax(const wchar_t *restrict, wchar_t **restrict, int);
-uintmax_t wcstoumax(const wchar_t *restrict, wchar_t **restrict, int);
-intmax_t strtoimax(const char *restrict, char **restrict, int);
-uintmax_t strtoumax(const char *restrict, char **restrict, int);
+intmax_t wcstoimax(const wchar_t *__restrict, wchar_t **__restrict, int);
+uintmax_t wcstoumax(const wchar_t *__restrict, wchar_t **__restrict, int);
+intmax_t strtoimax(const char *__restrict, char **__restrict, int);
+uintmax_t strtoumax(const char *__restrict, char **__restrict, int);
 
 
 #define PRId8 "d"
@@ -217,4 +218,5 @@ uintmax_t strtoumax(const char *restrict, char **restrict, int);
 #define PRIBMAX "lB"
 #define SCNbMAX "lb"
 #endif
+__NPK_END
 #endif

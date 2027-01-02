@@ -4,6 +4,7 @@
 #include <bits/null.h>
 #include <sys/types.h>
 #include <bits/iovec.h>
+__NPK_BEGIN
 
 typedef unsigned int socklen_t;
 typedef unsigned short sa_family_t;
@@ -144,18 +145,18 @@ int socketpair(int, int, int, int [2]);
 int bind(int, const struct sockaddr *, socklen_t);
 int listen(int, int);
 int connect(int, const struct sockaddr *, socklen_t);
-int accept(int, struct sockaddr *restrict, socklen_t *restrict);
+int accept(int, struct sockaddr *__restrict, socklen_t *__restrict);
 #if __NPK_GNU || __NPK_POSIX(202405L) || __NPK_XOPEN(800)
-int accept4(int, struct sockaddr *restrict, socklen_t *restrict, int);
+int accept4(int, struct sockaddr *__restrict, socklen_t *__restrict, int);
 #endif
-int getsockname(int, struct sockaddr *restrict, socklen_t *restrict);
-int getpeername(int, struct sockaddr *restrict, socklen_t *restrict);
-int getsockopt(int, int, int, void *restrict, socklen_t *restrict);
+int getsockname(int, struct sockaddr *__restrict, socklen_t *__restrict);
+int getpeername(int, struct sockaddr *__restrict, socklen_t *__restrict);
+int getsockopt(int, int, int, void *__restrict, socklen_t *__restrict);
 int setsockopt(int, int, int, const void *, socklen_t);
 ssize_t send(int, const void *, size_t, int);
 ssize_t recv(int, void *, size_t, int);
 ssize_t sendto(int, const void *, size_t, int, const struct sockaddr *, socklen_t);
-ssize_t recvfrom(int, void *restrict, size_t, int, struct sockaddr *restrict, socklen_t *restrict);
+ssize_t recvfrom(int, void *__restrict, size_t, int, struct sockaddr *__restrict, socklen_t *__restrict);
 ssize_t sendmsg(int, const struct msghdr *, int);
 ssize_t recvmsg(int, struct msghdr *, int);
 #if __NPK_GNU
@@ -164,4 +165,5 @@ int recvmmsg(int, struct mmsghdr *, unsigned int, int, struct timespec *);
 #endif
 int shutdown(int, int);
 int sockatmark(int);
+__NPK_END
 #endif
