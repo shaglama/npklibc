@@ -382,14 +382,9 @@ pub func:c_getgrouplist = int32(int64:key, uint32:primary, wild uint32->:out, in
     pass is (cap < n) : -1i32 : n =>! int32;
 };
 
-pub func:c_initgroups = int32(int64:key, uint32:primary, Heap->:h, Thread->:self, int64:path) never fails {
-    int64:n = 0i64;
-    int64:p = raw groups_for(key,primary,@n,h,self,path);
-    if (p == 0i64) { pass -1i32; }
-    int64:rc = sys(116i64,n,p) ?| -1i64;
-    if (rc < 0i64) { self.code = self.kernel; }
-    drop dispose(h,p);
-    pass rc =>! int32;
+// The adapter passes this list to setgroups, which applies it to every thread.
+pub func:c_initial_groups = int64(int64:key, uint32:primary, int64->:n, Heap->:h, Thread->:self, int64:path) never fails {
+    pass raw groups_for(key,primary,n,h,self,path);
 };
 
 // Check all fields before writing the first byte of a record.

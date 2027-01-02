@@ -609,3 +609,11 @@ pub func:c_posix_memalign_tc = int32(int64->:out, int64:alignment, int64:n, Heap
     (<-out) = p;
     pass 0i32;
 };
+
+pub func:c_reallocarray_tc = int64(int64:data, int64:count, int64:width, Heap->:h, int64->:tc_slot, int32->:err) never fails {
+    if (count != 0i64 && width != 0i64 && (count < 0i64 || width < 0i64 || count > LIMIT / width)) {
+        (<-err) = NO_MEMORY;
+        pass 0i64;
+    }
+    pass raw realloc_core(data, count * width, h, tc_slot, true, err);
+};

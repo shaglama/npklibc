@@ -56,17 +56,31 @@ compile_unit() {
         llc "$level" -filetype=obj -relocation-model=pic -function-sections "$stem.opt.bc" -o "$out/pic/$unit.o"
     fi
 }
-compile_unit loader src
-compile_unit relocate src
+units=(bytes strings ctype io net core language numbers util finish pthreads math real_input trans advanced)
+# Units share no outputs, so compile them in parallel. Start the slowest ones first.
+# The link and archive steps below use a fixed order, so the artifacts do not depend on timing.
+queue=("core src" "pthreads src" "language src" "io src" "advanced src" "trans src" "loader src" "relocate src")
+for unit in "${units[@]}"; do
+    [[ " ${queue[*]} " == *" $unit src "* ]] || queue+=("$unit src")
+done
+# The test reader verifies each variadic slot independently of formatting.
+if [[ ${BUILD_VA_PROBE:-0} == 1 ]]; then queue+=("va_probe tests"); fi
+jobs=${BUILD_JOBS:-$(nproc)}
+[[ $jobs =~ ^[1-9][0-9]*$ ]] || die "BUILD_JOBS must be a positive integer"
+running=0
+for item in "${queue[@]}"; do
+    if ((running == jobs)); then wait -n || die "a unit failed to compile"; running=$((running - 1)); fi
+    # A function called in a || list would ignore set -e, so each job is a plain subshell.
+    (compile_unit ${item}) &
+    running=$((running + 1))
+done
+while ((running > 0)); do wait -n || die "a unit failed to compile"; running=$((running - 1)); done
 pic=("$out/pic/relocate.o")
 objects=()
-for unit in bytes strings ctype io net core language numbers util finish pthreads math real_input trans advanced; do
-    compile_unit "$unit" src
+for unit in "${units[@]}"; do
     objects+=("$out/$unit.o")
     pic+=("$out/pic/$unit.o")
 done
-# The test reader verifies each variadic slot independently of formatting.
-if [[ ${BUILD_VA_PROBE:-0} == 1 ]]; then compile_unit va_probe tests; fi
 for unit in crt1 floor fenv thread_entry; do
     "${ASM:-nasm}" -f elf64 "src/x86_64/$unit.asm" -o "$out/$unit.o"
 done

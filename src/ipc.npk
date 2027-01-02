@@ -223,7 +223,7 @@ pub func:c_mq_register = int32(int32:file, wild Event->:ev, wild Listener->:req,
         drop attributes(ev.attr,attr);
         pass 1i32;
     }
-    if (ev != NULL && (ev.kind < 0i32 || ev.kind > 1i32 || (ev.kind == 0i32 && ev.signum == 32i32))) {
+    if (ev != NULL && (ev.kind < 0i32 || ev.kind > 1i32 || (ev.kind == 0i32 && (ev.signum == 32i32 || ev.signum == 33i32)))) {
         t.code = 22i32;
         pass -1i32;
     }

@@ -20,6 +20,9 @@ global npk_handlers:data
 npk_handlers: resq 65
 global __npk_cpu_caps:data
 __npk_cpu_caps: resd 1
+global __npk_identity_change:data hidden
+alignb 8
+__npk_identity_change: resq 5   ; identity.Change
 
 section .text
 __errno_location:
@@ -104,6 +107,30 @@ async_exit:
     mov rdi, -1
     call pthread_exit
     ud2
+
+; Repeat one identity system call in this task, then report to the
+; requester. Nothing here depends on the thread's record or stack limit.
+global __npk_identity_signal:function hidden
+__npk_identity_signal:
+    lea r8, [__npk_identity_change]
+    mov eax, [r8]
+    mov rdi, [r8 + 8]
+    mov rsi, [r8 + 16]
+    mov rdx, [r8 + 24]
+    syscall
+    lea rdi, [__npk_identity_change + 32]
+    test rax, rax
+    jns .report
+    mov dword [rdi + 4], 1
+.report:
+    lock dec dword [rdi]
+    jnz .done
+    mov esi, 129                ; FUTEX_WAKE_PRIVATE
+    mov edx, 1
+    mov eax, 202
+    syscall
+.done:
+    ret
 
 npk_chain_reset:
     mov [fs:LAST_SITE], edi

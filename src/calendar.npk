@@ -92,58 +92,12 @@ pub func:c_timegm = int64(wild TM->:t, int64:utc, Errors->:err) never fails {
     pass stamp;
 };
 
-// TZ storage holds the cached environment key, a pathname / names scratch
-// region and up to 64 KiB of TZif. All multibyte values in TZif are big endian.
-struct:Zone = { int64:seconds; int64:name; int32:dst; };
-func:be = int64(wild uint8->:p, int64:i, int64:n) never fails {
-    int64:v = (p[i] =>! int8) => int64;
-    for (int64:j in 1i64...n) { v = v * 256i64 + (p[i + j] => int64); }
-    pass v;
-};
-func:tzfile = bool(int64:base, int64:size, int64:stamp, Zone->:z) never fails {
-    wild uint8->:p = #wild_ptr<uint8>(base);
-    int64:i = 0i64;
-    int64:width = 4i64;
-    while (i + 44i64 <= size) unbounded {
-        if ((raw be(p, i, 4i64)) != 1415211366i64) { pass false; }
-        int64:count = raw be(p, i + 32i64, 4i64);
-        int64:types = raw be(p, i + 36i64, 4i64);
-        int64:chars = raw be(p, i + 40i64, 4i64);
-        if (count < 0i64 || types < 1i64 || types > 256i64 || chars < 1i64) { pass false; }
-        int64:table = i + 44i64;
-        int64:indexes = table + width * count;
-        int64:records = indexes + count;
-        int64:names = records + types * 6i64;
-        if (names + chars > size) { pass false; }
-        if (width == 4i64 && p[i + 4i64] != 0u8) {
-            int64:leaps = raw be(p, i + 28i64, 4i64);
-            int64:std = raw be(p, i + 24i64, 4i64);
-            int64:ut = raw be(p, i + 20i64, 4i64);
-            if (leaps < 0i64 || std < 0i64 || ut < 0i64) { pass false; }
-            i = names + chars + leaps * 8i64 + std + ut;
-            width = 8i64;
-            continue;
-        }
-        int64:lo = 0i64;
-        int64:hi = count;
-        while (lo < hi) unbounded {
-            int64:mid = (lo + hi) / 2i64;
-            if ((raw be(p, table + mid * width, width)) <= stamp) { lo = mid + 1i64; }
-            else { hi = mid; }
-        }
-        int64:k = 0i64;
-        if (lo > 0i64) { k = p[indexes + lo - 1i64] => int64; }
-        if (k >= types) { pass false; }
-        int64:record = records + k * 6i64;
-        int64:abbr = p[record + 5i64] => int64;
-        if (abbr >= chars || p[names + chars - 1i64] != 0u8) { pass false; }
-        z.seconds = raw be(p, record, 4i64);
-        z.dst = p[record + 4i64] => int32;
-        z.name = base + names + abbr;
-        pass true;
-    }
-    pass false;
-};
+// TZ storage holds the cached environment key, the last answer, a path
+// and names scratch region and up to 64 KiB of TZif.
+// Interpret the POSIX form: std offset [dst [offset] [,start[/time],end[/time]]].
+// A TZif footer and the TZ variable share this code.
+struct:Rule = { int64:std; int64:dst; int64:summer; int64:starts; };
+fixed int64:BAD = -9223372036854775807i64;
 
 func:digits = int64(wild uint8->:p, int64->:at) never fails {
     int64:n = 0i64;
@@ -164,92 +118,287 @@ func:seconds = int64(wild uint8->:p, int64->:at) never fails {
     }
     pass is (minus) : 0i64 - n : n;
 };
+func:leap_year = bool(int64:y) never fails { pass (raw jan(y + 1i64)) - (raw jan(y)) == 366i64; };
+
+// ,Mm.w.d or ,Jn (February 29 never counted) or ,n (counted from 0).
 func:transition = int64(wild uint8->:p, int64->:at, int64:y) never fails {
-    if (p[<-at] != 44u8 || p[(<-at) + 1i64] != 77u8) { pass -9223372036854775807i64; }
-    (<-at) = (<-at) + 2i64;
-    int64:m = (raw digits(p, at)) - 1i64;
-    if (m < 0i64 || m > 11i64 || p[<-at] != 46u8) { pass -9223372036854775807i64; }
+    if (p[<-at] != 44u8) { pass BAD; }
     (<-at) = (<-at) + 1i64;
-    int64:week = raw digits(p, at);
-    if (week < 1i64 || week > 5i64 || p[<-at] != 46u8) { pass -9223372036854775807i64; }
-    (<-at) = (<-at) + 1i64;
-    int64:d = raw digits(p, at);
-    int64:first = raw first_day(y, m);
-    int64:day = (d + 7i64 - (raw weekday(first))) % 7i64 + 7i64 * (week - 1i64);
-    if (day >= (raw month_days(y, m))) { day = day - 7i64; }
+    int64:day = 0i64;
+    if (p[<-at] == 77u8) {
+        (<-at) = (<-at) + 1i64;
+        int64:m = (raw digits(p, at)) - 1i64;
+        if (m < 0i64 || m > 11i64 || p[<-at] != 46u8) { pass BAD; }
+        (<-at) = (<-at) + 1i64;
+        int64:week = raw digits(p, at);
+        if (week < 1i64 || week > 5i64 || p[<-at] != 46u8) { pass BAD; }
+        (<-at) = (<-at) + 1i64;
+        int64:d = raw digits(p, at);
+        if (d > 6i64) { pass BAD; }
+        int64:first = raw first_day(y, m);
+        int64:k = (d + 7i64 - (raw weekday(first))) % 7i64 + 7i64 * (week - 1i64);
+        if (k >= (raw month_days(y, m))) { k = k - 7i64; }
+        day = first + k;
+    } else {
+        bool:julian = p[<-at] == 74u8;
+        if (julian) { (<-at) = (<-at) + 1i64; }
+        if (p[<-at] < 48u8 || p[<-at] > 57u8) { pass BAD; }
+        int64:n = raw digits(p, at);
+        if (n > 365i64 || (julian && n == 0i64)) { pass BAD; }
+        if (julian && !(n >= 60i64 && (raw leap_year(y)))) { n = n - 1i64; }
+        day = (raw jan(y)) + n;
+    }
     int64:sec = 7200i64;
     if (p[<-at] == 47u8) { (<-at) = (<-at) + 1i64; sec = raw seconds(p, at); }
-    pass (first + day) * 86400i64 + sec;
+    pass day * 86400i64 + sec;
 };
 
-func:label_end = int64(wild uint8->:p, int64:start) never fails {
-    int64:i = start;
-    while ((p[i] | 32u8) >= 97u8 && (p[i] | 32u8) <= 122u8) unbounded { i = i + 1i64; }
-    pass i;
+// Copy one abbreviation of 3 to 30 characters. <...> also allows digits and signs.
+func:label = bool(wild uint8->:p, int64->:at, wild uint8->:out) never fails {
+    bool:quoted = p[<-at] == 60u8;
+    if (quoted) { (<-at) = (<-at) + 1i64; }
+    int64:n = 0i64;
+    while (n <= 30i64) unbounded {
+        uint8:c = p[<-at];
+        bool:letter = (c | 32u8) >= 97u8 && (c | 32u8) <= 122u8;
+        if (!letter && !(quoted && ((c >= 48u8 && c <= 57u8) || c == 43u8 || c == 45u8))) { break; }
+        if (n < 30i64) { out[n] = c; }
+        n = n + 1i64;
+        (<-at) = (<-at) + 1i64;
+    }
+    if (n < 3i64 || n > 30i64) { pass false; }
+    if (quoted) {
+        if (p[<-at] != 62u8) { pass false; }
+        (<-at) = (<-at) + 1i64;
+    }
+    out[n] = 0u8;
+    pass true;
+};
+// The names live 4096 and 4128 bytes into the cache.
+func:read_rule = bool(wild uint8->:p, int64:cache, Rule->:r) never fails {
+    int64:i = 0i64;
+    r.summer = 0i64;
+    r.starts = 0i64;
+    if (!(raw label(p, @i, #wild_ptr<uint8>(cache + 4096i64)))) { pass false; }
+    if (p[i] != 43u8 && p[i] != 45u8 && (p[i] < 48u8 || p[i] > 57u8)) { pass false; }
+    r.std = 0i64 - (raw seconds(p, @i));
+    r.dst = r.std;
+    if (p[i] == 0u8 || p[i] == 10u8) { pass true; }
+    if (!(raw label(p, @i, #wild_ptr<uint8>(cache + 4128i64)))) { pass false; }
+    r.summer = 1i64;
+    r.dst = r.std + 3600i64;
+    if (p[i] != 44u8 && p[i] != 0u8 && p[i] != 10u8) { r.dst = 0i64 - (raw seconds(p, @i)); }
+    r.starts = i;
+    pass true;
 };
 
+// The latest answer and the interval it covers, kept beside the key.
+struct:Window = { int64:first; int64:last; int64:seconds; int64:name; int64:dst; };
+func:window = wild Window->(int64:cache) never fails { pass #wild_ptr<Window>(cache + 4048i64); };
+
+func:posix_zone = bool(wild uint8->:p, int64:cache, int64:stamp, wild Window->:w) never fails {
+    Rule:r = Rule{std: 0i64, dst: 0i64, summer: 0i64, starts: 0i64};
+    if (!(raw read_rule(p, cache, @r))) { pass false; }
+    w.seconds = r.std;
+    w.name = cache + 4096i64;
+    w.dst = 0i64;
+    if (r.summer == 0i64) { pass true; }
+    wild uint8->:dates = p;
+    int64:i = r.starts;
+    if (p[i] != 44u8) { dates = ",M3.2.0,M11.1.0\0".ptr =>! wild uint8->; i = 0i64; }
+    int64:y = raw year_of(raw floor_div(stamp + r.std, 86400i64));
+    int64:a = raw transition(dates, @i, y);
+    int64:b = raw transition(dates, @i, y);
+    if (a == BAD || b == BAD) { pass false; }
+    a = a - r.std;
+    b = b - r.dst;
+    bool:summer = is (a < b) : (stamp >= a && stamp < b) : (stamp >= a || stamp < b);
+    if (summer) {
+        w.seconds = r.dst;
+        w.name = cache + 4128i64;
+        w.dst = 1i64;
+    }
+    // Narrow the interval to this local year and its two transitions.
+    int64:first = (raw jan(y)) * 86400i64 - r.std;
+    int64:last = (raw jan(y + 1i64)) * 86400i64 - r.std;
+    if (a <= stamp && a > first) { first = a; }
+    if (b <= stamp && b > first) { first = b; }
+    if (a > stamp && a < last) { last = a; }
+    if (b > stamp && b < last) { last = b; }
+    if (first > w.first) { w.first = first; }
+    if (last < w.last) { w.last = last; }
+    pass true;
+};
+
+// All multibyte values in TZif are big endian.
+func:be = int64(wild uint8->:p, int64:i, int64:n) never fails {
+    int64:v = (p[i] =>! int8) => int64;
+    for (int64:j in 1i64...n) { v = v * 256i64 + (p[i + j] => int64); }
+    pass v;
+};
+struct:Tables = {
+    int64:count; int64:types; int64:chars; int64:width;
+    int64:times; int64:indexes; int64:records; int64:names; int64:footer;
+};
+// Use the second, 64-bit block when there is one. Its footer holds the
+// POSIX rule for every time after the last transition.
+func:tables = bool(wild uint8->:p, int64:size, Tables->:f) never fails {
+    int64:i = 0i64;
+    f.width = 4i64;
+    while (i + 44i64 <= size) unbounded {
+        if ((raw be(p, i, 4i64)) != 1415211366i64) { pass false; }
+        int64:ut = raw be(p, i + 20i64, 4i64);
+        int64:std = raw be(p, i + 24i64, 4i64);
+        int64:leaps = raw be(p, i + 28i64, 4i64);
+        f.count = raw be(p, i + 32i64, 4i64);
+        f.types = raw be(p, i + 36i64, 4i64);
+        f.chars = raw be(p, i + 40i64, 4i64);
+        if (f.count < 0i64 || f.types < 1i64 || f.types > 256i64 || f.chars < 1i64 ||
+            leaps < 0i64 || std < 0i64 || ut < 0i64) { pass false; }
+        f.times = i + 44i64;
+        f.indexes = f.times + f.width * f.count;
+        f.records = f.indexes + f.count;
+        f.names = f.records + f.types * 6i64;
+        if (f.names + f.chars > size || p[f.names + f.chars - 1i64] != 0u8) { pass false; }
+        int64:tail = f.names + f.chars + leaps * (f.width + 4i64) + std + ut;
+        if (f.width == 4i64 && p[i + 4i64] != 0u8) {
+            i = tail;
+            f.width = 8i64;
+            continue;
+        }
+        f.footer = 0i64;
+        if (f.width == 8i64 && tail + 2i64 < size && p[tail] == 10u8 && p[tail + 1i64] != 10u8) {
+            int64:k = tail + 1i64;
+            while (k < size && p[k] != 10u8) decreases size - k { k = k + 1i64; }
+            if (k < size) { f.footer = tail + 1i64; }
+        }
+        pass true;
+    }
+    pass false;
+};
+func:type_index = int64(wild uint8->:p, Tables->:f, int64:transition_index) never fails {
+    pass is (transition_index < 0i64) : 0i64 : p[f.indexes + transition_index] => int64;
+};
+func:tzfile = bool(int64:cache, int64:size, int64:stamp, wild Window->:w) never fails {
+    wild uint8->:p = #wild_ptr<uint8>(cache + 8192i64);
+    Tables:f = Tables{count: 0i64, types: 0i64, chars: 0i64, width: 0i64, times: 0i64,
+                      indexes: 0i64, records: 0i64, names: 0i64, footer: 0i64};
+    if (!(raw tables(p, size, @f))) { pass false; }
+    int64:lo = 0i64;
+    int64:hi = f.count;
+    while (lo < hi) unbounded {
+        int64:mid = (lo + hi) / 2i64;
+        if ((raw be(p, f.times + mid * f.width, f.width)) <= stamp) { lo = mid + 1i64; }
+        else { hi = mid; }
+    }
+    if (lo > 0i64) { w.first = raw be(p, f.times + (lo - 1i64) * f.width, f.width); }
+    if (lo < f.count) { w.last = raw be(p, f.times + lo * f.width, f.width); }
+    else if (f.footer != 0i64 && (raw posix_zone(@p[f.footer], cache, stamp, w))) { pass true; }
+    int64:k = raw type_index(p, @f, lo - 1i64);
+    if (k >= f.types) { pass false; }
+    int64:record = f.records + k * 6i64;
+    int64:abbr = p[record + 5i64] => int64;
+    if (abbr >= f.chars) { pass false; }
+    w.seconds = raw be(p, record, 4i64);
+    w.dst = p[record + 4i64] => int64;
+    w.name = cache + 8192i64 + f.names + abbr;
+    pass true;
+};
+
+struct:Zone = { int64:seconds; int64:name; int32:dst; };
 func:zone_at = NIL(int64:cache, int64:utc, int64:stamp, Zone->:z) never fails {
-    z.name = utc;
-    z.seconds = 0i64;
-    z.dst = 0i32;
     wild int64->:header = #wild_ptr<int64>(cache);
-    if (header[0i64] > 0i64) {
-        discard(raw tzfile(cache + 8192i64, header[0i64], stamp, z));
-        pass NIL;
+    wild Window->:w = raw window(cache);
+    if (!(w.first <= stamp && stamp < w.last)) {
+        w.first = BAD;
+        w.last = 9223372036854775807i64;
+        bool:known = is (header[0i64] > 0i64) : raw tzfile(cache, header[0i64], stamp, w)
+                   : raw posix_zone(#wild_ptr<uint8>(cache + 8i64), cache, stamp, w);
+        if (!known) {
+            w.first = BAD;
+            w.last = 9223372036854775807i64;
+            w.seconds = 0i64;
+            w.name = utc;
+            w.dst = 0i64;
+        }
     }
-    wild uint8->:p = #wild_ptr<uint8>(cache + 8i64);
-    int64:i = raw label_end(p, 0i64);
-    if (i < 3i64 || i > 30i64) { pass NIL; }
-    wild uint8->:names = #wild_ptr<uint8>(cache + 4096i64);
-    discard(raw c_memcpy(names, p, i));
-    names[i] = 0u8;
-    z.name = cache + 4096i64;
-    z.seconds = 0i64 - (raw seconds(p, @i));
-    int64:start = i;
-    i = raw label_end(p, i);
-    if (i - start < 3i64 || i - start > 30i64) { pass NIL; }
-    int64:summer = z.seconds + 3600i64;
-    if (p[i] != 44u8) { summer = 0i64 - (raw seconds(p, @i)); }
-    int64:y = raw year_of(raw floor_div(stamp + z.seconds, 86400i64));
-    int64:a = raw transition(p, @i, y);
-    int64:b = raw transition(p, @i, y);
-    if (a == -9223372036854775807i64 || b == -9223372036854775807i64) { pass NIL; }
-    a = a - z.seconds;
-    b = b - summer;
-    if ((a < b && stamp >= a && stamp < b) || (a > b && (stamp >= a || stamp < b))) {
-        z.seconds = summer;
-        z.dst = 1i32;
-        z.name = cache + 4128i64;
-        int64:n = (raw label_end(p, start)) - start;
-        discard(raw c_memcpy((@names[32i64]) =>! wild uint8->, (@p[start]) =>! wild uint8->, n));
-        names[32i64 + n] = 0u8;
-    }
+    z.seconds = w.seconds;
+    z.name = w.name;
+    z.dst = w.dst =>! int32;
     pass NIL;
 };
 
-func:load_zone = NIL(int64:cache, int64:tzkey, int64->:envp, bool:force) never fails {
+// Publish tzname, timezone and daylight. A zone file can have several of
+// each kind, so report the latest standard and daylight types.
+func:describe = NIL(int64:cache, int64:utc, wild int64->:names, wild int64->:west, wild int32->:daylight) never fails {
+    wild int64->:header = #wild_ptr<int64>(cache);
+    wild uint8->:p = #wild_ptr<uint8>(cache + 8i64);
+    Rule:r = Rule{std: 0i64, dst: 0i64, summer: 0i64, starts: 0i64};
+    Tables:f = Tables{count: 0i64, types: 0i64, chars: 0i64, width: 0i64, times: 0i64,
+                      indexes: 0i64, records: 0i64, names: 0i64, footer: 0i64};
+    names[0i64] = utc;
+    names[1i64] = utc;
+    west[0i64] = 0i64;
+    daylight[0i64] = 0i32;
+    bool:file = header[0i64] > 0i64;
+    if (file) {
+        p = #wild_ptr<uint8>(cache + 8192i64);
+        if (!(raw tables(p, header[0i64], @f))) { pass NIL; }
+    }
+    bool:rule = (!file || f.footer != 0i64) && (raw read_rule(@p[f.footer], cache, @r));
+    if (rule) {
+        names[0i64] = cache + 4096i64;
+        names[1i64] = cache + (is (r.summer != 0i64) : 4128i64 : 4096i64);
+        west[0i64] = 0i64 - r.std;
+        daylight[0i64] = r.summer =>! int32;
+    }
+    if (!file || r.summer != 0i64) { pass NIL; }
+    bool:standard = rule;
+    bool:summer = false;
+    int64:i = f.count - 1i64;
+    while (i >= -1i64 && !(standard && summer)) decreases i + 1i64 {
+        int64:k = raw type_index(p, @f, i);
+        i = i - 1i64;
+        if (k >= f.types) { continue; }
+        int64:record = f.records + k * 6i64;
+        if ((p[record + 5i64] => int64) >= f.chars) { continue; }
+        int64:name = cache + 8192i64 + f.names + (p[record + 5i64] => int64);
+        if (p[record + 4i64] != 0u8) {
+            if (!summer) { names[1i64] = name; daylight[0i64] = 1i32; summer = true; }
+        } else if (!standard) {
+            names[0i64] = name;
+            west[0i64] = 0i64 - (raw be(p, record, 4i64));
+            standard = true;
+        }
+    }
+    if (!summer) { names[1i64] = names[0i64]; }
+    if (!standard) { names[0i64] = names[1i64]; }
+    pass NIL;
+};
+
+func:read_zone = bool(int64:cache, int64:tzkey, int64->:envp, bool:force) never fails {
     wild int64->:header = #wild_ptr<int64>(cache);
     wild uint8->:key = #wild_ptr<uint8>(cache + 8i64);
     int64:addr = raw c_getenv(tzkey, envp);
     if (addr == 0i64) { addr = tzkey + 3i64; }
     wild uint8->:value = #wild_ptr<uint8>(addr);
-    if (!force && header[0i64] != 0i64 && (raw c_strcmp(key, value)) == 0i32) { pass NIL; }
+    if (!force && header[0i64] != 0i64 && (raw c_strcmp(key, value)) == 0i32) { pass false; }
     header[0i64] = -1i64;
     int64:n = raw c_strnlen(value, 4000u64);
-    if (n >= 4000i64) { key[0i64] = 0u8; pass NIL; }
+    if (n >= 4000i64) { key[0i64] = 0u8; pass true; }
     discard(raw c_memcpy(key, value, n + 1i64));
-    if (n == 0i64) { pass NIL; }
+    if (n == 0i64) { pass true; }
     if (value[0i64] == 58u8) { addr = addr + 1i64; n = n - 1i64; }
     wild uint8->:name = #wild_ptr<uint8>(addr);
     int64:path = addr;
     if (name[0i64] != 47u8) {
-        if ((raw c_strchr(name, 44i32)) != NULL) { pass NIL; }
+        if ((raw c_strchr(name, 44i32)) != NULL || name[0i64] == 60u8) { pass true; }
         path = cache + 4096i64;
         discard(raw c_memcpy(#wild_ptr<uint8>(path), "/usr/share/zoneinfo/".ptr =>! wild uint8->, 20i64));
         discard(raw c_memcpy(#wild_ptr<uint8>(path + 20i64), name, n + 1i64));
     }
     Result<int64>:r = sys(257i64, -100i64, path, 526336i64, 0i64);
-    if (r.is_error) { pass NIL; }
+    if (r.is_error) { pass true; }
     int64:used = 0i64;
     while (used < 65536i64) unbounded {
         Result<int64>:chunk = sys(0i64, r.value, cache + 8192i64 + used, 65536i64 - used);
@@ -259,16 +408,27 @@ func:load_zone = NIL(int64:cache, int64:tzkey, int64->:envp, bool:force) never f
     }
     discard(sys(3i64, r.value) ?| 0i64);
     if (used > 0i64) { header[0i64] = used; }
+    pass true;
+};
+func:load_zone = NIL(int64:cache, int64:tzkey, int64->:envp, bool:force, int64:utc,
+                    wild int64->:names, wild int64->:west, wild int32->:daylight) never fails {
+    if (!(raw read_zone(cache, tzkey, envp, force))) { pass NIL; }
+    wild Window->:w = raw window(cache);
+    w.first = 0i64;
+    w.last = 0i64;
+    drop describe(cache, utc, names, west, daylight);
     pass NIL;
 };
-pub func:c_tzset = int32(int64:cache, int64:tzkey, int64->:envp) never fails {
-    drop load_zone(cache, tzkey, envp, true);
+pub func:c_tzset = int32(int64:cache, int64:tzkey, int64->:envp, int64:utc,
+                         wild int64->:names, wild int64->:west, wild int32->:daylight) never fails {
+    drop load_zone(cache, tzkey, envp, true, utc, names, west, daylight);
     pass 0i32;
 };
 pub func:c_localtime_r = wild TM->(int64->:stamp, wild TM->:t, int64:cache, int64:tzkey,
-                                    int64->:envp, int64:utc, Errors->:err) never fails {
+                                    int64->:envp, int64:utc,
+                                    wild int64->:names, wild int64->:west, wild int32->:daylight, Errors->:err) never fails {
     if ((<-stamp) < -68000000000000000i64 || (<-stamp) > 68000000000000000i64) { err.code = 75i32; pass NULL; }
-    drop load_zone(cache, tzkey, envp, false);
+    drop load_zone(cache, tzkey, envp, false, utc, names, west, daylight);
     Zone:z = Zone{seconds: 0i64, name: utc, dst: 0i32};
     drop zone_at(cache, utc, <-stamp, @z);
     if (!(raw split((<-stamp) + z.seconds, t, err))) { pass NULL; }
@@ -278,14 +438,16 @@ pub func:c_localtime_r = wild TM->(int64->:stamp, wild TM->:t, int64:cache, int6
     pass t;
 };
 pub func:c_localtime = wild TM->(int64->:stamp, wild TM->:t, int64:cache, int64:tzkey,
-                                  int64->:envp, int64:utc, Errors->:err) never fails {
-    pass raw c_localtime_r(stamp, t, cache, tzkey, envp, utc, err);
+                                  int64->:envp, int64:utc,
+                                    wild int64->:names, wild int64->:west, wild int32->:daylight, Errors->:err) never fails {
+    pass raw c_localtime_r(stamp, t, cache, tzkey, envp, utc, names, west, daylight, err);
 };
 
 // Try offsets from both sides of a possible transition. For a fold,
 // tm_isdst selects a side. A gap is normalized using the pre-gap offset.
-pub func:c_mktime = int64(wild TM->:t, int64:cache, int64:tzkey, int64->:envp, int64:utc, Errors->:err) never fails {
-    drop load_zone(cache, tzkey, envp, false);
+pub func:c_mktime = int64(wild TM->:t, int64:cache, int64:tzkey, int64->:envp, int64:utc,
+                                    wild int64->:names, wild int64->:west, wild int32->:daylight, Errors->:err) never fails {
+    drop load_zone(cache, tzkey, envp, false, utc, names, west, daylight);
     int64:wall = raw epoch(t);
     Zone:a = Zone{seconds: 0i64, name: utc, dst: 0i32};
     Zone:b = Zone{seconds: 0i64, name: utc, dst: 0i32};
@@ -303,6 +465,28 @@ pub func:c_mktime = int64(wild TM->:t, int64:cache, int64:tzkey, int64->:envp, i
             if (actual.seconds == b.seconds) { stamp = wall - b.seconds; }
         }
     }
-    if ((raw c_localtime_r(@stamp, t, cache, tzkey, envp, utc, err)) == NULL) { pass -1i64; }
+    // The caller can name the other side of daylight saving time. Apply
+    // the nearest such offset that the zone uses within a year.
+    if (t.dst >= 0i32) {
+        bool:summer = t.dst > 0i32;
+        drop zone_at(cache, utc, stamp, @a);
+        wild Window->:w = raw window(cache);
+        int64:before = w.first;
+        int64:after = w.last;
+        for (int64:i in 0i64...8i64) {
+            if ((a.dst != 0i32) == summer) { stamp = wall - a.seconds; break; }
+            bool:past = before > stamp - 31622400i64;
+            bool:future = after < stamp + 31622400i64;
+            if (!past && !future) { break; }
+            if (past && (!future || stamp - before < after - stamp)) {
+                drop zone_at(cache, utc, before - 1i64, @a);
+                before = w.first;
+            } else {
+                drop zone_at(cache, utc, after, @a);
+                after = w.last;
+            }
+        }
+    }
+    if ((raw c_localtime_r(@stamp, t, cache, tzkey, envp, utc, names, west, daylight, err)) == NULL) { pass -1i64; }
     pass stamp;
 };

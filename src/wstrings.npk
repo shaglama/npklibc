@@ -178,3 +178,17 @@ pub func:c_wcsstr = wild int32->(wild int32->:s, wild int32->:word) never fails 
 pub func:c_wcswcs = wild int32->(wild int32->:s, wild int32->:word) never fails {
     pass raw c_wcsstr(s,word);
 };
+
+pub func:c_wcslcpy = int64(wild int32->:dst, wild int32->:src, uint64:size) never fails {
+    int64:n = raw c_wcslen(src);
+    if (size == 0u64) { pass n; }
+    int64:most = is ((n =>! uint64) < size) : n : (size - 1u64) =>! int64;
+    discard(raw c_wmemcpy(dst, src, most));
+    dst[most] = 0i32;
+    pass n;
+};
+pub func:c_wcslcat = int64(wild int32->:dst, wild int32->:src, uint64:size) never fails {
+    int64:at = raw c_wcsnlen(dst, size);
+    if ((at =>! uint64) == size) { pass at + raw c_wcslen(src); }
+    pass at + raw c_wcslcpy(@dst[at], src, size - (at =>! uint64));
+};

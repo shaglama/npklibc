@@ -49,7 +49,7 @@ SIGNATURES = {
         "fgetgrent": "addr ptr:streams heap errno &grentry",
         "putgrent": "i32 ptr ptr:heap errno",
         "getgrouplist": "i32 addr i32 ptr ptr:heap current &__npk_group_path",
-        "initgroups": "i32 addr i32:heap current &__npk_group_path",
+        "__npk_initial_groups": "addr addr i32 ptr:heap current &__npk_group_path",
     },
     "legacy_db": {
         "gethostbyname": "addr addr:heap current &__npk_dbpaths work &dbhost db_herr",
@@ -141,6 +141,7 @@ SIGNATURES = {
         "wcsrchr": "ptr ptr i32", "wcsspn": "i64 ptr ptr", "wcscspn": "i64 ptr ptr",
         "wcspbrk": "ptr ptr ptr", "wcstok": "addr addr ptr ptr",
         "wcsstr": "ptr ptr ptr", "wcswcs": "ptr ptr ptr",
+        "wcslcpy": "i64 ptr ptr i64", "wcslcat": "i64 ptr ptr i64",
     },
     "wide": wide_abi.SIGNATURES,
     "multibyte": {
@@ -184,6 +185,9 @@ SIGNATURES = {
         "strspn": "i64 ptr ptr", "strcspn": "i64 ptr ptr", "strpbrk": "ptr ptr ptr",
         "strtok": "addr addr ptr:token", "strtok_r": "addr addr ptr ptr",
         "strstr": "ptr ptr ptr",
+        "memmem": "ptr ptr i64 ptr i64",
+        "strlcpy": "i64 ptr ptr i64", "strlcat": "i64 ptr ptr i64",
+        "getsubopt": "i32 ptr ptr ptr",
     },
     "monetary": {
         "__npk_vstrfmon": "i64 ptr i64 ptr ptr:lc_state lc_conv work fp errno",
@@ -236,6 +240,14 @@ SIGNATURES = {
         "htobe16": "i16 i16", "htobe32": "i32 i32", "htobe64": "i64 i64",
         "htole16": "i16 i16", "htole32": "i32 i32", "htole64": "i64 i64",
     },
+    "prng": {
+        "__npk_step48": "i64 ptr:rand48", "srand48": "void i64:rand48",
+        "seed48": "ptr ptr:rand48", "lcong48": "void ptr:rand48",
+        "random": "i64:feedback &feedback_table", "srandom": "void i32:feedback &feedback_table",
+        "initstate": "addr i32 addr i64:feedback &feedback_table errno",
+        "setstate": "addr addr:feedback &feedback_table errno",
+        "rand_r": "i32 ptr", "l64a": "ptr i64:radix64", "a64l": "i64 ptr",
+    },
     "stdbit": {
         **{f"__npk_stdc_{op}": "i32 i64 i32" for op in (
             "leading_zeros", "leading_ones", "trailing_zeros", "trailing_ones",
@@ -268,6 +280,9 @@ SIGNATURES = {
         "pthread_getaffinity_np": "i32 i64 i64 ptr:registry current",
         "pthread_kill": "i32 i64 i32:registry current",
         "thrd_join": "i32 i64 ptr:registry current", "thrd_detach": "i32 i64:registry current",
+        "pthread_getcpuclockid": "i32 i64 ptr:registry current",
+        "_Fork": "i32:registry engine current",
+        "__npk_identity": "i32 i32 i64 i64 i64:&__npk_identity_signal &npk_restore __npk_identity_change registry __npk_shared current",
         "pthread_self": "i64:current", "pthread_equal": "i32 i64 i64",
         "pthread_join": "i32 i64 ptr:registry current",
         "pthread_detach": "i32 i64:registry current",
@@ -335,6 +350,13 @@ SIGNATURES = {
         "__npk_aio_list": "addr i32 addr i32 ptr:current tls_image",
         "__npk_aio_next": "addr ptr i32 ptr:current",
         "__npk_aio_end": "i32 addr ptr:engine current",
+    },
+    "timers": {
+        "__npk_timer_begin": "i32 i32 ptr ptr ptr:current tls_image",
+        "__npk_timer_finish": "i32 i32 addr ptr i32:current",
+        "__npk_timer_wait": "addr addr ptr:current",
+        "timer_delete": "i32 addr:current", "timer_settime": "i32 addr i32 ptr ptr:current",
+        "timer_gettime": "i32 addr ptr:current", "timer_getoverrun": "i32 addr:current",
     },
     "ipc": {
         "__npk_mq_open": "i32 ptr i32 i32 addr:current", "mq_unlink": "i32 ptr:current",
@@ -415,6 +437,7 @@ SIGNATURES = {
         "free_sized": "void addr i64:heap tcache", "free_aligned_sized": "void addr i64 i64:heap tcache",
         "memalignment": "i64 addr",
         "calloc": "addr i64 i64:heap tcache errno", "realloc": "addr addr i64:heap tcache errno",
+        "reallocarray": "addr addr i64 i64:heap tcache errno",
         "aligned_alloc": "addr i64 i64:heap tcache errno",
         "posix_memalign": "i32 ptr i64 i64:heap tcache",
         "__npk_tcache_flush": "void:heap tcache",
@@ -511,21 +534,22 @@ SIGNATURES = {
         "timespec_get": "i32 ptr i32",
         "timespec_getres": "i32 ptr i32",
         "clock": "i64",
+        "clock_getcpuclockid": "i32 i32 ptr:errno",
     },
     "calendar": {
         "gmtime": "ptr ptr:tm &utc errno",
         "gmtime_r": "ptr ptr ptr:&utc errno",
         "timegm": "i64 ptr:&utc errno",
-        "tzset": "void:&zone &tzkey environ",
-        "localtime": "ptr ptr:tm &zone &tzkey environ &utc errno",
-        "localtime_r": "ptr ptr ptr:&zone &tzkey environ &utc errno",
-        "mktime": "i64 ptr:&zone &tzkey environ &utc errno",
+        "tzset": "void:&zone &tzkey environ &utc tzname timezone daylight",
+        "localtime": "ptr ptr:tm &zone &tzkey environ &utc tzname timezone daylight errno",
+        "localtime_r": "ptr ptr ptr:&zone &tzkey environ &utc tzname timezone daylight errno",
+        "mktime": "i64 ptr:&zone &tzkey environ &utc tzname timezone daylight errno",
     },
     "dates": {
         "asctime_r": "ptr ptr ptr:&dates errno",
         "asctime": "ptr ptr:datebuf &dates errno",
-        "ctime_r": "ptr ptr ptr:&dates &zone &tzkey environ &utc errno",
-        "ctime": "ptr ptr:datebuf &dates &zone &tzkey environ &utc errno",
+        "ctime_r": "ptr ptr ptr:&dates &zone &tzkey environ &utc tzname timezone daylight errno",
+        "ctime": "ptr ptr:datebuf &dates &zone &tzkey environ &utc tzname timezone daylight errno",
         "wcsftime": "i64 ptr i64 ptr ptr:&dates",
         "strftime": "i64 ptr i64 ptr ptr:&dates",
         "strptime": "ptr ptr ptr ptr:&dates",
@@ -619,6 +643,8 @@ SIGNATURES = {
         "if_nameindex": "addr:heap errno",
         "if_freenameindex": "void addr:heap",
         "posix_close": "i32 i32 i32:errno",
+        "getentropy": "i32 ptr i64:errno",
+        "posix_getdents": "i64 i32 ptr i64 i32:errno",
         "posix_devctl": "i32 i32 i32 addr i64 ptr:errno",
     },
     "vdso": {"__npk_resolve_clock": "addr addr ptr"},
@@ -661,11 +687,11 @@ SIGNATURES = {
         "geteuid": "i32",
         "getgid": "i32",
         "getegid": "i32",
-        "getgroups": "i32 i32 ptr", "setgroups": "i32 i64 ptr",
-        "setuid": "i32 i32",
-        "setgid": "i32 i32",
-        "seteuid": "i32 i32",
-        "setegid": "i32 i32",
+        "getgroups": "i32 i32 ptr",
+        "getresuid": "i32 ptr ptr ptr", "getresgid": "i32 ptr ptr ptr",
+        "clock_settime": "i32 i32 ptr",
+        "fexecve": "i32 i32 ptr ptr",
+        "tcgetwinsize": "i32 i32 ptr", "tcsetwinsize": "i32 i32 ptr",
         "getpgrp": "i32",
         "getpgid": "i32 i32",
         "setpgid": "i32 i32 i32",
@@ -807,8 +833,8 @@ def wrapper(unit, module, name, sig, ir, explicit_locale=False, predicate=None, 
                 "__npk_find_step", "__npk_glob_step", "__npk_scandir_step", "__npk_nftw_step",
                 "__npk_lsearch_step", "__npk_tree_step", "__npk_twalk_step", "__npk_tdestroy_step",
                 "__npk_vstrfmon", "__npk_vstrfmon_l",
-                "__npk_getopt_long", "__npk_resolve_clock", "__npk_clock_syscall", "__npk_strfrom"}
-    private_ipc = module in {"async_io", "ipc"} and name.startswith("__npk_")
+                "__npk_getopt_long", "__npk_step48", "__npk_identity", "__npk_initial_groups", "__npk_resolve_clock", "__npk_clock_syscall", "__npk_strfrom"}
+    private_ipc = module in {"async_io", "ipc", "timers"} and name.startswith("__npk_")
     scope = "internal " if name.startswith("vexec") or name in internal or private_ipc or module == "stdbit" else ""
     if name in ("__npk_dl_pin", "__npk_tcache_flush"):
         scope = "hidden "
@@ -1140,6 +1166,10 @@ def emit(unit, ir):
         if '%"npk.calendar.TM" = type { ' + "i32, " * 10 + 'i64, i64 }' not in ir:
             sys.exit("unexpected struct tm layout")
         print("@zone = internal global [9216 x i64] zeroinitializer")
+        # Weak because strict ISO C leaves these names to the program.
+        print("@tzname = weak global [2 x ptr] [ptr @utc, ptr @utc]")
+        print("@timezone = weak global i64 0")
+        print("@daylight = weak global i32 0")
         print(r'@tzkey = internal constant [18 x i8] c"TZ\00/etc/localtime\00"')
         print(r'@utc = internal constant [4 x i8] c"GMT\00"')
         words = ("Sunday Monday Tuesday Wednesday Thursday Friday Saturday "
@@ -1277,15 +1307,26 @@ def emit(unit, ir):
               "{ [32 x i64] zeroinitializer, i64 0, i64 0, i32 0, i32 0, "
               "i64 ptrtoint (ptr getelementptr (i32, ptr @__npk_shared, i64 3) to i64) }")
     if unit == "util":
-        modules = ["util", "order", "stdbit"]
+        modules = ["util", "order", "stdbit", "prng"]
+        for struct, shape in {"Rand48": "i64, i64, i64, [3 x i16]",
+                              "Feedback": "i64, i64, i64, i64, i64, i64, i32, i32"}.items():
+            if f'%"npk.prng.{struct}" = type {{ {shape} }}' not in ir:
+                sys.exit(f"unexpected layout for prng.{struct}")
+        print("@rand48 = internal global { i64, i64, i64, [3 x i16] } "
+              "{ i64 0, i64 25214903917, i64 11, [3 x i16] zeroinitializer }")
+        print("@feedback = internal global { i64, i64, i64, i64, i64, i64, i32, i32 } zeroinitializer")
+        print("@feedback_table = internal global [32 x i32] zeroinitializer")
+        print("@radix64 = internal global [8 x i8] zeroinitializer")
         if '%"npk.order.Order" = type { i64, i64, i64, i64, i64, i64, i64 }' not in ir:
             sys.exit("unexpected comparison state layout")
         print("@seed = internal global i32 1")
     if unit == "pthreads":
         print("declare void @__npk_cancel_signal()")
+        print("declare hidden void @__npk_identity_signal()")
+        print("@__npk_identity_change = external hidden global [5 x i64]")
         print("declare void @npk_restore()")
         modules = ["tls", "modules", "lifecycle", "thread_lock", "thread_cancel", "thread_attr", "thread_keys", "thread_once", "thread_mutex", "thread_cond",
-                   "thread_rw", "thread_barrier", "ipc", "async_io", "thread_sem", "thread_c", "thread_atomic", "pthreads"]
+                   "thread_rw", "thread_barrier", "ipc", "async_io", "timers", "thread_sem", "thread_c", "thread_atomic", "pthreads"]
         for suffix, sig in (("init", "ptr"), ("destroy", "ptr"),
                             ("setpshared", "ptr, i32"), ("getpshared", "ptr, ptr")):
             print(f"@pthread_barrierattr_{suffix} = alias i32 ({sig}), ptr @pthread_rwlockattr_{suffix}")
@@ -1297,6 +1338,8 @@ def emit(unit, ir):
             "ipc.Listener": "i32, i32, i64, i64",
             "ipc.Names": "i32, i32, [1024 x i64]",
             "pthreads.Hooks": "i64, [384 x i64]",
+            "identity.Change": "i64, i64, i64, i64, i32, i32",
+            "timers.Timer": "i32, i32, i32, i32, i64, i64, [5 x i64]",
             "thread_lock.Shared": "i32, i32, i32, i32",
             "pthreads.Registry": "i32, i32, i64, i64, i64, i64",
             "thread_attr.Attr": "i64, i64, i64, i32, i32, i32, i32",
@@ -1408,6 +1451,7 @@ define i64 @strfmon_l(ptr %a0, i64 %a1, ptr %a2, ptr %a3, ...) null_pointer_is_v
     if unit == "pthreads":
         print(Path("src/x86_64/ipc.ll").read_text())
         print(Path("src/x86_64/async_io.ll").read_text())
+        print(Path("src/x86_64/timers.ll").read_text())
         print(Path("src/x86_64/modules.ll").read_text())
         print(Path("src/x86_64/tls.ll").read_text())
         print(Path("src/x86_64/atomic.ll").read_text())

@@ -2,11 +2,14 @@ mod:signals;
 use "./files.npk".*;
 use "./thread_lock.npk".*;
 
+// Signals 32 (cancellation, timers) and 33 (process identity).
+fixed int64:RESERVED = 6442450944i64;
+
 pub func:c_sigemptyset = int32(uint64->:set) never fails { (<-set) = 0u64; pass 0i32; };
-pub func:c_sigfillset = int32(uint64->:set) never fails { (<-set) = ~2147483648u64; pass 0i32; };
+pub func:c_sigfillset = int32(uint64->:set) never fails { (<-set) = ~6442450944u64; pass 0i32; };
 
 func:valid = bool(int32:sig, Errors->:err) never fails {
-    if (sig >= 1i32 && sig <= 64i32 && sig != 32i32) { pass true; }
+    if (sig >= 1i32 && sig <= 64i32 && sig != 32i32 && sig != 33i32) { pass true; }
     err.code = 22i32;
     pass false;
 };
@@ -30,19 +33,19 @@ pub func:c_pthread_sigmask = int32(int32:how, wild int64->:set, wild int64->:pre
         if ((sys(14i64, how, 0i64, prev, 8i64) ?| -1i64) < 0i64) { pass err.kernel; }
         pass 0i32;
     }
-    int64:mask = (<-set) & (~2147483648i64);
+    int64:mask = (<-set) & (~RESERVED);
     if ((sys(14i64, how, @mask, prev, 8i64) ?| -1i64) < 0i64) { pass err.kernel; }
     pass 0i32;
 };
 
 pub func:c_kill = int32(int32:process_id, int32:sig, Errors->:err) never fails {
-    if (sig == 32i32) { err.code = 22i32; pass -1i32; }
+    if (sig == 32i32 || sig == 33i32) { err.code = 22i32; pass -1i32; }
     Result<int64>:r = sys(62i64, process_id, sig);
     if (r.is_error) { pass raw failed(err); }
     pass 0i32;
 };
 pub func:c_raise = int32(int32:sig, Errors->:err) never fails {
-    if (sig == 32i32) { err.code = 22i32; pass -1i32; }
+    if (sig == 32i32 || sig == 33i32) { err.code = 22i32; pass -1i32; }
     int64:process_id = sys(39i64) ?| 0i64;
     int64:thread_id = sys(186i64) ?| 0i64;
     Result<int64>:r = sys(234i64, process_id, thread_id, sig);
@@ -64,7 +67,7 @@ pub func:c_sigaction = int32(int32:sig, wild int64->:action, wild int64->:prev,
     drop lock(gate);
     int64:before = atomic_from_ptr::<int64>(@handlers[k]).load();
     if (action != NULL) {
-        int64[4]:a = [action[0i64], action[1i64] | 67108864i64, restore, action[3i64] & (~2147483648i64)];
+        int64[4]:a = [action[0i64], action[1i64] | 67108864i64, restore, action[3i64] & (~RESERVED)];
         // Publish a callable address before installing the trampoline.
         // Leave it callable even if a later disposition is IGN or DFL.
         if (a[0i64] > 1i64) {
@@ -114,7 +117,7 @@ pub func:c_siginterrupt = int32(int32:sig, int32:flag, wild int64->:handlers, in
 };
 
 pub func:c_sigtimedwait = int32(wild int64->:set, wild uint8->:info, wild uint8->:timeout, Errors->:err) never fails {
-    int64:mask = (<-set) & (~2147483648i64);
+    int64:mask = (<-set) & (~RESERVED);
     Result<int64>:r = sys(4096i64 + 128i64, @mask, info, timeout, 8i64);
     if (r.is_error) {
         if (err.kernel == 125i32) { pass -4095i32; }
@@ -128,7 +131,7 @@ pub func:c_sigwaitinfo = int32(wild int64->:set, wild uint8->:info, Errors->:err
 };
 
 pub func:c_sigwait = int32(wild int64->:set, int32->:out, Errors->:err) never fails {
-    int64:mask = (<-set) & (~2147483648i64);
+    int64:mask = (<-set) & (~RESERVED);
     while (true) unbounded {
         Result<int64>:r = sys(4096i64 + 128i64, @mask, 0i64, 0i64, 8i64);
         if (!r.is_error) {
@@ -143,7 +146,7 @@ pub func:c_sigwait = int32(wild int64->:set, int32->:out, Errors->:err) never fa
 };
 
 pub func:c_sigqueue = int32(int32:proc, int32:sig, int64:val, Errors->:err) never fails {
-    if (sig < 0i32 || sig >= 65i32) { err.code = 22i32; pass -1i32; }
+    if (sig < 0i32 || sig >= 65i32 || sig == 32i32 || sig == 33i32) { err.code = 22i32; pass -1i32; }
     int64[16]:info = [0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64];
     wild int32->:w = (@info[0i64]) =>! wild int32->;
     w[0i64] = sig;

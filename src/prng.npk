@@ -1,0 +1,203 @@
+// XSI pseudo-random sequences and radix-64 text. The 48-bit generator
+// follows the constants in POSIX. random() keeps the additive feedback
+// layout of BSD and GNU, so a seed gives the sequence programs expect.
+mod:prng;
+use "./thread_lock.npk".*;
+
+pub struct:Rand48 = { uint64:x; uint64:a; uint64:c; uint16[3]:previous; };
+fixed uint64:MASK48 = 281474976710655u64;
+fixed uint64:DEFAULT_A = 25214903917u64;
+
+func:join48 = uint64(wild uint16->:p) never fails {
+    pass (p[0i64] => uint64) | ((p[1i64] => uint64) << 16u64) | ((p[2i64] => uint64) << 32u64);
+};
+func:split48 = NIL(uint64:x, wild uint16->:p) never fails {
+    p[0i64] = x =>! uint16;
+    p[1i64] = (x >> 16u64) =>! uint16;
+    p[2i64] = (x >> 32u64) =>! uint16;
+    pass NIL;
+};
+
+// Advance the caller's sequence, or the shared one when p is null.
+pub func:c_step48 = int64(wild uint16->:p, Rand48->:s) never fails {
+    uint64:x = is (p == NULL) : s.x : raw join48(p);
+    x = (x *% s.a +% s.c) & MASK48;
+    if (p == NULL) { s.x = x; }
+    else { drop split48(x, p); }
+    pass x =>! int64;
+};
+pub func:c_srand48 = int32(int64:seed, Rand48->:s) never fails {
+    s.x = (((seed =>! uint64) & 4294967295u64) << 16u64) | 13070u64;
+    s.a = DEFAULT_A;
+    s.c = 11u64;
+    pass 0i32;
+};
+pub func:c_seed48 = wild uint16->(wild uint16->:seed, Rand48->:s) never fails {
+    wild uint16->:prior = (@s.previous[0i64]) =>! wild uint16->;
+    uint64:next = raw join48(seed);
+    drop split48(s.x, prior);
+    s.x = next;
+    s.a = DEFAULT_A;
+    s.c = 11u64;
+    pass prior;
+};
+pub func:c_lcong48 = int32(wild uint16->:p, Rand48->:s) never fails {
+    s.x = raw join48(p);
+    s.a = raw join48(@p[3i64]);
+    s.c = p[6i64] => uint64;
+    pass 0i32;
+};
+
+// base addresses the first value word. The word before it saves the
+// type and position while another array is active.
+pub struct:Feedback = { int64:base; int64:front; int64:rear; int64:degree; int64:gap; int64:kind; int32:gate; int32:pad; };
+
+func:select = NIL(Feedback->:s, int64:kind) never fails {
+    s.kind = kind;
+    s.degree = 0i64;
+    s.gap = 0i64;
+    if (kind == 1i64) { s.degree = 7i64; s.gap = 3i64; }
+    if (kind == 2i64) { s.degree = 15i64; s.gap = 1i64; }
+    if (kind == 3i64) { s.degree = 31i64; s.gap = 3i64; }
+    if (kind == 4i64) { s.degree = 63i64; s.gap = 1i64; }
+    pass NIL;
+};
+func:draw = int64(Feedback->:s) never fails {
+    wild uint32->:v = #wild_ptr<uint32>(s.base);
+    if (s.kind == 0i64) {
+        v[0i64] = (v[0i64] *% 1103515245u32 +% 12345u32) & 2147483647u32;
+        pass v[0i64] => int64;
+    }
+    v[s.front] = v[s.front] +% v[s.rear];
+    int64:answer = (v[s.front] >> 1u32) => int64;
+    s.front = s.front + 1i64;
+    if (s.front == s.degree) { s.front = 0i64; }
+    s.rear = s.rear + 1i64;
+    if (s.rear == s.degree) { s.rear = 0i64; }
+    pass answer;
+};
+func:reseed = NIL(Feedback->:s, uint32:seed) never fails {
+    wild uint32->:v = #wild_ptr<uint32>(s.base);
+    int64:word = (is (seed == 0u32) : 1u32 : seed) => int64;
+    v[0i64] = word =>! uint32;
+    if (s.kind == 0i64) { pass NIL; }
+    // x = 16807 x mod 2^31-1, carried on the signed 32-bit value.
+    word = (v[0i64] =>! int32) => int64;
+    for (int64:i in 1i64...s.degree) {
+        int64:hi = word / 127773i64;
+        word = 16807i64 * (word - hi * 127773i64) - 2836i64 * hi;
+        if (word < 0i64) { word = word + 2147483647i64; }
+        v[i] = word =>! uint32;
+    }
+    s.front = s.gap;
+    s.rear = 0i64;
+    for (int64:i in 0i64...(s.degree * 10i64)) { discard(raw draw(s)); }
+    pass NIL;
+};
+// The process starts as though srandom(1) had been called.
+func:ready = NIL(Feedback->:s, int64:table) never fails {
+    if (s.base != 0i64) { pass NIL; }
+    s.base = table + 4i64;
+    drop select(s, 3i64);
+    drop reseed(s, 1u32);
+    pass NIL;
+};
+func:save = NIL(Feedback->:s) never fails {
+    wild int32->:header = #wild_ptr<int32>(s.base - 4i64);
+    header[0i64] = (s.rear * 5i64 + s.kind) =>! int32;
+    pass NIL;
+};
+pub func:c_random = int64(Feedback->:s, int64:table) never fails {
+    drop lock((@s.gate) =>! wild int32->);
+    drop ready(s, table);
+    int64:v = raw draw(s);
+    drop unlock((@s.gate) =>! wild int32->);
+    pass v;
+};
+pub func:c_srandom = int32(uint32:seed, Feedback->:s, int64:table) never fails {
+    drop lock((@s.gate) =>! wild int32->);
+    drop ready(s, table);
+    drop reseed(s, seed);
+    drop unlock((@s.gate) =>! wild int32->);
+    pass 0i32;
+};
+pub func:c_initstate = int64(uint32:seed, int64:state, uint64:size, Feedback->:s, int64:table, int32->:err) never fails {
+    if (state == 0i64 || size < 8u64) { (<-err) = 22i32; pass 0i64; }
+    drop lock((@s.gate) =>! wild int32->);
+    drop ready(s, table);
+    drop save(s);
+    int64:previous = s.base - 4i64;
+    int64:kind = 0i64;
+    if (size >= 32u64) { kind = 1i64; }
+    if (size >= 64u64) { kind = 2i64; }
+    if (size >= 128u64) { kind = 3i64; }
+    if (size >= 256u64) { kind = 4i64; }
+    s.base = state + 4i64;
+    drop select(s, kind);
+    s.front = s.gap;
+    s.rear = 0i64;
+    drop reseed(s, seed);
+    drop save(s);
+    drop unlock((@s.gate) =>! wild int32->);
+    pass previous;
+};
+pub func:c_setstate = int64(int64:state, Feedback->:s, int64:table, int32->:err) never fails {
+    if (state == 0i64) { (<-err) = 22i32; pass 0i64; }
+    drop lock((@s.gate) =>! wild int32->);
+    drop ready(s, table);
+    drop save(s);
+    int64:previous = s.base - 4i64;
+    int64:header = (#wild_ptr<int32>(state))[0i64] => int64;
+    int64:kind = s.kind;
+    if (header >= 0i64) { drop select(s, header % 5i64); }
+    if (header < 0i64 || (header / 5i64 != 0i64 && header / 5i64 >= s.degree)) {
+        drop select(s, kind);
+        drop unlock((@s.gate) =>! wild int32->);
+        (<-err) = 22i32;
+        pass 0i64;
+    }
+    s.base = state + 4i64;
+    if (s.degree > 0i64) {
+        s.rear = header / 5i64;
+        s.front = (s.rear + s.gap) % s.degree;
+    }
+    drop unlock((@s.gate) =>! wild int32->);
+    pass previous;
+};
+
+pub func:c_rand_r = int32(wild uint32->:seed) never fails {
+    seed[0i64] = seed[0i64] *% 1664525u32 +% 1013904223u32;
+    // Mix the weak low bits of a full-period sequence into the result.
+    uint32:v = seed[0i64];
+    v = v ^ (v >> 15u32);
+    v = v *% 2246822519u32;
+    v = v ^ (v >> 13u32);
+    pass (v >> 1u32) =>! int32;
+};
+
+// Digits run . / 0-9 A-Z a-z, least significant first.
+pub func:c_l64a = wild uint8->(int64:n, wild uint8->:out) never fails {
+    uint32:v = n =>! uint32;
+    int64:i = 0i64;
+    while (v != 0u32) decreases v {
+        uint8:d = (v & 63u32) =>! uint8;
+        out[i] = d + (is (d < 12u8) : 46u8 : (is (d < 38u8) : 53u8 : 59u8));
+        v = v >> 6u32;
+        i = i + 1i64;
+    }
+    out[i] = 0u8;
+    pass out;
+};
+pub func:c_a64l = int64(wild uint8->:s) never fails {
+    uint64:v = 0u64;
+    for (int64:i in 0i64...6i64) {
+        uint8:c = s[i];
+        uint8:d = 64u8;
+        if (c >= 46u8 && c <= 57u8) { d = c - 46u8; }
+        if (c >= 65u8 && c <= 90u8) { d = c - 53u8; }
+        if (c >= 97u8 && c <= 122u8) { d = c - 59u8; }
+        if (d == 64u8) { break; }
+        v = v | ((d => uint64) << ((i * 6i64) =>! uint64));
+    }
+    pass (v =>! int32) => int64;
+};

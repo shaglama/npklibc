@@ -611,3 +611,26 @@ pub func:c_posix_devctl = int32(int32:file, int32:dcmd, int64:data, int64:nbyte,
     if (info != NULL) { info[0i64] = r.value =>! int32; }
     pass 0i32;
 };
+
+// Linux never splits a request of at most 256 bytes once its pool is
+// ready. Until then a signal can interrupt the wait.
+pub func:c_getentropy = int32(wild uint8->:data, uint64:n, Errors->:err) never fails {
+    if (n > 256u64) { err.code = 22i32; pass -1i32; }
+    int64:size = n =>! int64;
+    int64:done = 0i64;
+    while (done < size) unbounded {
+        Result<int64>:r = sys(318i64, @data[done], size - done, 0i64);
+        if (!r.is_error) { done = done + r.value; }
+        else if (err.kernel != 4i32) { pass raw failed(err); }
+    }
+    pass 0i32;
+};
+
+// struct posix_dent has the layout of linux_dirent64. Linux has no
+// close-on-fork descriptors, so there is no flag to accept.
+pub func:c_posix_getdents = int64(int32:file, wild uint8->:data, uint64:n, int32:flags, Errors->:err) never fails {
+    if (flags != 0i32) { err.code = 22i32; pass -1i64; }
+    Result<int64>:r = sys(217i64, file, data, is (n > 2147483647u64) : 2147483647u64 : n);
+    if (r.is_error) { pass raw failed(err) => int64; }
+    pass r.value;
+};

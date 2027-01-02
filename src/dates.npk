@@ -141,16 +141,18 @@ pub func:c_asctime = wild uint8->(wild TM->:t, wild uint8->:buf, int64:data, Err
     pass raw c_asctime_r(t, buf, data, err);
 };
 pub func:c_ctime_r = wild uint8->(int64->:stamp, wild uint8->:buf, int64:data, int64:cache, int64:key,
-                                  int64->:envp, int64:utc, Errors->:err) never fails {
+                                  int64->:envp, int64:utc,
+                                     wild int64->:names, wild int64->:west, wild int32->:daylight, Errors->:err) never fails {
     TM:t = TM{sec:0i32, minute:0i32, hour:0i32, mday:0i32, month:0i32, year:0i32,
               wday:0i32, yday:0i32, dst:0i32, pad:0i32, offset:0i64, zone:0i64};
     wild TM->:p = (@t) =>! wild TM->;
-    if ((raw c_localtime_r(stamp, p, cache, key, envp, utc, err)) == NULL) { pass NULL; }
+    if ((raw c_localtime_r(stamp, p, cache, key, envp, utc, names, west, daylight, err)) == NULL) { pass NULL; }
     pass raw c_asctime_r(p, buf, data, err);
 };
 pub func:c_ctime = wild uint8->(int64->:stamp, wild uint8->:buf, int64:data, int64:cache, int64:key,
-                                int64->:envp, int64:utc, Errors->:err) never fails {
-    pass raw c_ctime_r(stamp, buf, data, cache, key, envp, utc, err);
+                                int64->:envp, int64:utc,
+                                     wild int64->:names, wild int64->:west, wild int32->:daylight, Errors->:err) never fails {
+    pass raw c_ctime_r(stamp, buf, data, cache, key, envp, utc, names, west, daylight, err);
 };
 
 pub func:c_strptime = wild uint8->(wild uint8->:s, wild uint8->:fmt, wild TM->:t, int64:data) never fails {

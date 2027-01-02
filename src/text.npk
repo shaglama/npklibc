@@ -1,6 +1,7 @@
 mod:text;
 use "./heap.npk".*;
 use "./strings.npk".*;
+use "./bytes.npk".*;
 
 pub func:c_strndup = int64(wild uint8->:s, uint64:n, Heap->:h, int32->:err) never fails {
     int64:len = raw c_strnlen(s, n);
@@ -155,4 +156,54 @@ pub func:two_way<T> = wild T->(wild T->:s, wild T->:word, int64:n, int64:m,
         }
     }
     pass NULL;
+};
+
+pub func:c_memmem = wild uint8->(wild uint8->:s, int64:n, wild uint8->:word, int64:m) never fails {
+    if (m == 0i64) { pass s; }
+    if (n < m) { pass NULL; }
+    if (m == 1i64) { pass raw c_memchr(s, word[0i64] => int32, n =>! uint64); }
+    pass raw two_way::<uint8>(s, word, n, m, word, NULL);
+};
+
+// Both return the length they tried to create, so truncation is visible.
+pub func:c_strlcpy = int64(wild uint8->:dst, wild uint8->:src, uint64:size) never fails {
+    int64:n = raw c_strlen(src);
+    if (size == 0u64) { pass n; }
+    int64:most = is ((n =>! uint64) < size) : n : (size - 1u64) =>! int64;
+    discard(raw c_memcpy(dst, src, most));
+    dst[most] = 0u8;
+    pass n;
+};
+pub func:c_strlcat = int64(wild uint8->:dst, wild uint8->:src, uint64:size) never fails {
+    int64:at = raw c_strnlen(dst, size);
+    if ((at =>! uint64) == size) { pass at + raw c_strlen(src); }
+    pass at + raw c_strlcpy(@dst[at], src, size - (at =>! uint64));
+};
+
+// Match one comma-separated suboption. An unknown name leaves *value at
+// the start of the whole suboption so the caller can report it.
+pub func:c_getsubopt = int32(int64->:option, wild int64->:names, int64->:value) never fails {
+    int64:start = <-option;
+    wild uint8->:s = #wild_ptr<uint8>(start);
+    (<-value) = 0i64;
+    int64:n = 0i64;
+    int64:equals = -1i64;
+    while (s[n] != 0u8 && s[n] != 44u8) unbounded {
+        if (s[n] == 61u8 && equals < 0i64) { equals = n; }
+        n = n + 1i64;
+    }
+    if (s[n] == 44u8) { s[n] = 0u8; (<-option) = start + n + 1i64; }
+    else { (<-option) = start + n; }
+    int64:size = is (equals < 0i64) : n : equals;
+    int64:i = 0i64;
+    while (names[i] != 0i64) unbounded {
+        wild uint8->:name = #wild_ptr<uint8>(names[i]);
+        if (raw c_strncmp(name, s, size =>! uint64) == 0i32 && name[size] == 0u8) {
+            if (equals >= 0i64) { (<-value) = start + equals + 1i64; }
+            pass i =>! int32;
+        }
+        i = i + 1i64;
+    }
+    (<-value) = start;
+    pass -1i32;
 };

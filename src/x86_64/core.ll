@@ -320,3 +320,18 @@ release:
 done:
   ret void
 }
+
+declare i32 @setgroups(i64, ptr)
+define i32 @initgroups(ptr %user, i32 %group) "split-stack" {
+  %count = alloca i64
+  %list = call ptr @__npk_initial_groups(ptr %user, i32 %group, ptr %count)
+  %failed = icmp eq ptr %list, null
+  br i1 %failed, label %error, label %apply
+error:
+  ret i32 -1
+apply:
+  %n = load i64, ptr %count
+  %rc = call i32 @setgroups(i64 %n, ptr %list)
+  call void @free(ptr %list)
+  ret i32 %rc
+}

@@ -146,8 +146,8 @@ _start:
     test rax, rax
     js .failed
 .enter:
-    ; Signal 32 belongs to the runtime, even across exec.
-    push 1
+    ; Signals 32 and 33 belong to the runtime, even across exec.
+    push 3
     shl qword [rsp], 31
     mov eax, 14
     mov edi, 1
