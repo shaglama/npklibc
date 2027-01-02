@@ -62,12 +62,13 @@ int main(int argc, char **argv)
         void *(*volatile alloc_aligned)(size_t, size_t) = aligned_alloc;
         CHECK(!alloc_aligned(24, 64) && errno == EINVAL);
         CHECK(!alloc_aligned(0, 64) && errno == EINVAL);
-        void *first = malloc(42), *middle = malloc(42), *last = malloc(42);
+        /* Blocks above the cached sizes merge as soon as they are free. */
+        void *first = malloc(400), *middle = malloc(400), *last = malloc(400);
         CHECK(first && middle && last);
         uintptr_t address = (uintptr_t)first;
         free(first);
         free(middle);
-        void *merged = malloc(120);
+        void *merged = malloc(820);
         CHECK((uintptr_t)merged == address);
         free(last);
         free(merged);

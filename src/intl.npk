@@ -80,7 +80,7 @@ pub func:c_textdomain = int64(int64:domain, IntlState->:st, int64:default_domain
         if (st.current_domain != 0i64) { drop dispose(h, st.current_domain); st.current_domain = 0i64; }
         pass default_domain;
     }
-    int64:copy = raw c_strdup(s, h, @err.code);
+    int64:copy = raw save_text(s, h, @err.code);
     if (copy == 0i64) { pass 0i64; }
     if (st.current_domain != 0i64) { drop dispose(h, st.current_domain); }
     st.current_domain = copy;
@@ -97,11 +97,11 @@ pub func:c_bindtextdomain = int64(int64:domain, int64:dirname, IntlState->:st,
         if (idx >= 0i64 && st.bindings[idx * 3i64 + 1i64] != 0i64) { pass st.bindings[idx * 3i64 + 1i64]; }
         pass default_dir;
     }
-    int64:dir_copy = raw c_strdup(#wild_ptr<uint8>(dirname), h, @err.code);
+    int64:dir_copy = raw save_text(#wild_ptr<uint8>(dirname), h, @err.code);
     if (dir_copy == 0i64) { pass 0i64; }
     if (idx < 0i64) {
         if (st.bind_count >= 32i64) { drop dispose(h, dir_copy); err.code = 12i32; pass 0i64; }
-        int64:dom_copy = raw c_strdup(ds, h, @err.code);
+        int64:dom_copy = raw save_text(ds, h, @err.code);
         if (dom_copy == 0i64) { drop dispose(h, dir_copy); pass 0i64; }
         idx = st.bind_count;
         st.bind_count = st.bind_count + 1i64;
@@ -125,11 +125,11 @@ pub func:c_bind_textdomain_codeset = int64(int64:domain, int64:codeset, IntlStat
         if (idx >= 0i64) { pass st.bindings[idx * 3i64 + 2i64]; }
         pass 0i64;
     }
-    int64:cs_copy = raw c_strdup(#wild_ptr<uint8>(codeset), h, @err.code);
+    int64:cs_copy = raw save_text(#wild_ptr<uint8>(codeset), h, @err.code);
     if (cs_copy == 0i64) { pass 0i64; }
     if (idx < 0i64) {
         if (st.bind_count >= 32i64) { drop dispose(h, cs_copy); err.code = 12i32; pass 0i64; }
-        int64:dom_copy = raw c_strdup(ds, h, @err.code);
+        int64:dom_copy = raw save_text(ds, h, @err.code);
         if (dom_copy == 0i64) { drop dispose(h, cs_copy); pass 0i64; }
         idx = st.bind_count;
         st.bind_count = st.bind_count + 1i64;
@@ -175,7 +175,7 @@ func:load_mo = int64(IntlState->:st, wild uint8->:path, Heap->:h, Errors->:err) 
         drop dispose(h, st.mos[1i64]);
         slot = 0i64;
     } else { st.mo_count = st.mo_count + 1i64; }
-    int64:pcopy = raw c_strdup(path, h, @err.code);
+    int64:pcopy = raw save_text(path, h, @err.code);
     if (pcopy == 0i64) { drop dispose(h, data); pass -1i64; }
     st.mos[slot * 4i64] = pcopy;
     st.mos[slot * 4i64 + 1i64] = data;

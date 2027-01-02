@@ -84,7 +84,7 @@ func:flush = int32(Field->:f, Heap->:h, Errors->:err) never fails {
             n = n + 1i64;
             i = i + 1i64;
         }
-        int64:p = raw c_strndup(b,n =>! uint64,h,@err.code);
+        int64:p = raw save_part(b,n =>! uint64,h,@err.code);
         if (!(raw push_path(@f.out,p,h,err))) { pass 1i32; }
     } else if (rc != 0i32) { pass 1i32; }
     f.active = false;
@@ -204,7 +204,7 @@ func:arithmetic = int32(wild Expression->:levels, int64:src, int64->:pos, int64-
             int64:start = i;
             while (raw name_byte(s[i],i == start)) unbounded { i = i+1i64; }
             if (i == start) { pass 5i32; }
-            int64:key = raw c_strndup(#wild_ptr<uint8>(src+start),(i-start) =>! uint64,h,@err.code);
+            int64:key = raw save_part(#wild_ptr<uint8>(src+start),(i-start) =>! uint64,h,@err.code);
             if (key == 0i64) { pass 1i32; }
             int64:p = raw c_getenv(key,envp);
             drop dispose(h,key);
@@ -279,7 +279,7 @@ func:parameter = int32(Field->:f, int64:src, int64->:pos, bool:quoted, int32:fla
         if (!(raw put(f,36u8,quoted,h,err))) { pass 1i32; }
         pass 0i32;
     }
-    int64:key = raw c_strndup(#wild_ptr<uint8>(src+start),(i-start) =>! uint64,h,@err.code);
+    int64:key = raw save_part(#wild_ptr<uint8>(src+start),(i-start) =>! uint64,h,@err.code);
     if (key == 0i64) { pass 1i32; }
     int64:v = raw c_getenv(key,envp);
     drop dispose(h,key);
@@ -347,7 +347,7 @@ func:tilde = int32(Field->:f, int64:src, int64->:pos, int64:home, int64:path,
             int64:id = sys(102i64) ?| -1i64;
             rc = raw c_getpwuid_r(id =>! uint32,area,area+48i64,4096i64,@p,h,self,path);
         } else {
-            int64:key = raw c_strndup(#wild_ptr<uint8>(src+start),(i-start) =>! uint64,h,@err.code);
+            int64:key = raw save_part(#wild_ptr<uint8>(src+start),(i-start) =>! uint64,h,@err.code);
             if (key == 0i64) { drop dispose(h,area); pass 1i32; }
             rc = raw c_getpwnam_r(key,area,area+48i64,4096i64,@p,h,self,path);
             drop dispose(h,key);

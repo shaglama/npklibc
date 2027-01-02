@@ -3,7 +3,8 @@ use "./heap.npk".*;
 use "./strings.npk".*;
 use "./bytes.npk".*;
 
-pub func:c_strndup = int64(wild uint8->:s, uint64:n, Heap->:h, int32->:err) never fails {
+// Internal copies, which need no thread cache.
+pub func:save_part = int64(wild uint8->:s, uint64:n, Heap->:h, int32->:err) never fails {
     int64:len = raw c_strnlen(s, n);
     int64:p = raw c_malloc(len + 1i64, h, err);
     if (p != 0i64) {
@@ -14,8 +15,44 @@ pub func:c_strndup = int64(wild uint8->:s, uint64:n, Heap->:h, int32->:err) neve
     pass p;
 };
 
-pub func:c_strdup = int64(wild uint8->:s, Heap->:h, int32->:err) never fails {
-    pass raw c_strndup(s, ~0u64, h, err);
+pub func:save_text = int64(wild uint8->:s, Heap->:h, int32->:err) never fails {
+    pass raw save_part(s, ~0u64, h, err);
+};
+
+// Count bytes before the first null, at most this many. Aligned words never
+// reach a page that the string does not touch.
+func:length_within = int64(int64:p, int64:most) never fails {
+    int64:at = p & ~7i64;
+    uint64:low = 72340172838076673u64;  // 1 in every byte
+    uint64:w = (#wild_ptr<uint64>(at))[0i64] | ((1u64 << (((p - at) * 8i64) =>! uint64)) - 1u64);
+    while (((w -% low) & ~w & (low << 7u64)) == 0u64) unbounded {
+        at = at + 8i64;
+        if (at - p >= most) { pass most; }
+        w = (#wild_ptr<uint64>(at))[0i64];
+    }
+    wild uint8->:s = #wild_ptr<uint8>(p);
+    int64:i = is (at < p) : 0i64 : at - p;
+    while (s[i] != 0u8) unbounded { i = i + 1i64; }
+    pass is (i < most) : i : most;
+};
+
+func:duplicate = int64(int64:s, int64:most, Heap->:h, int64->:tc_slot, int32->:err) never fails {
+    int64:len = is (most == 0i64) : 0i64 : raw length_within(s, most);
+    int64:p = raw c_malloc_tc(len + 1i64, h, tc_slot, err);
+    if (p != 0i64) {
+        wild uint8->:out = #wild_ptr<uint8>(p);
+        discard(raw c_memcpy(out, #wild_ptr<uint8>(s), len));
+        out[len] = 0u8;
+    }
+    pass p;
+};
+
+pub func:c_strndup = int64(int64:s, uint64:n, Heap->:h, int64->:tc_slot, int32->:err) never fails {
+    pass raw duplicate(s, is (n > 9223372036854775807u64) : 9223372036854775807i64 : n =>! int64, h, tc_slot, err);
+};
+
+pub func:c_strdup = int64(int64:s, Heap->:h, int64->:tc_slot, int32->:err) never fails {
+    pass raw duplicate(s, 9223372036854775807i64, h, tc_slot, err);
 };
 
 pub func:c_strncat = wild uint8->(wild uint8->:dst, wild uint8->:src, uint64:n) never fails {
