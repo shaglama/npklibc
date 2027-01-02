@@ -26,7 +26,8 @@ def load_work_states(path=WORK_MD):
 def load_public_exports():
     sys.path.insert(0, str(ROOT / "tests"))
     import run as test_run
-    startup = {"_start", "__dso_handle", "__npk_fini", "__npk_vdso", "__npk_relocate", "environ", "getpagesize"}
+    startup = {"_start", "__dso_handle", "__npk_fini", "__npk_secure", "__npk_signal_frame", "__npk_vdso", "__npk_relocate",
+               "environ", "getpagesize"}
     return set(test_run.PUBLIC) | startup
 
 
