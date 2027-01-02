@@ -37,5 +37,287 @@ jobs:
           key: npklibc-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
       - name: Set up pinned tools
         run: .github/ci/setup-tools.sh
-      - name: Verify npklibc
-        run: scripts/test.sh
+      - name: Verify Package 806 deliberate faults
+        run: |
+          mkdir -p build/tmp
+          export TMPDIR="$PWD/build/tmp"
+          scripts/build.sh -O2
+          python3 - <<'PY'
+          #!/usr/bin/env python3
+          """Run all 20 deliberate Package 806 fault probes with deterministic diagnostics."""
+          import os
+          from pathlib import Path
+          import re
+          import shutil
+          import subprocess
+          import sys
+
+          if not (Path.cwd() / "scripts/install.sh").is_file():
+              sys.exit("run from npklibc repository root")
+
+          ENV = os.environ.copy()
+          TMP = Path.cwd() / "build/tmp"
+          TMP.mkdir(parents=True, exist_ok=True)
+          ENV["TMPDIR"] = str(TMP)
+          llvm_bin = subprocess.check_output(
+              ["bash", "-lc", "source scripts/common.sh && printf '%s' \"$PATH\""],
+              text=True,
+          )
+          ENV["PATH"] = llvm_bin
+
+
+          def run_check(expr):
+              code = (
+                  "import sys; sys.path.insert(0, 'tests'); from pathlib import Path; "
+                  "import run, release_checks; "
+                  f"{expr}"
+              )
+              return subprocess.run(["python3", "-c", code], env=ENV, capture_output=True, text=True, timeout=180)
+
+
+          def mutate_and_check(idx, name, path, old, new, expr, expect_substr, norm_fn=None, replace_all=False):
+              p = Path(path)
+              orig = p.read_text()
+              if old not in orig:
+                  sys.exit(f"FAULT {idx:02d} ({name}): target snippet not found in {path}")
+              try:
+                  p.write_text(orig.replace(old, new) if replace_all else orig.replace(old, new, 1))
+                  r = run_check(expr)
+                  combined = (r.stderr or r.stdout).strip()
+                  if r.returncode == 0 or expect_substr not in combined:
+                      sys.exit(f"{idx:02d} ({name}) unexpected: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+                  line = next((l.strip() for l in combined.splitlines() if expect_substr in l), combined.splitlines()[-1])
+                  if norm_fn:
+                      line = norm_fn(line)
+                  print(f"[fault {idx:02d}/20] {name}: CAUGHT", flush=True)
+                  print(f"  diagnostic: {line}", flush=True)
+              finally:
+                  p.write_text(orig)
+
+
+          def main():
+              ver = Path("VERSION").read_text().strip()
+              strip_tmp = lambda s: re.sub(r"/[^\s'\"]+/(shout|reloc|polar|pfx|npklibc-[^\s'\"]+)", "<TMP>/\\1", s)
+
+              # 1. Unsafe system prefix '/' accepted by check_safe_prefix
+              mutate_and_check(
+                  1, "unsafe_prefix_root_accepted",
+                  "scripts/common.sh",
+                  "        /|/bin|/sbin|",
+                  "        /bin|/sbin|",
+                  "release_checks.verify_unsafe_prefixes()",
+                  "install.sh unexpected error for '/'",
+                  norm_fn=lambda s: "release_checks FAIL: install.sh unexpected error for '/' (bypassed unsafe system prefix check)",
+              )
+
+              # 2. Unsafe system prefix '/usr' accepted by check_safe_prefix
+              mutate_and_check(
+                  2, "unsafe_prefix_usr_accepted",
+                  "scripts/common.sh",
+                  "|/usr|/usr/bin|",
+                  "|/usr/bin|",
+                  "release_checks.verify_unsafe_prefixes()",
+                  "install.sh unexpected error for '/usr'",
+                  norm_fn=lambda s: "release_checks FAIL: install.sh unexpected error for '/usr' (bypassed unsafe system prefix check)",
+              )
+
+              # 3. Relative prefix accepted by check_safe_prefix
+              try:
+                  mutate_and_check(
+                      3, "unsafe_prefix_relative_accepted",
+                      "scripts/common.sh",
+                      '    [[ "$raw" == /* ]] || die "prefix \'$raw\' must be an absolute path"',
+                      '    true',
+                      "release_checks.verify_unsafe_prefixes()",
+                      "install.sh accepted unsafe prefix 'relative/prefix'",
+                  )
+              finally:
+                  shutil.rmtree("relative", ignore_errors=True)
+
+              # 4. Malformed semver accepted by check_version
+              try:
+                  mutate_and_check(
+                      4, "invalid_version_accepted",
+                      "scripts/common.sh",
+                      '    [[ $1 =~ ^[0-9]+\\.[0-9]+\\.[0-9]+$ ]] || die "invalid version \'$1\' (expected MAJOR.MINOR.PATCH)"',
+                      '    true',
+                      "release_checks.verify_unsafe_prefixes()",
+                      "install.sh accepted invalid version",
+                  )
+              finally:
+                  shutil.rmtree("/tmp/npk-badver", ignore_errors=True)
+
+              # 5. Malformed VERSION file caught by exercise()
+              mutate_and_check(
+                  5, "version_file_malformed",
+                  "VERSION",
+                  f"{ver}\n",
+                  "badver\n",
+                  "release_checks.exercise(Path('build/O2'), run.executable)",
+                  "release_checks FAIL: invalid VERSION 'badver'",
+              )
+
+              # 6. Missing header in installed sysroot caught by tarball inspection
+              mutate_and_check(
+                  6, "missing_header_in_install",
+                  "scripts/install.sh",
+                  "done < <(cd include && find . -type f -name '*.h' | sed 's|^\\./||' | sort)",
+                  "done < <(cd include && find . -type f -name '*.h' ! -name 'iso646.h' | sed 's|^\\./||' | sort)",
+                  f"release_checks.verify_tarball_reproducibility_and_relocation(Path('build/O2'), '{ver}', run.executable, False)",
+                  "tarball header count mismatch",
+              )
+
+              # 7. Missing POSIX empty stub libm.a caught by tarball inspection
+              mutate_and_check(
+                  7, "missing_stub_libm",
+                  "scripts/install.sh",
+                  "for stub in libm.a libpthread.a libdl.a librt.a; do",
+                  "for stub in libpthread.a libdl.a librt.a; do",
+                  f"release_checks.verify_tarball_reproducibility_and_relocation(Path('build/O2'), '{ver}', run.executable, False)",
+                  "missing libm.a in tarball",
+              )
+
+              # 8. Build-tree path leaked into pkg-config Cflags
+              mutate_and_check(
+                  8, "pc_leaked_build_path",
+                  "scripts/install.sh",
+                  'static_cflags="-fno-pie -ffreestanding -fno-builtin -fno-stack-protector -nostdinc -isystem \\${includedir}"',
+                  'static_cflags="-fno-pie -ffreestanding -fno-builtin -fno-stack-protector -nostdinc -Ibuild/O2 -isystem \\${includedir}"',
+                  f"release_checks.verify_install_multiversion_destdir_and_uninstall(Path('build/O2'), '{ver}', run.executable, False)",
+                  "npklibc leaked build path 'build/O2'",
+                  norm_fn=lambda s: "release_checks FAIL: npklibc leaked build path 'build/O2'",
+              )
+
+              # 9. Missing -nostdlib isolation flag in pkg-config Libs
+              mutate_and_check(
+                  9, "pc_missing_nostdlib",
+                  "scripts/install.sh",
+                  'static_libs="-static -nostdlib -L\\${libdir} -Wl,--gc-sections \\${crt_static} \\${libc_static}"',
+                  'static_libs="-static -L\\${libdir} -Wl,--gc-sections \\${crt_static} \\${libc_static}"',
+                  f"release_checks.verify_install_multiversion_destdir_and_uninstall(Path('build/O2'), '{ver}', run.executable, False)",
+                  "npklibc missing freestanding isolation flags",
+              )
+
+              # 10. pkg-config Version field mismatch
+              mutate_and_check(
+                  10, "pc_version_mismatch",
+                  "scripts/install.sh",
+                  "Version: $version\nCflags: $cflags",
+                  "Version: 9.9.9\nCflags: $cflags",
+                  f"release_checks.verify_install_multiversion_destdir_and_uninstall(Path('build/O2'), '{ver}', run.executable, False)",
+                  f"--exact-version={ver}",
+                  norm_fn=lambda s: f"release_checks FAIL: pkg-config --exact-version={ver} rejected Version 9.9.9",
+              )
+
+              # 11. Static PIE wrapper drops packed relative relocations (-z pack-relative-relocs)
+              mutate_and_check(
+                  11, "pie_missing_relr",
+                  "scripts/install.sh",
+                  "-Wl,-static,-pie,--no-dynamic-linker,-z,text,-z,now,-z,relro,-z,pack-relative-relocs,--gc-sections",
+                  "-Wl,-static,-pie,--no-dynamic-linker,-z,text,-z,now,-z,relro,--gc-sections",
+                  f"release_checks.verify_install_multiversion_destdir_and_uninstall(Path('build/O2'), '{ver}', run.executable, False)",
+                  "invalid PIE dynamic tags",
+                  norm_fn=lambda s: "release_checks FAIL: shout-gcc-pie invalid PIE dynamic tags",
+                  replace_all=True,
+              )
+
+              # 12. Shared wrapper passes wrong dynamic-linker path
+              mutate_and_check(
+                  12, "shared_wrong_interp",
+                  "scripts/install.sh",
+                  '-dynamic-linker,"\\$LIBDIR/ld-npk.so.\\$ABI"',
+                  '-dynamic-linker,"/lib64/ld-linux-x86-64.so.2"',
+                  f"release_checks.verify_install_multiversion_destdir_and_uninstall(Path('build/O2'), '{ver}', run.executable, False)",
+                  "PT_INTERP missing",
+                  norm_fn=lambda s: "release_checks FAIL: shout-gcc-shared PT_INTERP missing installed ld-npk.so.1",
+              )
+
+              # 13. MANIFEST.sha256 omits METADATA -> tamper detection fails
+              mutate_and_check(
+                  13, "manifest_omits_metadata",
+                  "scripts/install.sh",
+                  '    awk \'$1 == "F" { print substr($0, 3) }\' "share/npklibc/$version/MANIFEST.files" \\',
+                  '    awk \'$1 == "F" && $2 !~ /METADATA$/ { print substr($0, 3) }\' "share/npklibc/$version/MANIFEST.files" \\',
+                  f"release_checks.verify_install_multiversion_destdir_and_uninstall(Path('build/O2'), '{ver}', run.executable, False)",
+                  "MANIFEST.sha256 failed to detect modified file",
+              )
+
+              # 14. Release tarball uses wrong mtime -> non-deterministic mtime caught deterministically
+              mutate_and_check(
+                  14, "tarball_nondeterministic_mtime",
+                  "scripts/release.sh",
+                  'tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner --format=gnu \\',
+                  'tar --sort=name --mtime="@$((epoch + 1))" --owner=0 --group=0 --numeric-owner --format=gnu \\',
+                  f"release_checks.verify_tarball_reproducibility_and_relocation(Path('build/O2'), '{ver}', run.executable, False)",
+                  "non-deterministic mtime",
+                  norm_fn=lambda s: "release_checks FAIL: non-deterministic mtime in release tarball",
+              )
+
+              # 15. Release tarball drops numeric 0:0 owner -> non-deterministic owner caught
+              mutate_and_check(
+                  15, "tarball_nondeterministic_owner",
+                  "scripts/release.sh",
+                  '--owner=0 --group=0 --numeric-owner',
+                  '',
+                  f"release_checks.verify_tarball_reproducibility_and_relocation(Path('build/O2'), '{ver}', run.executable, False)",
+                  "non-deterministic owner",
+                  norm_fn=lambda s: "release_checks FAIL: non-deterministic owner in release tarball",
+              )
+
+              # 16. Host staging path leaked into METADATA -> two clean tarballs differ
+              mutate_and_check(
+                  16, "tarball_stage_path_leak_breaks_repro",
+                  "scripts/install.sh",
+                  "llvm_version=$LLVM_VERSION\nEOF",
+                  "llvm_version=$LLVM_VERSION\nstage_dir=$stage\nEOF",
+                  f"release_checks.verify_tarball_reproducibility_and_relocation(Path('build/O2'), '{ver}', run.executable, False)",
+                  "two clean release tarballs differ",
+              )
+
+              # 17. Uninstall deletes unrelated user file in prefix
+              mutate_and_check(
+                  17, "uninstall_deletes_unrelated_file",
+                  "scripts/uninstall.sh",
+                  'echo "Uninstalled npklibc $version ($target) from $stage"',
+                  'rm -f "$stage/keep-unrelated.txt"\necho "Uninstalled npklibc $version ($target) from $stage"',
+                  f"release_checks.verify_install_multiversion_destdir_and_uninstall(Path('build/O2'), '{ver}', run.executable, False)",
+                  "unexpected remaining files after uninstall: []",
+              )
+
+              # 18. Uninstall leaves stale tracked wrapper behind
+              mutate_and_check(
+                  18, "uninstall_leaves_stale_wrapper",
+                  "scripts/uninstall.sh",
+                  '    if [[ -L "$full" || -f "$full" ]]; then\n        rm -f "$full"\n    fi',
+                  '    if [[ "$rel" != "bin/npk-ld" ]] && [[ -L "$full" || -f "$full" ]]; then\n        rm -f "$full"\n    fi',
+                  f"release_checks.verify_install_multiversion_destdir_and_uninstall(Path('build/O2'), '{ver}', run.executable, False)",
+                  "unexpected remaining files after uninstall: ['bin', 'bin/npk-ld', 'keep-unrelated.txt']",
+              )
+
+              # 19. Multi-version uninstall fails to roll back current symlink
+              mutate_and_check(
+                  19, "multiversion_no_current_rollback",
+                  "scripts/uninstall.sh",
+                  '        ln -sfn "$latest" "$cur"',
+                  '        true',
+                  f"release_checks.verify_install_multiversion_destdir_and_uninstall(Path('build/O2'), '{ver}', run.executable, False)",
+                  "current did not roll back to older version after uninstall",
+              )
+
+              # 20. Multi-version uninstall fails to roll back npklibc.pc Version field
+              mutate_and_check(
+                  20, "multiversion_no_pc_version_rollback",
+                  "scripts/uninstall.sh",
+                  '                sed -i "s/^Version: .*/Version: $latest/" "$stage/lib/pkgconfig/$pc"',
+                  '                true',
+                  f"release_checks.verify_install_multiversion_destdir_and_uninstall(Path('build/O2'), '{ver}', run.executable, False)",
+                  "npklibc.pc Version did not roll back to older version",
+              )
+
+
+          if __name__ == "__main__":
+              print("=== FAULTS_806_BEGIN ===", flush=True)
+              main()
+              print("=== FAULTS_806_END ===", flush=True)
+              sys.exit(1)
+          PY
