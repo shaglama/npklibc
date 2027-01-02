@@ -2,6 +2,7 @@
 // including the three statically allocated standard streams.
 mod:stdio;
 use "./execute.npk".*;
+use "./launch.npk".*;
 use "./multibyte.npk".*;
 pub struct:Position = { int64:offset; State:decoder; };
 use "./stream.npk".*;
@@ -439,8 +440,9 @@ pub func:c_rewind = int32(wild Stream->:f, Errors->:err) never fails {
     pass raw c_clearerr(f);
 };
 
-pub func:c_popen = int64(int64:cmd, wild uint8->:mode, StreamList->:list, int64->:envp, int64:shell,
-                         Heap->:h, Errors->:err) never fails {
+// Returns 0 on error, or a launch for __npk_vfork with the list gate held.
+pub func:c_popen_begin = int64(int64:cmd, wild uint8->:mode, StreamList->:list, int64->:envp, int64:shell,
+                               Heap->:h, wild ShellState->:shells, wild Shared->:shared, Errors->:err) never fails {
     bool:reading = mode[0i64] == 114u8;
     if (mode[0i64] == 0u8) { err.code = 22i32; pass 0i64; }
     bool:clo = mode[1i64] == 101u8;
@@ -448,45 +450,54 @@ pub func:c_popen = int64(int64:cmd, wild uint8->:mode, StreamList->:list, int64-
         err.code = 22i32;
         pass 0i64;
     }
-    int64:p = raw reserve(h, err);
-    if (p == 0i64) { pass 0i64; }
+    int64:file = raw reserve(h, err);
+    if (file == 0i64) { pass 0i64; }
     int32[2]:ends = [0i32, 0i32];
     Result<int64>:pair = sys(293i64, @ends[0i64], 524288i64);
-    if (pair.is_error) { discard(raw failed(err)); drop dispose(h, p); pass 0i64; }
-    int64:target = is (reading) : 1i64 : 0i64;
-    int64:child_end = ends[target] => int64;
-    int64:parent_end = ends[1i64 - target] => int64;
-    drop lock((@list.gate) =>! wild int32->);
-    Result<int64>:r = sys(57i64);
-    drop unlock((@list.gate) =>! wild int32->);
-    if (r.is_error) {
+    if (pair.is_error) { discard(raw failed(err)); drop dispose(h, file); pass 0i64; }
+    int64:p = raw open_launch(true, err);
+    if (p == 0i64) {
         discard(raw failed(err));
-        discard(sys(3i64, child_end) ?| 0i64);
-        discard(sys(3i64, parent_end) ?| 0i64);
-        drop dispose(h, p);
+        discard(sys(3i64, ends[0i64]) ?| 0i64);
+        discard(sys(3i64, ends[1i64]) ?| 0i64);
+        drop dispose(h, file);
         pass 0i64;
     }
-    if (r.value == 0i64) {
-        int64:q = list.head;
-        while (q != 0i64) unbounded {
-            wild Stream->:prev = raw stream(q);
-            if (prev.kind == 0i64 && prev.report != 0i64) { discard(sys(3i64, prev.file) ?| 0i64); }
-            q = prev.next;
-        }
-        discard(sys(3i64, parent_end) ?| 0i64);
-        int64:ok = 0i64;
-        if (child_end == target) { ok = sys(72i64, target, 2i64, 0i64) ?| -1i64; }
-        else { ok = sys(33i64, child_end, target) ?| -1i64; }
-        if (ok >= 0i64) { drop run_shell(cmd, shell, envp); }
-        discard(sys(231i64, 127i64) ?| 0i64);
-        !!! Unreachable;
+    wild Launch->:q = raw launch_at(p);
+    q.target = is (reading) : 1i64 : 0i64;
+    q.source = ends[q.target] => int64;
+    q.parent = ends[1i64 - q.target] => int64;
+    q.file = file;
+    drop initialize(file, q.parent, (is (reading) : 1i64 : 2i64) | (is (clo) : 32i64 : 0i64));
+    drop shell_command(q, cmd, shell, envp, shared);
+    drop note_shells(q, shells);
+    drop lock((@list.gate) =>! wild int32->);
+    q.closing = list.head;
+    pass p;
+};
+
+pub func:c_popen_end = int64(int64:p, int64:child, StreamList->:list, Heap->:h, wild Shared->:shared, Errors->:err) never fails {
+    wild Launch->:q = raw launch_at(p);
+    int64:mask = q.mask;
+    int64:file = q.file;
+    int64:parent = q.parent;
+    wild Stream->:f = raw stream(file);
+    discard(sys(3i64, q.source) ?| 0i64);
+    drop unlock((@list.gate) =>! wild int32->);
+    int32:code = raw close_launch(q, child, shared);
+    if (child < 0i64) {
+        discard(sys(3i64, parent) ?| 0i64);
+        drop dispose(h, file);
+        file = 0i64;
+        err.code = code;
+    } else {
+        f.report = child;
+        // Listed first, so that no later popen child can inherit it.
+        discard(raw publish_stream(file, list));
+        if ((f.access & 32i64) == 0i64) { discard(sys(72i64, parent, 2i64, 0i64) ?| 0i64); }
     }
-    discard(sys(3i64, child_end) ?| 0i64);
-    if (!clo) { discard(sys(72i64, parent_end, 2i64, 0i64) ?| 0i64); }
-    drop initialize(p,parent_end,is (reading) : 1i64 : 2i64);
-    wild Stream->:f = raw stream(p);
-    f.report = r.value;
-    pass raw publish_stream(p,list);
+    drop restore_mask(mask);
+    pass file;
 };
 
 pub func:c_pclose = int32(int64:p, StreamList->:list, Heap->:h, Errors->:err, int64->:self, Shared->:shared) never fails {

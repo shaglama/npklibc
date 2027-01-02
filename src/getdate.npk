@@ -88,11 +88,10 @@ func:matches_line = bool(wild uint8->:s, wild uint8->:line, wild TM->:t, wild Pa
             continue;
         }
         if (c == 97u8 || c == 65u8 || c == 98u8 || c == 66u8 || c == 104u8) {
-            wild uint8->:name = "%b\0".ptr =>! wild uint8->;
-            if (c == 97u8 || c == 65u8) { name = "%a\0".ptr =>! wild uint8->; }
-            wild uint8->:after = raw c_strptime(@s[j], name, t, data);
-            if (after == NULL) { pass false; }
-            while ((@s[j]) != after) unbounded { j = j + 1i64; }
+            int64:k = raw name_index((@s[j]) =>! wild uint8->, c, data, @j);
+            if (k < 0i64) { pass false; }
+            if (c == 97u8 || c == 65u8) { t.wday = k =>! int32; }
+            else { t.month = k =>! int32; }
             continue;
         }
         if (c == 112u8) {

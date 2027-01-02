@@ -4,10 +4,17 @@ use "./execute.npk".*;
 use "./files.npk".*;
 use "./heap.npk".*;
 use "./text.npk".*;
+use "./launch.npk".*;
+use "./stream.npk".*;
 
 pub struct:Attributes = { int32:flags; int32:group; uint64:mask; uint64:reset_mask; int32:policy; int32:priority; };
-pub struct:Actions = { int64:first; int64:last; int64:highest; };
-struct:Action = { int64:next; int64:file; int64:source; int64:path; int32:flags; int32:mode; };
+pub struct:Actions = { int64:first; int64:last; int64:spare; };
+struct:Action = { int64:next; int64:path; int32:kind; int32:file; int32:source; int32:flags; int32:mode; };
+fixed int32:CLOSE = 0i32;
+fixed int32:DUP = 1i32;
+fixed int32:OPEN = 2i32;
+fixed int32:CHDIR = 3i32;
+fixed int32:FCHDIR = 4i32;
 
 pub func:c_posix_spawnattr_init = int32(wild Attributes->:a) never fails {
     a.flags = 0i32;
@@ -75,7 +82,7 @@ pub func:c_posix_spawnattr_getschedparam = int32(wild Attributes->:a, int32->:v)
 pub func:c_posix_spawn_file_actions_init = int32(wild Actions->:a) never fails {
     a.first = 0i64;
     a.last = 0i64;
-    a.highest = 2i64;
+    a.spare = 0i64;
     pass 0i32;
 };
 pub func:c_posix_spawn_file_actions_destroy = int32(wild Actions->:a, Heap->:h) never fails {
@@ -89,9 +96,9 @@ pub func:c_posix_spawn_file_actions_destroy = int32(wild Actions->:a, Heap->:h) 
     }
     pass raw c_posix_spawn_file_actions_init(a);
 };
-func:enqueue = int32(wild Actions->:a, int32:file, int32:source, wild uint8->:path,
+func:enqueue = int32(wild Actions->:a, int32:kind, int32:file, int32:source, wild uint8->:path,
                      int32:flags, int32:mode, Heap->:h) never fails {
-    if (file < 0i32 && file != -2i32 && file != -3i32) { pass 9i32; }
+    if (file < 0i32 || source < 0i32) { pass 9i32; }
     int32:why = 0i32;
     int64:p = raw c_malloc(40i64, h, @why);
     if (p == 0i64) { pass why; }
@@ -101,8 +108,9 @@ func:enqueue = int32(wild Actions->:a, int32:file, int32:source, wild uint8->:pa
         node.path = raw save_text(path, h, @why);
         if (node.path == 0i64) { drop dispose(h, p); pass why; }
     }
-    node.file = file => int64;
-    node.source = source => int64;
+    node.kind = kind;
+    node.file = file;
+    node.source = source;
     node.flags = flags;
     node.mode = mode;
     node.next = 0i64;
@@ -112,27 +120,23 @@ func:enqueue = int32(wild Actions->:a, int32:file, int32:source, wild uint8->:pa
         last.next = p;
     }
     a.last = p;
-    if (node.file > a.highest) { a.highest = node.file; }
-    if (node.source > a.highest) { a.highest = node.source; }
     pass 0i32;
 };
 pub func:c_posix_spawn_file_actions_addclose = int32(wild Actions->:a, int32:file, Heap->:h) never fails {
-    pass raw enqueue(a, file, -1i32, NULL, 0i32, 0i32, h);
+    pass raw enqueue(a, CLOSE, file, 0i32, NULL, 0i32, 0i32, h);
 };
 pub func:c_posix_spawn_file_actions_adddup2 = int32(wild Actions->:a, int32:source, int32:file, Heap->:h) never fails {
-    if (source < 0i32) { pass 9i32; }
-    pass raw enqueue(a, file, source, NULL, 0i32, 0i32, h);
+    pass raw enqueue(a, DUP, file, source, NULL, 0i32, 0i32, h);
 };
 pub func:c_posix_spawn_file_actions_addopen = int32(wild Actions->:a, int32:file, wild uint8->:path, int32:flags, int32:mode, Heap->:h) never fails {
-    pass raw enqueue(a, file, -1i32, path, flags, mode, h);
+    pass raw enqueue(a, OPEN, file, 0i32, path, flags, mode, h);
 };
 pub func:c_posix_spawn_file_actions_addchdir = int32(wild Actions->:a, wild uint8->:path, Heap->:h) never fails {
     if (path == NULL) { pass 22i32; }
-    pass raw enqueue(a, -2i32, -2i32, path, 0i32, 0i32, h);
+    pass raw enqueue(a, CHDIR, 0i32, 0i32, path, 0i32, 0i32, h);
 };
 pub func:c_posix_spawn_file_actions_addfchdir = int32(wild Actions->:a, int32:file, Heap->:h) never fails {
-    if (file < 0i32) { pass 9i32; }
-    pass raw enqueue(a, -3i32, file, NULL, 0i32, 0i32, h);
+    pass raw enqueue(a, FCHDIR, file, 0i32, NULL, 0i32, 0i32, h);
 };
 
 func:attributes = int32(wild Attributes->:a, Errors->:err) never fails {
@@ -149,100 +153,132 @@ func:attributes = int32(wild Attributes->:a, Errors->:err) never fails {
         if ((sys(117i64, -1i64, u, -1i64) ?| -1i64) < 0i64) { pass err.kernel; }
     }
     if ((a.flags & 2i32) != 0i32 && (sys(109i64, 0i64, a.group) ?| -1i64) < 0i64) { pass err.kernel; }
-    if ((a.flags & 4i32) != 0i32) {
-        int64[4]:clear = [0i64, 0i64, 0i64, 0i64];
-        for (int64:sig in 1i64...65i64) {
-            if (sig == 9i64 || sig == 19i64) { continue; }
-            if ((a.reset_mask & (1u64 << ((sig - 1i64) =>! uint64))) != 0u64) {
-                if ((sys(13i64, sig, @clear[0i64], 0i64, 8i64) ?| -1i64) < 0i64) { pass err.kernel; }
-            }
-        }
-    }
-    if ((a.flags & 8i32) != 0i32 && (sys(14i64, 2i64, @a.mask, 0i64, 8i64) ?| -1i64) < 0i64) { pass err.kernel; }
     pass 0i32;
 };
 
-func:apply_actions = int32(wild Actions->:a, Errors->:err) never fails {
-    if (a == NULL) { pass 0i32; }
-    int64:p = a.first;
+func:apply = int32(wild Action->:node, Errors->:err) never fails {
+    int64:file = node.file => int64;
+    int64:from_file = node.source => int64;
+    int64:rc = 0i64;
+    if (node.kind == CHDIR) { rc = sys(80i64, node.path) ?| -1i64; }
+    else if (node.kind == FCHDIR) { rc = sys(81i64, file) ?| -1i64; }
+    else if (node.kind == CLOSE) { discard(sys(3i64, file) ?| 0i64); }
+    else if (node.kind == OPEN) {
+        discard(sys(3i64, file) ?| 0i64);
+        rc = sys(257i64, -100i64, node.path, node.flags, node.mode) ?| -1i64;
+        if (rc >= 0i64 && rc != file) {
+            from_file = rc;
+            rc = sys(33i64, from_file, file) ?| -1i64;
+            if (rc >= 0i64) { discard(sys(3i64, from_file) ?| 0i64); }
+        }
+    } else if (from_file == file) { rc = sys(72i64, file, 2i64, 0i64) ?| -1i64; }
+    else { rc = sys(33i64, from_file, file) ?| -1i64; }
+    pass is (rc < 0i64) : err.kernel : 0i32;
+};
+
+// Caught signals go back to the default, since no handler survives exec.
+// A launch may overlap system, which ignores INT and QUIT in the parent.
+func:reset_signals = NIL(wild Launch->:q, uint64:wanted, wild ShellState->:shells, wild int64->:handlers) never fails {
+    int64[4]:clear = [0i64, 0i64, 0i64, 0i64];
+    bool:busy = atomic_from_ptr::<int64>(@shells.users).load() != 0i64;
+    if (atomic_from_ptr::<int64>(@shells.serial).load() != q.serial) { busy = true; }
+    for (int64:sig in 1i64...65i64) {
+        if (sig == 9i64 || sig == 19i64) { continue; }
+        bool:reset = (wanted & (1u64 << ((sig - 1i64) =>! uint64))) != 0u64;
+        if (!reset && busy && (sig == 2i64 || sig == 3i64)) {
+            reset = (is (sig == 2i64) : shells.intr[0i64] : shells.quit[0i64]) != 1i64;
+        } else if (!reset && (sig == 32i64 || sig == 33i64 || handlers[sig] != 0i64)) {
+            int64[4]:now = [0i64, 0i64, 0i64, 0i64];
+            discard(sys(13i64, sig, 0i64, @now[0i64], 8i64) ?| 0i64);
+            reset = now[0i64] > 1i64 || now[0i64] < 0i64;
+        }
+        if (reset) { discard(sys(13i64, sig, @clear[0i64], 0i64, 8i64) ?| 0i64); }
+    }
+    pass NIL;
+};
+
+// Earlier popen streams are closed first, in case one has the target's number.
+func:connect = int32(wild Launch->:q, Errors->:err) never fails {
+    int64:p = q.closing;
     while (p != 0i64) unbounded {
-        wild Action->:node = #wild_ptr<Action>(p);
-        int64:file = node.file;
-        int64:from_file = node.source;
-        if (file == -2i64) {
-            if ((sys(80i64, node.path) ?| -1i64) < 0i64) { pass err.kernel; }
-        } else if (file == -3i64) {
-            if ((sys(81i64, from_file) ?| -1i64) < 0i64) { pass err.kernel; }
-        } else {
-            if (node.path != 0i64) {
-                discard(sys(3i64, file) ?| 0i64);
-                from_file = sys(257i64, -100i64, node.path, node.flags, node.mode) ?| -1i64;
-                if (from_file < 0i64) { pass err.kernel; }
-            }
-            if (from_file < 0i64) { discard(sys(3i64, file) ?| 0i64); }
-            else if (from_file == file) {
-                if (node.path == 0i64 && (sys(72i64, file, 2i64, 0i64) ?| -1i64) < 0i64) { pass err.kernel; }
-            } else {
-                if ((sys(33i64, from_file, file) ?| -1i64) < 0i64) { pass err.kernel; }
-                if (node.path != 0i64) { discard(sys(3i64, from_file) ?| 0i64); }
-            }
-        }
-        p = node.next;
+        wild Stream->:f = raw stream(p);
+        if (f.kind == 0i64 && f.report != 0i64) { discard(sys(3i64, f.file) ?| 0i64); }
+        p = f.next;
     }
+    int64:rc = 0i64;
+    if (q.source == q.target) { rc = sys(72i64, q.target, 2i64, 0i64) ?| -1i64; }
+    else { rc = sys(33i64, q.source, q.target) ?| -1i64; }
+    pass is (rc < 0i64) : err.kernel : 0i32;
+};
+
+// Runs in the child of __npk_vfork and does not return to it.
+pub func:c_vfork_child = int32(int64:p, wild ShellState->:shells, wild int64->:handlers, Errors->:err) never fails {
+    wild Launch->:q = raw launch_at(p);
+    wild Attributes->:attr = #wild_ptr<Attributes>(q.attr);
+    uint64:wanted = 0u64;
+    int64:mask = q.mask;
+    if (q.attr != 0i64) {
+        if ((attr.flags & 4i32) != 0i32) { wanted = attr.reset_mask; }
+        if ((attr.flags & 8i32) != 0i32) { mask = attr.mask =>! int64; }
+    }
+    drop reset_signals(q, wanted, shells, handlers);
+    int32:code = 0i32;
+    if (q.attr != 0i64) { code = raw attributes(attr, err); }
+    if (code == 0i32 && q.source >= 0i64) { code = raw connect(q, err); }
+    if (q.actions != 0i64) {
+        wild Actions->:list = #wild_ptr<Actions>(q.actions);
+        int64:at = list.first;
+        while (code == 0i32 && at != 0i64) unbounded {
+            wild Action->:node = #wild_ptr<Action>(at);
+            code = raw apply(node, err);
+            at = node.next;
+        }
+    }
+    if (code == 0i32) {
+        drop restore_mask(mask);
+        if (q.path != 0i64) { discard(raw search(q.program, q.argv, q.env, q.path, q.name, 0i64, err)); }
+        else if (q.args[0i64] != 0i64) { discard(sys(59i64, q.program, @q.args[0i64], q.env) ?| -1i64); }
+        else { discard(sys(59i64, q.program, q.argv, q.env) ?| -1i64); }
+        code = is (q.path != 0i64) : err.code : err.kernel;
+    }
+    q.code = code;
+    discard(sys(231i64, 127i64) ?| 0i64);
     pass 0i32;
 };
 
-// A close-on-exec pipe distinguishes successful exec from a failed launch.
-// Move the writer clear of every descriptor named by the caller.
-func:launch = int32(int32->:child, int64:path, wild Actions->:actions, wild Attributes->:attr,
-                    int64:argv, int64:env, bool:search, int64->:envp, int64:shell, Heap->:h, Errors->:err) never fails {
-    int32[2]:ends = [0i32, 0i32];
-    if ((sys(293i64, @ends[0i64], 524288i64) ?| -1i64) < 0i64) { pass err.kernel; }
-    int64:writer = ends[1i64] => int64;
-    if (actions != NULL && writer <= actions.highest) {
-        writer = sys(72i64, writer, 1030i64, actions.highest + 1i64) ?| -1i64;
-        int32:why = err.kernel;
-        discard(sys(3i64, ends[1i64]) ?| 0i64);
-        if (writer < 0i64) { discard(sys(3i64, ends[0i64]) ?| 0i64); pass why; }
-    }
-    // PATH search in the child may allocate. Fork between complete
-    // allocator transactions and release the copied gate in both tasks.
-    drop lock((@h.gate) =>! wild int32->);
-    int64:id = sys(57i64) ?| -1i64;
-    int32:code = err.kernel;
-    drop unlock((@h.gate) =>! wild int32->);
-    if (id == 0i64) {
-        discard(sys(3i64, ends[0i64]) ?| 0i64);
-        code = raw attributes(attr, err);
-        if (code == 0i32) { code = raw apply_actions(actions, err); }
-        if (code == 0i32) {
-            discard(raw execute(path, argv, env, search, false, envp, shell, h, err));
-            code = err.code;
+// Credentials that would change are the one case for a copied child.
+pub func:c_spawn_begin = int64(int64:program, int64:actions, int64:attr, int64:argv, int64:env, int32:find,
+                               int32->:code, int64->:envp, int64:shell, wild ShellState->:shells,
+                               wild Shared->:shared, Errors->:err) never fails {
+    bool:share = true;
+    if (attr != 0i64) {
+        wild Attributes->:a = #wild_ptr<Attributes>(attr);
+        if ((a.flags & 1i32) != 0i32) {
+            share = (sys(102i64) ?| 0i64) == (sys(107i64) ?| 0i64) && (sys(104i64) ?| 0i64) == (sys(108i64) ?| 0i64);
         }
-        while ((sys(1i64, writer, @code, 4i64) ?| -1i64) < 0i64 && err.kernel == 4i32) unbounded {}
-        discard(sys(231i64, 127i64) ?| 0i64);
-        !!! Unreachable;
     }
-    discard(sys(3i64, writer) ?| 0i64);
-    if (id < 0i64) { discard(sys(3i64, ends[0i64]) ?| 0i64); pass code; }
-    while (true) unbounded {
-        Result<int64>:r = sys(0i64, ends[0i64], @code, 4i64);
-        if (r.is_error) {
-            if (err.kernel == 4i32) { continue; }
-            code = err.kernel;
-        } else if (r.value == 0i64) { code = 0i32; }
-        break;
+    int64:p = raw open_launch(share, err);
+    if (p == 0i64) { (<-code) = err.kernel; pass 0i64; }
+    wild Launch->:q = raw launch_at(p);
+    q.program = program;
+    q.argv = argv;
+    q.env = env;
+    q.actions = actions;
+    q.attr = attr;
+    if (find != 0i32 || env == (<-envp)) { drop hold_environment(q, shared); }
+    if (find != 0i32) { q.path = raw search_path(envp, shell); }
+    drop note_shells(q, shells);
+    pass p;
+};
+
+pub func:c_spawn_end = int32(int64:p, int64:child, wild int32->:out, wild Shared->:shared, Errors->:err) never fails {
+    wild Launch->:q = raw launch_at(p);
+    int64:mask = q.mask;
+    int32:code = raw close_launch(q, child, shared);
+    if (child >= 0i64) {
+        if (code != 0i32) { drop abandon(child, err); }
+        else if (out != NULL) { out[0i64] = child =>! int32; }
     }
-    discard(sys(3i64, ends[0i64]) ?| 0i64);
-    if (code != 0i32) { discard(raw reap(id, err)); pass code; }
-    (<-child) = id =>! int32;
-    pass 0i32;
-};
-pub func:c_posix_spawn = int32(int32->:child, int64:path, wild Actions->:actions, wild Attributes->:attr,
-                               int64:argv, int64:env, int64->:envp, int64:shell, Heap->:h, Errors->:err) never fails {
-    pass raw launch(child, path, actions, attr, argv, env, false, envp, shell, h, err);
-};
-pub func:c_posix_spawnp = int32(int32->:child, int64:path, wild Actions->:actions, wild Attributes->:attr,
-                               int64:argv, int64:env, int64->:envp, int64:shell, Heap->:h, Errors->:err) never fails {
-    pass raw launch(child, path, actions, attr, argv, env, true, envp, shell, h, err);
+    drop restore_mask(mask);
+    pass code;
 };

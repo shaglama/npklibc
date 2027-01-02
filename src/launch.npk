@@ -1,0 +1,88 @@
+// Shared by posix_spawn, system and popen. The child borrows the parent's
+// memory until it execs (CLONE_VM | CLONE_VFORK), on a stack and thread
+// record of its own and with a private descriptor table. All signals stay
+// blocked from open_launch until the parent resumes, so no handler can run
+// in the child. The child may not allocate, lock or touch library state.
+mod:launch;
+use "./files.npk".*;
+use "./thread_lock.npk".*;
+use "./tls.npk".*;
+
+// __npk_vfork in thread_entry.asm reads the first three words.
+pub struct:Launch = {
+    int64:flags; int64:top; int64:record;
+    int64:program; int64:argv; int64:env;
+    int64:path; int64:name;             // PATH to search or 0, and its buffer
+    int64:actions; int64:attr;
+    int64:mask; int64:serial;           // caller's mask, ShellState.serial
+    int64:file; int64:closing;          // popen's stream and the open list
+    int64:source; int64:parent; int64:target;
+    int64[5]:args;                      // the shell's, when the first is set
+    int32:code; int32:held;             // child's errno, environment gate
+};
+
+// Stack, one page for the records and one for names found through PATH.
+fixed int64:STACK = 57344i64;
+fixed int64:SIZE = 65536i64;
+
+pub func:launch_at = wild Launch->(int64:p) never fails { pass #wild_ptr<Launch>(p); };
+
+// Returns 0 with err.kernel set. Changing credentials would reset the
+// dumpable flag of shared memory, so that child gets a copy and only
+// this mapping is shared.
+pub func:open_launch = int64(bool:share, Errors->:err) never fails {
+    int64:all_bits = -1i64;
+    int64:mask = 0i64;
+    discard(sys(14i64, 2i64, @all_bits, @mask, 8i64) ?| 0i64);
+    int64:base = sys(9i64, 0i64, SIZE, 3i64, is (share) : 34i64 : 33i64, -1i64, 0i64) ?| 0i64;
+    if (base == 0i64) {
+        int32:why = err.kernel;
+        discard(sys(14i64, 2i64, @mask, 0i64, 8i64) ?| 0i64);
+        err.kernel = why;
+        pass 0i64;
+    }
+    wild Thread->:t = #wild_ptr<Thread>(base + STACK);
+    t.address = base + STACK;
+    t.stack_low = base + 4096i64;
+    wild Launch->:q = raw launch_at(base + STACK + 512i64);
+    // VFORK, SETTLS, SIGCHLD and normally VM.
+    q.flags = is (share) : 540945i64 : 540689i64;
+    q.top = base + STACK;
+    q.record = t.address;
+    q.name = base + STACK + 4096i64;
+    q.mask = mask;
+    q.source = -1i64;
+    pass base + STACK + 512i64;
+};
+
+// Another thread may not replace environment storage the child reads.
+pub func:hold_environment = NIL(wild Launch->:q, wild Shared->:shared) never fails {
+    drop lock(@shared.env);
+    q.held = 1i32;
+    pass NIL;
+};
+
+// The command follows "--", so a leading dash is not taken for an option.
+pub func:shell_command = NIL(wild Launch->:q, int64:cmd, int64:shell, int64->:envp, wild Shared->:shared) never fails {
+    drop hold_environment(q, shared);
+    q.program = shell;
+    q.args = [shell + 5i64, shell + 8i64, shell + 30i64, cmd, 0i64];
+    q.env = <-envp;
+    pass NIL;
+};
+
+// The child has left the shared memory. Returns the launch error, if any,
+// with the signal mask still to be restored.
+pub func:close_launch = int32(wild Launch->:q, int64:child, wild Shared->:shared) never fails {
+    int32:code = q.code;
+    if (child < 0i64) { code = (0i64 - child) =>! int32; }
+    if (q.held != 0i32) { drop unlock(@shared.env); }
+    discard(sys(11i64, q.top - STACK, SIZE) ?| 0i64);
+    pass code;
+};
+
+pub func:restore_mask = NIL(int64:mask) never fails {
+    int64:saved = mask;
+    discard(sys(14i64, 2i64, @saved, 0i64, 8i64) ?| 0i64);
+    pass NIL;
+};

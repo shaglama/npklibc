@@ -84,7 +84,9 @@ func:rotate_argv = NIL(wild int64->:argv, int64:first, int64:mid, int64:endpos) 
     pass NIL;
 };
 
-func:match_long = int32(int32:argc, wild int64->:argv, wild uint8->:word, int64:prefix,
+// Returns -2 when no long option fits. Abbreviations of options that act
+// alike are not ambiguous, except to getopt_long_only.
+func:match_long = int32(int32:argc, wild int64->:argv, wild uint8->:word, int64:prefix, bool:only,
                         wild int64->:longopts, wild int32->:longindex, bool:quiet,
                         int64->:arg, int32->:idx, int32->:report, int32->:opt) never fails {
     if (longopts == NULL) { pass -2i32; }
@@ -101,8 +103,11 @@ func:match_long = int32(int32:argc, wild int64->:argv, wild uint8->:word, int64:
         wild uint8->:cand = #wild_ptr<uint8>(entry_name);
         if ((raw c_strncmp(cand, name, nlen =>! uint64)) == 0i32) {
             if (cand[nlen] == 0u8) { exact = i; break; }
-            matches = matches + 1i64;
-            partial = i;
+            wild int64->:a = @longopts[i * 4i64];
+            wild int64->:b = @longopts[partial * 4i64];
+            if (partial < 0i64) { partial = i; matches = 1i64; }
+            else if (only || ((a[1i64] ^ b[1i64]) & 4294967295i64) != 0i64 || a[2i64] != b[2i64] ||
+                     ((a[3i64] ^ b[3i64]) & 4294967295i64) != 0i64) { matches = matches + 1i64; }
         }
         i = i + 1i64;
     }
@@ -154,6 +159,8 @@ func:match_long = int32(int32:argc, wild int64->:argv, wild uint8->:word, int64:
     pass val;
 };
 
+func:is_short = bool(wild uint8->:spec, uint8:c) never fails { pass (raw c_strchr(spec, c => int32)) != NULL; };
+
 pub func:c_getopt_long = int32(int32:argc, wild int64->:argv, wild uint8->:spec,
                                wild int64->:longopts, wild int32->:longindex, int32:long_only,
                                int64->:arg, int32->:idx, int32->:report, int32->:opt, int32->:reset,
@@ -198,9 +205,16 @@ pub func:c_getopt_long = int32(int32:argc, wild int64->:argv, wild uint8->:spec,
     int64:start_idx = (<-idx) => int64;
     wild uint8->:word = #wild_ptr<uint8>(argv[start_idx]);
     int32:rc = -2i32;
-    if ((<-cursor) == 0i64 && word[0i64] == 45u8 && word[1i64] == 45u8 && word[2i64] != 0u8) {
-        rc = raw match_long(argc, argv, word, 2i64, longopts, longindex, quiet, arg, idx, report, opt);
-        if (rc == -2i32) {
+    wild uint8->:short_spec = @spec[spec_at];
+    bool:double = word[1i64] == 45u8 && word[2i64] != 0u8;
+    // One dash and a single letter mean the short option, if there is one.
+    bool:single = long_only != 0i32 && word[1i64] != 45u8 && word[1i64] != 0u8 &&
+                  (word[2i64] != 0u8 || !(raw is_short(short_spec, word[1i64])));
+    if ((<-cursor) == 0i64 && word[0i64] == 45u8 && (double || single)) {
+        rc = raw match_long(argc, argv, word, is (double) : 2i64 : 1i64, long_only != 0i32, longopts, longindex,
+                            quiet, arg, idx, report, opt);
+        // An unknown word is skipped whole, unless it can hold short options.
+        if (rc == -2i32 && (double || !(raw is_short(short_spec, word[1i64])))) {
             (<-idx) = (<-idx) + 1i32;
             (<-opt) = 0i32;
             if (!quiet && (<-report) != 0i32) {
@@ -208,11 +222,8 @@ pub func:c_getopt_long = int32(int32:argc, wild int64->:argv, wild uint8->:spec,
             }
             rc = 63i32;
         }
-    } else if ((<-cursor) == 0i64 && long_only != 0i32 && word[0i64] == 45u8 && word[1i64] != 0u8) {
-        rc = raw match_long(argc, argv, word, 1i64, longopts, longindex, quiet, arg, idx, report, opt);
     }
     if (rc == -2i32) {
-        wild uint8->:short_spec = @spec[spec_at];
         rc = raw c_getopt(argc, argv, short_spec, arg, idx, report, opt, reset, cursor);
     }
     if ((<-cursor) == 0i64 && (<-skipped) > 0i32) {
@@ -275,6 +286,39 @@ func:bracket = bool(wild uint8->:p, int64->:at, uint8:ch, int32:flags) never fai
     pass ch == 91u8;
 };
 
+// The characters matched by a pattern that holds no star, or -1.
+func:tail_length = int64(wild uint8->:p, int64:start, int32:flags) never fails {
+    int64:i = start;
+    int64:n = 0i64;
+    while (p[i] != 0u8) unbounded {
+        uint8:c = p[i];
+        i = i + 1i64;
+        if (c == 42u8) { pass -1i64; }
+        if (c == 91u8) { discard(raw bracket(p, @i, 0u8, flags)); }
+        if (c == 92u8 && (flags & 2i32) == 0i32) {
+            if (p[i] == 0u8) { pass -1i64; }
+            i = i + 1i64;
+        }
+        n = n + 1i64;
+    }
+    pass n;
+};
+// Where a retry after a star can succeed next, given the literal that
+// follows the star. Returns -1 when that literal does not occur again.
+func:seek = int64(wild uint8->:p, int64:star, wild uint8->:s, int64:start, int32:flags) never fails {
+    uint8:c = p[star];
+    if (c == 0u8 || c == 42u8 || c == 63u8 || c == 91u8) { pass start; }
+    if (c == 92u8 && (flags & 2i32) == 0i32) { c = p[star + 1i64]; }
+    uint8:want = raw fold(c, flags);
+    uint8:edge = is ((flags & 1i32) != 0i32) : 47u8 : 0u8;
+    int64:i = start;
+    while ((raw fold(s[i], flags)) != want) unbounded {
+        if (s[i] == 0u8 || s[i] == edge) { pass -1i64; }
+        i = i + 1i64;
+    }
+    pass is (want != 0u8) : i : -1i64;
+};
+
 // A later star supersedes the earlier retry point. A pathname separator
 // commits the preceding component, so retry never crosses it.
 pub func:c_fnmatch = int32(wild uint8->:p, wild uint8->:s, int32:flags) never fails {
@@ -292,7 +336,18 @@ pub func:c_fnmatch = int32(wild uint8->:p, wild uint8->:s, int32:flags) never fa
         if (c == 42u8 && !leading) {
             i = i + 1i64;
             star = i;
-            retry_at = j;
+            // Without separators the text after the last star has one place.
+            int64:tail = is ((flags & 9i32) != 0i32) : -1i64 : raw tail_length(p, i, flags);
+            if (tail >= 0i64) {
+                int64:left = raw c_strlen(@s[j]);
+                if (left < tail) { pass 1i32; }
+                j = j + left - tail;
+                star = -1i64;
+                continue;
+            }
+            retry_at = raw seek(p, star, s, j, flags);
+            if (retry_at < 0i64) { pass 1i32; }
+            j = retry_at;
             continue;
         }
         bool:matches = false;
@@ -309,7 +364,8 @@ pub func:c_fnmatch = int32(wild uint8->:p, wild uint8->:s, int32:flags) never fa
             if (path && ch == 47u8) { star = -1i64; }
             j = j + 1i64;
         } else if (star >= 0i64 && s[retry_at] != 0u8 && !(path && s[retry_at] == 47u8)) {
-            retry_at = retry_at + 1i64;
+            retry_at = raw seek(p, star, s, retry_at + 1i64, flags);
+            if (retry_at < 0i64) { pass 1i32; }
             j = retry_at;
             i = star;
         } else { pass 1i32; }

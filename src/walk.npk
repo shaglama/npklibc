@@ -221,7 +221,8 @@ func:inspect = int32(WalkState->:w, int32:flags, int32:is_nftw, wild int64->:st,
     int32:saved_e = err.code;
     int64:dir = raw open_dir_at(w, flags, p, h, err);
     if (dir == 0i64) {
-        if (err.code == 12i32) { pass -1i32; }
+        // Only a lack of permission is a property of the directory.
+        if (err.code != 13i32) { pass -1i32; }
         err.code = saved_e;
         w.cur_type = 2i64;
         ftwbuf[0i64] = base =>! int32;

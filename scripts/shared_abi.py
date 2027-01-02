@@ -46,9 +46,17 @@ def slot(arg):
         print("  store i64 %global_locale, ptr %lc_state")
 
 
+# A launch takes the process gate itself, across the clone, and strftime
+# and strptime only for %s. exec must work in a signal handler that
+# interrupted the gate's owner, so it takes none.
+UNGATED = {"strftime", "wcsftime", "strptime",
+           "__npk_spawn_begin", "__npk_popen_begin", "__npk_system_begin",
+           "execv", "execvp", "execvpe", "vexecl", "vexeclp", "vexecle"}
+
+
 def uses_process_gate(name, context):
     # Enumeration cursors and shared process tables use the process-data lock.
-    return (("environ" in context and name != "system") or
+    return (("environ" in context and name not in UNGATED) or
             any(k in context for k in ("pwdb", "grdb", "hostdb", "servdb", "protodb", "netdb_cur", "htab", "log_state", "intl_state")))
 
 
@@ -101,7 +109,7 @@ st_free:""")
     # temporary storage and implicit lock ownership have been handled.
     # Guard pthread_testcancel() with an inline FS+160 (requested) check.
     if (pointer and name not in ("fileno", "feof", "ferror", "clearerr", "fwide", "ftell", "fgetpos",
-                                "setbuf", "setvbuf")) or name in ("fflush", "fclose", "pclose", "vdprintf", "system"):
+                                "setbuf", "setvbuf")) or name in ("fflush", "fclose", "pclose", "vdprintf"):
         print("""  %cancel_tp = call ptr @llvm.thread.pointer()
   %cancel_ptr = getelementptr i8, ptr %cancel_tp, i64 160
   %cancel_req = load atomic i32, ptr %cancel_ptr monotonic, align 4
