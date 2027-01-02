@@ -1,0 +1,9 @@
+operation,bytes,library,median_ms,trial1_ms,trial2_ms,trial3_ms,trial4_ms,trial5_ms,trial6_ms,trial7_ms
+minigzip-compress,2520000,base-804,25.62,25.298,25.561,24.871,25.62,26.628,26.883,27.084
+minigzip-compress,2520000,glibc,26.955,27.437,26.257,29.859,27.299,26.369,25.439,26.955
+minigzip-compress,2520000,musl,25.99,25.845,25.99,25.99,33.199,26.461,25.219,25.864
+minigzip-compress,2520000,npklibc,25.13,25.277,23.237,25.13,26.012,24.149,25.445,24.978
+minigzip-decompress,2520000,base-804,4.745,4.745,4.605,5.317,4.357,4.454,6.828,6.181
+minigzip-decompress,2520000,glibc,3.873,3.509,4.248,3.638,4.045,3.873,4.272,3.35
+minigzip-decompress,2520000,musl,8.651,8.651,9.966,8.324,8.434,8.305,10.838,11.152
+minigzip-decompress,2520000,npklibc,4.043,4.332,4.043,4.757,3.306,3.357,3.907,4.276

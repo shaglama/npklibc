@@ -26,6 +26,10 @@ for src in tests/{compare,numbers,render,scan,diagnostics,descriptors,streams,me
     npkld -static --gc-sections -o "build/suite/$name" build/suite/crt1.o \
         "build/suite/$name.o" build/suite/libc.a
 done
+npkcee -std=c23 -O2 -ffreestanding -fno-builtin -fno-stack-protector -nostdinc -Iinclude \
+    -DCHECK_NPK -c tests/perf_guards.c -o build/suite/perf_guards.o
+npkld -static --gc-sections -o build/suite/perf_guards build/suite/crt1.o \
+    build/suite/perf_guards.o build/suite/libc.a
 python3 tests/suite.py
 npkdebug --batch -ex 'break main' -ex run -ex 'info registers rip' -ex continue \
     --args build/suite/shout Nitpick suite | tee build/suite/debug.log

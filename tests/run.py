@@ -2,6 +2,7 @@
 """Check the libc artifacts, entry path and observable C behavior."""
 from itertools import product
 from pathlib import Path
+import re
 import resource
 import signal
 import subprocess
@@ -177,7 +178,7 @@ __npk_binary_long __npk_binary_ulong __npk_binary_strtoll __npk_binary_strtoull
 __npk_binary_strtoimax __npk_binary_strtoumax
 getenv setenv putenv unsetenv clearenv
 strdup strndup strcat strncat strspn strcspn strpbrk strtok strtok_r strstr
-malloc calloc realloc free free_sized free_aligned_sized memalignment aligned_alloc posix_memalign
+malloc calloc realloc free free_sized free_aligned_sized memalignment aligned_alloc posix_memalign __npk_tcache_flush
 perror strerror strerror_r __xpg_strerror_r
 scanf fscanf sscanf vscanf vfscanf vsscanf
 __npk_c23_scanf __npk_c23_fscanf __npk_c23_sscanf __npk_c23_vscanf __npk_c23_vfscanf __npk_c23_vsscanf
@@ -206,7 +207,7 @@ exp exp2 expm1 log log2 log10 log1p pow cbrt hypot sin cos tan asin acos atan at
 sinh cosh tanh asinh acosh atanh erf erfc tgamma lgamma fma remquo
 cabs carg creal cimag conj cproj csqrt cexp clog cpow csin ccos ctan csinh ccosh ctanh casin cacos catan casinh cacosh catanh""".split():
     PUBLIC.extend([name, name+"f", name+"l"])
-FLOOR = "__npk_cancel_signal npk_handlers npk_deliver npk_restore npk_raise __morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
+FLOOR = "__npk_cancel_signal __npk_cpu_caps npk_handlers npk_deliver npk_restore npk_raise __morestack __morestack_non_split npk_sys6 npk_trap npk_chain_reset".split()
 
 
 def require(condition, message):
@@ -252,19 +253,38 @@ def artifacts(root):
         if unit in ("core", "language"):
             allowed.add("environ")
         if unit == "pthreads":
-            allowed.update(["environ", "__npk_launch", "__npk_end", "exit", "__npk_fork_snapshot"])
+            allowed.update(["environ", "__npk_launch", "__npk_end", "exit", "__npk_fork_snapshot", "__npk_tcache_flush"])
         if unit == "thread_entry":
             allowed.add("__npk_start")
         if unit == "finish":
             allowed.update(["__npk_dl_pin", "_Exit", "fflush", "__npk_tls_dtors", "__npk_fini"])
         require(set(refs) <= allowed, f"{unit} unexpected calls {refs}")
     # LLVM can lower a loop back to the very libc routine being defined.
+    bad_isa = re.compile(
+        r"\t(v[a-z0-9]+|lzcnt|blsi|blsr|blsmsk|bextr|andn|shlx|shrx|sarx|"
+        r"bzhi|pext|pdep|mulx|rorx|popcnt|pcmp[ei]str[im]|pshufb|palignr|"
+        r"movbe|adcx|adox)\b"
+    )
     for unit in ("bytes", "strings", "pic/bytes", "pic/strings"):
-        relocs = output("readelf", "-rW", root / (unit + ".o"))
+        obj = root / (unit + ".o")
+        relocs = output("readelf", "-rW", obj)
         for line in relocs.splitlines():
             fields = line.split()
             if len(fields) >= 5 and fields[2].startswith("R_X86_64_"):
                 require(fields[4] not in PUBLIC, f"recursive libc relocation in {unit}: {line}")
+        # Baseline x86-64 fallback functions must never contain AVX/AVX2/BMI2/SSE4 instructions.
+        asm = output("objdump", "-d", obj)
+        cur = None
+        saw_avx2 = False
+        for line in asm.splitlines():
+            m = re.match(r"^[0-9a-f]+ <([^>]+)>:", line)
+            if m:
+                cur = m.group(1)
+                if "_avx2" in cur:
+                    saw_avx2 = True
+            elif cur and "_avx2" not in cur:
+                require(not bad_isa.search(line), f"non-baseline instruction in {unit} {cur}: {line.strip()}")
+        require(saw_avx2, f"{unit} missing runtime-dispatched _avx2 helpers")
     for path in sorted(Path("include").rglob("*.h")):
         subprocess.run(["gcc", *WARNINGS, *LOCAL, "-fsyntax-only", "-xc", "-"],
                        input=f"#include <{path.relative_to('include')}>\n#include <{path.relative_to('include')}>\n", text=True, check=True)
@@ -583,6 +603,41 @@ def shell(root):
     shell_checks.exercise(root, executable)
 
 
+def perf_guards(root):
+    gcc_std = "c23" if profile_checks.compiler_supports_c23("gcc") else "c17"
+    for lib, cc, std, flags in (
+        ("npklibc", "clang", "c23", ["-DCHECK_NPK"]),
+        ("npklibc", "gcc", gcc_std, ["-DCHECK_NPK"]),
+        ("glibc", "gcc", "c17", ["-pthread"]),
+        ("musl", "gcc", "c17", ["-pthread"]),
+    ):
+        path = root / f"perf_guards-{lib}-{cc}"
+        compile_c("tests/perf_guards.c", path, lib, root.name, cc=cc, standard=std, flags=flags)
+        if lib == "npklibc":
+            executable(path)
+        require(run(path) == b"perf_guards ok\n", f"{path} unexpected output")
+    if root.name == "O2":
+        for cc, std in (("clang", "c23"), ("gcc", gcc_std)):
+            pie_obj = root / f"perf_guards-{cc}-pie.o"
+            subprocess.run([cc, f"-std={std}", *LOCAL, *WARNINGS[1:], "-fno-builtin", "-U_FORTIFY_SOURCE",
+                            "-O2", "-fPIE", "-DCHECK_NPK", "-c", "tests/perf_guards.c", "-o", str(pie_obj)], check=True)
+            pie_bin = root / f"perf_guards-{cc}-pie"
+            subprocess.run(["ld.lld", "-pie", "--no-dynamic-linker", "-z", "text", "-z", "now", "-z", "relro",
+                            "--gc-sections", "-o", str(pie_bin), str(root / "rcrt1.o"), str(pie_obj),
+                            str(root / "libc-pie.a")], check=True)
+            require(run(pie_bin) == b"perf_guards ok\n", f"{pie_bin} unexpected output")
+            pic_obj = root / f"perf_guards-{cc}-pic.o"
+            subprocess.run([cc, f"-std={std}", *LOCAL, *WARNINGS[1:], "-fno-builtin", "-U_FORTIFY_SOURCE",
+                            "-O2", "-fPIC", "-DCHECK_NPK", "-c", "tests/perf_guards.c", "-o", str(pic_obj)], check=True)
+            sh_bin = root / f"perf_guards-{cc}-shared"
+            subprocess.run(["ld.lld", "-pie", "-z", "text", "-z", "now", "-z", "relro", "--gc-sections",
+                            "--dynamic-linker", str((root / "ld-npk.so.1").resolve()),
+                            "-rpath", str(root.resolve()), "-o", str(sh_bin),
+                            str(root / "dcrt1.o"), str(pic_obj), str(root / "libnpkc.so.1")], check=True)
+            require(run(sh_bin) == b"perf_guards ok\n", f"{sh_bin} unexpected output")
+    print(f"{root} perf_guards passed (native + fallback CPU + guards + tcache)")
+
+
 def profiles(root):
     if root.name == "O0":
         profile_checks.exercise(root)
@@ -593,6 +648,6 @@ def profiles(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, profiles, shell, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, perf_guards, profiles, shell, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

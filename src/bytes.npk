@@ -1,20 +1,126 @@
 // All extents come from C. For operations on whole ranges, make checked
-// views once. Searches that may stop early must only touch the tested byte.
+// views once. Searches that may stop early only issue aligned word reads
+// within the caller's page so a guard page is never touched.
 mod:bytes;
 
 // A valid byte slice has at most 2^47 elements. Using this constant for
 // the decreasing measure lets LLVM 20 vectorize the copy and fill loops. The loop
 // condition and each checked slice still use the caller's exact length.
 fixed int64:SLICE_LIMIT = 140737488355328i64;
+fixed uint64:ONES8 = 72340172838076673u64;       // 0x0101010101010101
+
+// Spell unaligned loads and stores as checked bytes. LLVM 20 folds each
+// into a single mov on x86-64 at O2 while keeping all Nitpick checks.
+func:load2 = uint64(wild uint8->:p) never fails {
+    uint8[]:s = #wild_slice<uint8>(p, 2i64);
+    pass (s[0i64] => uint64) | ((s[1i64] => uint64) << 8u64);
+};
+
+func:store2 = NIL(wild uint8->:p, uint64:v) never fails {
+    uint8[]:s = #wild_slice<uint8>(p, 2i64);
+    s[0i64] = (v & 255u64) =>! uint8;
+    s[1i64] = ((v >> 8u64) & 255u64) =>! uint8;
+    pass NIL;
+};
+
+func:load4 = uint64(wild uint8->:p) never fails {
+    uint8[]:s = #wild_slice<uint8>(p, 4i64);
+    pass (s[0i64] => uint64) | ((s[1i64] => uint64) << 8u64)
+        | ((s[2i64] => uint64) << 16u64) | ((s[3i64] => uint64) << 24u64);
+};
+
+func:store4 = NIL(wild uint8->:p, uint64:v) never fails {
+    uint8[]:s = #wild_slice<uint8>(p, 4i64);
+    s[0i64] = (v & 255u64) =>! uint8;
+    s[1i64] = ((v >> 8u64) & 255u64) =>! uint8;
+    s[2i64] = ((v >> 16u64) & 255u64) =>! uint8;
+    s[3i64] = ((v >> 24u64) & 255u64) =>! uint8;
+    pass NIL;
+};
+
+func:load8 = uint64(wild uint8->:p) never fails {
+    uint8[]:s = #wild_slice<uint8>(p, 8i64);
+    pass (s[0i64] => uint64) | ((s[1i64] => uint64) << 8u64)
+        | ((s[2i64] => uint64) << 16u64) | ((s[3i64] => uint64) << 24u64)
+        | ((s[4i64] => uint64) << 32u64) | ((s[5i64] => uint64) << 40u64)
+        | ((s[6i64] => uint64) << 48u64) | ((s[7i64] => uint64) << 56u64);
+};
+
+func:store8 = NIL(wild uint8->:p, uint64:v) never fails {
+    uint8[]:s = #wild_slice<uint8>(p, 8i64);
+    s[0i64] = (v & 255u64) =>! uint8;
+    s[1i64] = ((v >> 8u64) & 255u64) =>! uint8;
+    s[2i64] = ((v >> 16u64) & 255u64) =>! uint8;
+    s[3i64] = ((v >> 24u64) & 255u64) =>! uint8;
+    s[4i64] = ((v >> 32u64) & 255u64) =>! uint8;
+    s[5i64] = ((v >> 40u64) & 255u64) =>! uint8;
+    s[6i64] = ((v >> 48u64) & 255u64) =>! uint8;
+    s[7i64] = ((v >> 56u64) & 255u64) =>! uint8;
+    pass NIL;
+};
+
+func:copy_small = NIL(wild uint8->:dst, wild uint8->:src, int64:n) never fails {
+    // Load before storing so overlapping ranges work in both directions.
+    if (n <= 0i64) { pass NIL; }
+    if (n == 1i64) { dst[0i64] = src[0i64]; pass NIL; }
+    if (n < 4i64) {
+        uint64:a = raw load2(src);
+        uint64:b = raw load2(@src[n - 2i64]);
+        drop store2(dst, a);
+        drop store2(@dst[n - 2i64], b);
+        pass NIL;
+    }
+    if (n < 8i64) {
+        uint64:a = raw load4(src);
+        uint64:b = raw load4(@src[n - 4i64]);
+        drop store4(dst, a);
+        drop store4(@dst[n - 4i64], b);
+        pass NIL;
+    }
+    if (n <= 16i64) {
+        uint64:a = raw load8(src);
+        uint64:b = raw load8(@src[n - 8i64]);
+        drop store8(dst, a);
+        drop store8(@dst[n - 8i64], b);
+        pass NIL;
+    }
+    if (n <= 32i64) {
+        uint64:a = raw load8(src);
+        uint64:b = raw load8(@src[8i64]);
+        uint64:c = raw load8(@src[n - 16i64]);
+        uint64:d = raw load8(@src[n - 8i64]);
+        drop store8(dst, a);
+        drop store8(@dst[8i64], b);
+        drop store8(@dst[n - 16i64], c);
+        drop store8(@dst[n - 8i64], d);
+        pass NIL;
+    }
+    uint64:a0 = raw load8(src);
+    uint64:a1 = raw load8(@src[8i64]);
+    uint64:a2 = raw load8(@src[16i64]);
+    uint64:a3 = raw load8(@src[24i64]);
+    uint64:b0 = raw load8(@src[n - 32i64]);
+    uint64:b1 = raw load8(@src[n - 24i64]);
+    uint64:b2 = raw load8(@src[n - 16i64]);
+    uint64:b3 = raw load8(@src[n - 8i64]);
+    drop store8(dst, a0);
+    drop store8(@dst[8i64], a1);
+    drop store8(@dst[16i64], a2);
+    drop store8(@dst[24i64], a3);
+    drop store8(@dst[n - 32i64], b0);
+    drop store8(@dst[n - 24i64], b1);
+    drop store8(@dst[n - 16i64], b2);
+    drop store8(@dst[n - 8i64], b3);
+    pass NIL;
+};
 
 pub func:c_memcpy = wild uint8->(wild uint8->:dst, wild uint8->:src, int64:n) never fails {
-    uint8[]:out = #wild_slice<uint8>(dst, n);
-    uint8[]:input = #wild_slice<uint8>(src, n);
-    // Avoid the vector loop's setup and tail for short copies.
     if (n <= 64i64) {
-        for (int64:j in 0i64...n) { out[j] = input[j]; }
+        drop copy_small(dst, src, n);
         pass dst;
     }
+    uint8[]:out = #wild_slice<uint8>(dst, n);
+    uint8[]:input = #wild_slice<uint8>(src, n);
     int64:i = 0i64;
     while (i < n) decreases SLICE_LIMIT - i {
         out[i] = input[i];
@@ -26,20 +132,44 @@ pub func:c_memcpy = wild uint8->(wild uint8->:dst, wild uint8->:src, int64:n) ne
 // The adapter compares the two machine addresses. Moving backwards is
 // sufficient whenever dst is above src, even for a one-byte overlap.
 pub func:c_memmove = wild uint8->(wild uint8->:dst, wild uint8->:src, int64:n, bool:back) never fails {
+    if (n <= 64i64) {
+        drop copy_small(dst, src, n);
+        pass dst;
+    }
     if (!back) { pass raw c_memcpy(dst, src, n); }
-    uint8[]:out = #wild_slice<uint8>(dst, n);
-    uint8[]:input = #wild_slice<uint8>(src, n);
     int64:i = n;
+    while (i >= 8i64) decreases i {
+        i = i - 8i64;
+        drop store8(@dst[i], raw load8(@src[i]));
+    }
     while (i > 0i64) decreases i {
         i = i - 1i64;
-        out[i] = input[i];
+        dst[i] = src[i];
     }
     pass dst;
 };
 
 pub func:c_memset = wild uint8->(wild uint8->:dst, int32:c, int64:n) never fails {
-    uint8[]:out = #wild_slice<uint8>(dst, n);
     uint8:b = (c & 255i32) =>! uint8;
+    if (n <= 64i64) {
+        if (n <= 0i64) { pass dst; }
+        uint64:w = (b => uint64) * ONES8;
+        if (n == 1i64) { dst[0i64] = b; pass dst; }
+        if (n < 4i64) { drop store2(dst, w); drop store2(@dst[n - 2i64], w); pass dst; }
+        if (n < 8i64) { drop store4(dst, w); drop store4(@dst[n - 4i64], w); pass dst; }
+        if (n <= 16i64) { drop store8(dst, w); drop store8(@dst[n - 8i64], w); pass dst; }
+        if (n <= 32i64) {
+            drop store8(dst, w); drop store8(@dst[8i64], w);
+            drop store8(@dst[n - 16i64], w); drop store8(@dst[n - 8i64], w);
+            pass dst;
+        }
+        drop store8(dst, w); drop store8(@dst[8i64], w);
+        drop store8(@dst[16i64], w); drop store8(@dst[24i64], w);
+        drop store8(@dst[n - 32i64], w); drop store8(@dst[n - 24i64], w);
+        drop store8(@dst[n - 16i64], w); drop store8(@dst[n - 8i64], w);
+        pass dst;
+    }
+    uint8[]:out = #wild_slice<uint8>(dst, n);
     int64:i = 0i64;
     while (i < n) decreases SLICE_LIMIT - i {
         out[i] = b;
@@ -53,16 +183,6 @@ pub func:c_memset = wild uint8->(wild uint8->:dst, int32:c, int64:n) never fails
 pub func:c_memset_explicit = wild uint8->(wild uint8->:dst, int32:c, int64:n) never fails {
     if (n == 0i64) { pass dst; }
     pass raw c_memset(dst, c, n);
-};
-
-// Spell the eight-byte load as checked bytes. This permits any alignment
-// and folds to a single unaligned load on x86-64 at O2.
-func:load8 = uint64(wild uint8->:p) never fails {
-    uint8[]:s = #wild_slice<uint8>(p, 8i64);
-    pass (s[0i64] => uint64) | ((s[1i64] => uint64) << 8u64)
-        | ((s[2i64] => uint64) << 16u64) | ((s[3i64] => uint64) << 24u64)
-        | ((s[4i64] => uint64) << 32u64) | ((s[5i64] => uint64) << 40u64)
-        | ((s[6i64] => uint64) << 48u64) | ((s[7i64] => uint64) << 56u64);
 };
 
 pub func:c_memcmp = int32(wild uint8->:a, wild uint8->:b, int64:n) never fails {
@@ -100,20 +220,41 @@ pub func:c_mempcpy = wild uint8->(wild uint8->:dst, wild uint8->:src, int64:n) n
 };
 
 pub func:c_memccpy = wild uint8->(wild uint8->:dst, wild uint8->:src, int32:c, uint64:n) never fails {
-    uint8:b = (c & 255i32) =>! uint8;
-    int64:i = 0i64;
-    while ((i =>! uint64) < n) unbounded {
-        uint8:v = src[i];
-        dst[i] = v;
-        i = i + 1i64;
-        if (v == b) { pass @dst[i]; }
+    if (n == 0u64) { pass NULL; }
+    wild uint8->:hit = raw c_memchr(src, c, n);
+    if (hit == NULL) {
+        if (n <= (SLICE_LIMIT =>! uint64)) {
+            discard(raw c_memcpy(dst, src, n =>! int64));
+            pass NULL;
+        }
+        int64:i = 0i64;
+        while ((i =>! uint64) < n) unbounded {
+            dst[i] = src[i];
+            i = i + 1i64;
+        }
+        pass NULL;
     }
-    pass NULL;
+    uint8:b = (c & 255i32) =>! uint8;
+    int64:k = 0i64;
+    while (src[k] != b) unbounded { k = k + 1i64; }
+    discard(raw c_memcpy(dst, src, k + 1i64));
+    pass @dst[k + 1i64];
 };
 
 pub func:c_memrchr = wild uint8->(wild uint8->:s, int32:c, uint64:n) never fails {
     uint8:b = (c & 255i32) =>! uint8;
     uint64:rem = n;
+    if (rem >= 8u64 && rem <= (SLICE_LIMIT =>! uint64)) {
+        uint64:mask = ONES8 * (b => uint64);
+        uint64:highs = ONES8 << 7u64;
+        int64:pos = rem =>! int64;
+        while (pos >= 8i64) decreases pos {
+            uint64:x = (raw load8(@s[pos - 8i64])) ^ mask;
+            if (((x -% ONES8) & (~x) & highs) != 0u64) { break; }
+            pos = pos - 8i64;
+        }
+        rem = pos =>! uint64;
+    }
     while (rem > 0u64) unbounded {
         rem = rem - 1u64;
         int64:idx = rem =>! int64;

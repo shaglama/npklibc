@@ -387,7 +387,7 @@ SIGNATURES = {
     "tls": {
         "__tls_get_addr": "addr ptr:current tls_image",
         "__npk_tls_init": "addr ptr i64 i64:current tls_image",
-        "__npk_tls_create": "addr addr:tls_image",
+        "__npk_tls_create": "addr addr:tls_image __npk_shared",
         "__npk_tls_release": "i32 addr:current",
         "__cxa_thread_atexit_impl": "i32 addr addr addr:current",
         "__npk_tls_pop": "addr ptr:current",
@@ -411,12 +411,13 @@ SIGNATURES = {
         "atol": "i64 addr:errno", "atoi": "i32 addr:errno",
     },
     "heap": {
-        "malloc": "addr i64:heap errno", "free": "void addr:heap",
-        "free_sized": "void addr i64:heap", "free_aligned_sized": "void addr i64 i64:heap",
+        "malloc": "addr i64:heap tcache errno", "free": "void addr:heap tcache",
+        "free_sized": "void addr i64:heap tcache", "free_aligned_sized": "void addr i64 i64:heap tcache",
         "memalignment": "i64 addr",
-        "calloc": "addr i64 i64:heap errno", "realloc": "addr addr i64:heap errno",
-        "aligned_alloc": "addr i64 i64:heap errno",
-        "posix_memalign": "i32 ptr i64 i64:heap",
+        "calloc": "addr i64 i64:heap tcache errno", "realloc": "addr addr i64:heap tcache errno",
+        "aligned_alloc": "addr i64 i64:heap tcache errno",
+        "posix_memalign": "i32 ptr i64 i64:heap tcache",
+        "__npk_tcache_flush": "void:heap tcache",
     },
     "diagnostics": {
         "strerror": "ptr i32:messages scratch", "strerror_r": "ptr i32 ptr i64:messages",
@@ -454,11 +455,11 @@ SIGNATURES = {
         "open_wmemstream": "addr addr addr:streams heap errno",
     },
     "stdio": {
-        "flockfile": "void ptr:current", "ftrylockfile": "i32 ptr:current", "funlockfile": "void ptr:current",
-        "popen": "addr addr ptr:streams environ &shell heap errno", "pclose": "i32 addr:streams heap errno current",
+        "flockfile": "void ptr:current __npk_shared", "ftrylockfile": "i32 ptr:current __npk_shared", "funlockfile": "void ptr:current __npk_shared",
+        "popen": "addr addr ptr:streams environ &shell heap errno", "pclose": "i32 addr:streams heap errno current __npk_shared",
         "fopen": "addr addr ptr:streams heap errno", "fdopen": "addr i32 ptr:streams heap errno",
-        "freopen": "addr addr ptr addr:streams heap errno current", "fileno": "i32 ptr:errno",
-        "fclose": "i32 addr:streams heap errno current", "fflush": "i32 addr:streams errno current",
+        "freopen": "addr addr ptr addr:streams heap errno current __npk_shared", "fileno": "i32 ptr:errno",
+        "fclose": "i32 addr:streams heap errno current __npk_shared", "fflush": "i32 addr:streams errno current __npk_shared",
         "setvbuf": "i32 addr addr i32 i64:heap errno", "setbuf": "void addr addr:heap errno",
         "fread": "i64 ptr i64 i64 ptr:streams errno", "fwrite": "i64 ptr i64 i64 ptr:heap errno",
         "fgetc": "i32 ptr:streams errno", "getchar": "i32:stdin streams errno", "ungetc": "i32 i32 ptr:errno",
@@ -764,7 +765,7 @@ def params(types):
     return ", ".join(f"{t} %a{i}" for i, t in enumerate(types))
 
 
-def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None, unlocked=False):
+def wrapper(unit, module, name, sig, ir, explicit_locale=False, predicate=None, unlocked=False):
     # 'addr' crosses as a C pointer and an LP64 integer in Nitpick.
     # Arguments after a colon are private context, absent from the C prototype.
     api, _, context = sig.partition(":")
@@ -776,12 +777,16 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None, unlock
     n_args = [native.get(t, t) for t in args]
     result = f"{{ {n_ret}, i32 }}"
     symbol = f"npk.{module}.c_{name.removeprefix('__npk_').removeprefix('__')}"
+    if module == "heap" and "tcache" in context.split() and name != "__npk_tcache_flush":
+        symbol += "_tc"
     if name in ("memmove", "wmemmove"):
         n_args.append("i8")
     n_args.extend("i64" if arg in ("work", "encoding", "waiter") or arg.startswith("&") else "ptr" for arg in context.split())
     expected = f'define {result} @"{symbol}"({params(n_args)}) "split-stack" null_pointer_is_valid {{'
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
+    if (module == "bytes" and name != "swab") or (module == "strings" and name != "strverscmp"):
+        return
     if unlocked:
         name = shared_abi.UNLOCKED[name]
     elif predicate:
@@ -805,7 +810,7 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None, unlock
                 "__npk_getopt_long", "__npk_resolve_clock", "__npk_clock_syscall", "__npk_strfrom"}
     private_ipc = module in {"async_io", "ipc"} and name.startswith("__npk_")
     scope = "internal " if name.startswith("vexec") or name in internal or private_ipc or module == "stdbit" else ""
-    if name == "__npk_dl_pin":
+    if name in ("__npk_dl_pin", "__npk_tcache_flush"):
         scope = "hidden "
     # Specialize shared rounding and inline the completed-once check
     # at the C callback boundary, retaining the Nitpick checks.
@@ -866,7 +871,11 @@ pinned{index}:""")
             print("  %thread = call ptr @llvm.thread.pointer()")
             values.append("ptr %thread")
         elif arg == "errno":
-            print("  %slot = call ptr @__errno_location()")
+            if unit in ("core", "language", "finish", "net", "pthreads"):
+                print("  %err_tp = call ptr @llvm.thread.pointer()")
+                print("  %slot = getelementptr i8, ptr %err_tp, i64 8")
+            else:
+                print("  %slot = call ptr @__errno_location()")
             values.append("ptr %slot")
         elif arg.startswith("&"):
             values.append(f"i64 ptrtoint (ptr @{arg[1:]} to i64)")
@@ -1259,12 +1268,14 @@ def emit(unit, ir):
             if f'%"npk.env.{struct}" = type {{ i64, i64 }}' not in ir:
                 sys.exit(f"unexpected environment layout for {struct}")
         print("@envstate = internal global { i64, i64 } zeroinitializer")
-        for struct, shape in {"Heap": "{ [16 x i64], i64, i64, i32 }",
+        for struct, shape in {"Heap": "{ [32 x i64], i64, i64, i32, i32, i64 }",
                               "Block": "{ i64, i64, i64, i64 }",
                               "Links": "{ i64, i64 }"}.items():
             if f'%"npk.heap.{struct}" = type {shape}' not in ir:
                 sys.exit(f"unexpected heap layout for {struct}")
-        print("@heap = internal global { [16 x i64], i64, i64, i32 } zeroinitializer")
+        print("@heap = internal global { [32 x i64], i64, i64, i32, i32, i64 } "
+              "{ [32 x i64] zeroinitializer, i64 0, i64 0, i32 0, i32 0, "
+              "i64 ptrtoint (ptr getelementptr (i32, ptr @__npk_shared, i64 3) to i64) }")
     if unit == "util":
         modules = ["util", "order", "stdbit"]
         if '%"npk.order.Order" = type { i64, i64, i64, i64, i64, i64, i64 }' not in ir:
@@ -1286,7 +1297,7 @@ def emit(unit, ir):
             "ipc.Listener": "i32, i32, i64, i64",
             "ipc.Names": "i32, i32, [1024 x i64]",
             "pthreads.Hooks": "i64, [384 x i64]",
-            "thread_lock.Shared": "i32, i32, i32",
+            "thread_lock.Shared": "i32, i32, i32, i32",
             "pthreads.Registry": "i32, i32, i64, i64, i64, i64",
             "thread_attr.Attr": "i64, i64, i64, i32, i32, i32, i32",
             "thread_keys.KeyTable": "i32, i32, [1024 x i64], [1024 x i64]",
@@ -1310,7 +1321,7 @@ def emit(unit, ir):
         print("@keys = internal global { i32, i32, [1024 x i64], [1024 x i64] } zeroinitializer")
         for struct, shape in {
             "Image": "i64, i64, i64, i64, i64, i64",
-            "Thread": "i64, i32, i32, i32, i32, " + "i64, " * 9 + "i32, i32, " + "i64, " * 7 + "i32, i32, i32, i32, [32 x i64]",
+            "Thread": "i64, i32, i32, i32, i32, " + "i64, " * 9 + "i32, i32, " + "i64, " * 7 + "i32, i32, i32, i32, [34 x i64]",
             "Page": "i64, i64, [510 x i64]",
         }.items():
             if f'%"npk.tls.{struct}" = type {{ {shape} }}' not in ir:
@@ -1346,14 +1357,25 @@ def emit(unit, ir):
         print("declare i32 @feraiseexcept(i32)")
     for module in modules:
         for name, sig in SIGNATURES[module].items():
-            wrapper(module, name, sig, ir)
+            wrapper(unit, module, name, sig, ir)
             if name in shared_abi.UNLOCKED:
-                wrapper(module, name, sig, ir, unlocked=True)
+                wrapper(unit, module, name, sig, ir, unlocked=True)
             if name in ("iswctype", "iswctype_l"):
                 for predicate in wide_abi.MASKS:
-                    wrapper(module, name, sig, ir, predicate=predicate)
+                    wrapper(unit, module, name, sig, ir, predicate=predicate)
             if locale_abi.invariant(module, name):
-                wrapper(module, name, sig, ir, explicit_locale=True)
+                wrapper(unit, module, name, sig, ir, explicit_locale=True)
+    if unit == "core":
+        print("""define internal void @__npk_stream_lock(ptr %f) alwaysinline "split-stack" null_pointer_is_valid {
+  %tp = call ptr @llvm.thread.pointer()
+  %r = call { i32, i32 } @npk.stdio.c_flockfile(ptr %f, ptr %tp, ptr @__npk_shared)
+  ret void
+}
+define internal void @__npk_stream_unlock(ptr %f) alwaysinline "split-stack" null_pointer_is_valid {
+  %tp = call ptr @llvm.thread.pointer()
+  %r = call { i32, i32 } @npk.stdio.c_funlockfile(ptr %f, ptr %tp, ptr @__npk_shared)
+  ret void
+}""")
     if unit == "trans":
         import trans_abi
         trans_abi.emit()
@@ -1391,6 +1413,8 @@ define i64 @strfmon_l(ptr %a0, i64 %a1, ptr %a2, ptr %a3, ...) null_pointer_is_v
         print(Path("src/x86_64/atomic.ll").read_text())
     if unit == "util":
         stdbit_entries()
+    if unit in {"bytes", "strings"}:
+        print(Path(f"src/x86_64/{unit}_simd.ll").read_text())
     if unit in {"util", "finish", "io", "core", "pthreads"}:
         print(Path(f"src/x86_64/{unit}.ll").read_text())
 

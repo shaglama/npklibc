@@ -382,7 +382,7 @@ func:characters = bool(Sink->:out, Field->:f, uint8:spec, int64:value, Heap->:h,
     }
     if (!wide_arg && !out.wide) {
         wild uint8->:s = #wild_ptr<uint8>(value);
-        int64:n = is (f.precision < 0i64) : raw c_strlen(s) : raw c_strnlen(s,maximum =>! uint64);
+        int64:n = is (f.precision < 0i64) : raw strlen_addr(value) : raw strnlen_addr(value, maximum);
         pass raw text_field(out,f,s,n,h,err);
     }
     int64:n = 0i64;

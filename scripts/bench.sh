@@ -47,6 +47,7 @@ python3 research/modules.py
 python3 research/unix.py
 python3 research/ipc.py
 python3 research/shell.py
+python3 research/perf805.py
 .tools/npk/npkc research/boundary.npk --extra-picky=no-wildx -o build/bench/boundary.ll
 for variant in regular forced; do
     flags=()

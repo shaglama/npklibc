@@ -1,7 +1,7 @@
 """Thread-owned storage and synchronization at C entry points."""
 
 # Word indices within tls.Thread.local, beyond the fixed FS slots.
-LOCAL = {"lc_state": 0, "tm": 15, "datebuf": 22, "scratch": 26, "token": 30}
+LOCAL = {"lc_state": 0, "tm": 15, "datebuf": 22, "scratch": 26, "token": 30, "tcache": 32}
 UNLOCKED = {"fgetc": "getc_unlocked", "fputc": "putc_unlocked",
             "getchar": "getchar_unlocked", "putchar": "putchar_unlocked"}
 
@@ -28,11 +28,11 @@ def declarations(unit, multibyte):
         LOCAL.update({key: 2 + i for i, key in enumerate(states)})
     if unit in ("core", "language", "finish"):
         print("declare ptr @llvm.thread.pointer()")
-        print("@__npk_shared = external global [3 x i32]")
+        print("@__npk_shared = external global [4 x i32]")
         print("declare void @__npk_library_lock(ptr)")
         print("declare void @__npk_library_unlock(ptr)")
     if unit == "pthreads":
-        print("@__npk_shared = hidden global [3 x i32] zeroinitializer")
+        print("@__npk_shared = hidden global [4 x i32] zeroinitializer")
 
 
 def slot(arg):
@@ -67,13 +67,13 @@ def stream(name, context):
             return None
         print(f"  %file = load ptr, ptr @{standard.pop()}")
         pointer = "%file"
-    print(f"  call void @flockfile(ptr {pointer})")
+    print(f"  call void @__npk_stream_lock(ptr {pointer})")
     return pointer
 
 
 def leave(name, context, pointer):
     if pointer:
-        print(f"  call void @funlockfile(ptr {pointer})")
+        print(f"  call void @__npk_stream_unlock(ptr {pointer})")
     if name == "setlocale":
         print("  %new_locale = load i64, ptr %lc_state")
         print("  store atomic i64 %new_locale, ptr @process_locale release, align 8")
@@ -81,6 +81,15 @@ def leave(name, context, pointer):
         print("  call void @__npk_library_unlock(ptr %gate)")
     # Stream transfers return through Nitpick first, so incomplete output,
     # temporary storage and implicit lock ownership have been handled.
+    # Guard pthread_testcancel() with an inline FS+160 (requested) check.
     if (pointer and name not in ("fileno", "feof", "ferror", "clearerr", "fwide", "ftell", "fgetpos",
                                 "setbuf", "setvbuf")) or name in ("fflush", "fclose", "pclose", "vdprintf", "system"):
-        print("  call void @pthread_testcancel()")
+        print("""  %cancel_tp = call ptr @llvm.thread.pointer()
+  %cancel_ptr = getelementptr i8, ptr %cancel_tp, i64 160
+  %cancel_req = load atomic i32, ptr %cancel_ptr monotonic, align 4
+  %cancel_hit = icmp ne i32 %cancel_req, 0
+  br i1 %cancel_hit, label %do_cancel, label %no_cancel
+do_cancel:
+  call void @pthread_testcancel()
+  br label %no_cancel
+no_cancel:""")

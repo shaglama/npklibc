@@ -9,7 +9,7 @@ Generated from [inventory.json](inventory.json) by `scripts/inventory.py`. Every
 | Inventoried headers (present / unsupported / open) | 99 (98 / 1 / 0) |
 | Inventoried declarations (tested / unsupported / open) | 2184 (2182 / 2 / 0) |
 | Feature-guarded declarations with isolation checks | 489 |
-| Exported ABI symbols accounted for (public / private+startup) | 1381 (1307 / 74) |
+| Exported ABI symbols accounted for (public / private+startup) | 1382 (1307 / 75) |
 | Open items assigned to package 802 (C17 gaps) | 0 |
 | Open items assigned to package 803 (C23 delta) | 0 |
 | Open items assigned to package 804 (POSIX/GNU/BSD gaps) | 0 |

@@ -18,6 +18,8 @@ global __stack_chk_fail:function, __stack_chk_fail_local:function
 section .bss
 global npk_handlers:data
 npk_handlers: resq 65
+global __npk_cpu_caps:data
+__npk_cpu_caps: resd 1
 
 section .text
 __errno_location:
