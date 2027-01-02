@@ -73,7 +73,7 @@ __NPK_BEGIN
 #define _POSIX2_LOCALEDEF (-1)
 #define _POSIX2_SW_DEV (-1)
 #define _POSIX2_UPE (-1)
-#if __NPK_GNU || __NPK_HAS_XOPEN
+#if __NPK_DEFAULT || __NPK_HAS_XOPEN
 #define _XOPEN_VERSION 800
 #define _XOPEN_UNIX 1
 #define _XOPEN_SHM 1
@@ -122,7 +122,7 @@ int lockf64(int, int, off64_t);
 int dup(int);
 int dup2(int, int);
 int pipe(int [2]);
-#if __NPK_GNU || __NPK_POSIX(202405L)
+#if __NPK_DEFAULT || __NPK_POSIX(202405L)
 int getentropy(void *, size_t);
 int pipe2(int [2], int);
 int dup3(int, int, int);
@@ -151,7 +151,7 @@ int fsync(int);
 int fdatasync(int);
 extern char *optarg;
 extern int optind, opterr, optopt;
-#if __NPK_BSD
+#if __NPK_DEFAULT
 extern int optreset;
 #endif
 int getopt(int, char *const [], const char *);
@@ -395,7 +395,7 @@ long sysconf(int);
 #define _SC_V8_LP64_OFF64 304
 #define _SC_V8_LPBIG_OFFBIG 305
 #define _SC_XOPEN_UUCP 306
-#if __NPK_GNU
+#if __NPK_DEFAULT
 #define _SC_MINSIGSTKSZ 249
 #define _SC_SIGSTKSZ 250
 #endif

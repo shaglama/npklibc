@@ -47,7 +47,7 @@ int vprintf(const char *__restrict, __builtin_va_list);
 int vfprintf(FILE *__restrict, const char *__restrict, __builtin_va_list);
 int vsprintf(char *__restrict, const char *__restrict, __builtin_va_list);
 int vsnprintf(char *__restrict, size_t, const char *__restrict, __builtin_va_list);
-#if __NPK_GNU || __NPK_POSIX(202405L)
+#if __NPK_DEFAULT || __NPK_POSIX(202405L)
 int asprintf(char **__restrict, const char *__restrict, ...);
 int vasprintf(char **__restrict, const char *__restrict, __builtin_va_list);
 #endif

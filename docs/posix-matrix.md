@@ -60,10 +60,10 @@ Legacy non-LFS64 aliases and compatibility layers:
 | --- | --- | --- | --- |
 | `vfork` | [unistd.h](../include/unistd.h) | `__NPK_DEFAULT \|\| __NPK_XOPEN(500)` | Safe alias of `fork` preserving split-stack, TLS and `pthread_atfork` invariants |
 | `swab` | [unistd.h](../include/unistd.h) | `__NPK_DEFAULT \|\| __NPK_HAS_XOPEN` | XSI adjacent-byte swapper |
-| `gethostbyname[2]`, `gethostbyaddr`, `h_errno`, `hstrerror` | [netdb.h](../include/netdb.h) | `__NPK_BSD` | Thread-local host buffers |
+| `gethostbyname[2]`, `gethostbyaddr`, `h_errno`, `hstrerror` | [netdb.h](../include/netdb.h) | `__NPK_DEFAULT` | Thread-local host buffers |
 | `gethostent`, `getserv*`, `getproto*`, `getnet*` and their `set*ent`/`end*ent` calls | [netdb.h](../include/netdb.h) | POSIX `<netdb.h>` | `/etc/hosts`, `/etc/services`, `/etc/protocols` (with core fallback) and `/etc/networks` |
 | `inet_aton`, `inet_network`, `inet_makeaddr`, `inet_netof`, `inet_lnaof` | [arpa/inet.h](../include/arpa/inet.h) | `__NPK_DEFAULT` | Legacy classful IPv4 parsing/formatting |
-| `timerisset`, `timerclear`, `timercmp`, `timeradd`, `timersub` | [sys/time.h](../include/sys/time.h) | `__NPK_BSD` | BSD `struct timeval` arithmetic macros |
+| `timerisset`, `timerclear`, `timercmp`, `timeradd`, `timersub` | [sys/time.h](../include/sys/time.h) | `__NPK_DEFAULT` | BSD `struct timeval` arithmetic macros |
 | `setutxent`, `endutxent`, `getutxent`, `getutxid`, `getutxline`, `pututxline` | [utmpx.h](../include/utmpx.h) | XSI `<utmpx.h>` | Empty accounting database matching musl 1.2.5 |
 
 ## Prioritized GNU and BSD additions
@@ -71,15 +71,15 @@ Legacy non-LFS64 aliases and compatibility layers:
 | Addition | Header | Feature guard | Semantics & consumer |
 | --- | --- | --- | --- |
 | `dladdr`, `dlinfo` (`RTLD_DI_LMID`, `RTLD_DI_LINKMAP`, `RTLD_DI_ORIGIN`) | [dlfcn.h](../include/dlfcn.h) | `__NPK_GNU` | Queries live ELF `PT_LOAD` and `DT_SYMTAB`/`DT_STRTAB` across main PIE and late `dlopen` modules; returns `0` / error cleanly in static binaries |
-| `GLOB_NOMAGIC`, `GLOB_ALTDIRFUNC`, `GLOB_PERIOD`, `GLOB_MAGCHAR`, `GLOB_TILDE`, `GLOB_TILDE_CHECK`, `GLOB_ONLYDIR`, `glob_t.gl_flags` | [glob.h](../include/glob.h) | `__NPK_BSD` | 72-byte glibc-compatible `glob_t` with C ABI callback trampoline for `gl_opendir`/`gl_readdir`/`gl_closedir`/`gl_lstat`/`gl_stat`; enables `dash --enable-glob` |
-| `optreset` | [getopt.h](../include/getopt.h), [unistd.h](../include/unistd.h) | `__NPK_BSD` | Resets `getopt` / `getopt_long` / `getopt_long_only` scan state on the next call |
+| `GLOB_NOMAGIC`, `GLOB_ALTDIRFUNC`, `GLOB_PERIOD`, `GLOB_MAGCHAR`, `GLOB_TILDE`, `GLOB_TILDE_CHECK`, `GLOB_ONLYDIR`, `glob_t.gl_flags` | [glob.h](../include/glob.h) | `__NPK_DEFAULT` | 72-byte glibc-compatible `glob_t` with C ABI callback trampoline for `gl_opendir`/`gl_readdir`/`gl_closedir`/`gl_lstat`/`gl_stat`; enables `dash --enable-glob` |
+| `optreset` | [getopt.h](../include/getopt.h), [unistd.h](../include/unistd.h) | `__NPK_DEFAULT` | Resets `getopt` / `getopt_long` / `getopt_long_only` scan state on the next call |
 | `posix_spawn_file_actions_addchdir`, `addfchdir` (`_np` aliases) | [spawn.h](../include/spawn.h) | `__NPK_GNU \|\| __NPK_POSIX(202405L) \|\| __NPK_XOPEN(800)` (`_np`: `__NPK_GNU`) | Runs `chdir`/`fchdir` inside the child before `exec`, in order with the other actions |
 | `strverscmp`, `versionsort` / `versionsort64` | [string.h](../include/string.h), [dirent.h](../include/dirent.h) | `__NPK_GNU` (`versionsort64`: `__NPK_GNU && __NPK_LFS64`) | GNU natural version comparison matching glibc and musl |
 | `ffsl`, `ffsll` | [strings.h](../include/strings.h) | `__NPK_GNU` | 64-bit find-first-set bit |
 | `prlimit` / `prlimit64` | [sys/resource.h](../include/sys/resource.h) | `__NPK_GNU` | Direct Linux `prlimit64(2)` wrapper |
 | `semtimedop` | [sys/sem.h](../include/sys/sem.h) | `__NPK_GNU` | Timed System V semaphore wait (cancellation point) |
 | `tdestroy` | [search.h](../include/search.h) | `__NPK_GNU` | Iterative post-order tree destruction with optional key callback |
-| `vsyslog`, `LOG_PERROR` | [syslog.h](../include/syslog.h) | `__NPK_BSD` | `va_list` syslog entry and stderr mirroring without priority and time |
+| `vsyslog`, `LOG_PERROR` | [syslog.h](../include/syslog.h) | `__NPK_DEFAULT` | `va_list` syslog entry and stderr mirroring without priority and time |
 | `F_OFD_GETLK`, `F_OFD_SETLK`, `F_OFD_SETLKW` | [fcntl.h](../include/fcntl.h) | `__NPK_GNU \|\| __NPK_POSIX(202405L) \|\| __NPK_XOPEN(800)` | Open file description locks |
 
 ## Real consumer support matrix

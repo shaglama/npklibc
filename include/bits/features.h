@@ -19,16 +19,14 @@
 #define __NPK_GNU 0
 #endif
 
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE)
+/* The default interfaces are POSIX.1-2008 and common extensions. As in
+   glibc and musl, a program gets them without any macro unless it asks
+   the compiler for strict ISO C. */
+#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_BSD_SOURCE) || \
+    (!defined(__STRICT_ANSI__) && !defined(_POSIX_SOURCE) && !defined(_POSIX_C_SOURCE) && !defined(_XOPEN_SOURCE))
 #define __NPK_DEFAULT 1
 #else
 #define __NPK_DEFAULT 0
-#endif
-
-#if defined(_GNU_SOURCE) || defined(_DEFAULT_SOURCE) || defined(_BSD_SOURCE)
-#define __NPK_BSD 1
-#else
-#define __NPK_BSD 0
 #endif
 
 #if defined(_GNU_SOURCE) || defined(_LARGEFILE64_SOURCE)
@@ -39,6 +37,9 @@
 
 #if defined(_POSIX_C_SOURCE)
 #define __NPK_POSIX_VER (_POSIX_C_SOURCE + 0L)
+#define __NPK_HAS_POSIX 1
+#elif defined(_POSIX_SOURCE)
+#define __NPK_POSIX_VER 1L
 #define __NPK_HAS_POSIX 1
 #else
 #define __NPK_POSIX_VER 0L
@@ -65,9 +66,9 @@
 #else
 #define __NPK_XOPEN_POSIX 0L
 #endif
-#define __NPK_POSIX(v) (__NPK_POSIX_VER >= (v) || __NPK_XOPEN_POSIX >= (v))
+#define __NPK_POSIX(v) (__NPK_POSIX_VER >= (v) || __NPK_XOPEN_POSIX >= (v) || (__NPK_DEFAULT && 200809L >= (v)))
 #define __NPK_XOPEN(v) (__NPK_XOPEN_VER >= (v))
-#define __NPK_POSIX_ANY (__NPK_GNU || __NPK_HAS_POSIX || __NPK_HAS_XOPEN)
+#define __NPK_POSIX_ANY (__NPK_DEFAULT || __NPK_HAS_POSIX || __NPK_HAS_XOPEN)
 
 /* C and C++ programs share the declarations. */
 #ifdef __cplusplus

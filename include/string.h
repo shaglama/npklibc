@@ -47,7 +47,7 @@ char *strchrnul(const char *, int);
 char *strerror(int);
 #if __NPK_GNU
 char *strerror_r(int, char *, size_t);
-#elif __NPK_HAS_POSIX || __NPK_HAS_XOPEN
+#elif __NPK_POSIX_ANY
 #define strerror_r __xpg_strerror_r
 int strerror_r(int, char *, size_t);
 #endif

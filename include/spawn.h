@@ -33,7 +33,7 @@ int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *, int, const ch
 int posix_spawn_file_actions_addchdir(posix_spawn_file_actions_t *__restrict, const char *__restrict);
 int posix_spawn_file_actions_addfchdir(posix_spawn_file_actions_t *, int);
 #endif
-#if __NPK_GNU
+#if __NPK_DEFAULT
 int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *__restrict, const char *__restrict);
 int posix_spawn_file_actions_addfchdir_np(posix_spawn_file_actions_t *, int);
 #endif

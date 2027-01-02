@@ -9,7 +9,7 @@ __NPK_BEGIN
 ssize_t readv(int, const struct iovec *, int);
 ssize_t writev(int, const struct iovec *, int);
 
-#if __NPK_BSD
+#if __NPK_DEFAULT
 ssize_t preadv(int, const struct iovec *, int, off_t);
 ssize_t pwritev(int, const struct iovec *, int, off_t);
 #endif

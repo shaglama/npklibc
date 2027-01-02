@@ -13,10 +13,12 @@ __NPK_BEGIN
 /* Linux has one descriptor kind for both; it is not open for reading. */
 #define O_SEARCH 010000000
 #define O_EXEC 010000000
+#if __NPK_DEFAULT
+#define O_ASYNC 020000
+#endif
 #if __NPK_GNU
 #define O_PATH 010000000
 #define O_TMPFILE (020000000 | O_DIRECTORY)
-#define O_ASYNC 020000
 #define O_DIRECT 040000
 #define O_LARGEFILE 0
 #define O_NOATIME 01000000

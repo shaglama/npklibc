@@ -4,7 +4,7 @@
 #include <bits/sigset.h>
 #include <bits/stack.h>
 /* What Linux passes to a SA_SIGINFO handler on x86-64. */
-#if __NPK_BSD
+#if __NPK_DEFAULT
 typedef long long greg_t, gregset_t[23];
 typedef struct {
     unsigned short cwd, swd, ftw, fop;

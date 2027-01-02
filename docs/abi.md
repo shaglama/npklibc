@@ -322,16 +322,18 @@ Running untouched `dash 0.5.12`, its Autoconf `configure` script, `zlib`'s `conf
 | --- | --- | --- | --- |
 | `sigsetmask` | `dash` configure | Withdrawn BSD signal mask | Not planned; `dash` uses POSIX `sigprocmask` |
 | `stat64`, `fstat64`, `lstat64`, `open64`, `readdir64`, `glob64`, `dirent64`, `glob64_t` | `dash` configure | LFS64 transitional aliases | Implemented in 804 under `__NPK_LFS64`; `dash` detects all three probes as `yes` |
-| `GLOB_NOMAGIC`, `GLOB_ALTDIRFUNC`, `glob_t.gl_flags` | `dash --enable-glob` | BSD/GNU `glob.h` extensions | Implemented in 804 under `__NPK_BSD`; `dash --enable-glob` builds and passes |
+| `GLOB_NOMAGIC`, `GLOB_ALTDIRFUNC`, `glob_t.gl_flags` | `dash --enable-glob` | BSD/GNU `glob.h` extensions | Implemented in 804 under `__NPK_DEFAULT`; `dash --enable-glob` builds and passes |
 | `minix/config.h` | `dash` configure | Non-Linux OS header | Out of scope |
 | `tmmintrin.h` (SIMD intrinsics) | `zlib` default SIMD path under `-nostdinc` | Compiler-owned target header | Reconciled in 802 via `ours-then-cc` include ordering |
-| `optreset` | BSD utilities | BSD `getopt.h` extension | Implemented in 804 under `__NPK_BSD` |
+| `optreset` | BSD utilities | BSD `getopt.h` extension | Implemented in 804 under `__NPK_DEFAULT` |
 | `eaccess`, `euidaccess`, `getloadavg`, `sys_siglist` | GNU `make` / BSD utilities | Optional Linux/withdrawn extensions | Outside scope; POSIX `faccessat(..., AT_EACCESS)` and `strsignal` cover portable callers |
 | `gettext`, `dgettext`, `dcgettext`, `ngettext`, `textdomain`, `bindtextdomain`, `bind_textdomain_codeset` | GNU `make` / POSIX.1-2024 | POSIX.1-2024 `<libintl.h>` | Implemented in 804 with GNU `.mo` catalog parser. See [message catalogs](#message-catalogs) |
 
 ## Profile boundaries and feature guards
 
-[bits/features.h](../include/bits/features.h) centralizes every feature-test predicate (`__NPK_C23`, `__NPK_C2X`, `__NPK_GNU`, `__NPK_DEFAULT`, `__NPK_BSD`, `__NPK_LFS64`, `__NPK_POSIX(v)`, `__NPK_XOPEN(v)` and `__NPK_POSIX_ANY`) using only implementation-reserved names. Evaluating `(_XOPEN_SOURCE + 0)` and `(_POSIX_C_SOURCE + 0L)` behind explicit `defined(...)` checks keeps all 96 headers clean under `-Wundef -Werror`, including an empty `#define _XOPEN_SOURCE`. Define feature-test macros before including any library header.
+[bits/features.h](../include/bits/features.h) centralizes every feature-test predicate (`__NPK_C23`, `__NPK_C2X`, `__NPK_GNU`, `__NPK_DEFAULT`, `__NPK_LFS64`, `__NPK_POSIX(v)`, `__NPK_XOPEN(v)` and `__NPK_POSIX_ANY`) using only implementation-reserved names. Evaluating `(_XOPEN_SOURCE + 0)` and `(_POSIX_C_SOURCE + 0L)` behind explicit `defined(...)` checks keeps all 96 headers clean under `-Wundef -Werror`, including an empty `#define _XOPEN_SOURCE`. Define feature-test macros before including any library header.
+
+**Without feature-test macros** the choice follows the compiler, as in glibc and musl. Its GNU dialect, which GCC and Clang use unless told otherwise, selects `_DEFAULT_SOURCE`: POSIX.1-2008 and the common BSD and System V extensions. Strict `-std=c17` or `-std=c23` shows ISO C alone. Any POSIX or X/Open macro shows exactly that issue. `_BSD_SOURCE` is another name for `_DEFAULT_SOURCE`, and either can be added to a POSIX macro.
 
 Strict `-std=c17` headers avoid pulling in `<stddef.h>`, `<limits.h>`, `<stdarg.h>`, `<stdint.h>` or `<bits/pthread.h>` transitively. Shared minimal internals (`bits/size_t.h`, `bits/wchar_t.h`, `bits/null.h`, `bits/va_list.h`, `bits/sigset.h` and `bits/thread_types.h`) give each standard header only the types and macros its ISO C17 clause specifies:
 

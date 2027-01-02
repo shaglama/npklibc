@@ -188,11 +188,29 @@ def check_ledger():
         raise SystemExit("\n".join(bad + wrong))
 
 
+def check_default():
+    """A GNU dialect without any macro means _DEFAULT_SOURCE, as in glibc and
+    musl. Any POSIX or X/Open macro and strict ISO C turn that off."""
+    same = (["-std=gnu17"], ["-std=c17", "-D_DEFAULT_SOURCE"], ["-std=c17", "-D_BSD_SOURCE"],
+            ["-std=gnu17", "-D_DEFAULT_SOURCE", "-D_POSIX_C_SOURCE=200112L"])
+    strict = (["-std=c17", "-D_POSIX_C_SOURCE=200809L"], ["-std=gnu17", "-D_POSIX_C_SOURCE=200809L"])
+    with ThreadPoolExecutor(min(6, os.cpu_count() or 1)) as pool:
+        for group in (same, strict):
+            jobs = [(h, flags) for h in all_headers() for flags in group]
+            rows = list(pool.map(lambda j: declared(*j, True), jobs))
+            for i in range(0, len(jobs), len(group)):
+                for (header, flags), found in zip(jobs[i + 1:i + len(group)], rows[i + 1:i + len(group)]):
+                    if found != rows[i]:
+                        names = " ".join(sorted(found.items() ^ rows[i].items())[0])
+                        raise SystemExit(f"<{header}> with {flags} and with {group[0]} differ: {names}")
+
+
 def exercise(root):
     """Every declared name is in the inventory. Every value must equal glibc's
     or musl's, or the local value above. Names that neither reference has are
     new in POSIX.1-2024."""
     check_ledger()
+    check_default()
     bad, seen, counts = [], set(), [0, 0, 0]
     with ThreadPoolExecutor(min(6, os.cpu_count() or 1)) as pool:
         for header, mine, glibc, musl in pool.map(compare, all_headers()):

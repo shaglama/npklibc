@@ -4,7 +4,7 @@
 __NPK_BEGIN
 extern char *optarg;
 extern int optind, opterr, optopt;
-#if __NPK_BSD
+#if __NPK_DEFAULT
 extern int optreset;
 #endif
 int getopt(int, char *const [], const char *);

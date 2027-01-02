@@ -17,7 +17,7 @@ __NPK_BEGIN
 struct tm {
     int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year;
     int tm_wday, tm_yday, tm_isdst;
-#if __NPK_POSIX_ANY || __NPK_BSD
+#if __NPK_POSIX_ANY || __NPK_DEFAULT
     long tm_gmtoff;
     const char *tm_zone;
 #else
@@ -76,7 +76,7 @@ int timer_settime(timer_t, int, const struct itimerspec *__restrict, struct itim
 int timer_gettime(timer_t, struct itimerspec *);
 int timer_getoverrun(timer_t);
 #endif
-#if __NPK_GNU || __NPK_HAS_XOPEN
+#if __NPK_DEFAULT || __NPK_HAS_XOPEN
 extern long timezone;
 extern int daylight;
 extern int getdate_err;

@@ -26,7 +26,7 @@ void endpwent(void);
 struct passwd *fgetpwent(FILE *);
 int putpwent(const struct passwd *, FILE *);
 #endif
-#if __NPK_GNU
+#if __NPK_DEFAULT
 int getpwent_r(struct passwd *__restrict, char *__restrict, size_t, struct passwd **__restrict);
 int fgetpwent_r(FILE *__restrict, struct passwd *__restrict, char *__restrict, size_t, struct passwd **__restrict);
 #endif

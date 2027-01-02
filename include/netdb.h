@@ -46,7 +46,7 @@ struct netent *getnetent(void);
 void setnetent(int);
 void endnetent(void);
 
-#if __NPK_BSD
+#if __NPK_DEFAULT
 #define h_addr h_addr_list[0]
 #define HOST_NOT_FOUND 1
 #define TRY_AGAIN 2

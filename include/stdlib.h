@@ -72,7 +72,7 @@ char *secure_getenv(const char *);
 int setenv(const char *, const char *, int);
 int unsetenv(const char *);
 #endif
-#if __NPK_GNU || __NPK_HAS_XOPEN
+#if __NPK_DEFAULT || __NPK_HAS_XOPEN
 int putenv(char *);
 #endif
 #if __NPK_DEFAULT

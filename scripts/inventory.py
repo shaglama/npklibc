@@ -38,14 +38,13 @@ def eval_guard(cond, prof):
         "__NPK_C23": prof == "c23",
         "__NPK_C2X": prof == "c23",
         "__NPK_GNU": prof == "gnu",
-        "__NPK_DEFAULT": prof in ("gnu", "default"),
-        "__NPK_BSD": prof in ("gnu", "default", "bsd"),
+        "__NPK_DEFAULT": prof in ("gnu", "default", "bsd"),
         "__NPK_LFS64": prof in ("gnu", "lfs64"),
         "__NPK_HAS_POSIX": prof.startswith("posix"),
         "__NPK_HAS_XOPEN": prof.startswith("xopen"),
-        "__NPK_POSIX_ANY": prof == "gnu" or prof.startswith("posix") or prof.startswith("xopen"),
+        "__NPK_POSIX_ANY": prof in ("gnu", "default", "bsd") or prof.startswith("posix") or prof.startswith("xopen"),
     }
-    pver = {"posix1995": 199506, "posix2001": 200112, "posix2008": 200809, "posix2024": 202405}.get(prof, 0)
+    pver = {"posix1995": 199506, "posix2001": 200112, "posix2008": 200809, "posix2024": 202405, "default": 200809, "bsd": 200809}.get(prof, 0)
     xver = {"xopen500": 500, "xopen600": 600, "xopen700": 700, "xopen800": 800}.get(prof, 0)
     # _XOPEN_SOURCE selects the matching POSIX.1 issue, as in bits/features.h.
     pver = pver or {500: 199506, 600: 200112, 700: 200809, 800: 202405}.get(xver, 0)

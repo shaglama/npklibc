@@ -12,7 +12,7 @@ int gettimeofday(struct timeval *__restrict, void *__restrict);
 int utimes(const char *, const struct timeval [2]);
 int getitimer(int, struct itimerval *);
 int setitimer(int, const struct itimerval *__restrict, struct itimerval *__restrict);
-#if __NPK_BSD
+#if __NPK_DEFAULT
 #define timerisset(tvp) ((tvp)->tv_sec || (tvp)->tv_usec)
 #define timerclear(tvp) ((tvp)->tv_sec = (tvp)->tv_usec = 0)
 #define timercmp(a, b, cmp) \

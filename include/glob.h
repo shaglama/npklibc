@@ -3,14 +3,14 @@
 #include <bits/features.h>
 #include <bits/size_t.h>
 __NPK_BEGIN
-#if __NPK_BSD
+#if __NPK_DEFAULT
 struct stat;
 #endif
 typedef struct {
     size_t gl_pathc;
     char **gl_pathv;
     size_t gl_offs;
-#if __NPK_BSD
+#if __NPK_DEFAULT
     int gl_flags;
     int __capacity;
     void (*gl_closedir)(void *);
@@ -31,7 +31,7 @@ typedef struct {
 #define GLOB_NOCHECK 16
 #define GLOB_APPEND 32
 #define GLOB_NOESCAPE 64
-#if __NPK_BSD
+#if __NPK_DEFAULT
 #define GLOB_PERIOD 0x80
 #define GLOB_MAGCHAR 0x100
 #define GLOB_ALTDIRFUNC 0x200

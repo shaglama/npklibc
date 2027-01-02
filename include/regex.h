@@ -17,7 +17,7 @@ typedef struct {
 #define REG_NOSUB 8
 #define REG_NOTBOL 1
 #define REG_NOTEOL 2
-#if __NPK_BSD
+#if __NPK_DEFAULT
 #define REG_STARTEND 4
 #endif
 #define REG_NOERROR 0
