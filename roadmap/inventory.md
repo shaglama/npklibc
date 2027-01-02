@@ -7,9 +7,9 @@ Generated from [inventory.json](inventory.json) by `scripts/inventory.py`. Every
 | Metric | Count |
 | --- | ---: |
 | Inventoried headers (present / unsupported / open) | 99 (98 / 1 / 0) |
-| Inventoried declarations (tested / unsupported / open) | 2184 (2182 / 2 / 0) |
-| Feature-guarded declarations with isolation checks | 489 |
-| Exported ABI symbols accounted for (public / private+startup) | 1382 (1307 / 75) |
+| Inventoried declarations (tested / unsupported / open) | 2227 (2225 / 2 / 0) |
+| Feature-guarded declarations with isolation checks | 532 |
+| Exported ABI symbols accounted for (public / private+startup) | 1389 (1314 / 75) |
 | Open items assigned to package 802 (C17 gaps) | 0 |
 | Open items assigned to package 803 (C23 delta) | 0 |
 | Open items assigned to package 804 (POSIX/GNU/BSD gaps) | 0 |
@@ -87,7 +87,7 @@ npklibc owns all 29 ISO C17 headers plus `<stdc-predef.h>` and the C23 headers `
 | `libintl.h` | POSIX | npklibc | verified | 9 | 0 | 0 | - | POSIX.1-2024 message translation (gettext/dgettext/dcgettext/ngettext/dngettext/dcngettext/textdomain/bindtextdomain/bind_textdomain_codeset) with GNU .mo parser |
 | `limits.h` | C17 | shared-compiler | verified | 37 | 0 | 0 | - | All 19 C17 limits, C23 *_WIDTH macros and guarded POSIX limits |
 | `locale.h` | C17 | npklibc | verified | 18 | 0 | 0 | - | All C17 and POSIX.1-2008 locale_t APIs; built-in C, C.UTF-8 and en_US.UTF-8 profiles |
-| `math.h` | C17 | npklibc | verified | 201 | 0 | 0 | - | All 171 C17 real functions, classification macros and C23 __STDC_VERSION_MATH_H__ |
+| `math.h` | C17 | npklibc | verified | 244 | 0 | 0 | - | All 171 C17 real functions, classification macros, XSI Bessel functions, signgam and M_* constants, and C23 __STDC_VERSION_MATH_H__. The functions C23 adds are not provided |
 | `memory.h` | BSD/GNU | npklibc | verified | 0 | 0 | 0 | - | Compatibility alias forwarding to string.h |
 | `monetary.h` | POSIX | npklibc | verified | 2 | 0 | 0 | - | POSIX monetary formatting (strfmon and strfmon_l) |
 | `mqueue.h` | POSIX | npklibc | verified | 10 | 0 | 0 | - | All 10 POSIX message queue functions with priority and SIGEV_THREAD notifications |

@@ -7,9 +7,8 @@ use "./fixed_point.npk".*;
 // 244 fractional bits of x * 2/pi. Slide a five-word window over
 // floor(2/pi * 2^16768) before multiplying by the significand.
 // Discarding low table bits contributes less than 2^-180 to x * 2/pi.
-pub func:reduce = int128(Real->:x, int64:digits, wild int128->:c, int32->:quadrant,
-                      int64->:scale, bool->:minus) never fails {
-    if (x.e < -1i64) { pass (raw mant(x)) >> ((0i64-x.e) =>! int128); }
+// Return the distance to the closest quadrant boundary in those units.
+pub func:quarters = uint256(Real->:x, int64:digits, int32->:quadrant, bool->:minus) never fails {
     int64:index = 16768i64 - x.e - 181i64;
     int64:start = index / 64i64;
     wild uint64->:words = #wild_ptr<uint64>(digits);
@@ -28,6 +27,13 @@ pub func:reduce = int128(Real->:x, int64:digits, wild int128->:c, int32->:quadra
         (<-minus) = true;
     }
     (<-quadrant) = q;
+    pass r;
+};
+pub func:reduce = int128(Real->:x, int64:digits, wild int128->:c, int32->:quadrant,
+                      int64->:scale, bool->:minus) never fails {
+    if (x.e < -1i64) { pass (raw mant(x)) >> ((0i64-x.e) =>! int128); }
+    uint256:r = raw quarters(x,digits,quadrant,minus);
+    uint256:whole = 1u256 << 244u256;
     // Keep a separate exponent near a multiple of pi/2.
     while (r != 0u256 && r < (whole >> 20u256)) unbounded {
         r = r << 16u256;

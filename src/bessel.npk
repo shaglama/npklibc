@@ -1,0 +1,252 @@
+// Bessel functions of integer order, binary64 only. Values that can
+// pass through zero stay in Q224 until the final rounding.
+mod:bessel;
+use "./binary.npk".*;
+use "./fixed_point.npk".*;
+use "./scaled.npk".*;
+use "./deep.npk".*;
+
+// Values of f(k) = s*J(k,x) for an unknown s, from one descent.
+// sum is s itself. y0 and y1 hold the Neumann sums for Y.
+struct:Fall = { W:term; int256:f0; int256:f1; int256:sum; int256:y0; int256:y1; };
+
+func:count = W(int64:n) never fails { pass raw wide((n => int128) << 76i128,32i64,false); };
+
+// J(n,x) <= (e*x/(2n))^n. Recognize results far below the format.
+func:vanishes = bool(W:x, int64:n, wild int128->:c) never fails {
+    if (n == 0i64) { pass false; }
+    W:r = raw sum(raw ln(raw quot(x,raw count(2i64*n)),c),raw one());
+    r = raw product(r,raw count(n));
+    pass r.neg && r.m != 0i128 && r.e >= 10i64;
+};
+
+// Start the recurrence high enough that the unwanted solution has
+// died out 2^150 below the values used, then let it fall to order 0.
+func:descend = Fall(int64:n, int64:floor_x, int256:h, bool:second, wild int256->:t) never fails {
+    int64:k = is (n > floor_x) : n : floor_x;
+    int64:j = 1i64;
+    while (j*j*j < k) unbounded { j = j+1i64; }
+    k = k + 16i64*j + 24i64;
+    Fall:r = Fall{term: raw zero(false),f0: 0i256,f1: 0i256,sum: 0i256,y0: 0i256,y1: 0i256};
+    int256:high = 1i256 << 230i256;
+    int256:g = h*(k => int256);
+    int256:a = 0i256;
+    int256:b = 1i256 << 184i256;
+    while (k > 0i64) decreases k {
+        if (k == n) { r.term = raw narrow(b); }
+        int64:i = k/2i64;
+        bool:minus = (i & 1i64) == 0i64;
+        if ((k & 1i64) == 0i64) {
+            r.sum = r.sum + b+b;
+            if (second) {
+                int256:v = raw dmul(b+b,t[INVERSE+i]);
+                r.y0 = is (minus) : r.y0-v : r.y0+v;
+            }
+        } else if (second && i > 0i64) {
+            int256:v = raw dmul(b,t[INVERSE+i]+t[INVERSE+i+1i64]);
+            r.y1 = is (minus) : r.y1-v : r.y1+v;
+        }
+        int256:v = (raw dmul(g,b)) - a;
+        a = b;
+        b = v;
+        g = g-h;
+        k = k-1i64;
+        if ((raw dmag(b)) > high) {
+            a = a >> 32i256;
+            b = b >> 32i256;
+            r.sum = r.sum >> 32i256;
+            r.y0 = r.y0 >> 32i256;
+            r.y1 = r.y1 >> 32i256;
+            r.term.e = r.term.e-32i64;
+        }
+    }
+    if (n == 0i64) { r.term = raw narrow(b); }
+    r.sum = r.sum+b;
+    r.f0 = b;
+    r.f1 = a;
+    pass r;
+};
+
+// Hankel's expansion times sqrt(pi*x). u = 1/(8x) and wave holds the
+// sine and cosine of x. The result is J(n,x) and Y(n,x).
+func:hankel = Two(int64:n, int256:u, Two:wave, wild int256->:t) never fails {
+    int256:mu = 4i256*(n => int256)*(n => int256);
+    int256:p = raw done();
+    int256:q = 0i256;
+    int256:a = p;
+    int64:k = 1i64;
+    while ((raw dmag(a)) > (1i256 << 64i256)) unbounded {
+        int256:j = (2i64*k-1i64) => int256;
+        a = raw dmul(raw dmul(a,(mu-j*j)*u),t[INVERSE+k]);
+        int64:i = k & 3i64;
+        if (i == 0i64) { p = p+a; }
+        else if (i == 1i64) { q = q+a; }
+        else if (i == 2i64) { p = p-a; }
+        else { q = q-a; }
+        k = k+1i64;
+    }
+    // Rotate x-pi/4 by n quarter turns.
+    int256:c = wave.b+wave.a;
+    int256:s = wave.a-wave.b;
+    if ((n & 1i64) != 0i64) { int256:v = c; c = s; s = 0i256-v; }
+    if ((n & 2i64) != 0i64) { c = 0i256-c; s = 0i256-s; }
+    pass Two{a: (raw dmul(p,c))-(raw dmul(q,s)),b: (raw dmul(p,s))+(raw dmul(q,c))};
+};
+
+// Past k = x only Y remains and it grows, so Q108 is ample.
+func:rise = W(W:a, W:b, W:h, int64:from, int64:n) never fails {
+    W:p = a;
+    W:q = b;
+    int64:k = from;
+    while (k < n && q.e < 20000i64) decreases n-k {
+        W:v = raw diff(raw product(raw product(raw count(k),h),q),p);
+        p = q;
+        q = v;
+        k = k+1i64;
+    }
+    pass q;
+};
+// Forward recurrence from orders 0 and 1.
+func:climb = W(int256:f0, int256:f1, int256:h, int64:floor_x, int64:n) never fails {
+    if (n == 0i64) { pass raw narrow(f0); }
+    int256:a = f0;
+    int256:b = f1;
+    int256:g = h;
+    int64:k = 1i64;
+    while (k < n && k <= floor_x) decreases n-k {
+        int256:v = (raw dmul(g,b))-a;
+        a = b;
+        b = v;
+        g = g+h;
+        k = k+1i64;
+    }
+    if (k == n) { pass raw narrow(b); }
+    pass raw rise(raw narrow(a),raw narrow(b),raw narrow(h),k,n);
+};
+
+func:share = int128(int64:k, wild int256->:t) never fails {
+    if (k < 128i64) { pass (t[INVERSE+k] >> 116i256) =>! int128; }
+    pass raw ratio(raw qone(),(k => int128) << 108i128);
+};
+// Below 1/4 the power series has no cancellation.
+func:series_j = W(W:x, int64:n, wild int256->:t) never fails {
+    int128:u = raw qone();
+    W:half = raw shift(x,-1i64);
+    int128:z = raw small_q(raw square(half));
+    int128:v = u;
+    int64:k = 12i64;
+    while (k > 0i64) decreases k {
+        v = u - (raw mul(raw mul(z,v),raw mul(raw share(k,t),raw share(n+k,t))));
+        k = k-1i64;
+    }
+    // Show directed modes that the value is below its leading term.
+    if (v == u) { v = u-1i128; }
+    W:r = raw number(v);
+    W:d = raw one();
+    for (int64:i in 0i64...n) {
+        r = raw product(r,half);
+        if (i > 0i64) { d = raw product(d,raw count(i+1i64)); }
+    }
+    pass is (n < 2i64) : r : raw quot(r,d);
+};
+func:series_y = W(W:x, int64:n, wild int128->:c, wild int256->:t) never fails {
+    int128:u = raw qone();
+    W:half = raw shift(x,-1i64);
+    int128:z = raw small_q(raw square(half));
+    int128:a0 = u;
+    int128:b0 = 0i128;
+    int128:a1 = u;
+    int128:b1 = u;
+    int128:v = u;
+    int128:sum_k = 0i128;
+    for (int64:k in 1i64...13i64) {
+        int128:i = raw share(k,t);
+        int128:j = raw share(k+1i64,t);
+        v = 0i128 - (raw mul(raw mul(v,z),raw mul(i,i)));
+        sum_k = sum_k+i;
+        a0 = a0+v;
+        b0 = b0 - (raw mul(v,sum_k));
+        int128:w = raw mul(v,j);
+        a1 = a1+w;
+        b1 = b1 + (raw mul(w,2i128*sum_k+j));
+    }
+    W:l = raw sum(raw ln(half,c),raw narrow(t[1i64]));
+    W:scale = raw quot(raw one(),raw number(c[3i64]));
+    W:y0 = raw product(scale,raw sum(raw product(l,raw number(a0)),raw number(b0)));
+    if (n == 0i64) { pass y0; }
+    W:y1 = raw diff(raw product(l,raw number(a1)),raw number(b1 >> 1i128));
+    y1 = raw diff(raw one(),raw product(raw number(2i128*z),y1));
+    y1 = raw flip(raw quot(raw product(scale,y1),x));
+    pass raw rise(y0,y1,raw quot(raw shift(raw one(),1i64),x),1i64,n);
+};
+
+// x is positive and finite, n >= 0.
+func:evaluate = W(Real->:x, int64:n, bool:second, int64:digits,
+        wild int128->:c, wild int256->:t) never fails {
+    W:a = raw from_real(x);
+    if (!second && (raw vanishes(a,n,c))) { pass raw shift(raw one(),-100000i64); }
+    if (x.e < -2i64) { pass is (second) : raw series_y(a,n,c,t) : raw series_j(a,n,t); }
+    int256:m = raw deepen(a.m);
+    int256:i = raw dinverse(m);
+    int256:h = i << 1i256;
+    if (x.e < 0i64) { h = h << ((0i64-x.e) =>! int256); }
+    else if (x.e < 250i64) { h = h >> (x.e =>! int256); }
+    else { h = 0i256; }
+    int64:floor_x = 1i64 << 40i64;
+    if (x.e < 0i64) { floor_x = 0i64; }
+    else if (x.e < 40i64) { floor_x = (x.m >> ((63i64-x.e) =>! uint64)) =>! int64; }
+    if (x.e < 6i64 || (!second && n > floor_x)) {
+        Fall:f = raw descend(is (second) : 0i64 : n,floor_x,h,second,t);
+        if (!second) { pass raw quot(f.term,raw narrow(f.sum)); }
+        int256:l = (raw dlog(m,x.e-1i64,t)) + t[1i64];
+        int256:y0 = (raw dmul(l,f.f0))+f.y0;
+        int256:y1 = (raw dmul(l-(raw done()),f.f1)) + f.y1 - ((raw dmul(h,f.f0)) >> 1i256);
+        W:d = raw product(raw number(c[3i64]),raw narrow(f.sum));
+        pass raw quot(raw climb(y0,y1,h,floor_x,n),d);
+    }
+    W:scale = raw radical(raw quot(raw one(),raw product(raw number(c[7i64]),a)));
+    Two:wave = raw dwave(x,digits,t);
+    int256:u = h >> 4i256;
+    // The order itself may go into the expansion up to 4*sqrt(x).
+    if (n < 2i64 || x.e >= 62i64 || (n*n) >> 4i64 < (1i64 << x.e)) {
+        Two:f = raw hankel(n,u,wave,t);
+        pass raw product(scale,raw narrow(is (second) : f.b : f.a));
+    }
+    Two:f = raw hankel(0i64,u,wave,t);
+    Two:g = raw hankel(1i64,u,wave,t);
+    if (second) { pass raw product(scale,raw climb(f.b,g.b,h,floor_x,n)); }
+    pass raw product(scale,raw climb(f.a,g.a,h,floor_x,n));
+};
+
+pub func:c_bessel = int32(int64:p, int32:order, int32:kind, int64:table, int64:digits,
+        int64:wide_table, FP->:fp, int32->:err) never fails {
+    Real:x = Real{m: 0u64,e: 0i64,minus: false};
+    drop unpack(p,8i64,@x);
+    bool:second = kind != 0i32;
+    int64:n = order => int64;
+    bool:odd = (n & 1i64) != 0i64;
+    bool:neg = odd && n < 0i64;
+    if (n < 0i64) { n = 0i64-n; }
+    if (x.e == SPECIAL && x.m != ONE) {
+        if ((x.m & (ONE >> 1u64)) == 0u64) { fp.raised = fp.raised | 1i32; }
+        x.m = x.m | (ONE >> 1u64);
+        drop exact(p,8i64,@x);
+    } else if (second && x.m == 0u64) {
+        fp.raised = fp.raised | 4i32;
+        (<-err) = 34i32;
+        drop infinity(p,8i64,!neg);
+    } else if (second && x.minus) { drop domain(p,8i64,fp,err); }
+    else if (x.e == SPECIAL) { drop encode(p,8i64,false,0i64,0u64); }
+    else {
+        if (odd && x.minus) { neg = !neg; }
+        x.minus = false;
+        if (x.m == 0u64) {
+            if (n == 0i64) { drop store(p,8i64,raw one(),fp,err); }
+            else { drop encode(p,8i64,neg,0i64,0u64); }
+        } else {
+            W:r = raw evaluate(@x,n,second,digits,#wild_ptr<int128>(table),#wild_ptr<int256>(wide_table));
+            drop store(p,8i64,raw signed(r,r.neg != neg),fp,err);
+        }
+    }
+    pass 0i32;
+};

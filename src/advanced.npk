@@ -8,6 +8,7 @@ use "./fused.npk".*;
 use "./plane.npk".*;
 use "./plane_limits.npk".*;
 use "./ordinary.npk".*;
+use "./bessel.npk".*;
 
 func:is_nan = bool(Real:x) never fails { pass x.e == SPECIAL && x.m != ONE; };
 func:signals = bool(Real:x) never fails {
@@ -15,7 +16,7 @@ func:signals = bool(Real:x) never fails {
 };
 
 pub func:c_special = int32(int64:p, int64:b, int64:zslot, int64:w, int32:op,
-        int64:table, int64:coeff, FP->:fp, int32->:err) never fails {
+        int64:table, int64:coeff, int64:wide_table, FP->:fp, int32->:err) never fails {
     Real:x = Real{m: 0u64,e: 0i64,minus: false};
     Real:y = x;
     Real:z = x;
@@ -63,10 +64,14 @@ pub func:c_special = int32(int64:p, int64:b, int64:zslot, int64:w, int32:op,
         W:r = a;
         if (op < 6i32) { r = raw hyperbolic(a,op,c); }
         else if (op < 8i32) { r = raw gaussian(a,op == 7i32,c,g); }
-        else { r = raw gamma(a,op == 9i32,c,g); }
+        else { r = raw gamma(a,op == 9i32,c,g,#wild_ptr<int256>(wide_table)); }
         drop store(p,w,r,fp,err);
     }
-    pass 0i32;
+    // The sign of Gamma(x), for lgamma. Poles below zero count as positive.
+    if (x.minus && x.e != SPECIAL && (x.e < 0i64 || x.m == 0u64)) { pass -1i32; }
+    if (x.minus && x.e < 63i64 && (raw parity(@x)) == 0i32 &&
+        ((x.m >> ((63i64-x.e) =>! uint64)) & 1u64) == 0u64) { pass -1i32; }
+    pass 1i32;
 };
 
 func:component = NIL(int64:p, int64:w, W:a, FP->:fp, int32->:err) never fails {

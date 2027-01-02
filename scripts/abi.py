@@ -103,7 +103,8 @@ SIGNATURES = {
     },
     "ordinary": {"__npk_ordinary": "i32 addr i32:&ordinary",
                  "__npk_fast_plane": "i32 addr i32:&ordinary"},
-    "advanced": {"__npk_special": "i32 addr addr addr i64 i32:&constants &coeff fp errno",
+    "bessel": {"__npk_bessel": "i32 addr i32 i32:&constants &digits &deep fp errno"},
+    "advanced": {"__npk_special": "i32 addr addr addr i64 i32:&constants &coeff &deep fp errno",
                  "__npk_plane": "i32 addr addr i64 i32:&constants &digits fp errno"},
     "quick": {"__npk_quick": "i32 addr addr i32:&fast"},
     "trans": {"__npk_trans": "i32 addr addr i64 i32:&constants &digits fp errno"},
@@ -829,7 +830,7 @@ def wrapper(unit, module, name, sig, ir, explicit_locale=False, predicate=None, 
                 "__npk_flag_take", "__npk_create_result", "__npk_atomic_compare", "__npk_atomic_native",
                 "__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_cleanup_take", "__npk_cancel_finish",
                 "__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
-                "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
+                "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_bessel", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_scandir_step", "__npk_nftw_step",
                 "__npk_lsearch_step", "__npk_tree_step", "__npk_twalk_step", "__npk_tdestroy_step",
                 "__npk_vstrfmon", "__npk_vstrfmon_l",
@@ -1141,7 +1142,7 @@ def emit(unit, ir):
     if unit == "trans":
         modules.append("quick")
     if unit == "advanced":
-        modules.append("ordinary")
+        modules += ["ordinary", "bessel"]
     if unit == "language":
         modules = ["locales", "multibyte", "wide", "calendar", "dates", "wnumbers", "monetary"]
         if '%"npk.locales.LocaleState" = type { i64, i64 }' not in ir:

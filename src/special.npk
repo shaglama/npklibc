@@ -5,6 +5,7 @@ use "./binary.npk".*;
 use "./fixed_point.npk".*;
 use "./scaled.npk".*;
 use "./angles.npk".*;
+use "./deep.npk".*;
 
 pub func:hyperbolic = W(W:a, int32:op, wild int128->:c) never fails {
     W:x = raw signed(a,false);
@@ -120,7 +121,7 @@ func:log_positive = W(W:x, wild int128->:c, wild int128->:g) never fails {
 
 // Reflection uses the distance to the closest integer. Its exact
 // fractional part is available even next to a large negative pole.
-pub func:gamma = W(W:a, bool:logarithm, wild int128->:c, wild int128->:g) never fails {
+pub func:gamma = W(W:a, bool:logarithm, wild int128->:c, wild int128->:g, wild int256->:t) never fails {
     W:u = raw one();
     W:x = raw signed(a,false);
     if (!logarithm && x.e < -108i64) {
@@ -158,6 +159,11 @@ pub func:gamma = W(W:a, bool:logarithm, wild int128->:c, wild int128->:g) never 
         if (!cosine) { s = raw product(s,theta); }
         r = raw diff(raw diff(raw number(g[2i64]),raw ln(raw product(x,s),c)),r);
     }
-    if (logarithm) { pass r; }
+    if (logarithm) {
+        // Each unit interval below -2 has two zeros. Those below -32 are
+        // closer to an integer than any argument can be.
+        if (a.neg && x.e >= 1i64 && x.e < 5i64 && (r.m == 0i128 || r.e < -16i64)) { pass raw dgamma(x,t); }
+        pass r;
+    }
     pass raw signed(raw ex(r,c),negative);
 };

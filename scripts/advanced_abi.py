@@ -5,6 +5,7 @@ from math import comb
 
 from math_abi import FORMATS
 from trans_abi import table, tables
+import deep_abi
 import series
 
 REAL = "sinh cosh tanh asinh acosh atanh erf erfc tgamma lgamma fma remquo".split()
@@ -33,10 +34,15 @@ def extra_tables(pi):
     g = coefficients(pi)
     table("coeff",128,[round(v*(1<<108)) for v in g])
     series.emit(g)
+    deep_abi.emit_table()
 
 
 def emit():
     tables(extra_tables)
+    # Weak because strict ISO C leaves the name to the program. Then lgamma
+    # still writes its own object. Results never depend on it.
+    print("@gamma_sign = internal global i32 0, align 4")
+    print("@signgam = weak alias i32, ptr @gamma_sign")
     for t, _, suffix, width in FORMATS:
         for op,name in enumerate(REAL):
             args = "xyz" if name == "fma" else "xy" if name == "remquo" else "x"
@@ -55,17 +61,22 @@ try:
   %taken = call i32 @__npk_ordinary(ptr %xp, i32 {op}) alwaysinline
   %ok = icmp ne i32 %taken, 0
   br i1 %ok, label %finish, label %full
-finish:
-  %short = load double, ptr %xp
+finish:""")
+                if name == "lgamma":
+                    print("  store atomic i32 1, ptr @gamma_sign monotonic, align 4")
+                print("""  %short = load double, ptr %xp
   ret double %short
 full:""")
             b = "%yp" if len(args)>1 else "null"
             z = {"fma":"%zp", "remquo":"%q"}.get(name,"null")
-            print(f"  call i32 @__npk_special(ptr %xp, ptr {b}, ptr {z}, i64 {width}, i32 {op})")
+            print(f"  %s = call i32 @__npk_special(ptr %xp, ptr {b}, ptr {z}, i64 {width}, i32 {op})")
+            if name == "lgamma":
+                print("  store atomic i32 %s, ptr @gamma_sign monotonic, align 4")
             print(f"  %r = load {t}, ptr %xp")
             print(f"  ret {t} %r\n}}")
         for op,name in enumerate(COMPLEX):
             plane(t,suffix,width,op,name)
+    deep_abi.emit()
 
 
 def plane(t,suffix,width,op,name):

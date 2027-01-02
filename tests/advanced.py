@@ -27,6 +27,30 @@ for name in COMPLEX:
         getattr(mpc,"mpc_"+(name if name=="conj" else name[1:])).argtypes = [ptr]*(3 if name=="cpow" else 2)+[integer]
 
 
+def zeros(p,bias):
+    size = {24:4,53:8,64:10}[p]
+    x,r,sign = Float(),Float(),integer()
+    for v in (x,r): lib.mpfr_init2(v,p)
+    def below(k):
+        lib.mpfr_set_str(x,literal(-k,p,bias).encode(),0,0)
+        lib.mpfr_lgamma(r,c.byref(sign),x,0)
+        return encoded(r,p,bias,size)[-1]>=128
+    def place(n):
+        e = n.bit_length()-1
+        return (bias+e-1)*(1<<(p-1)) + (n<<(p-1-e))
+    for n in range(2,34):
+        mid = (place(n)+place(n+1))//2
+        for side in (place(n)+1,place(n+1)-1):
+            if below(side): continue
+            inner,outer = mid,side
+            while abs(inner-outer)>1:
+                k = (inner+outer)//2
+                if below(k): inner = k
+                else: outer = k
+            yield min(inner,outer)
+    for v in (x,r): lib.mpfr_clear(v)
+
+
 def points(p,bias,count):
     # Signed ordinals except for "-0", kept distinct on the cuts.
     unit = 1 << (p-1)
@@ -78,6 +102,10 @@ def points(p,bias,count):
                 for _ in range(count):
                     values.add(rng.randint(num(1.25),num(2)) if name=="acosh"
                                else rng.randint(num(0.0625),num(1)))
+        if name=="lgamma":
+            # Both arguments around every negative zero of log|Gamma| that
+            # the format separates from the neighboring integer.
+            values.update(k+i for k in zeros(p,bias) for i in range(-2,4))
         for j in range(count):
             values.add(rng.randint(1,end) if j%3==0 else rng.randint(one-8*unit,one+6*unit))
         for k in sorted(values):
