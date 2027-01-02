@@ -7,9 +7,9 @@ Generated from [inventory.json](inventory.json) by `scripts/inventory.py`. Every
 | Metric | Count |
 | --- | ---: |
 | Inventoried headers (present / unsupported / open) | 99 (98 / 1 / 0) |
-| Inventoried declarations (tested / unsupported / open) | 2184 (2182 / 2 / 0) |
-| Feature-guarded declarations with isolation checks | 489 |
-| Exported ABI symbols accounted for (public / private+startup) | 1384 (1307 / 77) |
+| Inventoried declarations (tested / unsupported / open) | 2216 (2214 / 2 / 0) |
+| Feature-guarded declarations with isolation checks | 502 |
+| Exported ABI symbols accounted for (public / private+startup) | 1390 (1313 / 77) |
 | Open items assigned to package 802 (C17 gaps) | 0 |
 | Open items assigned to package 803 (C23 delta) | 0 |
 | Open items assigned to package 804 (POSIX/GNU/BSD gaps) | 0 |
@@ -92,10 +92,10 @@ npklibc owns all 29 ISO C17 headers plus `<stdc-predef.h>` and the C23 headers `
 | `monetary.h` | POSIX | npklibc | verified | 2 | 0 | 0 | - | POSIX monetary formatting (strfmon and strfmon_l) |
 | `mqueue.h` | POSIX | npklibc | verified | 10 | 0 | 0 | - | All 10 POSIX message queue functions with priority and SIGEV_THREAD notifications |
 | `ndbm.h` | XSI | npklibc | unsupported | 0 | 1 | 0 | - | Explicitly unsupported optional XSI legacy key-value database (see docs/posix-matrix.md) |
-| `net/if.h` | POSIX | npklibc | verified | 6 | 0 | 0 | - | POSIX network interface index/name lookup (if_nametoindex, if_indextoname, if_nameindex, if_freenameindex) |
-| `netdb.h` | POSIX | npklibc | verified | 25 | 0 | 0 | - | getaddrinfo/getnameinfo/freeaddrinfo/gai_strerror plus host, service, protocol and network databases |
-| `netinet/in.h` | POSIX | npklibc | verified | 6 | 0 | 0 | - | IPv4/IPv6 addresses, byte order, IN6_IS_ADDR_* and core socket options |
-| `netinet/tcp.h` | POSIX | npklibc | verified | 0 | 0 | 0 | - | TCP_NODELAY and core Linux TCP socket options |
+| `net/if.h` | POSIX | npklibc | verified | 16 | 0 | 0 | - | POSIX network interface index/name lookup (if_nametoindex, if_indextoname, if_nameindex, if_freenameindex), Linux struct ifreq and IFF_* |
+| `netdb.h` | POSIX | npklibc | verified | 32 | 0 | 0 | - | getaddrinfo/getnameinfo/freeaddrinfo/gai_strerror plus host, service, protocol and network databases with enumeration |
+| `netinet/in.h` | POSIX | npklibc | verified | 9 | 0 | 0 | - | IPv4/IPv6 addresses, byte order, IN6_IS_ADDR_* and core socket options |
+| `netinet/tcp.h` | POSIX | npklibc | verified | 5 | 0 | 0 | - | TCP_NODELAY and core Linux TCP socket options |
 | `nl_types.h` | POSIX | npklibc | verified | 5 | 0 | 0 | - | POSIX message catalog interfaces (catopen, catgets, catclose) with binary catalog parser |
 | `paths.h` | BSD/GNU | npklibc | verified | 0 | 0 | 0 | - | Standard path macros (_PATH_BSHELL, _PATH_DEVNULL, _PATH_TTY, _PATH_TMP, etc.) |
 | `poll.h` | POSIX | npklibc | verified | 3 | 0 | 0 | - | poll, POSIX.1-2024 ppoll and GNU POLLRDHUP |
@@ -134,14 +134,14 @@ npklibc owns all 29 ISO C17 headers plus `<stdc-predef.h>` and the C23 headers `
 | `sys/select.h` | POSIX | npklibc | verified | 2 | 0 | 0 | - | select, pselect, fd_set and FD_* operations |
 | `sys/sem.h` | XSI | npklibc | verified | 8 | 0 | 0 | - | XSI System V semaphore sets (semget, semop, semctl and GNU semtimedop) |
 | `sys/shm.h` | XSI | npklibc | verified | 6 | 0 | 0 | - | XSI System V shared memory segments (shmget, shmat, shmdt, shmctl) |
-| `sys/socket.h` | POSIX | npklibc | verified | 22 | 0 | 0 | - | Core sockets, sendmsg/recvmsg, CMSG_*, POSIX.1-2024 accept4, GNU sendmmsg/recvmmsg and sockatmark |
+| `sys/socket.h` | POSIX | npklibc | verified | 28 | 0 | 0 | - | Core sockets, sendmsg/recvmsg, CMSG_*, POSIX.1-2024 accept4, GNU sendmmsg/recvmmsg and sockatmark |
 | `sys/stat.h` | POSIX | npklibc | verified | 21 | 0 | 0 | - | stat/lstat/fstat/fstatat/chmod*/mkdir*/mkfifo*/utimensat/futimens, XSI mknod/mknodat and LFS64 aliases |
 | `sys/statvfs.h` | POSIX | npklibc | verified | 5 | 0 | 0 | - | statvfs, fstatvfs, Linux x86-64 struct statvfs and LFS64 statvfs64/fstatvfs64 aliases |
 | `sys/time.h` | POSIX | npklibc | verified | 9 | 0 | 0 | - | gettimeofday, getitimer/setitimer, utimes and BSD timeradd/timersub/timercmp helpers |
 | `sys/times.h` | POSIX | npklibc | verified | 1 | 0 | 0 | - | times and struct tms |
 | `sys/types.h` | POSIX | npklibc | verified | 3 | 0 | 0 | - | Core POSIX LP64 types including key_t, timer_t, guarded off64_t and pthread types |
 | `sys/uio.h` | POSIX | npklibc | verified | 11 | 0 | 0 | - | readv/writev, guarded BSD preadv/pwritev, GNU preadv2/pwritev2 and LFS64 aliases |
-| `sys/un.h` | POSIX | npklibc | verified | 0 | 0 | 0 | - | struct sockaddr_un for Unix domain sockets |
+| `sys/un.h` | POSIX | npklibc | verified | 1 | 0 | 0 | - | struct sockaddr_un for Unix domain sockets and SUN_LEN |
 | `sys/utsname.h` | POSIX | npklibc | verified | 1 | 0 | 0 | - | uname and struct utsname with GNU-guarded domainname |
 | `sys/wait.h` | POSIX | npklibc | verified | 5 | 0 | 0 | - | wait, waitpid, waitid, W* status macros and guarded BSD wait3/wait4 |
 | `syslog.h` | XSI | npklibc | verified | 8 | 0 | 0 | - | XSI system logging (openlog, syslog, closelog, setlogmask and BSD vsyslog/LOG_PERROR) |

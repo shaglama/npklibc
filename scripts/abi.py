@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Emit the C side of the pinned Nitpick ABI. Never rewrite compiler output."""
 from pathlib import Path
+import re
 import sys
 import locale_abi
 import shared_abi
@@ -58,6 +59,12 @@ SIGNATURES = {
         "getservbyname": "addr addr addr:heap current &__npk_dbpaths &dbserv",
         "getservbyport": "addr i32 addr:heap current &__npk_dbpaths &dbserv",
         "hstrerror": "addr i32:&host_errors",
+        "sethostent": "void i32:hostdb heap",
+        "endhostent": "void:hostdb heap",
+        "gethostent": "addr:heap current &__npk_dbpaths hostdb &dbhost",
+        "setservent": "void i32:servdb heap",
+        "endservent": "void:servdb heap",
+        "getservent": "addr:heap current &__npk_dbpaths servdb &dbserv",
         "getprotobyname": "addr addr:heap current &__npk_proto_path &dbproto",
         "getprotobynumber": "addr i32:heap current &__npk_proto_path &dbproto",
         "setprotoent": "void i32:protodb heap",
@@ -164,7 +171,7 @@ SIGNATURES = {
     "locales": {
         "setlocale": "addr i32 addr:lc_state lc_names lc_keys environ &lc_reply errno",
         "localeconv": "addr:lc_state lc_conv",
-        "__npk_mb_cur_max": "i64:lc_state",
+        "__npk_mb_cur_max": "i64:lc_state", "__npk_format_locale": "i64:lc_state",
         "newlocale": "addr i32 addr addr:&lc_slots lc_names lc_keys environ errno",
         "duplocale": "addr addr:lc_state &lc_slots errno",
         "freelocale": "void addr",
@@ -449,10 +456,10 @@ SIGNATURES = {
         "psignal": "void i32 ptr:stderr signames heap errno",
     },
     "scan": {
-        **{prefix + "scanf": "i32 addr addr ptr:encoding streams work fp errno"
+        **{prefix + "scanf": "i32 addr addr ptr:encoding streams heap work fp errno"
            for prefix in ("vs", "vf", "vsw", "vfw",
                           "__npk_c23_vs", "__npk_c23_vf", "__npk_c23_vsw", "__npk_c23_vfw")},
-        **{name: "i32 addr ptr:stdin encoding streams work fp errno"
+        **{name: "i32 addr ptr:stdin encoding streams heap work fp errno"
            for name in ("vscanf", "vwscanf", "__npk_c23_vscanf", "__npk_c23_vwscanf")},
     },
     "render": {
@@ -538,6 +545,9 @@ SIGNATURES = {
         "clock": "i64",
         "clock_getcpuclockid": "i32 i32 ptr:errno",
     },
+    "getdate": {
+        "getdate": "ptr ptr:getdate_tm getdate_err &datemsk_key &dates &zone &tzkey environ &universal tzname timezone daylight errno",
+    },
     "calendar": {
         "gmtime": "ptr ptr:tm &utc errno",
         "gmtime_r": "ptr ptr ptr:&utc errno",
@@ -618,7 +628,7 @@ SIGNATURES = {
         "cfgetispeed": "i32 ptr",
         "cfsetispeed": "i32 ptr i32:errno",
         "cfsetospeed": "i32 ptr i32:errno",
-        "sysconf": "i64 i32:errno",
+        "sysconf": "i64 i32:&sysconf_values __npk_signal_frame errno",
     },
     "posix": {
         "nice": "i32 i32:errno",
@@ -820,7 +830,9 @@ def wrapper(unit, module, name, sig, ir, explicit_locale=False, predicate=None, 
     expected = f'define {result} @"{symbol}"({params(n_args)}) "split-stack" null_pointer_is_valid {{'
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
-    if (module == "bytes" and name != "swab") or (module == "strings" and name != "strverscmp"):
+    if (module == "bytes" and name != "swab") or (module == "strings" and name != "strverscmp") or \
+            name in ("wcslen", "wcsnlen", "wmemchr"):
+        # bytes_simd.ll and strings_simd.ll define these entry points.
         return
     if unlocked:
         name = shared_abi.UNLOCKED[name]
@@ -885,10 +897,11 @@ pinned{index}:""")
             shared_abi.slot(arg)
             values.append(f"ptr %{arg}")
         elif arg == "encoding":
-            print("  %encoding = call i64 @__npk_mb_cur_max()")
+            source = "format_locale" if module in ("render", "syslog") else "mb_cur_max"
+            print(f"  %encoding = call i64 @__npk_{source}()")
             values.append("i64 %encoding")
         elif arg == "work":
-            size = {"async_io": 16, "execute": 1024, "ipc": 544, "render": 18432, "syslog": 18432, "monetary": 18432, "resolver": 3584, "legacy_db": 3584}.get(module, 12288)
+            size = {"async_io": 16, "execute": 1024, "ipc": 544, "render": 18944, "syslog": 18944, "monetary": 18432, "resolver": 3584, "legacy_db": 3584}.get(module, 12288)
             print(f"  %work = alloca [{size} x i8], align 16")
             print("  %addr = ptrtoint ptr %work to i64")
             values.append("i64 %addr")
@@ -1082,6 +1095,7 @@ def standard_streams(ir):
             '%"npk.multibyte.State" = type { i32, i32 }' not in ir:
         sys.exit("unexpected fpos_t layout")
     print("declare i64 @__npk_mb_cur_max()")
+    print("declare i64 @__npk_format_locale()")
     if f'%"npk.stream.Stream" = type {shape}' not in ir:
         sys.exit("unexpected FILE layout")
     if '%"npk.stream.StreamList" = type { i64, i32 }' not in ir:
@@ -1106,6 +1120,44 @@ def standard_streams(ir):
     print("@putc = alias i32 (i32, ptr), ptr @fputc")
     print("@ftello = alias i64 (ptr), ptr @ftell")
     print("@fseeko = alias i32 (ptr, i64, i32), ptr @fseek")
+
+
+def sysconf_values():
+    """One answer for every _SC_ name in unistd.h. MEASURE is found at run time."""
+    MEASURE, UNKNOWN, POSIX = -2, -3, 202405
+    groups = {
+        POSIX: "ADVISORY_INFO ASYNCHRONOUS_IO BARRIERS CLOCK_SELECTION CPUTIME DEVICE_CONTROL FSYNC IPV6 MAPPED_FILES "
+               "MEMLOCK MEMLOCK_RANGE MEMORY_PROTECTION MESSAGE_PASSING MONOTONIC_CLOCK PRIORITY_SCHEDULING RAW_SOCKETS "
+               "READER_WRITER_LOCKS REALTIME_SIGNALS SEMAPHORES SHARED_MEMORY_OBJECTS SPAWN SPIN_LOCKS SYNCHRONIZED_IO "
+               "THREADS THREAD_ATTR_STACKADDR THREAD_ATTR_STACKSIZE THREAD_CPUTIME THREAD_PRIORITY_SCHEDULING "
+               "THREAD_SAFE_FUNCTIONS TIMEOUTS TIMERS VERSION 2_VERSION 2_C_BIND",
+        1: "JOB_CONTROL SAVED_IDS REGEXP SHELL V7_LP64_OFF64 V8_LP64_OFF64 XOPEN_UNIX XOPEN_SHM XOPEN_ENH_I18N",
+        # Options the library lacks, utilities it does not provide, and limits it does not set.
+        -1: "PRIORITIZED_IO SPORADIC_SERVER THREAD_PRIO_INHERIT THREAD_PRIO_PROTECT THREAD_PROCESS_SHARED "
+            "THREAD_ROBUST_PRIO_INHERIT THREAD_ROBUST_PRIO_PROTECT THREAD_SPORADIC_SERVER TYPED_MEMORY_OBJECTS "
+            "V7_ILP32_OFF32 V7_ILP32_OFFBIG V7_LPBIG_OFFBIG V8_ILP32_OFF32 V8_ILP32_OFFBIG V8_LPBIG_OFFBIG "
+            "2_CHAR_TERM 2_C_DEV 2_FORT_RUN 2_LOCALEDEF 2_SW_DEV 2_UPE "
+            "XOPEN_CRYPT XOPEN_REALTIME XOPEN_REALTIME_THREADS XOPEN_UUCP "
+            "MQ_OPEN_MAX SEM_NSEMS_MAX SS_REPL_MAX THREAD_THREADS_MAX TIMER_MAX",
+        MEASURE: "ARG_MAX CHILD_MAX OPEN_MAX SIGQUEUE_MAX NPROCESSORS_CONF NPROCESSORS_ONLN PHYS_PAGES AVPHYS_PAGES "
+                 "MINSIGSTKSZ SIGSTKSZ",
+    }
+    known = {name: value for value, names in groups.items() for name in names.split()}
+    known |= dict(XOPEN_VERSION=800, CLK_TCK=100, GETGR_R_SIZE_MAX=4096, GETPW_R_SIZE_MAX=4096, NSIG="NSIG_MAX",
+                  THREAD_DESTRUCTOR_ITERATIONS="PTHREAD_DESTRUCTOR_ITERATIONS", THREAD_KEYS_MAX="PTHREAD_KEYS_MAX",
+                  THREAD_STACK_MIN="PTHREAD_STACK_MIN")
+    limits = {}
+    for header in ("limits", "bits/pthread"):
+        for name, value in re.findall(r"#define (\w+) (\w+)\n", Path(f"include/{header}.h").read_text()):
+            limits[name] = value
+    def limit(name):
+        while not str(name).isdigit():
+            name = limits[name]
+        return int(name)
+    table = [UNKNOWN] * 307
+    for name, number in re.findall(r"#define _SC_(\w+) (\d+)\n", Path("include/unistd.h").read_text()):
+        table[int(number)] = known[name] if isinstance(known.get(name), int) else limit(known.get(name, name))
+    return table
 
 
 def emit(unit, ir):
@@ -1153,7 +1205,7 @@ def emit(unit, ir):
     if unit == "advanced":
         modules.append("ordinary")
     if unit == "language":
-        modules = ["locales", "multibyte", "wide", "calendar", "dates", "wnumbers", "monetary"]
+        modules = ["locales", "multibyte", "wide", "calendar", "dates", "getdate", "wnumbers", "monetary"]
         if '%"npk.locales.LocaleState" = type { i64, i64 }' not in ir:
             sys.exit("unexpected locale state layout")
         if '%"npk.multibyte.State" = type { i32, i32 }' not in ir:
@@ -1180,6 +1232,9 @@ def emit(unit, ir):
         print("@tzname = weak global [2 x ptr] [ptr @universal, ptr @universal]")
         print("@timezone = weak global i64 0")
         print("@daylight = weak global i32 0")
+        print("@getdate_err = weak global i32 0")
+        print("@getdate_tm = internal global [56 x i8] zeroinitializer, align 8")
+        print('@datemsk_key = internal constant [8 x i8] c"DATEMSK\\00"')
         print(r'@tzkey = internal constant [18 x i8] c"TZ\00/etc/localtime\00"')
         # gmtime says GMT, a zone that TZ leaves empty or unknown is UTC.
         print(r'@utc = internal constant [4 x i8] c"GMT\00"')
@@ -1255,7 +1310,7 @@ def emit(unit, ir):
         print("@intl_state = internal global { i64, i64, [96 x i64], i64, [64 x i64] } zeroinitializer")
         db_table("__npk_proto_path", ["/etc/protocols"], 32, "weak hidden")
         db_table("__npk_net_path", ["/etc/networks"], 32, "weak hidden")
-        for name in ("protodb", "netdb_cur"):
+        for name in ("hostdb", "servdb", "protodb", "netdb_cur"):
             print(f"@{name} = internal global {{ i64, i64 }} zeroinitializer")
         print("@dbproto = internal thread_local(initialexec) global [1024 x i8] zeroinitializer, align 8")
         print("@dbnet = internal thread_local(initialexec) global [1024 x i8] zeroinitializer, align 8")
@@ -1282,7 +1337,7 @@ def emit(unit, ir):
         db_table("host_errors", ["Unknown resolver error", "Unknown host", "Temporary lookup failure",
                  "Non-recoverable lookup failure", "No address for host"])
         print("@dbhost = internal thread_local(initialexec) global [1792 x i8] zeroinitializer, align 8")
-        print("@dbserv = internal thread_local(initialexec) global [1024 x i8] zeroinitializer, align 8")
+        print("@dbserv = internal thread_local(initialexec) global [1088 x i8] zeroinitializer, align 8")
         print("@db_herr = internal thread_local(initialexec) global i32 0")
         print("define ptr @__h_errno_location() { ret ptr @db_herr }")
         print("declare void @pthread_exit(ptr) noreturn")
@@ -1310,18 +1365,23 @@ def emit(unit, ir):
             sys.exit("unexpected errno layout")
         print("@environ = external global ptr")
         print("@__npk_secure = external global i32")
-        for struct in ("Owned", "Environment"):
-            if f'%"npk.env.{struct}" = type {{ i64, i64 }}' not in ir:
+        print("@__npk_signal_frame = external global i64")
+        values = sysconf_values()
+        print(f"@sysconf_values = internal constant [{len(values)} x i64] [" +
+              ", ".join(f"i64 {v}" for v in values) + "]")
+        for struct, shape in {"Owned": "i64, i64", "Environment": "i64, i64, i64"}.items():
+            if f'%"npk.env.{struct}" = type {{ {shape} }}' not in ir:
                 sys.exit(f"unexpected environment layout for {struct}")
-        print("@envstate = internal global { i64, i64 } zeroinitializer")
-        for struct, shape in {"Heap": "{ [32 x i64], i64, i64, i32, i32, i64 }",
+        print("@envstate = internal global { i64, i64, i64 } zeroinitializer")
+        for struct, shape in {"Heap": "{ [32 x i64], i64, i64, i32, i32, i64, [4 x i64], i64, [24 x i64], [24 x i32] }",
                               "Block": "{ i64, i64, i64, i64 }",
                               "Links": "{ i64, i64 }"}.items():
             if f'%"npk.heap.{struct}" = type {shape}' not in ir:
                 sys.exit(f"unexpected heap layout for {struct}")
-        print("@heap = internal global { [32 x i64], i64, i64, i32, i32, i64 } "
+        print("@heap = internal global { [32 x i64], i64, i64, i32, i32, i64, [4 x i64], i64, [24 x i64], [24 x i32] } "
               "{ [32 x i64] zeroinitializer, i64 0, i64 0, i32 0, i32 0, "
-              "i64 ptrtoint (ptr getelementptr (i32, ptr @__npk_shared, i64 3) to i64) }")
+              "i64 ptrtoint (ptr getelementptr (i32, ptr @__npk_shared, i64 3) to i64), [4 x i64] zeroinitializer, i64 0, "
+              "[24 x i64] zeroinitializer, [24 x i32] zeroinitializer }")
     if unit == "util":
         modules = ["util", "order", "stdbit", "prng"]
         for struct, shape in {"Rand48": "i64, i64, i64, [3 x i16]",
@@ -1357,7 +1417,7 @@ def emit(unit, ir):
             "identity.Change": "i64, i64, i64, i64, i32, i32",
             "timers.Timer": "i32, i32, i32, i32, i64, i64, [5 x i64]",
             "thread_lock.Shared": "i32, i32, i32, i32",
-            "pthreads.Registry": "i32, i32, i64, i64, i64, i64",
+            "pthreads.Registry": "i32, i32, i64, i64, i64, [256 x i64]",
             "thread_attr.Attr": "i64, i64, i64, i32, i32, i32, i32",
             "thread_keys.KeyTable": "i32, i32, [1024 x i64], [1024 x i64]",
             "thread_keys.Bindings": "[1024 x i64], [1024 x i64]",
@@ -1376,7 +1436,7 @@ def emit(unit, ir):
         print('@hooks = internal global { i64, [384 x i64] } zeroinitializer, section ".bss.npk.hooks"')
         print("@engine = internal global { i32, i32, i32, [64 x i32], [64 x i64], [64 x i64] } zeroinitializer")
         print("@names = internal global { i32, i32, [1024 x i64] } zeroinitializer")
-        print("@registry = internal global { i32, i32, i64, i64, i64, i64 } zeroinitializer")
+        print("@registry = internal global { i32, i32, i64, i64, i64, [256 x i64] } zeroinitializer")
         print("@keys = internal global { i32, i32, [1024 x i64], [1024 x i64] } zeroinitializer")
         for struct, shape in {
             "Image": "i64, i64, i64, i64, i64, i64",

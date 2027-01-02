@@ -12,6 +12,7 @@ declare <32 x i8> @llvm.umin.v32i8(<32 x i8>, <32 x i8>)
 declare i32 @llvm.cttz.i32(i32, i1 immarg)
 declare i32 @llvm.ctlz.i32(i32, i1 immarg)
 declare i64 @llvm.umax.i64(i64, i64)
+declare i64 @llvm.umin.i64(i64, i64)
 
 define internal i32 @__npk_str_detect_cpu() noinline "no-builtins" null_pointer_is_valid {
 entry:
@@ -1365,8 +1366,7 @@ loop:
   %pa = phi ptr [ %a, %entry ], [ %pa64, %vec64_next ], [ %pa16, %vec_next ], [ %pa1, %byte_next ]
   %pb = phi ptr [ %b, %entry ], [ %pb64, %vec64_next ], [ %pb16, %vec_next ], [ %pb1, %byte_next ]
   %rem = phi i64 [ %n, %entry ], [ %rem64, %vec64_next ], [ %rem16, %vec_next ], [ %rem1, %byte_next ]
-  %ge16 = icmp uge i64 %rem, 16
-  br i1 %ge16, label %chk_page, label %byte_step
+  br label %chk_page
 
 chk_page:
   %ia = ptrtoint ptr %pa to i64
@@ -1438,13 +1438,18 @@ vec_next:
   %pa16 = getelementptr i8, ptr %pa, i64 16
   %pb16 = getelementptr i8, ptr %pb, i64 16
   %rem16 = sub i64 %rem, 16
-  %done16 = icmp eq i64 %rem16, 0
+  %done16 = icmp ule i64 %rem, 16
   br i1 %done16, label %equal, label %loop
 
+; The block never crosses a page. Bytes past the limit do not count.
 vec_stop:
   %bad = xor i32 %m, 65535
   %tz = call i32 @llvm.cttz.i32(i32 %bad, i1 true)
   %idx = zext i32 %tz to i64
+  %past = icmp uge i64 %idx, %rem
+  br i1 %past, label %equal, label %vec_diff
+
+vec_diff:
   %qa = getelementptr i8, ptr %pa, i64 %idx
   %qb = getelementptr i8, ptr %pb, i64 %idx
   %ca = load i8, ptr %qa, align 1
@@ -1487,8 +1492,7 @@ loop:
   %pa = phi ptr [ %a, %entry ], [ %pa128, %vec128_next ], [ %pa32, %vec_next ], [ %pa1, %byte_next ]
   %pb = phi ptr [ %b, %entry ], [ %pb128, %vec128_next ], [ %pb32, %vec_next ], [ %pb1, %byte_next ]
   %rem = phi i64 [ %n, %entry ], [ %rem128, %vec128_next ], [ %rem32, %vec_next ], [ %rem1, %byte_next ]
-  %ge32 = icmp uge i64 %rem, 32
-  br i1 %ge32, label %chk_page, label %byte_step
+  br label %chk_page
 
 chk_page:
   %ia = ptrtoint ptr %pa to i64
@@ -1560,13 +1564,18 @@ vec_next:
   %pa32 = getelementptr i8, ptr %pa, i64 32
   %pb32 = getelementptr i8, ptr %pb, i64 32
   %rem32 = sub i64 %rem, 32
-  %done32 = icmp eq i64 %rem32, 0
+  %done32 = icmp ule i64 %rem, 32
   br i1 %done32, label %equal, label %loop
 
+; The block never crosses a page. Bytes past the limit do not count.
 vec_stop:
   %bad = xor i32 %m, -1
   %tz = call i32 @llvm.cttz.i32(i32 %bad, i1 true)
   %idx = zext i32 %tz to i64
+  %past = icmp uge i64 %idx, %rem
+  br i1 %past, label %equal, label %vec_diff
+
+vec_diff:
   %qa = getelementptr i8, ptr %pa, i64 %idx
   %qb = getelementptr i8, ptr %pb, i64 %idx
   %ca = load i8, ptr %qa, align 1
@@ -1783,4 +1792,157 @@ define i64 @strxfrm_l(ptr %dst, ptr %src, i64 %n, ptr %loc) "no-builtins" null_p
 entry:
   %r = tail call i64 @__npk_strxfrm_impl(ptr %dst, ptr %src, i64 %n)
   ret i64 %r
+}
+
+; ---------- wcslen / wcsnlen / wmemchr ----------
+; Index of the first c among n elements, or n. Aligned loads stay inside the
+; page of an element that may be read. A hit past the limit does not count.
+
+define internal i64 @__npk_wide_scan(ptr %s, i32 %c, i64 %n) noinline "no-builtins" null_pointer_is_valid {
+entry:
+  %addr = ptrtoint ptr %s to i64
+  %odd = and i64 %addr, 3
+  %is_odd = icmp ne i64 %odd, 0
+  br i1 %is_odd, label %slow, label %head
+
+slow:
+  %si = phi i64 [ 0, %entry ], [ %si_n, %slow_more ]
+  %s_end = icmp uge i64 %si, %n
+  br i1 %s_end, label %none, label %slow_look
+
+slow_look:
+  %sp = getelementptr i32, ptr %s, i64 %si
+  %sv = load i32, ptr %sp, align 1
+  %s_hit = icmp eq i32 %sv, %c
+  br i1 %s_hit, label %slow_hit, label %slow_more
+
+slow_more:
+  %si_n = add i64 %si, 1
+  br label %slow
+
+slow_hit:
+  ret i64 %si
+
+none:
+  ret i64 %n
+
+head:
+  %any = icmp eq i64 %n, 0
+  br i1 %any, label %none, label %first
+
+first:
+  %ins = insertelement <4 x i32> poison, i32 %c, i32 0
+  %cv = shufflevector <4 x i32> %ins, <4 x i32> poison, <4 x i32> zeroinitializer
+  %mis = and i64 %addr, 15
+  %base_i = and i64 %addr, -16
+  %base = inttoptr i64 %base_i to ptr
+  %v0 = load <4 x i32>, ptr %base, align 16
+  %e0 = icmp eq <4 x i32> %v0, %cv
+  %x0 = sext <4 x i1> %e0 to <4 x i32>
+  %b0 = bitcast <4 x i32> %x0 to <16 x i8>
+  %m0w = call i32 @llvm.x86.sse2.pmovmskb.128(<16 x i8> %b0)
+  %mis32 = trunc i64 %mis to i32
+  %m0 = lshr i32 %m0w, %mis32
+  %h0 = icmp ne i32 %m0, 0
+  %left = sub i64 16, %mis
+  %start = lshr i64 %left, 2
+  br i1 %h0, label %found, label %step
+
+step:
+  %i = phi i64 [ %start, %first ], [ %i4, %step_next ], [ %j, %wide ]
+  %i_end = icmp uge i64 %i, %n
+  br i1 %i_end, label %none, label %step_look
+
+step_look:
+  %p = getelementptr i32, ptr %s, i64 %i
+  %v = load <4 x i32>, ptr %p, align 16
+  %e = icmp eq <4 x i32> %v, %cv
+  %x = sext <4 x i1> %e to <4 x i32>
+  %b = bitcast <4 x i32> %x to <16 x i8>
+  %m = call i32 @llvm.x86.sse2.pmovmskb.128(<16 x i8> %b)
+  %h = icmp ne i32 %m, 0
+  br i1 %h, label %found, label %step_next
+
+step_next:
+  %i4 = add i64 %i, 4
+  %pn = getelementptr i32, ptr %s, i64 %i4
+  %pni = ptrtoint ptr %pn to i64
+  %mod = and i64 %pni, 63
+  %on64 = icmp eq i64 %mod, 0
+  br i1 %on64, label %wide, label %step
+
+wide:
+  %j = phi i64 [ %i4, %step_next ], [ %j16, %wide_next ]
+  %j_end = icmp uge i64 %j, %n
+  br i1 %j_end, label %step, label %wide_look
+
+wide_look:
+  %q0 = getelementptr i32, ptr %s, i64 %j
+  %q1 = getelementptr i8, ptr %q0, i64 16
+  %q2 = getelementptr i8, ptr %q0, i64 32
+  %q3 = getelementptr i8, ptr %q0, i64 48
+  %w0 = load <4 x i32>, ptr %q0, align 16
+  %w1 = load <4 x i32>, ptr %q1, align 16
+  %w2 = load <4 x i32>, ptr %q2, align 16
+  %w3 = load <4 x i32>, ptr %q3, align 16
+  %c0 = icmp eq <4 x i32> %w0, %cv
+  %c1 = icmp eq <4 x i32> %w1, %cv
+  %c2 = icmp eq <4 x i32> %w2, %cv
+  %c3 = icmp eq <4 x i32> %w3, %cv
+  %o01 = or <4 x i1> %c0, %c1
+  %o23 = or <4 x i1> %c2, %c3
+  %oall = or <4 x i1> %o01, %o23
+  %ox = sext <4 x i1> %oall to <4 x i32>
+  %ob = bitcast <4 x i32> %ox to <16 x i8>
+  %om = call i32 @llvm.x86.sse2.pmovmskb.128(<16 x i8> %ob)
+  %oh = icmp ne i32 %om, 0
+  br i1 %oh, label %narrow, label %wide_next
+
+wide_next:
+  %j16 = add i64 %j, 16
+  br label %wide
+
+; One of these four blocks holds the first match.
+narrow:
+  %k = phi i64 [ %j, %wide_look ], [ %k4, %narrow_next ]
+  %kp = getelementptr i32, ptr %s, i64 %k
+  %kv = load <4 x i32>, ptr %kp, align 16
+  %ke = icmp eq <4 x i32> %kv, %cv
+  %kx = sext <4 x i1> %ke to <4 x i32>
+  %kb = bitcast <4 x i32> %kx to <16 x i8>
+  %km = call i32 @llvm.x86.sse2.pmovmskb.128(<16 x i8> %kb)
+  %kh = icmp ne i32 %km, 0
+  br i1 %kh, label %found, label %narrow_next
+
+narrow_next:
+  %k4 = add i64 %k, 4
+  br label %narrow
+
+found:
+  %at = phi i64 [ 0, %first ], [ %i, %step_look ], [ %k, %narrow ]
+  %bits = phi i32 [ %m0, %first ], [ %m, %step_look ], [ %km, %narrow ]
+  %tz = call i32 @llvm.cttz.i32(i32 %bits, i1 true)
+  %lane = lshr i32 %tz, 2
+  %lane64 = zext i32 %lane to i64
+  %idx = add i64 %at, %lane64
+  %r = call i64 @llvm.umin.i64(i64 %idx, i64 %n)
+  ret i64 %r
+}
+
+define i64 @wcslen(ptr %s) "no-builtins" null_pointer_is_valid {
+  %r = tail call i64 @__npk_wide_scan(ptr %s, i32 0, i64 -1)
+  ret i64 %r
+}
+
+define i64 @wcsnlen(ptr %s, i64 %n) "no-builtins" null_pointer_is_valid {
+  %r = tail call i64 @__npk_wide_scan(ptr %s, i32 0, i64 %n)
+  ret i64 %r
+}
+
+define ptr @wmemchr(ptr %s, i32 %c, i64 %n) "no-builtins" null_pointer_is_valid {
+  %i = call i64 @__npk_wide_scan(ptr %s, i32 %c, i64 %n)
+  %hit = icmp ult i64 %i, %n
+  %p = getelementptr i32, ptr %s, i64 %i
+  %r = select i1 %hit, ptr %p, ptr null
+  ret ptr %r
 }

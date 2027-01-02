@@ -2,7 +2,7 @@
 ; and environ. Give the C program its own stack with a guard page.
 bits 64
 default rel
-global _start:function, environ:data, getpagesize:function, __npk_vdso:data, __npk_secure:data
+global _start:function, environ:data, getpagesize:function, __npk_vdso:data, __npk_secure:data, __npk_signal_frame:data
 global __npk_fini:function
 global __dso_handle:data weak hidden
 extern main, _Exit, exit, __npk_tls_init, __ehdr_start
@@ -26,6 +26,7 @@ fini_cursor: resq 1
 __dso_handle: resq 1            ; static image token for __cxa_thread_atexit
 page_size: resd 1
 __npk_secure: resd 1            ; AT_SECURE, for secure_getenv
+__npk_signal_frame: resq 1      ; AT_MINSIGSTKSZ, for sysconf
 
 section .text
 _start:
@@ -45,9 +46,14 @@ _start:
     test rcx, rcx
     jz .ready
     cmp rcx, 23                ; AT_SECURE
-    jne .vdso
+    jne .frame
     mov eax, [rdx + 8]
     mov [__npk_secure], eax
+.frame:
+    cmp rcx, 51                ; AT_MINSIGSTKSZ
+    jne .vdso
+    mov rax, [rdx + 8]
+    mov [__npk_signal_frame], rax
 .vdso:
     cmp rcx, 33                ; AT_SYSINFO_EHDR
     jne .page

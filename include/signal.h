@@ -48,9 +48,57 @@ int raise(int);
 #if __NPK_DEFAULT
 #define _NSIG 65
 #endif
+#define ILL_ILLOPC 1
+#define ILL_ILLOPN 2
+#define ILL_ILLADR 3
+#define ILL_ILLTRP 4
+#define ILL_PRVOPC 5
+#define ILL_PRVREG 6
+#define ILL_COPROC 7
+#define ILL_BADSTK 8
+#define FPE_INTDIV 1
+#define FPE_INTOVF 2
+#define FPE_FLTDIV 3
+#define FPE_FLTOVF 4
+#define FPE_FLTUND 5
+#define FPE_FLTRES 6
+#define FPE_FLTINV 7
+#define FPE_FLTSUB 8
+#define SEGV_MAPERR 1
+#define SEGV_ACCERR 2
+#define BUS_ADRALN 1
+#define BUS_ADRERR 2
+#define BUS_OBJERR 3
+#define TRAP_BRKPT 1
+#define TRAP_TRACE 2
+#define CLD_EXITED 1
+#define CLD_KILLED 2
+#define CLD_DUMPED 3
+#define CLD_TRAPPED 4
+#define CLD_STOPPED 5
+#define CLD_CONTINUED 6
+#define SI_USER 0
 #define SI_QUEUE (-1)
+#define SI_TIMER (-2)
 #define SI_MESGQ (-3)
 #define SI_ASYNCIO (-4)
+#if __NPK_DEFAULT
+#define SI_SIGIO (-5)
+#define SI_TKILL (-6)
+#define SI_KERNEL 128
+#endif
+#if __NPK_DEFAULT || __NPK_HAS_XOPEN
+#define SIGPOLL SIGIO
+#define POLL_IN 1
+#define POLL_OUT 2
+#define POLL_MSG 3
+#define POLL_ERR 4
+#define POLL_PRI 5
+#define POLL_HUP 6
+#endif
+/* Linux signals 32 and 33 belong to the library. */
+#define SIGRTMIN 34
+#define SIGRTMAX 64
 #if __NPK_GNU || __NPK_POSIX(199506L) || __NPK_XOPEN(500)
 int pthread_kill(pthread_t, int);
 int pthread_sigmask(int, const sigset_t *restrict, sigset_t *restrict);
@@ -67,9 +115,10 @@ int pthread_sigmask(int, const sigset_t *restrict, sigset_t *restrict);
 #define SA_RESETHAND 0x80000000U
 #define SS_ONSTACK 1
 #define SS_DISABLE 2
-#define SIGSTKSZ 8192
+#define SIGSTKSZ 32768
 #define MINSIGSTKSZ 2048
 typedef struct { void *ss_sp; int ss_flags; size_t ss_size; } stack_t;
+#include <bits/ucontext.h>
 struct sigaction {
     union { __npk_handler sa_handler; void (*sa_sigaction)(int, siginfo_t *, void *); };
     unsigned long sa_flags;
@@ -104,6 +153,12 @@ int siginterrupt(int, int);
 #endif
 #if __NPK_DEFAULT || __NPK_POSIX(200809L) || __NPK_XOPEN(700)
 void psignal(int, const char *);
+void psiginfo(const siginfo_t *, const char *);
+#endif
+#if __NPK_GNU || __NPK_POSIX(202405L)
+#define SIG2STR_MAX 32
+int sig2str(int, char *);
+int str2sig(const char *restrict, int *restrict);
 #endif
 #endif
 #endif

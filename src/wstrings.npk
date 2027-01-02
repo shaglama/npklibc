@@ -30,6 +30,7 @@ pub func:c_wmemset = wild int32->(wild int32->:dst, int32:c, int64:n) never fail
     for (int64:i in 0i64...n) { out[i] = c; }
     pass dst;
 };
+// strings_simd.ll holds the C entry points of wmemchr, wcsnlen and wcslen.
 pub func:c_wmemchr = wild int32->(wild int32->:s, int32:c, uint64:n) never fails {
     int64:i = 0i64;
     while ((i =>! uint64) < n) unbounded {

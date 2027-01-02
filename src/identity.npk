@@ -12,15 +12,22 @@ pub struct:Change = {
     int32:pending; int32:failures;
 };
 
-pub func:spread = NIL(wild Change->:q, int64:head, int64:handler, int64:restore, wild Thread->:self) never fails {
+pub func:spread = NIL(wild Change->:q, wild int64->:chains, int64:handler, int64:restore, wild Thread->:self) never fails {
     atomic_from_ptr::<int32>(@q.pending).store(0i32);
     atomic_from_ptr::<int32>(@q.failures).store(0i32);
     // SA_RESTORER | SA_RESTART with every signal blocked in the handler.
     int64[4]:action = [handler, 335544320i64, restore, -1i64];
     int64:process_id = sys(39i64) ?| 0i64;
     bool:ready = (sys(13i64, 33i64, @action[0i64], 0i64, 8i64) ?| -1i64) == 0i64;
-    int64:p = head;
-    while (p != 0i64) unbounded {
+    int64:p = 0i64;
+    int64:chain = 0i64;
+    while (true) unbounded {
+        if (p == 0i64) {
+            if (chain == 256i64) { break; }
+            p = chains[chain];
+            chain = chain + 1i64;
+            continue;
+        }
         wild Thread->:t = #wild_ptr<Thread>(p);
         p = t.next;
         int32:task = atomic_from_ptr::<int32>(@t.kernel_id).load();

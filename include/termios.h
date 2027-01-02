@@ -1,6 +1,10 @@
 #ifndef NPKLIBC_TERMIOS_H
 #define NPKLIBC_TERMIOS_H
+#include <bits/features.h>
 #include <sys/types.h>
+#if __NPK_DEFAULT || __NPK_POSIX(202405L)
+#include <bits/winsize.h>
+#endif
 typedef unsigned char cc_t;
 typedef unsigned int tcflag_t, speed_t;
 #define NCCS 19
@@ -68,6 +72,63 @@ struct termios {
 #define IXOFF 4096
 #define OPOST 1
 #define ONLCR 4
+#define OCRNL 8
+#define ONOCR 16
+#define ONLRET 32
+#define OFILL 64
+#define OFDEL 128
+#define NLDLY 0400
+#define NL0 0
+#define NL1 0400
+#define CRDLY 03000
+#define CR0 0
+#define CR1 01000
+#define CR2 02000
+#define CR3 03000
+#define TABDLY 014000
+#define TAB0 0
+#define TAB1 04000
+#define TAB2 010000
+#define TAB3 014000
+#define BSDLY 020000
+#define BS0 0
+#define BS1 020000
+#define VTDLY 040000
+#define VT0 0
+#define VT1 040000
+#define FFDLY 0100000
+#define FF0 0
+#define FF1 0100000
+#if __NPK_DEFAULT
+#define OLCUC 2
+#define XTABS 014000
+#define IUCLC 512
+#define IMAXBEL 8192
+#define IUTF8 16384
+#define XCASE 4
+#define ECHOCTL 512
+#define ECHOPRT 1024
+#define ECHOKE 2048
+#define FLUSHO 4096
+#define PENDIN 16384
+#define EXTPROC 65536
+#define CBAUD 4111
+#define CBAUDEX 4096
+#define CMSPAR 010000000000
+#define CRTSCTS 020000000000
+#define B460800 4100
+#define B500000 4101
+#define B576000 4102
+#define B921600 4103
+#define B1000000 4104
+#define B1152000 4105
+#define B1500000 4106
+#define B2000000 4107
+#define B2500000 4108
+#define B3000000 4109
+#define B3500000 4110
+#define B4000000 4111
+#endif
 #define CSIZE 48
 #define CS5 0
 #define CS6 16
@@ -95,6 +156,10 @@ int tcflow(int, int);
 int tcdrain(int);
 int tcsendbreak(int, int);
 pid_t tcgetsid(int);
+#if __NPK_GNU || __NPK_POSIX(202405L)
+int tcgetwinsize(int, struct winsize *);
+int tcsetwinsize(int, const struct winsize *);
+#endif
 speed_t cfgetispeed(const struct termios *);
 speed_t cfgetospeed(const struct termios *);
 int cfsetispeed(struct termios *, speed_t);

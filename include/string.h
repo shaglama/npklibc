@@ -34,6 +34,11 @@ char *stpcpy(char *restrict, const char *restrict);
 char *stpncpy(char *restrict, const char *restrict, size_t);
 char *strsignal(int);
 #endif
+#if __NPK_DEFAULT || __NPK_POSIX(202405L)
+void *memmem(const void *, size_t, const void *, size_t);
+size_t strlcpy(char *restrict, const char *restrict, size_t);
+size_t strlcat(char *restrict, const char *restrict, size_t);
+#endif
 #if __NPK_GNU || __NPK_POSIX(202405L)
 char *strchrnul(const char *, int);
 #endif

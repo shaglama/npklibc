@@ -356,7 +356,8 @@ pub func:c_aio_next = int64(wild Group->:g, int32:previous, wild int32->:op, wil
         wild AioRequest->:cb = #wild_ptr<AioRequest>(items[g.index-1i32]);
         cb.amount = -1i64;
         atomic_from_ptr::<int32>(@cb.status).store(t.code);
-        g.failed_submit = 1i32;
+        // A full queue is a shortage of resources, not an I/O error.
+        if (g.failed_submit != 11i32) { g.failed_submit = is (t.code == 11i32) : 11i32 : 5i32; }
     }
     while (g.index < g.n) unbounded {
         int64:v = items[g.index];
@@ -381,7 +382,8 @@ pub func:c_aio_end = int32(int64:p, wild int64->:out, wild Engine->:e, wild Thre
         drop lock(@e.gate);
         if (rc != 0i32) { break; }
     }
-    if (rc == 0i32 && (g.failed_submit != 0i32 || (g.mode == 0i32 && g.failed != 0i32))) { rc = 5i32; }
+    if (rc == 0i32) { rc = g.failed_submit; }
+    if (rc == 0i32 && g.mode == 0i32 && g.failed != 0i32) { rc = 5i32; }
     drop finish_group(p,0i32,out);
     drop unlock(@e.gate);
     if (rc == 125i32) { pass CANCEL; }

@@ -32,6 +32,12 @@ compile_unit() {
                      --force-attribute=npk.heap.map_bytes:noinline
                      --force-attribute=npk.heap.unmap_bytes:noinline
                      --force-attribute=npk.heap.expand_in_place:noinline
+                     --force-attribute=npk.heap.refill:noinline
+                     --force-attribute=npk.heap.flush_half:noinline
+                     --force-attribute=npk.heap.trim_block:noinline
+                     --force-attribute=npk.heap.resize_mapping:noinline
+                     --force-attribute=npk.heap.release_mapping:noinline
+                     --force-attribute=npk.heap.aligned_block_locked:noinline
                      --force-attribute=npk.stdio.c_fputc:alwaysinline
                      --force-attribute=npk.stdio.c_fgetc:alwaysinline
                      --force-attribute=npk.stdio.flock_wait:noinline

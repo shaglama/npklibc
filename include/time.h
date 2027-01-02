@@ -48,7 +48,9 @@ time_t timegm(struct tm *);
 char *strptime(const char *restrict, const char *restrict, struct tm *restrict);
 #endif
 #if __NPK_POSIX_ANY
-typedef int clockid_t;
+#include <bits/clockid.h>
+#include <bits/pid.h>
+#include <bits/sigevent.h>
 #define CLOCK_REALTIME 0
 #define CLOCK_MONOTONIC 1
 #define CLOCK_PROCESS_CPUTIME_ID 2
@@ -56,13 +58,28 @@ typedef int clockid_t;
 #define CLOCK_MONOTONIC_RAW 4
 #define CLOCK_BOOTTIME 7
 #define TIMER_ABSTIME 1
+struct itimerspec { struct timespec it_interval, it_value; };
+extern char *tzname[2];
 int clock_gettime(clockid_t, struct timespec *);
 int clock_getres(clockid_t, struct timespec *);
+int clock_settime(clockid_t, const struct timespec *);
+int clock_getcpuclockid(pid_t, clockid_t *);
 int clock_nanosleep(clockid_t, int, const struct timespec *, struct timespec *);
 int nanosleep(const struct timespec *, struct timespec *);
 char *asctime_r(const struct tm *restrict, char *restrict);
 char *ctime_r(const time_t *, char *);
 void tzset(void);
+int timer_create(clockid_t, struct sigevent *restrict, timer_t *restrict);
+int timer_delete(timer_t);
+int timer_settime(timer_t, int, const struct itimerspec *restrict, struct itimerspec *restrict);
+int timer_gettime(timer_t, struct itimerspec *);
+int timer_getoverrun(timer_t);
+#endif
+#if __NPK_GNU || __NPK_HAS_XOPEN
+extern long timezone;
+extern int daylight;
+extern int getdate_err;
+struct tm *getdate(const char *);
 #endif
 #if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_XOPEN(700)
 #include <bits/locale.h>

@@ -4,6 +4,8 @@
 #include <sys/time.h>
 typedef unsigned long rlim_t;
 #define RLIM_INFINITY (~0UL)
+#define RLIM_SAVED_MAX RLIM_INFINITY
+#define RLIM_SAVED_CUR RLIM_INFINITY
 #define RLIMIT_CPU 0
 #define RLIMIT_FSIZE 1
 #define RLIMIT_DATA 2

@@ -8,12 +8,11 @@ typedef __npk_thread_t thrd_t;
 typedef __npk_key_t tss_t;
 typedef __npk_mutex_t mtx_t;
 typedef __npk_cond_t cnd_t;
-typedef __npk_once_t once_flag;
+#include <bits/once.h>
 typedef int (*thrd_start_t)(void *);
 typedef void (*tss_dtor_t)(void *);
 
 #define TSS_DTOR_ITERATIONS 4
-#define ONCE_FLAG_INIT 0
 #if !defined(__cplusplus) && (!defined(__STDC_VERSION__) || __STDC_VERSION__ <= 201710L)
 #define thread_local _Thread_local
 #endif
@@ -28,7 +27,6 @@ int thrd_join(thrd_t, int *);
 int thrd_detach(thrd_t);
 int thrd_sleep(const struct timespec *, struct timespec *);
 void thrd_yield(void);
-void call_once(once_flag *, void (*)(void));
 int tss_create(tss_t *, tss_dtor_t);
 void tss_delete(tss_t);
 void *tss_get(tss_t);

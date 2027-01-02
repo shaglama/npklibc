@@ -19,6 +19,9 @@ void *tdelete(const void *restrict, void **restrict, int (*)(const void *, const
 void *tfind(const void *, void *const *, int (*)(const void *, const void *));
 void *tsearch(const void *, void **, int (*)(const void *, const void *));
 void twalk(const void *, void (*)(const void *, VISIT, int));
+#if __NPK_GNU || __NPK_POSIX(202405L)
+typedef void posix_tnode;
+#endif
 #if __NPK_GNU
 void tdestroy(void *, void (*)(void *));
 #endif

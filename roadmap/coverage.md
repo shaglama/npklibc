@@ -49,7 +49,7 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 
 [Package 607](../docs/testing.md#vectors-and-messages) adds [positioned and vectored I/O](../include/sys/uio.h), six large-file aliases, socket messages and batches, descriptor passing, peer credentials and timestamps. See the [header profiles and control buffer layout](../docs/abi.md#vectors-and-messages) and [fdcat](../examples/fdcat.c).
 
-[Package 608](../docs/testing.md#name-resolution) adds [netdb.h](../include/netdb.h), numeric and local name lookup, DNS over UDP and TCP, and legacy host and service results in thread-local storage. See the [resolver limits](../docs/abi.md#name-resolution) and [resolve](../examples/resolve.c).
+[Package 608](../docs/testing.md#name-resolution) adds [netdb.h](../include/netdb.h), numeric and local name lookup, DNS over UDP and TCP, legacy host and service results in thread-local storage and enumeration of both files. See the [resolver limits](../docs/abi.md#name-resolution) and [resolve](../examples/resolve.c).
 
 [Package 609](../docs/testing.md#static-sqlite) runs the [inventory transaction](../examples/inventory.sql) in a static SQLite shell, then exercises locking, recovery and WAL snapshots through the C API. The [host interfaces](../docs/abi.md#sqlite-host-interfaces) include local user lookup, descriptor controls, mapping changes and file timestamps. See [measurements and compiler feedback](../research/findings.md#n32--static-sqlite).
 

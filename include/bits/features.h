@@ -53,7 +53,19 @@
 #define __NPK_HAS_XOPEN 0
 #endif
 
-#define __NPK_POSIX(v) (__NPK_POSIX_VER >= (v))
+/* _XOPEN_SOURCE selects the matching POSIX.1 issue as well. */
+#if __NPK_XOPEN_VER >= 800
+#define __NPK_XOPEN_POSIX 202405L
+#elif __NPK_XOPEN_VER >= 700
+#define __NPK_XOPEN_POSIX 200809L
+#elif __NPK_XOPEN_VER >= 600
+#define __NPK_XOPEN_POSIX 200112L
+#elif __NPK_XOPEN_VER >= 500
+#define __NPK_XOPEN_POSIX 199506L
+#else
+#define __NPK_XOPEN_POSIX 0L
+#endif
+#define __NPK_POSIX(v) (__NPK_POSIX_VER >= (v) || __NPK_XOPEN_POSIX >= (v))
 #define __NPK_XOPEN(v) (__NPK_XOPEN_VER >= (v))
 #define __NPK_POSIX_ANY (__NPK_GNU || __NPK_HAS_POSIX || __NPK_HAS_XOPEN)
 

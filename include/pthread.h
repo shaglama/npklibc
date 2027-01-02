@@ -28,6 +28,9 @@ void __npk_cleanup_pop(int);
     __npk_cleanup_push(&__frame,(fn),(arg)); do {
 #define pthread_cleanup_pop(run) } while (0); __npk_cleanup_pop((run)); } while (0)
 
+#if __NPK_GNU || __NPK_POSIX(202405L)
+#define PTHREAD_NULL ((pthread_t)0)
+#endif
 #define PTHREAD_CREATE_JOINABLE 0
 #define PTHREAD_CREATE_DETACHED 1
 #define PTHREAD_INHERIT_SCHED 0
@@ -130,6 +133,9 @@ int pthread_equal(pthread_t, pthread_t);
 _Noreturn void pthread_exit(void *);
 int pthread_join(pthread_t, void **);
 int pthread_detach(pthread_t);
+#if __NPK_POSIX_ANY
+int pthread_getcpuclockid(pthread_t, clockid_t *);
+#endif
 
 int pthread_attr_init(pthread_attr_t *);
 int pthread_attr_destroy(pthread_attr_t *);

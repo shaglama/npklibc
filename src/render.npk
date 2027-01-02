@@ -26,11 +26,20 @@ struct:Sink = {
     int64:used;
     bool:wide;
     bool:utf;
+    // LC_NUMERIC groups digits by threes with commas.
+    bool:grouped;
+    // A descriptor has no stream buffer. Collect short pieces here.
+    wild uint8->:room;
+    int64:held;
 };
+fixed int64:ROOM = 512i64;
+// Words behind the digit buffers hold the addresses of numbered arguments.
+fixed int64:SLOTS = 18432i64;
 
 struct:Field = {
     int64:width; int64:precision; int64:size;
-    bool:left; bool:zero; bool:alt; uint8:sign;
+    bool:left; bool:zero; bool:alt; bool:group; uint8:sign;
+    int64:from;
 };
 
 func:invalid = bool(Errors->:err, int32:why) never fails {
@@ -52,13 +61,26 @@ func:reserve_output = bool(Sink->:out, int64:need, Heap->:h, Errors->:err) never
 
 func:transfer = bool(Sink->:out, wild uint8->:s, int64:n, Heap->:h, Errors->:err) never fails {
     if (out.kind == STREAM) { pass (raw send(raw stream(out.dest), s, n, h, err)) == n; }
+    if (n > ROOM - out.held && !(raw write_held(out, err))) { pass false; }
+    if (n <= ROOM) {
+        discard(raw c_memcpy((@out.room[out.held]) =>! wild uint8->, s, n));
+        out.held = out.held + n;
+        pass true;
+    }
+    pass raw write_all(out.dest, s, n, err);
+};
+
+func:write_held = bool(Sink->:out, Errors->:err) never fails {
+    int64:n = out.held;
+    out.held = 0i64;
+    pass raw write_all(out.dest, out.room, n, err);
+};
+
+func:write_all = bool(int64:file, wild uint8->:s, int64:n, Errors->:err) never fails {
     int64:i = 0i64;
     while (i < n) unbounded {
-        Result<int64>:r = sys(1i64, out.dest, @s[i], n - i);
-        if (r.is_error) {
-            if (err.kernel == 4i32) { continue; }
-            pass raw invalid(err, err.kernel);
-        }
+        Result<int64>:r = sys(1i64, file, @s[i], n - i);
+        if (r.is_error) { pass raw invalid(err, err.kernel); }
         if (r.value == 0i64) { pass raw invalid(err, 5i32); }
         i = i + r.value;
     }
@@ -133,9 +155,31 @@ func:emit = bool(Sink->:out, wild uint8->:s, int64:n, int32:fill, Heap->:h, Erro
     pass true;
 };
 
-func:field<T> = bool(int64:fmt, int64->:at, Args->:ap, Field->:f, Errors->:err) never fails {
+// A width or precision taken from the arguments, by number if slots is set.
+func:star = int64(int64:fmt, bool:wide, int64->:at, Args->:ap, int64:slots) never fails {
+    int64:from = 0i64;
+    if (slots != 0i64) {
+        from = (#wild_ptr<int64>(slots))[(raw decimal_field(fmt,wide,at)) - 1i64];
+        (<-at) = (<-at) + 1i64;
+    }
+    pass ((raw argument(ap,from)) =>! int32) => int64;
+};
+
+func:field<T> = bool(int64:fmt, int64->:at, Args->:ap, int64->:slots, int64:work, Field->:f, Errors->:err) never fails {
     bool:wide = #size_of<T>() == 4i64;
     int64:i = <-at;
+    uint8:lead = raw spec_byte(fmt,wide,i);
+    if (lead >= 49u8 && lead <= 57u8) {
+        int64:n = raw decimal_field(fmt,wide,@i);
+        if ((raw spec_byte(fmt,wide,i)) == 36u8) {
+            if ((<-slots) == 0i64) {
+                if (!(raw locate(fmt,wide,ap,work + SLOTS))) { pass raw invalid(err, 22i32); }
+                (<-slots) = work + SLOTS;
+            }
+            f.from = (#wild_ptr<int64>(<-slots))[n - 1i64];
+            i = i + 1i64;
+        } else { i = <-at; }
+    }
     while (true) unbounded {
         uint8:c = (raw spec_byte(fmt,wide,i));
         if (c == 45u8) { f.left = true; }
@@ -143,12 +187,13 @@ func:field<T> = bool(int64:fmt, int64->:at, Args->:ap, Field->:f, Errors->:err) 
         else if (c == 35u8) { f.alt = true; }
         else if (c == 43u8) { f.sign = c; }
         else if (c == 32u8) { if (f.sign == 0u8) { f.sign = c; } }
+        else if (c == 39u8) { f.group = true; }
         else { break; }
         i = i + 1i64;
     }
     if ((raw spec_byte(fmt,wide,i)) == 42u8) {
-        f.width = ((raw next_arg(ap)) =>! int32) => int64;
         i = i + 1i64;
+        f.width = raw star(fmt,wide,@i,ap,<-slots);
         if (f.width < 0i64) { f.width = 0i64 - f.width; f.left = true; }
     } else {
         uint8:first = raw spec_byte(fmt,wide,i);
@@ -157,13 +202,16 @@ func:field<T> = bool(int64:fmt, int64->:at, Args->:ap, Field->:f, Errors->:err) 
     if ((raw spec_byte(fmt,wide,i)) == 46u8) {
         i = i + 1i64;
         if ((raw spec_byte(fmt,wide,i)) == 42u8) {
-            f.precision = ((raw next_arg(ap)) =>! int32) => int64;
             i = i + 1i64;
+            f.precision = raw star(fmt,wide,@i,ap,<-slots);
         } else { f.precision = raw decimal_field(fmt, wide, @i); }
     }
     if (f.width > MAX_COUNT || f.precision > MAX_COUNT) { pass raw invalid(err, 75i32); }
     if ((raw spec_byte(fmt,wide,i)) == 76u8) { f.size = 16i64; i = i + 1i64; }
-    else if (raw is_length(raw spec_byte(fmt,wide,i))) { f.size = raw field_size(fmt,wide,@i); }
+    else if (raw is_length(raw spec_byte(fmt,wide,i))) {
+        f.size = raw field_size(fmt,wide,@i);
+        if (f.size == 0i64) { pass raw invalid(err, 22i32); }
+    }
     (<-at) = i;
     pass true;
 };
@@ -192,7 +240,7 @@ func:number = bool(Sink->:out, Field->:f, uint8:c, Args->:ap, Heap->:h, Errors->
     else if (c == 98u8 || c == 66u8) { base = 2u64; }
     else if (!signed_mode && c != 117u8) { pass raw invalid(err, 22i32); }
     if (pointer) { f.size = 8i64; f.alt = true; }
-    uint64:v = raw narrow(raw next_arg(ap), f.size, signed_mode);
+    uint64:v = raw narrow(raw argument(ap, f.from), f.size, signed_mode);
     if (pointer && v == 0u64) {
         pass raw text_field(out, f, "(nil)".ptr =>! wild uint8->, 5i64, h, err);
     }
@@ -214,9 +262,11 @@ func:number = bool(Sink->:out, Field->:f, uint8:c, Args->:ap, Heap->:h, Errors->
     int64:i = 64i64;
     uint8:letter = is (c == 88u8) : 55u8 : 87u8;
     if (v != 0u64 || f.precision != 0i64) {
+        int64:comma = is (f.group && out.grouped && base == 10u64) : 60i64 : -1i64;
         while (true) unbounded {
             uint8:d = (v % base) =>! uint8;
             i = i - 1i64;
+            if (i == comma) { digits[i] = 44u8; i = i - 1i64; comma = comma - 4i64; }
             digits[i] = is (d < 10u8) : d + 48u8 : d + letter;
             v = v / base;
             if (v == 0u64) { break; }
@@ -295,13 +345,21 @@ func:real_value = bool(Sink->:out, Field->:f, uint8:c, int64:addr, int64:w, Heap
         at = at - 2i64;
         if (upper) { suffix[at] = suffix[at] - 32u8; }
     }
-    int64:n = head + whole + dot + prec + 8i64 - at;
+    bool:grouping = f.group && out.grouped && !hex;
+    int64:commas = is (grouping) : (whole - 1i64) / 3i64 : 0i64;
+    int64:n = head + whole + commas + dot + prec + 8i64 - at;
     if (n > MAX_COUNT - out.used) { pass raw invalid(err, 75i32); }
     int64:pad = f.width - n;
     if (!f.left && !f.zero && !(raw emit(out, NULL, pad, 32i32, h, err))) { pass false; }
     if (!(raw emit(out, (@prefix[0i64]) =>! wild uint8->, head, 0i32, h, err))) { pass false; }
     if (!f.left && f.zero && !(raw emit(out, NULL, pad, 48i32, h, err))) { pass false; }
-    if (!(raw digits_at(out, @d, d.point - whole, whole, h, err))) { pass false; }
+    int64:first = whole - 3i64 * commas;
+    if (!(raw digits_at(out, @d, d.point - whole, first, h, err))) { pass false; }
+    uint8:comma = 44u8;
+    for (int64:g in 0i64...commas) {
+        if (!(raw emit(out, (@comma) =>! wild uint8->, 1i64, 0i32, h, err))) { pass false; }
+        if (!(raw digits_at(out, @d, d.point - 3i64 * (commas - g), 3i64, h, err))) { pass false; }
+    }
     uint8:period = 46u8;
     if (dot != 0i64 && !(raw emit(out, (@period) =>! wild uint8->, 1i64, 0i32, h, err))) { pass false; }
     if (!(raw digits_at(out, @d, d.point, prec, h, err))) { pass false; }
@@ -313,7 +371,8 @@ func:real_number = bool(Sink->:out, Field->:f, uint8:c, Args->:ap, Heap->:h, int
                         FP->:fp, Errors->:err) never fails {
     if (f.size < 4i64) { pass raw invalid(err, 22i32); }
     int64:w = is (f.size == 16i64) : 16i64 : 8i64;
-    int64:addr = is (w == 16i64) : raw wide_slot(ap) : raw fp_slot(ap);
+    int64:addr = f.from;
+    if (addr == 0i64) { addr = is (w == 16i64) : raw wide_slot(ap) : raw fp_slot(ap); }
     pass raw real_value(out, f, c, addr, w, h, work, fp, err);
 };
 
@@ -405,6 +464,7 @@ func:characters = bool(Sink->:out, Field->:f, uint8:spec, int64:value, Heap->:h,
 
 func:render<T> = bool(Sink->:out, int64:fmt, Args->:ap, Heap->:h, int64:work, FP->:fp, Errors->:err) never fails {
     bool:wide = #size_of<T>() == 4i64;
+    int64:slots = 0i64;
     int64:i = 0i64;
     while (true) unbounded {
         int64:start = i;
@@ -426,30 +486,36 @@ func:render<T> = bool(Sink->:out, int64:fmt, Args->:ap, Heap->:h, int64:work, FP
             i = i + 1i64;
             continue;
         }
-        Field:f = Field{width: 0i64, precision: -1i64, size: 4i64, left: false, zero: false, alt: false, sign: 0u8};
-        if (!(raw field::<T>(fmt, @i, ap, @f, err))) { pass false; }
+        Field:f = Field{width: 0i64, precision: -1i64, size: 4i64, left: false, zero: false, alt: false, group: false, sign: 0u8, from: 0i64};
+        if (!(raw field::<T>(fmt, @i, ap, @slots, work, @f, err))) { pass false; }
         uint8:c = raw spec_byte(fmt,wide,i);
         if (c == 67u8 || c == 83u8) { c = c + 32u8; f.size = 8i64; }
         i = i + 1i64;
         if (raw real_field(c)) {
             if (!(raw real_number(out, @f, c, ap, h, work, fp, err))) { pass false; }
         } else if (f.size == 16i64) { pass raw invalid(err, 22i32); }
-        else if (c == 110u8) { drop store_int(raw next_arg(ap), f.size, out.used); }
+        else if (c == 110u8) { drop store_int(raw argument(ap, f.from), f.size, out.used); }
         else if (c == 99u8 || c == 115u8) {
-            if (!(raw characters(out,@f,c,raw next_arg(ap),h,err))) { pass false; }
+            if (!(raw characters(out,@f,c,raw argument(ap, f.from),h,err))) { pass false; }
         } else if (!(raw number(out, @f, c, ap, h, err))) { pass false; }
     }
     pass true;
 };
 
-func:format<T> = int32(int64:kind, int64:dest, int64:n, int64:fmt, Args->:ap, int64:encoding,
+// locale is MB_CUR_MAX, plus 256 when LC_NUMERIC groups digits.
+func:format<T> = int32(int64:kind, int64:dest, int64:n, int64:fmt, Args->:ap, int64:locale, wild uint8->:room,
                     Heap->:h, int64:work, FP->:fp, Errors->:err) never fails {
     bool:wide = #size_of<T>() == 4i64;
+    int64:encoding = locale & 255i64;
     if (kind == STREAM && !(raw orient(raw stream(dest),is (wide) : encoding : -1i64,err))) { pass -1i32; }
     if (wide && kind == BOUNDED && n == 0i64) { pass -1i32; }
-    Sink:out = Sink{kind:kind,dest:dest,capacity:n,used:0i64,wide:wide,utf:encoding == 4i64};
+    Sink:out = Sink{kind:kind,dest:dest,capacity:n,used:0i64,wide:wide,utf:encoding == 4i64,
+                  grouped:locale >= 256i64,room:room,held:0i64};
     if (kind == GROWING) { out.dest = 0i64; }
+    bool:held = kind == STREAM && (raw gather(raw stream(dest), err));
     bool:ok = raw render::<T>(@out, fmt, ap, h, work, fp, err);
+    if (held && !(raw deliver(raw stream(dest), err))) { ok = false; }
+    if (out.held != 0i64 && !(raw write_held(@out, err))) { ok = false; }
     if (kind == GROWING) {
         wild int64->:publish_at = #wild_ptr<int64>(dest);
         if (!ok || !(raw reserve_output(@out, out.used + 1i64, h, err))) {
@@ -472,32 +538,40 @@ func:format<T> = int32(int64:kind, int64:dest, int64:n, int64:fmt, Args->:ap, in
 
 pub func:c_vsnprintf = int32(int64:dest, uint64:n, int64:fmt, Args->:ap, int64:encoding, Heap->:h, int64:work, FP->:fp, Errors->:err) never fails {
     int64:cap = is (n > 2147483648u64) : 2147483648i64 : n =>! int64;
-    pass raw format::<uint8>(BOUNDED, dest, cap, fmt, ap, encoding, h, work, fp, err);
+    pass raw format::<uint8>(BOUNDED, dest, cap, fmt, ap, encoding, NULL, h, work, fp, err);
 };
 pub func:c_vsprintf = int32(int64:dest, int64:fmt, Args->:ap, int64:encoding, Heap->:h, int64:work, FP->:fp, Errors->:err) never fails {
-    pass raw format::<uint8>(BOUNDED, dest, 2147483648i64, fmt, ap, encoding, h, work, fp, err);
+    pass raw format::<uint8>(BOUNDED, dest, 2147483648i64, fmt, ap, encoding, NULL, h, work, fp, err);
 };
 pub func:c_vasprintf = int32(int64:dest, int64:fmt, Args->:ap, int64:encoding, Heap->:h, int64:work, FP->:fp, Errors->:err) never fails {
-    pass raw format::<uint8>(GROWING, dest, 0i64, fmt, ap, encoding, h, work, fp, err);
+    pass raw format::<uint8>(GROWING, dest, 0i64, fmt, ap, encoding, NULL, h, work, fp, err);
 };
 pub func:c_vfprintf = int32(int64:p, int64:fmt, Args->:ap, int64:encoding, Heap->:h, int64:work, FP->:fp, Errors->:err) never fails {
-    pass raw format::<uint8>(STREAM, p, 0i64, fmt, ap, encoding, h, work, fp, err);
+    pass raw format::<uint8>(STREAM, p, 0i64, fmt, ap, encoding, NULL, h, work, fp, err);
 };
 pub func:c_vprintf = int32(int64:fmt, Args->:ap, int64->:output, int64:encoding, Heap->:h, int64:work, FP->:fp, Errors->:err) never fails {
     pass raw c_vfprintf(<-output, fmt, ap, encoding, h, work, fp, err);
 };
 pub func:c_vdprintf = int32(int32:file, int64:fmt, Args->:ap, int64:encoding, Heap->:h, int64:work, FP->:fp, Errors->:err) never fails {
-    pass raw format::<uint8>(DESCRIPTOR, file => int64, 0i64, fmt, ap, encoding, h, work, fp, err);
+    uint64[64]:room = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                       0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                       0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                       0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                       0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                       0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                       0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                       0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    pass raw format::<uint8>(DESCRIPTOR, file => int64, 0i64, fmt, ap, encoding, (@room[0i64]) =>! wild uint8->, h, work, fp, err);
 };
 
 pub func:c_vswprintf = int32(int64:dest, uint64:n, int64:fmt, Args->:ap, int64:encoding,
                              Heap->:h, int64:work, FP->:fp, Errors->:err) never fails {
     int64:cap = is (n > 2147483648u64) : 2147483648i64 : n =>! int64;
-    pass raw format::<int32>(BOUNDED,dest,cap,fmt,ap,encoding,h,work,fp,err);
+    pass raw format::<int32>(BOUNDED,dest,cap,fmt,ap,encoding,NULL,h,work,fp,err);
 };
 pub func:c_vfwprintf = int32(int64:p, int64:fmt, Args->:ap, int64:encoding,
                              Heap->:h, int64:work, FP->:fp, Errors->:err) never fails {
-    pass raw format::<int32>(STREAM,p,0i64,fmt,ap,encoding,h,work,fp,err);
+    pass raw format::<int32>(STREAM,p,0i64,fmt,ap,encoding,NULL,h,work,fp,err);
 };
 pub func:c_vwprintf = int32(int64:fmt, Args->:ap, int64->:output, int64:encoding,
                             Heap->:h, int64:work, FP->:fp, Errors->:err) never fails {
@@ -520,8 +594,9 @@ pub func:c_strfrom = int32(int64:dest, uint64:n, int64:fmt, int64:addr, int64:w,
     uint8:c = s[i];
     if (!(raw real_field(c)) || s[i + 1i64] != 0u8) { err.code = 22i32; pass -1i32; }
     int64:cap = is (n > 2147483648u64) : 2147483648i64 : n =>! int64;
-    Sink:out = Sink{kind: BOUNDED, dest: dest, capacity: cap, used: 0i64, wide: false, utf: false};
-    Field:f = Field{width: 0i64, precision: prec, size: w, left: false, zero: false, alt: false, sign: 0u8};
+    Sink:out = Sink{kind: BOUNDED, dest: dest, capacity: cap, used: 0i64, wide: false, utf: false,
+                  grouped: false, room: NULL, held: 0i64};
+    Field:f = Field{width: 0i64, precision: prec, size: w, left: false, zero: false, alt: false, group: false, sign: 0u8, from: 0i64};
     bool:ok = raw real_value(@out, @f, c, addr, w, h, work, fp, err);
     if (out.capacity > 0i64) {
         wild uint8->:bytes = #wild_ptr<uint8>(out.dest);

@@ -12,6 +12,7 @@
 #define FTW_MOUNT 2
 #define FTW_CHDIR 4
 #define FTW_DEPTH 8
+#define FTW_XDEV FTW_MOUNT
 struct FTW {
     int base;
     int level;

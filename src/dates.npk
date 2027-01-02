@@ -48,7 +48,7 @@ func:conversion = NIL(int64:f, int64:index, bool:wide, Spec->:s) never fails {
     pass NIL;
 };
 
-func:composite = int64(uint8:c) never fails {
+pub func:composite = int64(uint8:c) never fails {
     if (c == 70u8) { pass 0i64; }
     if (c == 84u8 || c == 88u8) { pass 1i64; }
     if (c == 82u8) { pass 2i64; }
@@ -361,6 +361,24 @@ func:read_offset = int64(wild uint8->:s, wild TM->:t) never fails {
     pass n;
 };
 
+// Match a %a, %b or %p name, in full or by three letters, and move at past
+// it. Returns its index in the list or -1.
+pub func:name_index = int64(wild uint8->:s, uint8:letter, int64:data, int64->:at) never fails {
+    int64:start = is (letter == 112u8) : 19i64 : (is (letter == 97u8 || letter == 65u8) : 0i64 : 7i64);
+    int64:last = is (start == 19i64) : 21i64 : (is (start == 0i64) : 7i64 : 19i64);
+    for (int64:k in start...last) {
+        wild uint8->:name = #wild_ptr<uint8>(data + k * 16i64);
+        int64:n = raw c_strlen(name);
+        if ((raw c_strncasecmp(s, name, n =>! uint64)) != 0i32) {
+            if (n <= 3i64 || (raw c_strncasecmp(s, name, 3u64)) != 0i32) { continue; }
+            n = 3i64;
+        }
+        (<-at) = (<-at) + n;
+        pass k - start;
+    }
+    pass -1i64;
+};
+
 pub func:c_strptime = wild uint8->(wild uint8->:s, int64:fmt, wild TM->:t, int64:data,
                                    int64:cache, int64:key, int64->:envp, int64:utc, wild int64->:names,
                                    wild int64->:west, wild int32->:daylight, wild Shared->:shared, Errors->:err) never fails {
@@ -414,25 +432,11 @@ pub func:c_strptime = wild uint8->(wild uint8->:s, int64:fmt, wild TM->:t, int64
             continue;
         }
         if (c == 97u8 || c == 65u8 || c == 98u8 || c == 66u8 || c == 104u8 || c == 112u8) {
-            int64:start = is (c == 112u8) : 19i64 : (is (c == 97u8 || c == 65u8) : 0i64 : 7i64);
-            int64:last = is (start == 19i64) : 21i64 : (is (start == 0i64) : 7i64 : 19i64);
-            bool:found = false;
-            for (int64:k in start...last) {
-                wild uint8->:name = #wild_ptr<uint8>(data + k * 16i64);
-                int64:n = raw c_strlen(name);
-                wild uint8->:at = (@s[j]) =>! wild uint8->;
-                if ((raw c_strncasecmp(at, name, n =>! uint64)) != 0i32) {
-                    if (n <= 3i64 || (raw c_strncasecmp(at, name, 3u64)) != 0i32) { continue; }
-                    n = 3i64;
-                }
-                j = j + n;
-                if (start == 19i64) { pm = (k - start) =>! int32; }
-                else if (start == 0i64) { t.wday = k =>! int32; fields = fields | 8i32; }
-                else { t.month = (k - start) =>! int32; fields = fields | 2i32; }
-                found = true;
-                break;
-            }
-            if (!found) { pass NULL; }
+            int64:k = raw name_index((@s[j]) =>! wild uint8->, c, data, @j);
+            if (k < 0i64) { pass NULL; }
+            if (c == 112u8) { pm = k =>! int32; }
+            else if (c == 97u8 || c == 65u8) { t.wday = k =>! int32; fields = fields | 8i32; }
+            else { t.month = k =>! int32; fields = fields | 2i32; }
             continue;
         }
         while ((raw c_isspace(s[j] => int32)) != 0i32) unbounded { j = j + 1i64; }

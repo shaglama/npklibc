@@ -147,12 +147,12 @@ pub func:unread = int64(wild Stream->:f) never fails {
 };
 
 // Retain the unwritten suffix on failure, including after a short write.
+// A handler without SA_RESTART ends any transfer here with EINTR.
 pub func:drain = int32(wild Stream->:f, Errors->:err) never fails {
     int64:done = 0i64;
     while (done < f.endpos) unbounded {
         Result<int64>:r = sys(4096i64 + 1i64, f.file, f.buf + done, f.endpos - done);
         if (r.is_error) {
-            if (err.kernel == 4i32) { continue; }
             if (done != 0i64) {
                 f.endpos = f.endpos - done;
                 discard(raw c_memmove(#wild_ptr<uint8>(f.buf), #wild_ptr<uint8>(f.buf + done), f.endpos, false));
@@ -192,7 +192,12 @@ pub func:sync = int32(wild Stream->:f, Errors->:err) never fails {
         int64:n = raw unread(f);
         if (n != 0i64) {
             Result<int64>:r = sys(8i64, f.file, 0i64 - n, 1i64);
-            if (r.is_error) { pass raw failed(err); }
+            if (r.is_error) {
+                // A pipe, socket or terminal has no offset to restore.
+                // Keep what was read.
+                if (err.kernel == 29i32) { pass 0i32; }
+                pass raw failed(err);
+            }
         }
     }
     f.at = 0i64;
@@ -206,6 +211,12 @@ pub func:begin_io = bool(wild Stream->:f, int64:dir, Errors->:err) never fails {
     if ((f.access & dir) == 0i64) { discard(raw bad(f, err, 9i32)); pass false; }
     if (f.direction != 0i64 && f.direction != dir) {
         if ((raw sync(f, err)) != 0i32) { f.problem = 1i64; pass false; }
+        // Output cannot follow unread input in the same buffer.
+        if (f.direction == 1i64) {
+            f.at = 0i64;
+            f.endpos = 0i64;
+            drop reset_input(f);
+        }
     }
     // Detect a terminal only on the first descriptor transfer.
     if (f.policy < 0i64) {
@@ -297,7 +308,6 @@ pub func:receive = int64(wild Stream->:f, wild uint8->:dest, int64:n, StreamList
         if (f.policy != 0i64) { drop prompts(list, err); }
         Result<int64>:r = sys(4096i64 + 0i64, f.file, target, amount);
         if (r.is_error) {
-            if (err.kernel == 4i32) { continue; }
             discard(raw bad(f, err, err.kernel));
             break;
         }
@@ -365,7 +375,6 @@ pub func:send = int64(wild Stream->:f, wild uint8->:src, int64:n, Heap->:h, Erro
         if (f.policy == 2i64 || (f.policy == 0i64 && f.endpos == 0i64 && want >= f.capacity)) {
             Result<int64>:r = sys(4096i64 + 1i64, f.file, @src[done], want);
             if (r.is_error) {
-                if (err.kernel == 4i32) { continue; }
                 discard(raw bad(f, err, err.kernel));
                 break;
             }
@@ -398,10 +407,32 @@ pub func:send = int64(wild Stream->:f, wild uint8->:src, int64:n, Heap->:h, Erro
         }
         discard(raw c_memcpy(#wild_ptr<uint8>(f.buf + f.endpos), (@src[done]) =>! wild uint8->, count));
         f.endpos = f.endpos + count;
-        if (line && (raw drain(f, err)) != 0i32) { break; }
         done = done + count;
+        if (line && (raw drain(f, err)) != 0i32) {
+            // The caller repeats what this call did not deliver, so do not
+            // keep a second copy of it.
+            int64:mine = is (f.endpos < count) : f.endpos : count;
+            f.endpos = f.endpos - mine;
+            done = done - mine;
+            break;
+        }
     }
     pass done;
+};
+
+// Collect the pieces of one call on an unbuffered stream, so the kernel
+// sees one write and lines from several processes do not mix.
+pub func:gather = bool(wild Stream->:f, Errors->:err) never fails {
+    if (f.policy != 2i64 || f.kind != 0i64 || !(raw begin_io(f, 2i64, err))) { pass false; }
+    f.policy = 0i64;
+    pass true;
+};
+pub func:deliver = bool(wild Stream->:f, Errors->:err) never fails {
+    f.policy = 2i64;
+    if ((raw drain(f, err)) == 0i32) { pass true; }
+    // An unbuffered stream never holds output back for a later call.
+    f.endpos = 0i64;
+    pass false;
 };
 
 func:adjust = int64(int64:base, int64:delta, Errors->:err) never fails {
@@ -594,7 +625,6 @@ pub func:refill_input = int64(wild Stream->:f, StreamList->:list, Errors->:err) 
     while (true) unbounded {
         Result<int64>:r = sys(4096i64 + 0i64, f.file, #wild_ptr<uint8>(f.buf), f.capacity);
         if (r.is_error) {
-            if (err.kernel == 4i32) { continue; }
             discard(raw bad(f, err, err.kernel));
             pass -1i64;
         }

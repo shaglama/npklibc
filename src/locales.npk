@@ -128,6 +128,11 @@ pub func:c_mb_cur_max = int64(LocaleState->:state) never fails {
     pass is (((raw effective(state)) & 1i64) == 0i64) : 1i64 : 4i64;
 };
 
+// For printf: MB_CUR_MAX, plus 256 when LC_NUMERIC groups digits.
+pub func:c_format_locale = int64(LocaleState->:state) never fails {
+    pass (raw c_mb_cur_max(state)) | (((raw effective(state)) & 128i64) << 1i64);
+};
+
 // Each handle is the address of the corresponding slot in the
 // private token table. It has no separately allocated storage.
 func:index_of = int64(int64:handle, int64:table) never fails {

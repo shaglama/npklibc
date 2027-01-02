@@ -5,8 +5,9 @@ from ipaddress import ip_address
 from pathlib import Path
 from random import Random
 from select import select
-from socket import socket, AF_INET, AF_INET6, SOCK_DGRAM, SOCK_STREAM
+from socket import getaddrinfo, socket, AF_INET, AF_INET6, SOCK_DGRAM, SOCK_STREAM
 from struct import pack, unpack_from
+from resource import RLIMIT_NOFILE, setrlimit
 from subprocess import run as invoke
 from tempfile import TemporaryDirectory
 from threading import Event, Thread
@@ -20,10 +21,12 @@ MAX_NAME=".".join(["a"*63]*3+["b"*61])
 def files(tmp):
     (tmp/"hosts").write_text("# ignored\nbad server.test\n" + "#x\n"*6200 +
         "192.0.2.8 server.test  alias.test\tanother # comment\n"
-        "192.0.2.8 server.test alias.test\n2001:db8::8 server.test alias.test\n192.0.2.7 v4.test")
+        "192.0.2.8 server.test alias.test\n2001:db8::8 server.test alias.test\n"
+        "192.0.2.9 www.example.net\n192.0.2.7 v4.test")
     (tmp/"services").write_text("fake 65536/tcp www\nweb 8000/tcp www http\n"
-                               "web-udp 8001/udp www onlyudp # note\n")
-    (tmp/"resolv.conf").write_text("nameserver 127.0.0.1:1\noptions attempts:1 timeout:1\n")
+                               "web-udp 8001/udp www onlyudp # note\n"
+                               "web-stream 8002/sctp www\nrelay 8003/multipath-tcp\n")
+    (tmp/"resolv.conf").write_text("nameserver 127.0.0.1:1\ndomain test\noptions attempts:1 timeout:1\n")
 
 
 def wire(name):
@@ -32,6 +35,11 @@ def wire(name):
 
 def record(kind, data, owner=b"\xc0\x0c"):
     return owner+pack("!HHIH",kind,1,60,len(data))+data
+
+
+SOA=record(6,wire("ns.test")+wire("admin.test")+pack("!5I",1,2,3,4,5),wire("test"))
+# RFC 2317 delegations and other data can use labels outside host names.
+ODD=wire("0/25.2.test")
 
 
 def question(q):
@@ -47,7 +55,7 @@ def question(q):
     return ".".join(names).lower(),kind
 
 
-def replies(q,tcp,events):
+def replies(q,tcp,events,mode=None):
     name,kind=question(q)
     events.append((name,kind,tcp))
 
@@ -57,9 +65,24 @@ def replies(q,tcp,events):
 
     ip=ip_address("192.0.2.44" if kind==1 else "2001:db8::44").packed
     addr=record(kind,ip)
+    # A whole server can misbehave, or one zone of it.
+    if mode=="silent":
+        return []
+    if mode=="junk":
+        return [answer(addr[:-1])]
+    if mode:
+        return [answer(flags=0x8180|mode)]
+    for zone,code in ((".rf.test",5),(".sf.test",2)):
+        if name.endswith(zone):
+            return [answer(flags=0x8180|code)]
     if kind==12:
         if name in (ip_address(a).reverse_pointer for a in ("192.0.2.44","2001:db8::44")):
             return [answer(record(12,wire("host.test")))]
+        if name=="1.2.0.192.in-addr.arpa":
+            target=wire("1.0/25.2.0.192.in-addr.arpa")
+            return [answer(record(5,target),record(12,wire("classless.test"),target))]
+        if name=="2.2.0.192.in-addr.arpa":
+            return [answer(record(12,wire("bad/name.test")))]
         return [answer(flags=0x8183)]
     if name=="alias.test":
         # The CNAME target references the suffix of the question.
@@ -97,6 +120,48 @@ def replies(q,tcp,events):
         return [answer(additional=(addr,))]
     if name=="zero.test":
         return [answer(record(5,b"\0"))]
+    # One address type fails and the other is usable.
+    if name in ("norefused.test","nonotimp.test","nojunk.test"):
+        if kind==1:
+            return [answer(addr)]
+        return [answer(addr[:-1]) if name=="nojunk.test" else
+                answer(flags=0x8185 if name=="norefused.test" else 0x8184)]
+    if name=="no4.test":
+        return [answer(flags=0x8185) if kind==1 else answer(addr)]
+    if name=="drop.test":
+        return [answer(addr)] if kind==1 else []
+    if name=="v4only.test":
+        return [answer(addr)] if kind==1 else [answer(authority=(SOA,))]
+    if name in ("cname.test","plain.test"):
+        target=record(5,wire("v4only.test"))
+        if kind==1:
+            return [answer(target,record(1,ip,wire("v4only.test")))]
+        # Without the SOA the alias needs a question of its own.
+        return [answer(target,authority=(SOA,) if name=="cname.test" else ())]
+    if name=="oddauth.test":
+        return [answer(addr,authority=(record(2,wire("ns.test"),ODD),))]
+    if name=="oddadd.test":
+        return [answer(addr,additional=(record(1,ip,ODD),))]
+    if name=="oddalias.test":
+        return [answer(record(5,ODD),record(kind,ip,ODD))]
+    if name=="oddfollow.test":
+        return [answer(record(5,wire("x/y.test")))]
+    if name=="x/y.test":
+        return [answer(record(5,wire("host.test")),record(kind,ip,wire("host.test")))]
+    if name=="dotted.test":
+        # A dot inside a label is not the separator of "v4only.test".
+        return [answer(record(5,b"\x0bv4only.test\0"),record(kind,ip,wire("v4only.test")))]
+    if name=="trail.test":
+        return [answer(addr)+b"\0\0"]
+    if name=="repeat.test":
+        alias=record(5,wire("host.test"))
+        return [answer(alias,alias,record(kind,ip,wire("host.test")))]
+    if name=="conflict.test":
+        return [answer(record(5,wire("host.test")),record(5,wire("v4only.test")),record(kind,ip,wire("host.test")))]
+    if name=="mixed.test":
+        # Noise, the wrong type and a foreign ID precede each answer.
+        other=answer(addr).replace(pack("!HH",kind,1),pack("!HH",29-kind,1))
+        return [b"\0\0\0",other,bytes([q[0]^1])+answer(addr)[1:],answer(addr)]
     if name=="multiple.test":
         return [answer(addr,record(5,wire("host.test")))]
     if name in ("chain.test","cycle2.test"):
@@ -110,7 +175,9 @@ def replies(q,tcp,events):
         return [answer(flags=0x8182)]
     if name=="silent.test":
         return []
-    if name in ("large.test","short.test"):
+    if name in ("large.test","short.test","halftcp.test"):
+        if name=="halftcp.test" and kind==28:
+            return [answer(addr)]
         if not tcp:
             return [answer(flags=0x8380)]
         return [answer(record(16,b"\xff"+b"X"*255+b"\xff"+b"Y"*255),addr)]
@@ -132,14 +199,15 @@ def read_exact(sock,n):
 
 
 @contextmanager
-def listeners(family,host):
+def listeners(family,host,port=0):
     # A kernel-assigned TCP port may already be in use by a UDP socket.
     for attempt in range(16):
         with socket(family,SOCK_STREAM) as tcp,socket(family,SOCK_DGRAM) as udp:
-            tcp.bind((host,0))
+            # A link-local address needs the zone in its socket address.
+            tcp.bind(getaddrinfo(host,port,family,SOCK_STREAM)[0][4])
             port=tcp.getsockname()[1]
             try:
-                udp.bind((host,port))
+                udp.bind(getaddrinfo(host,port,family,SOCK_DGRAM)[0][4])
             except OSError as exc:
                 if exc.errno!=EADDRINUSE or attempt==15:
                     raise
@@ -150,11 +218,12 @@ def listeners(family,host):
 
 
 @contextmanager
-def server(family=AF_INET):
-    host="127.0.0.1" if family==AF_INET else "::1"
-    with listeners(family,host) as (tcp,udp,port):
+def server(family=AF_INET,mode=None,host=None,port=0):
+    host=host or ("127.0.0.1" if family==AF_INET else "::1")
+    with listeners(family,host,port) as (tcp,udp,port):
         stop=Event()
         events=[]
+        held=[]
         failures=[]
 
         def serve():
@@ -163,14 +232,25 @@ def server(family=AF_INET):
                     for s in select([tcp,udp],[],[],0.05)[0]:
                         if s is udp:
                             q,peer=s.recvfrom(512)
-                            for data in replies(q,False,events):
+                            if question(q)[0]=="pair.test":
+                                # Answer neither question before both have arrived.
+                                held.append((q.replace(b"\x04pair",b"\x04host"),q,peer))
+                                if len(held)==2:
+                                    if held[0][2]==held[1][2]:
+                                        raise ValueError("A and AAAA share a port")
+                                    for sent,q,peer in reversed(held):
+                                        for data in replies(sent,False,events):
+                                            s.sendto(data.replace(b"\x04host",b"\x04pair",1),peer)
+                                    held.clear()
+                                continue
+                            for data in replies(q,False,events,mode):
                                 s.sendto(data,peer)
                         else:
                             conn,_=s.accept()
                             with conn:
                                 conn.settimeout(3)
                                 q=read_exact(conn,int.from_bytes(read_exact(conn,2),"big"))
-                                data,=replies(q,True,events)
+                                data,=replies(q,True,events,mode)
                                 frame=pack("!H",len(data))+data
                                 conn.sendall(frame[:1])
                                 sleep(0.005)
@@ -195,9 +275,10 @@ def server(family=AF_INET):
 
 
 def dns(path,tmp):
-    def check(mode,name,expected,port="8000"):
-        args=[path.absolute(),mode,name,port]
-        p=invoke(args,cwd=tmp,capture_output=True,timeout=6)
+    def check(mode,name,expected,port="8000",wrapper=(),files=None):
+        args=[*wrapper,path.absolute(),mode,name,port]
+        limit=(lambda: setrlimit(RLIMIT_NOFILE,(files,files))) if files else None
+        p=invoke(args,cwd=tmp,capture_output=True,timeout=6,preexec_fn=limit)
         if isinstance(expected,int):
             ok=p.returncode==2 and not p.stdout and p.stderr.startswith(f"{expected} ".encode())
         else:
@@ -265,6 +346,65 @@ def dns(path,tmp):
             check("4",bad+".test",-4)
         if sum(name in ("cycle2.test","chain.test") for name,_,_ in events)!=9:
             raise SystemExit("unexpected cross-message alias limit")
+        v4="192.0.2.44 8000 {}\n".format
+        v6="2001:db8::44 8000 {}\n".format
+        for name in ("norefused.test","nonotimp.test","nojunk.test","v4only.test","drop.test"):
+            check("any",name,v4(name))
+        check("any","no4.test",v6("no4.test"))
+        # Both questions are on the way before the first answer, and one
+        # deadline covers both.
+        for name in ("pair.test","mixed.test","halftcp.test","large.test"):
+            check("any",name,v6(name)+v4(name))
+        if sorted(events[-4:])!=[("large.test",k,t) for k in (1,28) for t in (False,True)]:
+            raise SystemExit("unexpected TCP fallback for two questions")
+        start=monotonic()
+        check("any","silent.test",-3)
+        if not 0.95<monotonic()-start<1.9:
+            raise SystemExit("A and AAAA do not share one deadline")
+        # With a single free descriptor the questions take turns.
+        check("any","host.test",v6("host.test")+v4("host.test"),files=4)
+        check("any","host.test",-11,files=3)
+        # An SOA settles an alias without the other address type.
+        for name,count in (("cname.test",2),("plain.test",3)):
+            seen=len(events)
+            check("any",name,v4("v4only.test"))
+            if len(events)-seen!=count:
+                raise SystemExit(f"unexpected questions for {name} {events[seen:]}")
+        check("reverse","192.0.2.1","classless.test web -\n")
+        for name in ("oddauth.test","oddadd.test","trail.test"):
+            check("4",name,v4(name))
+        for name in ("repeat.test","oddfollow.test"):
+            check("4",name,host)
+        for name in ("conflict.test","oddalias.test"):
+            check("4",name,-4)
+        check("reverse","192.0.2.2",-4)
+        check("4","dotted.test",-4)
+        cfg.write_text(conf+"search rf.test none.test\noptions ndots:5\n")
+        check("4","host.test",host)
+        check("4","absent.test",-4)
+        # A temporary failure ends the search.
+        cfg.write_text(conf+"search sf.test\noptions ndots:5\n")
+        check("4","host.test",-3)
+        for mode in (5,4,1,"junk"):
+            with server(mode=mode) as (bad,refused):
+                cfg.write_text(f"nameserver {bad}\n"+conf)
+                check("4","host.test",host)
+                check("any","host.test",v6("host.test")+host)
+                if sorted(refused)!=sorted([("host.test",1,False)]*2+[("host.test",28,False)]):
+                    raise SystemExit(f"unexpected questions to a failing server {refused}")
+                cfg.write_text(f"nameserver {bad}\noptions attempts:2 timeout:1\n")
+                check("any","host.test",-4)
+                with server(mode=2) as (later,_):
+                    cfg.write_text(f"nameserver {bad}\nnameserver {later}\noptions attempts:1 timeout:1\n")
+                    check("any","host.test",-3)
+        cfg.write_text("nameserver [::1]:53\n"+conf)
+        check("4","host.test",host,wrapper=[path.parent.absolute()/"deny","10"])
+        # A block list of over 4 MiB must not hide the names around it.
+        cfg.write_text(conf)
+        (tmp/"hosts").write_text("127.0.0.1 localhost\n"+"0.0.0.0 blocked.example\n"*200000+"192.0.2.8 last.test\n")
+        check("4","localhost","127.0.0.1 8000 localhost\n")
+        check("4","last.test","192.0.2.8 8000 last.test\n")
+        check("4","host.test",host)
         # Remove the hosts alias to exercise the compressed DNS alias.
         (tmp/"hosts").write_text("")
         check("4","alias.test",host)
@@ -273,6 +413,14 @@ def dns(path,tmp):
         check("4","host.test",host)
         if events!=[("host.test",1,False)]:
             raise SystemExit("unexpected IPv6 nameserver exchange")
+        # A nameserver can name its zone. An unknown zone skips the line.
+        for zone in ("lo","1"):
+            cfg.write_text(f"nameserver {endpoint.replace(']',f'%{zone}]')}\noptions attempts:1 timeout:1\n")
+            check("4","host.test",host)
+        cfg.write_text(f"nameserver {endpoint.replace(']','%absent0]')}\nnameserver {endpoint}\noptions attempts:1 timeout:1\n")
+        check("4","host.test",host)
+        if events!=[("host.test",1,False)]*4:
+            raise SystemExit("unexpected scoped nameserver exchange")
 
 
 def numeric_rows():
@@ -290,6 +438,7 @@ def exercise(root,executable,run,suite=False):
     callers=[("npklibc","npkcee")] if suite else [
         ("npklibc","gcc"),("npklibc","clang"),("glibc","gcc"),("musl","gcc")]
     corpus=b"".join(numeric_rows())
+    compile_c("tests/deny.c",root/"deny","glibc",level)
     for lib,cc in callers:
         with TemporaryDirectory(dir=root) as temp:
             tmp=Path(temp)

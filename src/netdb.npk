@@ -11,6 +11,7 @@ use "./tls.npk".*;
 pub fixed int32:NONAME = -2i32;
 pub fixed int32:AGAIN = -3i32;
 pub fixed int32:BAD_REPLY = -4i32;
+pub fixed int32:NODATA = -5i32;
 pub fixed int32:NO_MEMORY_DB = -10i32;
 pub fixed int32:SYSTEM_DB = -11i32;
 pub fixed int32:INTERRUPTED_DB = -4095i32;
@@ -61,13 +62,45 @@ pub func:system_error = int32(Thread->:self) never fails {
     pass SYSTEM_DB;
 };
 
+// Resolve an interface index or name with a 40-byte Linux ifreq at p.
+pub func:interface = int64(int64:p, int64:name, uint32:index) never fails {
+    drop clear8(p,40i64);
+    wild uint32->:id = #wild_ptr<uint32>(p+16i64);
+    int64:op = 35088i64;
+    if (name != 0i64) {
+        int64:n = raw len8(name);
+        if (n == 0i64 || n >= 16i64) { pass -1i64; }
+        drop copy8(p,name,n);
+        op = 35123i64;
+    } else { id[0i64] = index; }
+    int64:file = sys(41i64,2i64,524290i64,0i64) ?| -1i64;
+    if (file < 0i64) { pass -1i64; }
+    int64:rc = sys(16i64,file,op,p) ?| -1i64;
+    discard(sys(3i64,file) ?| -1i64);
+    if (rc < 0i64) { pass -1i64; }
+    if (name == 0i64) { pass p; }
+    pass id[0i64] => int64;
+};
+
+// A zone is a decimal interface index or the name of an interface.
+pub func:zone_index = int64(int64:p, int64:text) never fails {
+    int64:zone = raw decimal(text,4294967295i64);
+    pass is (zone == -1i64) : raw interface(p,text,0u32) : zone;
+};
+
 // Return a terminated snapshot, zero for an absent file or a negative
 // EAI result. Leave room for a sentinel even on an exact block boundary.
 pub func:snapshot = int64(int64:path, Heap->:h, Thread->:self) never fails {
-    pass raw read_snapshot(path,true,h,self);
+    pass raw read_snapshot(path,true,4194304i64,h,self);
 };
 
-pub func:read_snapshot = int64(int64:path, bool:optional, Heap->:h, Thread->:self) never fails {
+// Block lists make large hosts files common. Accept any up to 1 GiB, so
+// that one cannot hide the other names or localhost.
+pub func:hosts = int64(int64:path, Heap->:h, Thread->:self) never fails {
+    pass raw read_snapshot(path,true,1073741824i64,h,self);
+};
+
+pub func:read_snapshot = int64(int64:path, bool:optional, int64:most, Heap->:h, Thread->:self) never fails {
     int64:file = sys(2i64,path,526336i64,0i64) ?| -1i64;
     if (file < 0i64) {
         if (optional && (self.kernel == 2i32 || self.kernel == 13i32)) { pass 0i64; }
@@ -84,7 +117,7 @@ pub func:read_snapshot = int64(int64:path, bool:optional, Heap->:h, Thread->:sel
         if (n == 0i64) { rc = 0i32; break; }
         used = used+n;
         if (used == cap) {
-            if (cap == 4194304i64) { self.code = 27i32; rc = SYSTEM_DB; break; }
+            if (cap == most) { self.code = 27i32; rc = SYSTEM_DB; break; }
             cap = cap*2i64;
             int64:next = raw c_realloc(buf,cap+1i64,h,@self.code);
             if (next == 0i64) { break; }
@@ -150,7 +183,7 @@ pub func:add_address = bool(Addresses->:set, int32:family, int64:data, uint32:sc
 
 pub func:host_file = int32(int64:path, int64:key, int32:reverse, Addresses->:set,
                            Heap->:h, Thread->:self) never fails {
-    int64:buf = raw snapshot(path,h,self);
+    int64:buf = raw hosts(path,h,self);
     if (buf <= 0i64) { pass buf =>! int32; }
     int64:cursor = buf;
     int64:tmp = set.base+2048i64;
@@ -195,16 +228,14 @@ pub func:protocol = int32(int64:p) never fails {
     pass -1i32;
 };
 
-// A name may have different TCP and UDP ports. An optional result buffer
-// receives the first matching primary name and its alias vector for servent.
-pub func:service_file = int32(int64:path, int64:key, int32:port, int32:kind, Ports->:ports,
-                              int64:out, Heap->:h, Thread->:self) never fails {
-    int64:buf = raw snapshot(path,h,self);
-    if (buf <= 0i64) { pass buf =>! int32; }
-    int64:cursor = buf;
+// Scan the rest of a services file. A name may have different TCP and UDP
+// ports. An optional result buffer receives the first matching record as a
+// servent, for any protocol or the one named by want. Return whether it did.
+pub func:service_scan = bool(int64->:cursor, int64:key, int32:port, int32:kind, int64:want,
+                             Ports->:ports, int64:out) never fails {
     while (true) unbounded {
-        int64:row = raw line(@cursor);
-        if (row == 0i64) { break; }
+        int64:row = raw line(cursor);
+        if (row == 0i64) { pass false; }
         int64:name = raw field(@row);
         int64:spec = raw field(@row);
         if (spec == 0i64) { continue; }
@@ -217,7 +248,8 @@ pub func:service_file = int32(int64:path, int64:key, int32:port, int32:kind, Por
         if (n < 0i64 || (port >= 0i32 && n != (port => int64))) { continue; }
         int64:proto = spec+k+1i64;
         int32:t = raw protocol(proto);
-        if (t < 0i32 || (kind != 0i32 && kind != t)) { continue; }
+        if ((kind != 0i32 && kind != t) || (out == 0i64 && t < 0i32)) { continue; }
+        if (want != 0i64 && (raw c_strcmp(raw octets(proto),raw octets(want))) != 0i32) { continue; }
         if (key != 0i64) {
             int64:rest = row;
             bool:matched = raw same_name(name,key);
@@ -237,7 +269,7 @@ pub func:service_file = int32(int64:path, int64:key, int32:port, int32:kind, Por
             }
             if (!matched) { continue; }
         }
-        if ((raw len8(name)) > 255i64) { continue; }
+        if ((raw len8(name)) > 255i64 || (raw len8(proto)) > 63i64) { continue; }
         if (t == 1i32 && ports.tcp < 0i32) { ports.tcp = n =>! int32; }
         if (t == 2i32 && ports.udp < 0i32) { ports.udp = n =>! int32; }
         if (out != 0i64) {
@@ -245,9 +277,9 @@ pub func:service_file = int32(int64:path, int64:key, int32:port, int32:kind, Por
             entry[0i64] = out+32i64;
             entry[1i64] = out+296i64;
             entry[2i64] = (raw c_htons(n =>! uint16)) => int64;
-            entry[3i64] = out+288i64;
+            entry[3i64] = out+1024i64;
             discard(raw c_strcpy(raw octets(out+32i64),raw octets(name)));
-            drop copy8(out+288i64,proto,4i64);
+            discard(raw c_strcpy(raw octets(out+1024i64),raw octets(proto)));
             int64:pos = out+432i64;
             int64:i = 0i64;
             while (i < 16i64) unbounded {
@@ -261,10 +293,19 @@ pub func:service_file = int32(int64:path, int64:key, int32:port, int32:kind, Por
                 i = i+1i64;
             }
             entry[37i64+i] = 0i64;
-            break;
+            pass true;
         }
-        if (kind != 0i32 || (ports.tcp >= 0i32 && ports.udp >= 0i32)) { break; }
+        if (kind != 0i32 || (ports.tcp >= 0i32 && ports.udp >= 0i32)) { pass false; }
     }
+    pass false;
+};
+
+pub func:service_file = int32(int64:path, int64:key, int32:port, int32:kind, Ports->:ports,
+                              int64:out, Heap->:h, Thread->:self) never fails {
+    int64:buf = raw snapshot(path,h,self);
+    if (buf <= 0i64) { pass buf =>! int32; }
+    int64:cursor = buf;
+    discard(raw service_scan(@cursor,key,port,kind,0i64,ports,out));
     drop dispose(h,buf);
     pass 0i32;
 };

@@ -5,6 +5,9 @@ LOCAL = {"lc_state": 0, "tm": 15, "datebuf": 22, "scratch": 26, "token": 30, "tc
 UNLOCKED = {"fgetc": "getc_unlocked", "fputc": "putc_unlocked",
             "getchar": "getchar_unlocked", "putchar": "putchar_unlocked"}
 
+# Byte offset of stream.Stream.owner. abi.py checks the layout.
+OWNER = 208
+
 # Call arguments that name a live FILE. Lifecycle and flush-all need
 # their own locking inside Nitpick because they can change the list.
 STREAMS = {
@@ -54,7 +57,7 @@ UNGATED = {"strftime", "wcsftime", "strptime",
 def uses_process_gate(name, context):
     # Enumeration cursors and shared process tables use the process-data lock.
     return (("environ" in context and name not in UNGATED) or
-            any(k in context for k in ("pwdb", "grdb", "protodb", "netdb_cur", "htab", "log_state", "intl_state")))
+            any(k in context for k in ("pwdb", "grdb", "hostdb", "servdb", "protodb", "netdb_cur", "htab", "log_state", "intl_state")))
 
 
 def enter(name, context):
@@ -75,13 +78,28 @@ def stream(name, context):
             return None
         print(f"  %file = load ptr, ptr @{standard.pop()}")
         pointer = "%file"
-    print(f"  call void @__npk_stream_lock(ptr {pointer})")
+    # Alone in the process, an unheld stream needs neither lock nor unlock.
+    print(f"""  %st_mt = load atomic i32, ptr getelementptr (i32, ptr @__npk_shared, i64 3) monotonic, align 4
+  %st_wide = zext i32 %st_mt to i64
+  %st_at = getelementptr i8, ptr {pointer}, i64 {OWNER}
+  %st_owner = load atomic i64, ptr %st_at monotonic, align 8
+  %st_any = or i64 %st_wide, %st_owner
+  %st_need = icmp ne i64 %st_any, 0
+  br i1 %st_need, label %st_lock, label %st_held
+st_lock:
+  call void @__npk_stream_lock(ptr {pointer})
+  br label %st_held
+st_held:""")
     return pointer
 
 
 def leave(name, context, pointer):
     if pointer:
-        print(f"  call void @__npk_stream_unlock(ptr {pointer})")
+        print(f"""  br i1 %st_need, label %st_unlock, label %st_free
+st_unlock:
+  call void @__npk_stream_unlock(ptr {pointer})
+  br label %st_free
+st_free:""")
     if name == "setlocale":
         print("  %new_locale = load i64, ptr %lc_state")
         print("  store atomic i64 %new_locale, ptr @process_locale release, align 8")

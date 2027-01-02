@@ -132,16 +132,23 @@ pub func:c_fputws = int32(wild int32->:s, wild Stream->:f, int64:encoding, Heap-
         if ((raw store_units(f,s =>! wild uint8->,count,h,err)) != count) { pass -1i32; }
         pass 0i32;
     }
+    bool:held = raw gather(f, err);
+    bool:ok = raw put_wide(s, f, h, err);
+    if (held && !(raw deliver(f, err))) { ok = false; }
+    pass is (ok) : 0i32 : -1i32;
+};
+
+func:put_wide = bool(wild int32->:s, wild Stream->:f, Heap->:h, Errors->:err) never fails {
     int64:i = 0i64;
     while (s[i] != 0i32) unbounded {
         if (f.policy == 0i64 && f.capacity - f.endpos >= 4i64) {
             uint32:v = s[i] =>! uint32;
             int64:k = raw encoded_length(v,f.encoding == 4i64);
-            if (k < 0i64) { pass raw bad(f,err,84i32); }
+            if (k < 0i64) { discard(raw bad(f,err,84i32)); pass false; }
             drop put_scalar(#wild_ptr<uint8>(f.buf+f.endpos),v,k);
             f.endpos = f.endpos + k;
-        } else if ((raw write_wide(s[i],f,h,err)) == -1i32) { pass -1i32; }
+        } else if ((raw write_wide(s[i],f,h,err)) == -1i32) { pass false; }
         i = i + 1i64;
     }
-    pass 0i32;
+    pass true;
 };
