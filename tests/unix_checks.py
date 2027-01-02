@@ -33,7 +33,7 @@ def binaries(root, name, level, targets):
             flags = ["-fPIE"] if mode=="pie" else ["-fPIC","-ftls-model=initial-exec"]
             # The shared library binds its own hidden file paths. Keep
             # fixture-specific lookups in the two static configurations.
-            if mode=="pie" or name in ("convert","regex","catalogs"):
+            if mode=="pie" or name in ("convert","regex","catalogs","monetary"):
                 flags.append("-DNPK")
             subprocess.run([cc,"-std=c17",*LOCAL,"-fno-builtin","-O2",*flags,"-c",source,"-o",obj],check=True)
             if mode=="pie":
@@ -46,7 +46,7 @@ def binaries(root, name, level, targets):
 def exercise(root, suite=False):
     level = "O2" if suite else root.name
     targets = [("npklibc","npkcee")] if suite else [("npklibc","gcc"),("npklibc","clang")]
-    for name in ("groups","convert","regex","words","catalogs"):
+    for name in ("groups","convert","regex","words","catalogs","monetary"):
         expected = None
         for out in binaries(root,name,level,targets):
             with TemporaryDirectory(dir=root) as tmp:
