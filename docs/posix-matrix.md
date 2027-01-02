@@ -58,7 +58,7 @@ Legacy non-LFS64 aliases and compatibility layers:
 | `vfork` | [unistd.h](../include/unistd.h) | `__NPK_DEFAULT \|\| __NPK_XOPEN(500)` | Safe alias of `fork` preserving split-stack, TLS and `pthread_atfork` invariants |
 | `swab` | [unistd.h](../include/unistd.h) | `__NPK_DEFAULT \|\| __NPK_HAS_XOPEN` | XSI adjacent-byte swapper |
 | `gethostbyname[2]`, `gethostbyaddr`, `h_errno`, `hstrerror` | [netdb.h](../include/netdb.h) | `__NPK_BSD` | Thread-local host buffers |
-| `getserv*`, `getproto*`, `getnet*` | [netdb.h](../include/netdb.h) | POSIX `<netdb.h>` | `/etc/services`, `/etc/protocols` (with core fallback) and `/etc/networks` |
+| `gethostent`, `getserv*`, `getproto*`, `getnet*` and their `set*ent`/`end*ent` calls | [netdb.h](../include/netdb.h) | POSIX `<netdb.h>` | `/etc/hosts`, `/etc/services`, `/etc/protocols` (with core fallback) and `/etc/networks` |
 | `inet_aton`, `inet_network`, `inet_makeaddr`, `inet_netof`, `inet_lnaof` | [arpa/inet.h](../include/arpa/inet.h) | `__NPK_DEFAULT` | Legacy classful IPv4 parsing/formatting |
 | `timerisset`, `timerclear`, `timercmp`, `timeradd`, `timersub` | [sys/time.h](../include/sys/time.h) | `__NPK_BSD` | BSD `struct timeval` arithmetic macros |
 | `setutxent`, `endutxent`, `getutxent`, `getutxid`, `getutxline`, `pututxline` | [utmpx.h](../include/utmpx.h) | XSI `<utmpx.h>` | Empty accounting database matching musl 1.2.5 |

@@ -59,6 +59,12 @@ SIGNATURES = {
         "getservbyname": "addr addr addr:heap current &__npk_dbpaths &dbserv",
         "getservbyport": "addr i32 addr:heap current &__npk_dbpaths &dbserv",
         "hstrerror": "addr i32:&host_errors",
+        "sethostent": "void i32:hostdb heap",
+        "endhostent": "void:hostdb heap",
+        "gethostent": "addr:heap current &__npk_dbpaths hostdb &dbhost",
+        "setservent": "void i32:servdb heap",
+        "endservent": "void:servdb heap",
+        "getservent": "addr:heap current &__npk_dbpaths servdb &dbserv",
         "getprotobyname": "addr addr:heap current &__npk_proto_path &dbproto",
         "getprotobynumber": "addr i32:heap current &__npk_proto_path &dbproto",
         "setprotoent": "void i32:protodb heap",
@@ -1297,7 +1303,7 @@ def emit(unit, ir):
         print("@intl_state = internal global { i64, i64, [96 x i64], i64, [64 x i64] } zeroinitializer")
         db_table("__npk_proto_path", ["/etc/protocols"], 32, "weak hidden")
         db_table("__npk_net_path", ["/etc/networks"], 32, "weak hidden")
-        for name in ("protodb", "netdb_cur"):
+        for name in ("hostdb", "servdb", "protodb", "netdb_cur"):
             print(f"@{name} = internal global {{ i64, i64 }} zeroinitializer")
         print("@dbproto = internal thread_local(initialexec) global [1024 x i8] zeroinitializer, align 8")
         print("@dbnet = internal thread_local(initialexec) global [1024 x i8] zeroinitializer, align 8")
@@ -1324,7 +1330,7 @@ def emit(unit, ir):
         db_table("host_errors", ["Unknown resolver error", "Unknown host", "Temporary lookup failure",
                  "Non-recoverable lookup failure", "No address for host"])
         print("@dbhost = internal thread_local(initialexec) global [1792 x i8] zeroinitializer, align 8")
-        print("@dbserv = internal thread_local(initialexec) global [1024 x i8] zeroinitializer, align 8")
+        print("@dbserv = internal thread_local(initialexec) global [1088 x i8] zeroinitializer, align 8")
         print("@db_herr = internal thread_local(initialexec) global i32 0")
         print("define ptr @__h_errno_location() { ret ptr @db_herr }")
         print("declare void @pthread_exit(ptr) noreturn")

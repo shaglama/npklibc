@@ -1,5 +1,6 @@
-// Each attempt owns one connected, nonblocking socket. A single monotonic
-// deadline covers noise, signal interruptions and fragmented stream I/O.
+// Each question owns one connected, nonblocking socket, so A and AAAA have
+// separate ports and IDs. A single monotonic deadline covers both, with
+// noise, signal interruptions and fragmented stream I/O.
 mod:dns_transport;
 use "./dns_wire.npk".*;
 use "./netdb.npk".*;
@@ -12,13 +13,12 @@ func:millis = int64() never fails {
     pass ts[0i64]*1000i64 + ts[1i64]/1000000i64;
 };
 
-func:wait_for = int32(int64:file, int64:events, int64:deadline, Thread->:self) never fails {
+func:wait_for = int32(wild int64->:files, int64:count, int64:deadline, Thread->:self) never fails {
     while (true) unbounded {
         int64:now = raw millis();
         if (now < 0i64) { pass raw system_error(self); }
         if (now >= deadline) { pass AGAIN; }
-        int64:pfd = file | (events << 32i64);
-        int64:n = sys(4096i64+7i64,@pfd,1i64,deadline-now) ?| -1i64;
+        int64:n = sys(4096i64+7i64,files,count,deadline-now) ?| -1i64;
         if (n > 0i64) { pass 0i32; }
         if (n == 0i64) { pass AGAIN; }
         if (self.kernel == 125i32) { pass INTERRUPTED_DB; }
@@ -32,7 +32,8 @@ func:wait_for = int32(int64:file, int64:events, int64:deadline, Thread->:self) n
 func:transfer = int32(int64:file, int64:p, int64:n, bool:send, int64:deadline, Thread->:self) never fails {
     int64:i = 0i64;
     while (i < n) unbounded {
-        int32:rc = raw wait_for(file,is (send) : 4i64 : 1i64,deadline,self);
+        int64:pfd = file | (is (send) : 17179869184i64 : 4294967296i64);
+        int32:rc = raw wait_for((@pfd) =>! wild int64->,1i64,deadline,self);
         if (rc != 0i32) { pass rc; }
         int64:k = 0i64;
         if (send) { k = sys(44i64,file,p+i,n-i,16384i64,0i64,0i64) ?| -1i64; }
@@ -44,55 +45,119 @@ func:transfer = int32(int64:file, int64:p, int64:n, bool:send, int64:deadline, T
     pass 0i32;
 };
 
-func:exchange = int32(int64:file, int64:server, bool:tcp, int64:deadline,
-                      Question->:q, Addresses->:set, Thread->:self) never fails {
-    int64:len = is ((raw octets(server))[0i64] == 2u8) : 16i64 : 28i64;
-    int64:status = sys(42i64,file,server,len) ?| -1i64;
+// Draw a fresh ID and connect one socket. An address family that this
+// kernel lacks only rules out this server.
+func:start = int32(Question->:q, int64:server, bool:tcp, Thread->:self) never fails {
+    int64:bytes = sys(318i64,q.query,2i64,0i64) ?| -1i64;
+    if (bytes < 0i64) { pass SYSTEM_DB; }
+    if (bytes != 2i64) { pass AGAIN; }
+    int64:family = (raw octets(server))[0i64] => int64;
+    int64:kind = is (tcp) : 1i64 : 2i64;
+    q.file = sys(41i64,family,526336i64 | kind,0i64) ?| -1i64;
+    if (q.file < 0i64) { pass is (self.kernel == 97i32) : AGAIN : SYSTEM_DB; }
+    int64:len = is (family == 2i64) : 16i64 : 28i64;
+    int64:status = sys(42i64,q.file,server,len) ?| -1i64;
     if (status < 0i64 && self.kernel != 115i32) { pass AGAIN; }
-    if (tcp) {
+    if (tcp) { pass 0i32; }
+    int64:sent = sys(44i64,q.file,q.query,q.size,16384i64,0i64,0i64) ?| -1i64;
+    pass is (sent == q.size) : 0i32 : AGAIN;
+};
+
+func:finish = NIL(Question->:q) never fails {
+    if (q.file >= 0i64) { discard(sys(3i64,q.file) ?| -1i64); }
+    q.file = -1i64;
+    pass NIL;
+};
+
+func:stream = int32(Question->:q, int64:server, int64:deadline, Thread->:self) never fails {
+    int32:rc = raw start(q,server,true,self);
+    if (rc == SYSTEM_DB) { pass raw system_error(self); }
+    if (rc == 0i32) {
         drop put16(q.query-2i64,q.size);
-        int32:rc = raw transfer(file,q.query-2i64,q.size+2i64,true,deadline,self);
-        if (rc != 0i32) { pass rc; }
-        rc = raw transfer(file,q.reply,2i64,false,deadline,self);
-        if (rc != 0i32) { pass rc; }
-        int64:n = raw word16(q.reply);
-        rc = raw transfer(file,q.reply,n,false,deadline,self);
-        if (rc != 0i32) { pass rc; }
-        rc = raw parse_reply(q,n,set);
-        if (rc == IGNORE || rc == TRUNCATED) { pass BAD_REPLY; }
-        pass rc;
+        rc = raw transfer(q.file,q.query-2i64,q.size+2i64,true,deadline,self);
     }
-    int64:sent = sys(44i64,file,q.query,q.size,16384i64,0i64,0i64) ?| -1i64;
-    if (sent != q.size) { pass AGAIN; }
+    if (rc == 0i32) { rc = raw transfer(q.file,q.reply,2i64,false,deadline,self); }
+    if (rc == 0i32) {
+        int64:n = raw word16(q.reply);
+        rc = raw transfer(q.file,q.reply,n,false,deadline,self);
+        if (rc == 0i32) { rc = raw parse_reply(q,n); }
+    }
+    drop finish(q);
+    pass is (rc == IGNORE || rc == TRUNCATED) : BAD_REPLY : rc;
+};
+
+func:receive = int32(Question->:q, Thread->:self) never fails {
+    int64:n = sys(0i64,q.file,q.reply,65535i64) ?| -1i64;
+    if (n < 0i64) { pass is (self.kernel == 4i32 || self.kernel == 11i32) : IGNORE : AGAIN; }
+    pass raw parse_reply(q,n);
+};
+
+// Send each waiting question over UDP, then poll for all of the replies.
+// A truncated reply moves its own question to TCP at once.
+func:datagrams = int32(Question[]:all, int64:server, int64:stop_at, Thread->:self) never fails {
+    int64:deadline = stop_at;
     while (true) unbounded {
-        int32:rc = raw wait_for(file,1i64,deadline,self);
+        int64[2]:files = [4294967295i64,4294967295i64];
+        int64:open = 0i64;
+        bool:blocked = false;
+        for (int64:i in 0i64...all.len) {
+            Question->:q = @all[i];
+            if (q.status != WAITING) { continue; }
+            if (q.file < 0i64) {
+                int32:rc = raw start(q,server,false,self);
+                if (rc == AGAIN) { q.status = AGAIN; drop finish(q); continue; }
+                // Without a free descriptor wait for the other reply first.
+                if (rc != 0i32) { blocked = true; continue; }
+            }
+            files[i] = q.file | 4294967296i64;
+            open = open+1i64;
+        }
+        if (open == 0i64) {
+            if (blocked) { pass raw system_error(self); }
+            pass 0i32;
+        }
+        int32:rc = raw wait_for((@files[0i64]) =>! wild int64->,all.len,deadline,self);
         if (rc != 0i32) { pass rc; }
-        int64:n = sys(0i64,file,q.reply,65535i64) ?| -1i64;
-        if (n < 0i64 && (self.kernel == 4i32 || self.kernel == 11i32)) { continue; }
-        if (n < 0i64) { pass AGAIN; }
-        rc = raw parse_reply(q,n,set);
-        if (rc != IGNORE) { pass rc; }
+        for (int64:i in 0i64...all.len) {
+            Question->:q = @all[i];
+            if ((files[i] >> 48i64) == 0i64) { continue; }
+            rc = raw receive(q,self);
+            if (rc == IGNORE) { continue; }
+            drop finish(q);
+            if (rc == TRUNCATED) {
+                rc = raw stream(q,server,stop_at,self);
+                // The other reply may have arrived meanwhile. Look once more.
+                int64:now = raw millis();
+                if (now >= deadline) { deadline = now+1i64; }
+            }
+            if (rc == SYSTEM_DB || rc == INTERRUPTED_DB) { pass rc; }
+            q.status = rc;
+        }
     }
     pass AGAIN;
 };
 
-pub func:request = int32(int64:server, int64:timeout, bool:force_tcp,
-                         Question->:q, Addresses->:set, Thread->:self) never fails {
-    int64:now = raw millis();
-    if (now < 0i64) { pass raw system_error(self); }
-    int64:family = (raw octets(server))[0i64] => int64;
-    bool:tcp = force_tcp;
-    for (int64:i in 0i64...2i64) {
-        int64:bytes = sys(318i64,q.query,2i64,0i64) ?| -1i64;
-        if (bytes < 0i64) { pass raw system_error(self); }
-        if (bytes != 2i64) { pass AGAIN; }
-        int64:kind = is (tcp) : 1i64 : 2i64;
-        int64:file = sys(41i64,family,526336i64 | kind,0i64) ?| -1i64;
-        if (file < 0i64) { pass raw system_error(self); }
-        int32:rc = raw exchange(file,server,tcp,now+timeout,q,set,self);
-        discard(sys(3i64,file) ?| -1i64);
-        if (rc != TRUNCATED) { pass rc; }
-        tcp = true;
+// Ask one server every waiting question. The status of each holds its
+// outcome. The result is zero unless the whole lookup has to stop.
+pub func:request = int32(Question[]:all, int64:server, int64:timeout,
+                         bool:tcp, Thread->:self) never fails {
+    int32:rc = 0i32;
+    if (!tcp) {
+        int64:now = raw millis();
+        if (now < 0i64) { pass raw system_error(self); }
+        rc = raw datagrams(all,server,now+timeout,self);
     }
-    pass BAD_REPLY;
+    for (int64:i in 0i64...all.len) {
+        Question->:q = @all[i];
+        drop finish(q);
+        if (q.status != WAITING) { continue; }
+        q.status = AGAIN;
+        if (tcp) {
+            int64:now = raw millis();
+            if (now < 0i64) { pass raw system_error(self); }
+            q.status = raw stream(q,server,now+timeout,self);
+            if (q.status == SYSTEM_DB || q.status == INTERRUPTED_DB) { pass q.status; }
+        }
+    }
+    pass is (rc == AGAIN) : 0i32 : rc;
 };

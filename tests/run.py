@@ -33,6 +33,7 @@ import thread_checks
 import network_checks
 import message_checks
 import resolver_checks
+import names_checks
 import sqlite_checks
 from cc import compile_c, LOCAL, WARNINGS
 
@@ -69,6 +70,7 @@ iconv_open iconv iconv_close
 regcomp regexec regerror regfree wordexp wordfree
 getaddrinfo freeaddrinfo getnameinfo gai_strerror __npk_dbpaths
 gethostbyname gethostbyname2 gethostbyaddr __h_errno_location hstrerror getservbyname getservbyport
+sethostent gethostent endhostent setservent getservent endservent
 pread pwrite readv writev preadv pwritev preadv2 pwritev2 pread64 pwrite64 preadv64 pwritev64 preadv64v2 pwritev64v2
 sendmsg recvmsg sendmmsg recvmmsg
 htons ntohs htonl ntohl in6addr_any in6addr_loopback inet_pton inet_ntop
@@ -551,6 +553,10 @@ def resolver(root):
     resolver_checks.exercise(root, executable, run)
 
 
+def names(root):
+    names_checks.exercise(root, executable)
+
+
 def messages(root):
     message_checks.exercise(root, executable, run)
 
@@ -658,6 +664,6 @@ def feasibility(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, perf_guards, release, feasibility, profiles, shell, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, perf_guards, release, feasibility, profiles, shell, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, pie, differential, sqlite, resolver, names, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

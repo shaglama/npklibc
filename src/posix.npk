@@ -493,11 +493,79 @@ pub func:c_if_indextoname = wild uint8->(uint32:ifindex, wild uint8->:ifname, Er
     pass ifname;
 };
 
+// List the links through route netlink (RTM_GETLINK). Each row of 24
+// bytes holds an index and a name, until the result size is known.
+func:link_names = int64(Heap->:h, Errors->:err) never fails {
+    int64:file = sys(41i64, 16i64, 524291i64, 0i64) ?| -1i64;
+    if (file < 0i64) { discard(raw failed(err)); pass 0i64; }
+    int64[4]:request = [32i64 | (18i64 << 32i64) | (769i64 << 48i64), 1i64, 0i64, 0i64];
+    int32:code = 0i32;
+    if ((sys(44i64, file, @request[0i64], 32i64, 0i64, 0i64, 0i64) ?| -1i64) < 0i64) { code = err.kernel; }
+    int64:cap = 1536i64;
+    int64:buf = raw c_malloc(32768i64, h, @code);
+    int64:rows = raw c_malloc(cap, h, @code);
+    int64:count = 0i64;
+    bool:done = false;
+    while (!done && code == 0i32) unbounded {
+        int64:n = sys(0i64, file, buf, 32768i64) ?| -1i64;
+        if (n < 0i64) {
+            if (err.kernel != 4i32) { code = err.kernel; }
+            continue;
+        }
+        if (n == 0i64) { code = 5i32; }
+        int64:i = 0i64;
+        while (i + 16i64 <= n && !done && code == 0i32) unbounded {
+            wild uint32->:size = #wild_ptr<uint32>(buf + i);
+            wild uint16->:kind = #wild_ptr<uint16>(buf + i);
+            int64:stop = i + (size[0i64] => int64);
+            if (stop < i + 16i64 || stop > n || kind[2i64] == 2u16) { code = 5i32; break; }
+            done = kind[2i64] == 3u16;
+            int64:at = i + 32i64;
+            while (kind[2i64] == 16u16 && at + 4i64 <= stop) unbounded {
+                wild uint16->:attr = #wild_ptr<uint16>(buf + at);
+                int64:len = attr[0i64] => int64;
+                if (len < 4i64 || at + len > stop) { break; }
+                if (attr[1i64] == 3u16 && len > 4i64 && len <= 20i64) {
+                    if ((count + 1i64) * 24i64 > cap) {
+                        cap = cap * 2i64;
+                        int64:next = raw c_realloc(rows, cap, h, @code);
+                        if (next == 0i64) { break; }
+                        rows = next;
+                    }
+                    wild int64->:row = #wild_ptr<int64>(rows + count * 24i64);
+                    row[0i64] = size[5i64] => int64;
+                    discard(raw c_memcpy(#wild_ptr<uint8>(rows + count * 24i64 + 8i64), #wild_ptr<uint8>(buf + at + 4i64), len - 4i64));
+                    count = count + 1i64;
+                }
+                at = at + ((len + 3i64) & -4i64);
+            }
+            i = (stop + 3i64) & -4i64;
+        }
+    }
+    discard(sys(3i64, file) ?| 0i64);
+    if (buf != 0i64) { drop dispose(h, buf); }
+    int64:names = (count + 1i64) * 16i64;
+    int64:out = 0i64;
+    if (code == 0i32) { out = raw c_malloc(names + count * 16i64, h, @code); }
+    for (int64:i in 0i64...(is (out == 0i64) : 0i64 : count)) {
+        wild int64->:row = #wild_ptr<int64>(rows + i * 24i64);
+        wild int64->:entry = #wild_ptr<int64>(out + i * 16i64);
+        entry[0i64] = row[0i64];
+        entry[1i64] = out + names + i * 16i64;
+        discard(raw c_memcpy(#wild_ptr<uint8>(entry[1i64]), #wild_ptr<uint8>(rows + i * 24i64 + 8i64), 16i64));
+    }
+    if (out != 0i64) { discard(raw c_memset(#wild_ptr<uint8>(out + count * 16i64), 0i32, 16i64)); }
+    if (rows != 0i64) { drop dispose(h, rows); }
+    if (code != 0i32) { err.code = code; }
+    pass out;
+};
+
+// Read /proc/net/dev. A chroot or sandbox may lack it.
 pub func:c_if_nameindex = int64(Heap->:h, Errors->:err) never fails {
     uint8[16]:path = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
     discard(raw c_memcpy((@path[0i64]) =>! wild uint8->, "/proc/net/dev".ptr =>! wild uint8->, 13i64));
     Result<int64>:pfd = sys(257i64, -100i64, @path[0i64], 524288i64, 0i64);
-    if (pfd.is_error) { discard(raw failed(err)); pass 0i64; }
+    if (pfd.is_error) { pass raw link_names(h, err); }
     int64:cap = 4096i64;
     int64:buf = raw c_malloc(cap + 1i64, h, @err.code);
     if (buf == 0i64) { discard(sys(3i64, pfd.value) ?| 0i64); pass 0i64; }
