@@ -57,6 +57,15 @@ func:include_byte = NIL(wild Op->:node, int64:c, int64:flags) never fails {
     pass NIL;
 };
 
+// One end of a range, or -1 for a collating element of several bytes.
+func:element = int64(wild uint8->:s, int64->:at) never fails {
+    int64:i = <-at;
+    bool:single = raw single_element(s,i);
+    if (!single && s[i] == 91u8 && (s[i+1i64] == 46u8 || s[i+1i64] == 61u8)) { pass -1i64; }
+    (<-at) = i+(is (single) : 5i64 : 1i64);
+    pass s[i+(is (single) : 2i64 : 0i64)] => int64;
+};
+
 func:brackets = int32(Program->:p, Builder->:b, wild uint8->:s) never fails {
     drop emit(p,CLASS,0i64);
     wild Op->:node = #wild_ptr<Op>(p.code+(p.count-1i64)*#size_of<Op>());
@@ -81,15 +90,14 @@ func:brackets = int32(Program->:p, Builder->:b, wild uint8->:s) never fails {
             i = i+2i64;
             continue;
         }
-        if (s[i] == 91u8 && (s[i+1i64] == 46u8 || s[i+1i64] == 61u8)) { pass 3i32; }
-        int64:lo = s[i] => int64;
-        i = i+1i64;
+        int64:lo = raw element(s,@i);
         int64:hi = lo;
         if (s[i] == 45u8 && s[i+1i64] != 0u8 && s[i+1i64] != 93u8) {
-            hi = s[i+1i64] => int64;
-            if (lo > hi) { pass 11i32; }
-            i = i+2i64;
+            i = i+1i64;
+            hi = raw element(s,@i);
+            if (hi >= 0i64 && lo > hi) { pass 11i32; }
         }
+        if (lo < 0i64 || hi < 0i64) { pass 3i32; }
         if ((p.flags & 16i64) != 0i64 && hi >= 128i64) { pass 3i32; }
         for (int64:c in lo...(hi+1i64)) { drop include_byte(node,c,p.flags); }
     }

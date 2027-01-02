@@ -252,13 +252,28 @@ pub func:category = bool(wild uint8->:p, int32:c) never fails {
     pass false;
 };
 
+// Whether a collating symbol [.x.] or an equivalence class [=x=] of one
+// character starts here. Each character collates alone in every locale.
+pub func:single_element = bool(wild uint8->:p, int64:i) never fails {
+    pass p[i] == 91u8 && (p[i + 1i64] == 46u8 || p[i + 1i64] == 61u8) && p[i + 2i64] != 0u8 &&
+        p[i + 3i64] == p[i + 1i64] && p[i + 4i64] == 93u8;
+};
+
+// One end of a range, or a single character, in a bracket expression.
+func:bracket_end = uint8(wild uint8->:p, int64->:at, int32:flags) never fails {
+    int64:i = <-at;
+    if (raw single_element(p, i)) { (<-at) = i + 5i64; pass raw fold(p[i + 2i64], flags); }
+    if ((flags & 2i32) == 0i32 && p[i] == 92u8 && p[i + 1i64] != 0u8) { i = i + 1i64; }
+    (<-at) = i + 1i64;
+    pass raw fold(p[i], flags);
+};
+
 func:bracket = bool(wild uint8->:p, int64->:at, uint8:ch, int32:flags) never fails {
     int64:i = <-at;
     bool:negate = p[i] == 33u8 || p[i] == 94u8;
     if (negate) { i = i + 1i64; }
     int64:first = i;
     bool:found = false;
-    bool:esc = (flags & 2i32) == 0i32;
     uint8:c = raw fold(ch, flags);
     while (p[i] != 0u8) unbounded {
         if (p[i] == 93u8 && i != first) { (<-at) = i + 1i64; pass found != negate; }
@@ -271,15 +286,11 @@ func:bracket = bool(wild uint8->:p, int64->:at, uint8:ch, int32:flags) never fai
                 continue;
             }
         }
-        if (esc && p[i] == 92u8 && p[i + 1i64] != 0u8) { i = i + 1i64; }
-        uint8:lo = raw fold(p[i], flags);
-        i = i + 1i64;
+        uint8:lo = raw bracket_end(p, @i, flags);
         uint8:hi = lo;
         if (p[i] == 45u8 && p[i + 1i64] != 0u8 && p[i + 1i64] != 93u8) {
             i = i + 1i64;
-            if (esc && p[i] == 92u8 && p[i + 1i64] != 0u8) { i = i + 1i64; }
-            hi = raw fold(p[i], flags);
-            i = i + 1i64;
+            hi = raw bracket_end(p, @i, flags);
         }
         if (c >= lo && c <= hi) { found = true; }
     }

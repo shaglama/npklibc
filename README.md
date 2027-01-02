@@ -420,7 +420,7 @@ build/demo/hello
 | System | User and group IDs, resource limits, selected `sysconf` queries and terminal modes |
 | Diagnostics | C locale `strerror`, POSIX and GNU `strerror_r`, and `perror` |
 
-Use this with small test programs. Headers are partial. Keep the headers and objects in a private build directory. See the [supported interfaces](roadmap/coverage.md) and [startup and ABI notes](docs/abi.md).
+Programs must be rebuilt against these headers. Keep the headers and objects in a private build directory, and never install over the system library. See the [supported interfaces](roadmap/coverage.md) and [startup and ABI notes](docs/abi.md).
 
 **Recompile callers that use `fpos_t`.** It grew from 8 to 16 bytes so a saved position can hold both the file offset and the conversion state.
 

@@ -1,8 +1,10 @@
-/* Random families, radix-64 text, suboptions, sized copies, terminals and withdrawn names. */
+/* Random families, radix-64 text, suboptions, sized copies, terminals, collating symbols and withdrawn names. */
 #include "check.h"
 #include <ctype.h>
 #include <fcntl.h>
+#include <fnmatch.h>
 #include <pthread.h>
+#include <regex.h>
 #include <signal.h>
 #include <strings.h>
 #include <sys/ioctl.h>
@@ -133,6 +135,33 @@ static void window(void)
     (void)TIOCGWINSZ;
 }
 
+/* [.x.] and [=x=] of one character mean that character (XBD 9.3.5). */
+static void collating(void)
+{
+#ifndef CHECK_MUSL  /* does not support them */
+    static const struct { const char *pattern, *yes, *no; } rows[] = {
+        {"[[.a.]]", "a", ".[]="}, {"[[=a=]]", "a", ".[]="}, {"[[.-.]-0]", "-./0", "1,"}, {"[[.a.]-c]", "abc", "d-."},
+        {"[a-[.c.]]", "abc", "d-."}, {"[[.].]]", "]", ".[a"}, {"[^[.a.]x]", "b.[]", "ax"}, {"[[.[.]]", "[", "]."},
+        {"[[...]]", ".", "[]"}, {"[[=a=]c-d]", "acd", "b="}, {"[[.^.]a]", "^a", "b."},
+    };
+    for (size_t i = 0; i < sizeof rows / sizeof *rows; i++) {
+        regex_t basic, extended;
+        CHECK(!regcomp(&basic, rows[i].pattern, 0) && !regcomp(&extended, rows[i].pattern, REG_EXTENDED));
+        for (int want = 0; want < 2; want++) {
+            for (const char *p = want ? rows[i].yes : rows[i].no; *p; p++) {
+                char text[] = {*p, 0};
+                CHECK((fnmatch(rows[i].pattern, text, 0) == 0) == want);
+                CHECK((regexec(&basic, text, 0, 0, 0) == 0) == want && (regexec(&extended, text, 0, 0, 0) == 0) == want);
+            }
+        }
+        regfree(&basic);
+        regfree(&extended);
+    }
+    regex_t bad;
+    CHECK(regcomp(&bad, "[[.ab.]]", 0) == REG_ECOLLATE && regcomp(&bad, "[[.c.]-a]", 0) == REG_ERANGE);
+#endif
+}
+
 static volatile sig_atomic_t rings;
 static void ring(int signal) { (void)signal; rings++; }
 
@@ -182,6 +211,7 @@ static void withdrawn(void)
 
 int main(void)
 {
+    collating();
     withdrawn();
     rand48();
     additive();
