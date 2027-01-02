@@ -4,6 +4,7 @@
 #include <string.h>
 #include <float.h>
 #include <fenv.h>
+#include <errno.h>
 
 #define CHECK(x) do { if (!(x)) return __LINE__; } while (0)
 #define F(name) name##f
@@ -52,6 +53,57 @@
     CHECK(fwrite(&z,1,n,stdout)==n); \
 } while (0)
 
+#ifdef CHECK_NPK
+#define DOMAIN(e) do { \
+    errno=0; feclearexcept(FE_ALL_EXCEPT); \
+    CHECK(isnan(e) && errno==EDOM && fetestexcept(FE_ALL_EXCEPT)==FE_INVALID); \
+} while (0)
+#define CLEAN(e) do { \
+    errno=0; feclearexcept(FE_ALL_EXCEPT); \
+    CHECK((e) && !errno && !fetestexcept(FE_ALL_EXCEPT)); \
+} while (0)
+#define HARDWARE(fn) do { \
+    volatile long double none=0, one=1, inf=INFINITY, nan=NAN; \
+    DOMAIN(fn(sqrt)(-one)); DOMAIN(fn(sqrt)(-inf)); DOMAIN(fn(fmod)(one,none)); DOMAIN(fn(fmod)(inf,one)); \
+    DOMAIN(fn(remainder)(one,none)); DOMAIN(fn(remainder)(-inf,one)); \
+    CLEAN(isnan(fn(sqrt)(nan)) && signbit(fn(sqrt)(-none)) && fn(sqrt)(inf)==inf && fn(sqrt)(9*one)==3); \
+    CLEAN(isnan(fn(fmod)(nan,none)) && isnan(fn(fmod)(inf,nan)) && fn(fmod)(7*one,-4*one)==3); \
+    CLEAN(isnan(fn(remainder)(one,nan)) && fn(remainder)(7*one,4*one)==-1 && fn(fmod)(one,inf)==1); \
+} while (0)
+
+static int boundaries(void) {
+    int modes[]={FE_TONEAREST,FE_TOWARDZERO,FE_UPWARD,FE_DOWNWARD};
+    HARDWARE(F); HARDWARE(D); HARDWARE(L);
+    /* An exact length is not an inexact or subnormal result. */
+    volatile float a=0xep-150f, b=0xcp-148f;
+    volatile double c=5, d=-12;
+    for (int i=0; i<4; i++) {
+        CHECK(!fesetround(modes[i]));
+        CLEAN(hypotf(a,b)==0x19p-149f && hypot(c,d)==13 && hypotl(c,d)==13 && hypot(c*0x1p-1074,d*0x1p-1074)==13*0x1p-1074);
+    }
+    CHECK(!fesetround(FE_TONEAREST));
+    /* These results are normal, whatever the last correction was. */
+    for (double x=-600; x>-708.3; x-=0x1.9p-5) {
+        errno=0; feclearexcept(FE_ALL_EXCEPT);
+        CHECK(exp(x)>=DBL_MIN && fetestexcept(FE_ALL_EXCEPT)==FE_INEXACT && !errno);
+    }
+    feclearexcept(FE_ALL_EXCEPT);
+    CHECK(exp(-0xa.ea456a662092p+6)>0 && !fetestexcept(FE_UNDERFLOW));
+    /* The x87 unit rejects these encodings as invalid operands. */
+    const unsigned char bad[][10]={{1,0,0,0,0,0,0,0,0x10,0x40},{0,0,0,0,0,0,0,0,0xff,0xbf},{255,255,255,255,255,255,255,127,0xff,0x7f}};
+    for (int i=0; i<3; i++) {
+        long double z=0;
+        memcpy(&z,bad[i],10);
+        long double v[]={expl(z),logl(z),log1pl(z),powl(z,2),powl(3,z),cbrtl(z),hypotl(z,1),sinl(z),tanl(z),asinl(z),atanl(z),
+                         atan2l(z,1),atan2l(1,z),sinhl(z),acoshl(z),atanhl(z),erfcl(z),tgammal(z),lgammal(z),fmal(z,1,1),rintl(z)};
+        for (unsigned k=0; k<sizeof v/sizeof *v; k++) CHECK(isnan(v[k]));
+        CHECK(!feclearexcept(FE_ALL_EXCEPT));
+        CHECK(isnan(acoshl(z)) && fetestexcept(FE_INVALID));
+    }
+    return 0;
+}
+#endif
+
 int main(void) {
     SPECIAL(F, FLT_TRUE_MIN, FLT_MAX);
     SPECIAL(D, DBL_TRUE_MIN, DBL_MAX);
@@ -82,6 +134,8 @@ int main(void) {
     CHECK(sin(0.5)>0 && fetestexcept(FE_DIVBYZERO));
     CHECK(!feclearexcept(FE_ALL_EXCEPT));
     CHECK(cos(DBL_MAX)<1 && !fetestexcept(FE_INVALID|FE_OVERFLOW|FE_UNDERFLOW));
+    int line=boundaries();
+    if (line) return line;
 #endif
     unsigned char record[23];
     int modes[]={FE_TONEAREST,FE_TOWARDZERO,FE_UPWARD,FE_DOWNWARD};

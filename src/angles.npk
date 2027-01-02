@@ -104,14 +104,22 @@ pub func:octant = int128(int128:z, wild int128->:c) never fails {
 
 pub func:inverse = NIL(int64:p, int64:w, Real->:x, int32:op, wild int128->:c, FP->:fp, int32->:err) never fails {
     bool:cosine = op == 14i32;
-    if (x.e < -34i64 || x.m == 0u64) {
+    // pi/2-x still needs the linear term at the full table precision.
+    if (x.e < (is (cosine) : -107i64 : -34i64) || x.m == 0u64) {
         if (cosine) { drop finish_real(p,w,false,c[3i64],0i64,fp,err); }
         else if (x.m != 0u64) { drop finish_real(p,w,x.minus,(raw mant(x))+1i128,x.e,fp,err); }
         pass NIL;
     }
     int128:u = raw qone();
     int128:a = (raw mant(x)) >> ((0i64-x.e) =>! int128);
-    int128:b = raw root(raw mul(u-a,u+a));
+    int128:d = u-a;
+    int128:b = 0i128;
+    if (d != 0i128) {
+        // Keep every bit of a small 1-|x| through the square root.
+        int64:k = raw split(@d);
+        if ((k & 1i64) != 0i64) { d = d+d; k = k-1i64; }
+        b = (raw root(raw mul(d,u+a))) >> ((0i64-k/2i64) =>! int128);
+    }
     int128:angle = 0i128;
     if (a > b) { angle = raw octant(raw ratio(b,a),c); }
     else { angle = raw octant(raw ratio(a,b),c); }

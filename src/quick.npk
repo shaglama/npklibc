@@ -205,6 +205,8 @@ pub func:c_quick = int32(int64:p, int64:b, int32:op, int64:table) never fails {
         v[0i64] = v[0i64]*v[0i64] + y[0i64]*y[0i64];
     } else if (op < 2i32) {
         if (m < (978u64 << 52u64) || m >= 4649368480934526976u64) { pass 0i32; }
+        // Below -600 a correction term can be subnormal though exp(x) is not.
+        if (op == 0i32 && x != m && m > 4648488871632306176u64) { pass 0i32; }
         drop power_two(p,table,v[0i64],0.0f64,op == 1i32);
     } else {
         if (m < (998u64 << 52u64) || m > 4605249457297304856u64) { pass 0i32; }

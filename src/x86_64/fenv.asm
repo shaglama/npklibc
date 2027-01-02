@@ -132,6 +132,9 @@ section .note.GNU-stack noalloc noexec nowrite progbits
 
 ; Exact x87 partial remainders. C2 means the exponents were too far apart
 ; to reduce in one instruction. Leave ST0 live only for long double.
+; A NaN from operands that were both numbers is a domain error.
+%define ERROR_NUMBER 8          ; tls.Thread
+%define EDOM 33
 section .text
 global fmod:function, fmodf:function, fmodl:function
 global remainder:function, remainderf:function, remainderl:function
@@ -180,6 +183,9 @@ reduce:
     test ah, 4
     jnz reduce
     fstp st1
+    fucomi st0, st0
+    jp .nan
+.store:
     cmp esi, 16
     je .done
     cmp esi, 4
@@ -192,15 +198,59 @@ reduce:
     movss xmm0, [rsp-8]
 .done:
     ret
+.nan:
+    cmp esi, 8
+    je .nan64
+    jb .nan32
+    fld tword [rsp+24]
+    fld tword [rsp+8]
+    fucomip st0, st1
+    fstp st0
+    jmp .operands
+.nan64:
+    ucomisd xmm0, xmm1
+    jmp .operands
+.nan32:
+    ucomiss xmm0, xmm1
+.operands:
+    jp .store
+    mov rax, [fs:0]
+    mov dword [rax+ERROR_NUMBER], EDOM
+    jmp .store
 
 global sqrt:function, sqrtf:function, sqrtl:function
 sqrt:
+    movapd xmm1, xmm0
     sqrtsd xmm0, xmm0
+    ucomisd xmm0, xmm0
+    jp .nan
+    ret
+.nan:
+    ucomisd xmm1, xmm1
+    jnp domain
     ret
 sqrtf:
+    movaps xmm1, xmm0
     sqrtss xmm0, xmm0
+    ucomiss xmm0, xmm0
+    jp .nan
+    ret
+.nan:
+    ucomiss xmm1, xmm1
+    jnp domain
     ret
 sqrtl:
     fld tword [rsp+8]
     fsqrt
+    fucomi st0, st0
+    jp .nan
+    ret
+.nan:
+    fld tword [rsp+8]
+    fucomip st0, st0
+    jnp domain
+    ret
+domain:
+    mov rax, [fs:0]
+    mov dword [rax+ERROR_NUMBER], EDOM
     ret

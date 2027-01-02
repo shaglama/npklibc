@@ -79,11 +79,31 @@ def cases(bits, bias, count):
             for e in (-bias-bits, 1-bias-bits, 2-bias-bits, 1-bias, -1, 1, bias, bias+1):
                 v = num(e if name=="exp2" else e*0.6931471805599453)
                 for i in (-2,-1,0,1,2): add(v+i)
+            # Normal results whose correction terms can be subnormal.
+            for _ in range(24): add(num(-rng.uniform(0.94,1)*bias*(1 if name=="exp2" else 0.6931471805599453)))
         if name in ("sin","cos","tan"):
             for j in (0,1,2,12,bits,bias//2,bias):
                 for i in range(-4,5):
                     add(halfpi+j*unit+i)
                     add(-(halfpi+j*unit+i))
+        if name in ("asin","acos"):
+            # The linear term of acos matters far below the point where
+            # asin(x) rounds to x. Next to 1 the result is a small root.
+            for e in range(25,66):
+                for m in (0,unit//3,unit-1,rng.randrange(unit)):
+                    for sign in (1,-1): add(sign*(one-e*unit+m))
+            for k in (*range(1,40),*(rng.randrange(1<<j,2<<j) for j in range(5,bits-1))):
+                add(one-k)
+                add(k-one)
+        if name=="hypot":
+            # Exact lengths, whole and subnormal, stay exact in every mode.
+            for a,b in ((5,12),(8,15),(7,24),(20,21),(9,40)):
+                for e in (0,1,-9,bias-7):
+                    add(num(a)+e*unit,num(b)+e*unit)
+                for k in (1,3,2**9): add(k*a,k*b)
+            for _ in range(24):
+                m,n = rng.randrange(2,1<<(bits//2-1)),rng.randrange(1,1<<(bits//2-1))
+                if m!=n: add(num(abs(m*m-n*n)),num(2*m*n))
         if name=="atan2":
             # A small vertical coordinate still moves the angle away
             # from pi on the negative horizontal axis.
@@ -200,8 +220,10 @@ def check(path, library, count=64):
         for k,r in worst.items():
             steps = "class" if r[0] == float("inf") else r[0]
             w.writerow((*k,counts[k],steps,*r[1:]))
-    bad = [(k,v) for k,v in worst.items() if v[0]>1]
-    print(f"{path} vs MPFR, {len(rows)} results, {len(bad)} groups above one step",flush=True)
+    # Lengths are correctly rounded except by the short binary64 kernel.
+    bad = [(k,v) for k,v in worst.items()
+           if v[0]>(k[0]!="hypot" or k[1:]==("d","nearest") or library!="npklibc")]
+    print(f"{path} vs MPFR, {len(rows)} results, {len(bad)} groups outside bounds",flush=True)
     if library=="npklibc" and bad:
         for k,v in bad[:12]: print(*k,*v,flush=True)
         raise SystemExit(f"{path} outside MPFR bound")

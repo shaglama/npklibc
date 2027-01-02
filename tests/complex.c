@@ -85,6 +85,10 @@ int main(void) {
     CHECK(creal(v)>0.78 && creal(v)<0.79 && cimag(v)==-INFINITY);
     v=cacosh(CMPLX(-INFINITY,-0.0));
     CHECK(creal(v)==INFINITY && cimag(v)<-3);
+    v=cacosh(CMPLX(0,NAN));
+    CHECK(isnan(creal(v)) && fabs(cimag(v))==acos(0));
+    v=cacosh(CMPLX(1,NAN));
+    CHECK(isnan(creal(v)) && isnan(cimag(v)));
     v=csqrt(CMPLX(-INFINITY,NAN));
     CHECK(isnan(creal(v)) && isinf(cimag(v)));
     v=cpow(CMPLX(2,1),CMPLX(2,0));

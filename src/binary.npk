@@ -43,6 +43,8 @@ pub func:unpack = NIL(int64:addr, int64:w, Real->:x) never fails {
     e = e & (2i64 * b + 1i64);
     x.e = e - b;
     if (e == 0i64) { x.e = 1i64 - b; drop normalize(x); }
+    // The x87 unit rejects a clear integer bit here. Act as a signaling NaN.
+    else if (x.m < ONE) { x.e = SPECIAL; x.m = ONE | 1u64; }
     else if (e > 2i64 * b) { x.e = SPECIAL; }
     pass NIL;
 };
