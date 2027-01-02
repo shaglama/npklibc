@@ -15,6 +15,9 @@ typedef struct {
 #define REG_ICASE 2
 #define REG_NEWLINE 4
 #define REG_NOSUB 8
+#if __NPK_DEFAULT || __NPK_POSIX(202405L)
+#define REG_MINIMAL 16
+#endif
 #define REG_NOTBOL 1
 #define REG_NOTEOL 2
 #if __NPK_DEFAULT

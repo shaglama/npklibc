@@ -7,8 +7,8 @@ Generated from [inventory.json](inventory.json) by `scripts/inventory.py`. Every
 | Metric | Count |
 | --- | ---: |
 | Inventoried headers (present / unsupported / open) | 99 (98 / 1 / 0) |
-| Inventoried declarations (tested / unsupported / open) | 4018 (3989 / 29 / 0) |
-| Feature-guarded declarations with isolation checks | 581 |
+| Inventoried declarations (tested / unsupported / open) | 4019 (3990 / 29 / 0) |
+| Feature-guarded declarations with isolation checks | 582 |
 | Exported ABI symbols accounted for (public / private+startup) | 1487 (1399 / 88) |
 | Open items assigned to package 802 (C17 gaps) | 0 |
 | Open items assigned to package 803 (C23 delta) | 0 |
@@ -101,7 +101,7 @@ npklibc owns all 29 ISO C17 headers plus `<stdc-predef.h>` and the C23 headers `
 | `poll.h` | POSIX | npklibc | verified | 15 | 0 | 0 | - | poll, POSIX.1-2024 ppoll and GNU POLLRDHUP |
 | `pthread.h` | POSIX | npklibc | verified | 131 | 4 | 0 | - | Lifecycle, mutex/cond/rwlock/barrier/spin, cancellation, keys, sched; _POSIX_THREAD_PROCESS_SHARED/PRIO_* advertised -1 |
 | `pwd.h` | POSIX | npklibc | verified | 12 | 0 | 0 | - | Local /etc/passwd lookup, enumeration and guarded GNU helpers (local file backend; NSS out of scope) |
-| `regex.h` | POSIX | npklibc | verified | 28 | 0 | 0 | - | BRE/ERE regcomp/regexec/regerror/regfree with UTF-8 byte offsets and BSD REG_STARTEND; no lazy repetition or REG_MINIMAL, and equal-length ties prefer the first alternative |
+| `regex.h` | POSIX | npklibc | verified | 29 | 0 | 0 | - | BRE/ERE regcomp/regexec/regerror/regfree with UTF-8 byte offsets and BSD REG_STARTEND; leftmost-longest subpatterns, shortest repetitions and REG_MINIMAL |
 | `sched.h` | POSIX | npklibc | verified | 38 | 1 | 0 | - | POSIX scheduling policy/priority/RR interval and guarded GNU CPU_SET/affinity |
 | `search.h` | XSI | npklibc | verified | 23 | 0 | 0 | - | XSI queues (insque/remque), linear search (lfind/lsearch), hash tables (hcreate/hdestroy/hsearch) and AVL binary trees (tsearch/tfind/tdelete/twalk/GNU tdestroy) |
 | `semaphore.h` | POSIX | npklibc | verified | 13 | 0 | 0 | - | Unnamed and named POSIX semaphores including POSIX.1-2024 sem_clockwait |

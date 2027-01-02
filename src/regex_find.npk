@@ -1,0 +1,696 @@
+// Match an expression without back-references in two steps. The search
+// follows all threads at once and keeps only where each one started, which
+// gives the leftmost longest span. Then each group is settled inside that
+// span, from left to right: a part takes the longest stretch that the rest
+// still allows, or the shortest if it asks for that.
+mod:regex_find;
+use "./regex_code.npk".*;
+use "./netdb.npk".*;
+use "./bytes.npk".*;
+
+// A thread is an instruction and the start of its match. An expression with
+// shortest repetitions adds two sets of up to 64 exits. An exit is the
+// instruction after such a repetition at one offset. The thread came
+// through the exits in the first set, and passed by those in the second.
+pub struct:Run = {
+    int64:size;                 // bytes of a thread, 16 or 32
+    int64:front; int64:rear; int64:used; int64:next; int64:todo; int64:seen; int64:round;
+    int64:stop;                 // the instruction that ends a match
+    int64:skip;                 // do not end here, or -1
+    int64:begin; int64:endpos;  // the match so far, or -1
+    int64:places; int64:word; uint64:exits;
+    int64:before;               // for each exit, the set that led to it
+};
+// What one round of an expression with shortest repetitions knows about an
+// instruction. Meeting threads share it.
+pub struct:Place = { int64:round; int64:start; uint64:through; uint64:past; int64:exit_round; uint64:bit; int64:read_round; };
+struct:Thread = { int64:pc; int64:start; uint64:through; uint64:past; };
+
+// For every offset of a span the instructions that can still reach its end,
+// one bit each. Long spans keep one block of rows at a time and, for every
+// block, the row that the next one starts with.
+pub struct:View = {
+    int64:low; int64:high; int64:begin; int64:endpos;
+    int64:words; int64:span; int64:base; int64:row;
+    int64:rows; int64:saved; int64:marks; int64:todo; int64:heads;
+    int64:steps;                // known steps between sets of one word
+};
+// What a character makes of a set. stop is 0 for the rows of a view, and
+// one more than the last instruction to follow for threads.
+struct:Step = { uint64:set; int64:ch; int64:stop; uint64:next; };
+fixed int64:STEPS = 64i64;
+// Rows of this many words in all need no blocks.
+fixed int64:DIRECT = 131072i64;
+
+func:words_at = wild int64->(int64:p) never fails { pass #wild_ptr<int64>(p); };
+
+func:allows = bool(View->:v, int64:pc) never fails {
+    wild uint64->:row = #wild_ptr<uint64>(v.row);
+    int64:i = pc-v.low;
+    pass ((row[i >> 6i64] >> ((i & 63i64) =>! uint64)) & 1u64) != 0u64;
+};
+
+pub func:low_bit = int64(uint64:word) never fails {
+    uint64:w = word;
+    int64:n = 0i64;
+    if ((w & 4294967295u64) == 0u64) { n = 32i64; w = w >> 32u64; }
+    if ((w & 65535u64) == 0u64) { n = n+16i64; w = w >> 16u64; }
+    if ((w & 255u64) == 0u64) { n = n+8i64; w = w >> 8u64; }
+    if ((w & 15u64) == 0u64) { n = n+4i64; w = w >> 4u64; }
+    if ((w & 3u64) == 0u64) { n = n+2i64; w = w >> 2u64; }
+    if ((w & 1u64) == 0u64) { n = n+1i64; }
+    pass n;
+};
+
+// Record a match, and return whether it is one.
+func:accept = bool(Run->:r, int64:begin, int64:pos) never fails {
+    if (pos == r.skip || (r.begin >= 0i64 && begin > r.begin)) { pass false; }
+    r.begin = begin;
+    r.endpos = pos;
+    pass true;
+};
+
+// Follow one thread through everything that reads nothing. The first to
+// reach an instruction keeps it, and threads are in the order of their
+// starts.
+func:advance = NIL(Program->:p, Text->:x, Run->:r, View->:v, int64:pos, int64:ch, int64:index) never fails {
+    wild int64->:seen = raw words_at(r.seen);
+    wild int64->:todo = raw words_at(r.todo);
+    wild int64->:front = raw words_at(r.front);
+    wild int64->:rear = raw words_at(r.rear);
+    wild Op->:ops = #wild_ptr<Op>(p.code);
+    int64:begin = front[2i64*index+1i64];
+    if (r.begin >= 0i64 && begin > r.begin) { pass NIL; }
+    int64:pc = front[2i64*index];
+    int64:top = 0i64;
+    while (true) unbounded {
+        if (seen[pc] != r.round && (v.words == 0i64 || (raw allows(v,pc)))) {
+            seen[pc] = r.round;
+            wild Op->:op = (@ops[pc]) =>! wild Op->;
+            int64:k = op.kind;
+            if (pc == r.stop) { discard(raw accept(r,begin,pos)); }
+            else if (k >= CLASS) {
+                if (ch >= 0i64 && (raw matches(op,ch,p.flags))) {
+                    rear[2i64*r.next] = pc+1i64;
+                    rear[2i64*r.next+1i64] = begin;
+                    r.next = r.next+1i64;
+                }
+            }
+            else if (k == JUMP) { pc = pc+op.arg; continue; }
+            else {
+                if (k == SPLIT || k == LOOP) { todo[top] = pc+op.arg; top = top+1i64; }
+                if (k == SAVE || k == SPLIT || k == LOOP || (raw holds(x,k,pos,p.flags))) { pc = pc+1i64; continue; }
+            }
+        }
+        if (top == 0i64) { break; }
+        top = top-1i64;
+        pc = todo[top];
+    }
+    pass NIL;
+};
+
+// Two threads meet, and one match has to rule out both. So keep the exits
+// that both passed by, and those that lead on from one that the other
+// passed by: a match through the later exit came through the earlier too.
+func:passed_by_both = uint64(Run->:r, uint64:a, uint64:b) never fails {
+    wild uint64->:before = #wild_ptr<uint64>(r.before);
+    uint64:both = a & b;
+    uint64:left = a ^ b;
+    while (left != 0u64) unbounded {
+        int64:i = raw low_bit(left);
+        uint64:bit = 1u64 << (i =>! uint64);
+        left = left ^ bit;
+        if ((before[i] & (is ((a & bit) != 0u64) : b : a)) != 0u64) { both = both | bit; }
+    }
+    pass both;
+};
+
+// A thread reaches an instruction. An earlier start decides, and equal ones
+// meet. Look at the instruction again if that changed anything.
+func:arrive = NIL(Run->:r, View->:v, int64:pc, int64:begin, uint64:through, uint64:past) never fails {
+    wild Place->:at = #wild_ptr<Place>(r.places+pc*#size_of<Place>());
+    wild uint64->:todo = #wild_ptr<uint64>(r.todo);
+    if (at.round != r.round) {
+        if (v.words != 0i64 && !(raw allows(v,pc))) { pass NIL; }
+    } else if (begin == at.start) {
+        through = through | at.through;
+        past = raw passed_by_both(r,past,at.past);
+        if (through == at.through && past == at.past) { pass NIL; }
+    } else if (begin > at.start) { pass NIL; }
+    at.round = r.round;
+    at.start = begin;
+    at.through = through;
+    at.past = past;
+    todo[pc >> 6i64] = todo[pc >> 6i64] | (1u64 << ((pc & 63i64) =>! uint64));
+    if ((pc >> 6i64) < r.word) { r.word = pc >> 6i64; }
+    pass NIL;
+};
+
+// The set with the exit to an instruction in this round, or an empty set
+// if 64 exits still matter. Add what its latest thread came through.
+func:exit_to = uint64(Run->:r, int64:pc, uint64:through) never fails {
+    wild Place->:at = #wild_ptr<Place>(r.places+pc*#size_of<Place>());
+    wild uint64->:before = #wild_ptr<uint64>(r.before);
+    if (at.exit_round != r.round) {
+        at.exit_round = r.round;
+        at.bit = (r.exits +% 1u64) & ~r.exits;
+        r.exits = r.exits | at.bit;
+        if (at.bit != 0u64) { before[raw low_bit(at.bit)] = 0u64; }
+    }
+    if (at.bit != 0u64) {
+        int64:i = raw low_bit(at.bit);
+        before[i] = before[i] | through;
+    }
+    pass at.bit;
+};
+
+// An exit matters while one thread came through it and another passed by.
+// Exits that all threads treat alike can share a place in the sets.
+func:forget_exits = NIL(Run->:r) never fails {
+    wild uint64->:before = #wild_ptr<uint64>(r.before);
+    wild Thread->:t = #wild_ptr<Thread>(r.rear);
+    uint64:through = 0u64;
+    uint64:past = 0u64;
+    for (int64:i in 0i64...r.next) { through = through | t[i].through; past = past | t[i].past; }
+    r.exits = through & past;
+    uint64:left = is (r.exits > 4294967295u64) : r.exits : 0u64;
+    while (left != 0u64) unbounded {
+        uint64:bit = left & (0u64 -% left);
+        left = left ^ bit;
+        uint64:alike = left;
+        for (int64:i in 0i64...r.next) {
+            if (alike == 0u64) { break; }
+            alike = alike & (is ((t[i].through & bit) != 0u64) : t[i].through : ~t[i].through);
+            alike = alike & (is ((t[i].past & bit) != 0u64) : t[i].past : ~t[i].past);
+        }
+        left = left & ~alike;
+        r.exits = r.exits & ~alike;
+        if (alike != 0u64) { for (int64:i in 0i64...64i64) { if ((before[i] & alike) != 0u64) { before[i] = before[i] | bit; } } }
+    }
+    for (int64:i in 0i64...r.next) { t[i].through = t[i].through & r.exits; t[i].past = t[i].past & r.exits; }
+    pass NIL;
+};
+
+// One round with shortest repetitions. Instructions go in order, so that
+// threads meet before they move on. Only a LOOP leads back. A match drops
+// the threads that passed by an exit that it came through.
+func:round_shortest = NIL(Program->:p, Text->:x, Run->:r, View->:v, int64:pos, int64:ch) never fails {
+    wild Op->:ops = #wild_ptr<Op>(p.code);
+    wild Place->:places = #wild_ptr<Place>(r.places);
+    wild uint64->:todo = #wild_ptr<uint64>(r.todo);
+    wild int64->:seen = raw words_at(r.seen);
+    wild Thread->:t = #wild_ptr<Thread>(r.front);
+    int64:words = p.count/64i64+1i64;
+    int64:readers = 0i64;
+    r.word = words;
+    for (int64:i in 0i64...r.used) { drop arrive(r,v,t[i].pc,t[i].start,t[i].through,t[i].past); }
+    while (r.word < words) unbounded {
+        uint64:w = todo[r.word];
+        if (w == 0u64) { r.word = r.word+1i64; continue; }
+        todo[r.word] = w & (w -% 1u64);
+        int64:pc = r.word*64i64+(raw low_bit(w));
+        wild Op->:op = (@ops[pc]) =>! wild Op->;
+        wild Place->:at = (@places[pc]) =>! wild Place->;
+        int64:k = op.kind;
+        if (pc == r.stop) { continue; }
+        if (k >= CLASS) {
+            // seen lists the instructions that take the character.
+            if (ch >= 0i64 && at.read_round != r.round && (raw matches(op,ch,p.flags))) {
+                at.read_round = r.round;
+                seen[readers] = pc;
+                readers = readers+1i64;
+            }
+        }
+        else if (k == JUMP) { drop arrive(r,v,pc+op.arg,at.start,at.through,at.past); }
+        else if (k == SPLIT || k == LOOP) {
+            uint64:none = 0u64;
+            uint64:away = none;
+            uint64:next = none;
+            if (op.mask[1i64] != 0u64) {
+                if (k == SPLIT) { away = raw exit_to(r,pc+op.arg,at.through); } else { next = raw exit_to(r,pc+1i64,at.through); }
+            }
+            drop arrive(r,v,pc+1i64,at.start,at.through | next,at.past | away);
+            drop arrive(r,v,pc+op.arg,at.start,at.through | away,at.past | next);
+        }
+        else if (k == SAVE || (raw holds(x,k,pos,p.flags))) { drop arrive(r,v,pc+1i64,at.start,at.through,at.past); }
+    }
+    bool:matched = places[r.stop].round == r.round && (raw accept(r,places[r.stop].start,pos));
+    uint64:through = is (matched) : places[r.stop].through : 0u64;
+    t = #wild_ptr<Thread>(r.rear);
+    for (int64:i in 0i64...readers) {
+        wild Place->:at = (@places[seen[i]]) =>! wild Place->;
+        if ((r.begin >= 0i64 && at.start > r.begin) || (at.past & through) != 0u64) { continue; }
+        t[r.next] = Thread{pc:seen[i]+1i64,start:at.start,through:at.through,past:at.past};
+        r.next = r.next+1i64;
+    }
+    drop forget_exits(r);
+    pass NIL;
+};
+
+// Take one character with all threads. Return the next offset.
+func:round = int64(Program->:p, Text->:x, Run->:r, View->:v, int64:pos) never fails {
+    int64:ch = raw character(x,pos,p.flags);
+    int64:after = pos+x.step;
+    r.round = r.round+1i64;
+    r.next = 0i64;
+    if (r.size == 16i64) { for (int64:i in 0i64...r.used) { drop advance(p,x,r,v,pos,ch,i); } }
+    else { drop round_shortest(p,x,r,v,pos,ch); }
+    int64:prior = r.front;
+    r.front = r.rear;
+    r.rear = prior;
+    r.used = r.next;
+    pass after;
+};
+
+func:start = NIL(Run->:r, int64:pc, int64:pos) never fails {
+    int64:at = r.front+r.used*r.size;
+    drop clear8(at,r.size);
+    wild int64->:t = raw words_at(at);
+    t[0i64] = pc;
+    t[1i64] = pos;
+    r.used = r.used+1i64;
+    pass NIL;
+};
+
+// Find the leftmost longest match, or with brief any match.
+pub func:search = bool(Program->:p, Text->:x, Run->:r, bool:brief) never fails {
+    View:none = View{low:0i64,high:0i64,begin:0i64,endpos:0i64,words:0i64,span:0i64,base:0i64,row:0i64,
+                     rows:0i64,saved:0i64,marks:0i64,todo:0i64,heads:0i64,steps:0i64};
+    wild Op->:ops = #wild_ptr<Op>(p.code);
+    // The initial jump is a split when another top-level branch exists.
+    bool:anchored = ops[0i64].kind == JUMP && ops[1i64].kind == BOL && (p.flags & 4i64) == 0i64;
+    bool:filter = (p.flags & 64i64) != 0i64 && !anchored;
+    uint64[4]:first = ops[p.count].mask;
+    int64:only = ops[p.count].kind;
+    wild uint8->:s = raw octets(x.input);
+    int64:pos = x.begin;
+    r.stop = p.count-1i64;
+    while (pos <= x.endpos) unbounded {
+        if (filter && r.used == 0i64) {
+            // Skip eight bytes at a time while none of them is the only one
+            // that can start a match.
+            while (only >= 0i64 && pos+8i64 <= x.endpos) unbounded {
+                uint64:w = (raw load8(@s[pos])) ^ ((only =>! uint64)*ONES8);
+                if (((w -% ONES8) & ~w & (ONES8 << 7u64)) != 0u64) { break; }
+                pos = pos+8i64;
+            }
+            while (pos < x.endpos && ((first[s[pos] >> 6u8] >> ((s[pos] & 63u8) => uint64)) & 1u64) == 0u64) unbounded {
+                pos = pos+1i64;
+            }
+            if (pos == x.endpos) { break; }
+        }
+        if (r.begin < 0i64 && (!anchored || pos == x.begin)) { drop start(r,0i64,pos); }
+        pos = raw round(p,x,r,@none,pos);
+        if (r.begin >= 0i64 && brief) { pass true; }
+        if (r.used == 0i64 && (anchored || r.begin >= 0i64)) { break; }
+    }
+    pass r.begin >= 0i64;
+};
+
+// Add an instruction to a row, unless it is there.
+func:put = int64(View->:v, wild uint64->:row, int64:pc, int64:top) never fails {
+    int64:i = pc-v.low;
+    uint64:bit = 1u64 << ((i & 63i64) =>! uint64);
+    if ((row[i >> 6i64] & bit) != 0u64) { pass top; }
+    row[i >> 6i64] = row[i >> 6i64] | bit;
+    wild int64->:todo = raw words_at(v.todo);
+    todo[top] = pc;
+    pass top+1i64;
+};
+
+// Add an instruction and all that lead to it without reading.
+func:spread = NIL(Program->:p, Text->:x, View->:v, int64:to, int64:pc, int64:at) never fails {
+    wild uint64->:row = #wild_ptr<uint64>(to);
+    wild int64->:todo = raw words_at(v.todo);
+    wild Op->:ops = #wild_ptr<Op>(p.code);
+    wild int64->:heads = raw words_at(v.heads);
+    wild int64->:others = raw words_at(v.heads+p.count*8i64);
+    int64:top = raw put(v,row,pc,0i64);
+    while (top > 0i64) unbounded {
+        top = top-1i64;
+        int64:i = todo[top];
+        if (i > v.low) {
+            int64:k = ops[i-1i64].kind;
+            if (k < CLASS && k != JUMP && ((k != BOL && k != EOL) || (raw holds(x,k,at,p.flags)))) {
+                top = raw put(v,row,i-1i64,top);
+            }
+        }
+        int64:from = heads[i];
+        while (from >= 0i64) unbounded {
+            if (from >= v.low && from < v.high) { top = raw put(v,row,from,top); }
+            from = others[from];
+        }
+    }
+    pass NIL;
+};
+
+func:clear_row = NIL(int64:at, int64:words) never fails {
+    wild int64->:row = raw words_at(at);
+    for (int64:i in 0i64...words) { row[i] = 0i64; }
+    pass NIL;
+};
+
+// The entry for a step. It is known if it holds the same key.
+func:step_at = wild Step->(View->:v, uint64:set, int64:ch, int64:stop) never fails {
+    uint64:hash = (set ^ ((ch*256i64+stop) =>! uint64)) *% 5871781006564002453u64;
+    pass #wild_ptr<Step>(v.steps+((hash >> 58u64) =>! int64)*#size_of<Step>());
+};
+
+// Anchors depend on the offset. Between the ends of the text none matches,
+// unless lines count.
+func:inside = bool(Program->:p, Text->:x, int64:at) never fails {
+    pass at > x.begin && at < x.endpos && (p.flags & 4i64) == 0i64;
+};
+
+// Compute the rows of a block from its end to its start.
+func:fill = NIL(Program->:p, Text->:x, View->:v, int64:block) never fails {
+    wild Op->:ops = #wild_ptr<Op>(p.code);
+    wild uint8->:s = raw octets(x.input);
+    wild int64->:marks = raw words_at(v.marks);
+    int64:size = v.words*8i64;
+    v.base = v.begin+block*v.span;
+    int64:at = v.endpos;
+    int64:row = v.rows+(at-v.base)*size;
+    if (at-v.base < v.span) {
+        drop clear_row(row,v.words);
+        drop spread(p,x,v,row,v.high,at);
+    } else {
+        at = marks[block];
+        row = v.saved+block*size;
+    }
+    while (at > v.base) unbounded {
+        int64:q = at-1i64;
+        if ((p.flags & 16i64) != 0i64) {
+            while (q > v.begin && at-q < 4i64 && (s[q] & 192u8) == 128u8) decreases q { q = q-1i64; }
+        }
+        if (q < v.base) { break; }
+        int64:ch = raw character(x,q,p.flags);
+        int64:to = v.rows+(q-v.base)*size;
+        wild uint64->:bits = #wild_ptr<uint64>(row);
+        wild uint64->:below = #wild_ptr<uint64>(to);
+        bool:known = v.words == 1i64 && (raw inside(p,x,q));
+        wild Step->:step = raw step_at(v,bits[0i64],ch,0i64);
+        if (known && step.set == bits[0i64] && step.ch == ch && step.stop == 0i64) {
+            below[0i64] = step.next;
+            at = q;
+            row = to;
+            continue;
+        }
+        drop clear_row(to,v.words);
+        for (int64:i in 0i64...v.words) {
+            uint64:w = bits[i];
+            while (w != 0u64) unbounded {
+                int64:pc = v.low+i*64i64+(raw low_bit(w))-1i64;
+                w = w & (w -% 1u64);
+                if (pc < v.low || ops[pc].kind < CLASS) { continue; }
+                if (ch >= 0i64 && (raw matches((@ops[pc]) =>! wild Op->,ch,p.flags))) { drop spread(p,x,v,to,pc,q); }
+            }
+        }
+        if (known) { step[0i64] = Step{set:bits[0i64],ch:ch,stop:0i64,next:below[0i64]}; }
+        at = q;
+        row = to;
+    }
+    if (block > 0i64) {
+        marks[block-1i64] = at;
+        drop copy8(v.saved+(block-1i64)*size,row,size);
+    }
+    pass NIL;
+};
+
+// Words that the rows of a span take.
+func:needed = int64(int64:words, int64:rows, int64->:span) never fails {
+    (<-span) = rows;
+    if (rows <= DIRECT/words) { pass rows*words; }
+    int64:n = 64i64;
+    while (n*n < rows) unbounded { n = n*2i64; }
+    (<-span) = n;
+    int64:blocks = (rows-1i64)/n+1i64;
+    pass (n+blocks)*words+blocks;
+};
+
+func:survey = NIL(Program->:p, Text->:x, View->:v, int64:low, int64:high, int64:begin, int64:endpos) never fails {
+    v.low = low;
+    v.high = high;
+    v.begin = begin;
+    v.endpos = endpos;
+    v.words = (high-low)/64i64+1i64;
+    discard(raw needed(v.words,endpos-begin+1i64,@v.span));
+    int64:blocks = (endpos-begin)/v.span+1i64;
+    v.saved = v.rows+v.span*v.words*8i64;
+    v.marks = v.saved+blocks*v.words*8i64;
+    while (blocks > 0i64) decreases blocks {
+        blocks = blocks-1i64;
+        drop fill(p,x,v,blocks);
+    }
+    v.row = v.rows;
+    // The sets of another part mean something else.
+    if (v.words == 1i64) {
+        wild Step->:step = #wild_ptr<Step>(v.steps);
+        for (int64:i in 0i64...STEPS) { step[i].ch = -2i64; }
+    }
+    pass NIL;
+};
+
+func:bring = NIL(Program->:p, Text->:x, View->:v, int64:pos) never fails {
+    int64:i = pos-v.base;
+    if (i < 0i64 || i >= v.span) {
+        drop fill(p,x,v,(pos-v.begin)/v.span);
+        i = pos-v.base;
+    }
+    v.row = v.rows+i*v.words*8i64;
+    pass NIL;
+};
+
+// The instructions that a set leads to without reading, up to stop.
+func:closure = uint64(Program->:p, Text->:x, View->:v, uint64:set, int64:stop, int64:at) never fails {
+    wild Op->:ops = #wild_ptr<Op>(p.code);
+    uint64:all = set;
+    uint64:left = set;
+    while (left != 0u64) unbounded {
+        int64:pc = v.low+(raw low_bit(left));
+        left = left & (left -% 1u64);
+        if (pc == stop) { continue; }
+        int64:k = ops[pc].kind;
+        if (k >= CLASS || ((k == BOL || k == EOL) && !(raw holds(x,k,at,p.flags)))) { continue; }
+        uint64:more = 0u64;
+        if (k != JUMP) { more = 1u64 << ((pc+1i64-v.low) =>! uint64); }
+        if (k == JUMP || k == SPLIT || k == LOOP) { more = more | (1u64 << ((pc+ops[pc].arg-v.low) =>! uint64)); }
+        more = more & ~all;
+        all = all | more;
+        left = left | more;
+    }
+    pass all;
+};
+
+// As extent below, for the longest part and sets of one word.
+func:short_extent = int64(Program->:p, Text->:x, View->:v, int64:from, int64:stop, int64:at, bool:skip) never fails {
+    wild Op->:ops = #wild_ptr<Op>(p.code);
+    int64:best = at;
+    int64:pos = at;
+    uint64:last = 1u64 << ((stop-v.low) =>! uint64);
+    uint64:set = raw closure(p,x,v,1u64 << ((from-v.low) =>! uint64),stop,at);
+    while (true) unbounded {
+        drop bring(p,x,v,pos);
+        set = set & (#wild_ptr<uint64>(v.row))[0i64];
+        if ((set & last) != 0u64 && !(skip && pos == at)) { best = pos; }
+        set = set & ~last;
+        if (set == 0u64 || pos >= v.endpos) { break; }
+        int64:ch = raw character(x,pos,p.flags);
+        pos = pos+x.step;
+        bool:known = raw inside(p,x,pos);
+        wild Step->:step = raw step_at(v,set,ch,stop+1i64);
+        if (known && step.set == set && step.ch == ch && step.stop == stop+1i64) { set = step.next; continue; }
+        uint64:next = 0u64;
+        uint64:left = set;
+        while (left != 0u64) unbounded {
+            int64:pc = v.low+(raw low_bit(left));
+            left = left & (left -% 1u64);
+            if (ops[pc].kind >= CLASS && (raw matches((@ops[pc]) =>! wild Op->,ch,p.flags))) {
+                next = next | (1u64 << ((pc+1i64-v.low) =>! uint64));
+            }
+        }
+        next = raw closure(p,x,v,next,stop,pos);
+        if (known) { step[0i64] = Step{set:set,ch:ch,stop:stop+1i64,next:next}; }
+        set = next;
+    }
+    pass best;
+};
+
+// Where the part between two instructions ends if it begins at an offset.
+// Every allowed instruction can reach the end of the span, and has to pass
+// stop on the way, so the threads end with the best place to leave. With
+// skip the part may not be empty.
+func:extent = int64(Program->:p, Text->:x, Run->:r, View->:v, int64:from, int64:stop, int64:at, bool:skip) never fails {
+    if (v.words == 1i64 && r.size == 16i64) { pass raw short_extent(p,x,v,from,stop,at,skip); }
+    r.stop = stop;
+    r.skip = is (skip) : at : -1i64;
+    r.begin = -1i64;
+    r.endpos = at;
+    r.used = 0i64;
+    drop start(r,from,at);
+    int64:pos = at;
+    while (r.used > 0i64 && pos <= v.endpos) unbounded {
+        drop bring(p,x,v,pos);
+        pos = raw round(p,x,r,v,pos);
+    }
+    pass r.endpos;
+};
+
+struct:Task = { int64:node; int64:shift; int64:begin; int64:endpos; };
+func:add_task = int64(int64:tasks, int64:count, int64:node, int64:shift, int64:begin, int64:endpos) never fails {
+    wild Task->:t = #wild_ptr<Task>(tasks);
+    t[count] = Task{node:node,shift:shift,begin:begin,endpos:endpos};
+    pass count+1i64;
+};
+
+// Settle the parts of a group whose span is known. Return the new number
+// of tasks.
+func:settle_group = int64(Program->:p, Text->:x, Run->:r, View->:v, int64:nodes, Task->:job, int64:tasks, int64:left,
+                          wild int64->:out, int64:wanted) never fails {
+    wild Node->:n = #wild_ptr<Node>(nodes);
+    int64:count = left;
+    int64:shift = job.shift;
+    int64:at = job.begin;
+    drop survey(p,x,v,n[job.node].start+1i64+shift,n[job.node].stop-1i64+shift,at,job.endpos);
+    int64:b = n[job.node].child;
+    while (n[b].next >= 0i64 && !(raw allows(v,n[b].start+shift))) unbounded { b = n[b].next; }
+    int64:pc = n[b].start+shift;
+    int64:c = n[b].child;
+    // Nothing matters after the last group that was asked for.
+    while (c >= 0i64 && c <= n[b].last) unbounded {
+        int64:first = n[c].start+shift;
+        int64:stop = n[c].stop+shift;
+        if (n[c].group != NONE && n[c].group >= wanted) { break; }
+        wild Op->:ops = #wild_ptr<Op>(p.code);
+        while (pc < first) unbounded {
+            if (ops[pc].kind >= CLASS) {
+                discard(raw character(x,at,p.flags));
+                at = at+x.step;
+            }
+            pc = pc+1i64;
+        }
+        int64:node = c;
+        c = n[c].next;
+        if (first == stop) { continue; }
+        int64:to = job.endpos;
+        if (stop != n[b].stop+shift) { to = raw extent(p,x,r,v,pc,stop,at,false); }
+        pc = stop;
+        if (n[node].group != NONE) {
+            if (n[node].kind == GROUP) {
+                out[2i64*n[node].group] = at;
+                out[2i64*n[node].group+1i64] = to;
+            }
+            if (n[node].kind != GROUP || (n[node].last > n[node].group && n[node].group+1i64 < wanted)) {
+                count = raw add_task(tasks,count,node,shift,at,to);
+            }
+        }
+        at = to;
+    }
+    pass count;
+};
+
+// The first instruction of a round. Rounds past the last copy repeat it.
+func:round_start = int64(wild Node->:n, int64:round) never fails {
+    int64:copies = is (n.high < 0i64) : (is (n.low == 0i64) : 1i64 : n.low) : n.high;
+    int64:c = is (round < copies) : round : copies-1i64;
+    pass n.start+c*n.width+(is (c >= n.low) : c-n.low+1i64 : 0i64);
+};
+
+// Find the last round of a repetition, which is the one that is reported.
+func:settle_rounds = int64(Program->:p, Text->:x, Run->:r, View->:v, int64:nodes, Task->:job, int64:tasks, int64:left,
+                           wild int64->:out, int64:wanted) never fails {
+    wild Node->:all = #wild_ptr<Node>(nodes);
+    wild Node->:n = (@all[job.node]) =>! wild Node->;
+    wild Node->:atom = (@all[n.child]) =>! wild Node->;
+    drop survey(p,x,v,n.start+job.shift,n.stop+job.shift,job.begin,job.endpos);
+    int64:at = job.begin;
+    int64:from = at;
+    int64:round = 0i64;
+    // An empty match is longer than none.
+    if (at == job.endpos && n.low == 0i64 &&
+        (n.shortest || !(raw allows(v,(raw round_start(n,0i64))+job.shift)))) { pass left; }
+    while (true) unbounded {
+        int64:pc = (raw round_start(n,round))+job.shift;
+        bool:optional = round >= n.low && at < job.endpos;
+        from = at;
+        at = raw extent(p,x,r,v,pc,pc+n.width,from,optional);
+        round = round+1i64;
+        if ((round >= n.low && at == job.endpos) || (optional && at == from)) { break; }
+    }
+    out[2i64*atom.group] = from;
+    out[2i64*atom.group+1i64] = at;
+    if (atom.last == atom.group || atom.group+1i64 >= wanted) { pass left; }
+    int64:shift = (raw round_start(n,round-1i64))-(raw round_start(n,0i64))+job.shift;
+    pass raw add_task(tasks,left,n.child,shift,from,at);
+};
+
+// The bytes of workspace for the groups of a match of some length.
+pub func:group_space = int64(Program->:p, int64:length) never fails {
+    wild Op->:ops = #wild_ptr<Op>(p.code);
+    int64:span = 0i64;
+    int64:n = raw needed(p.count/64i64+1i64,length+1i64,@span);
+    // A smaller part can take more if it needs no blocks.
+    if (span <= length && n < DIRECT) { n = DIRECT; }
+    pass (n+p.count+1i64)*8i64+STEPS*#size_of<Step>()+(ops[p.count+1i64].mask[0i64] =>! int64)*#size_of<Task>();
+};
+
+// Read off the groups of a match with one possible path.
+pub func:follow_path = NIL(Program->:p, Text->:x, int64:begin, int64:endpos, wild int64->:out, int64:wanted) never fails {
+    wild Op->:ops = #wild_ptr<Op>(p.code);
+    wild Choice->:choices = #wild_ptr<Choice>(p.code+ops[p.count+1i64].mask[1i64] =>! int64);
+    int64:pc = 0i64;
+    int64:at = begin;
+    while (true) unbounded {
+        wild Op->:op = (@ops[pc]) =>! wild Op->;
+        int64:k = op.kind;
+        if (k >= CLASS) {
+            if ((p.flags & 16i64) == 0i64) { at = at+1i64; }
+            else { discard(raw character(x,at,p.flags)); at = at+x.step; }
+        }
+        else if (k == JUMP) { pc = pc+op.arg; continue; }
+        else if (k == SPLIT || k == LOOP) {
+            wild Choice->:near = (@choices[pc+1i64]) =>! wild Choice->;
+            bool:stay = near.at_end != 0u64;
+            if (at < endpos) {
+                int64:bit = raw bit_of(raw character(x,at,p.flags),p.flags);
+                stay = ((near.set[bit >> 6i64] >> ((bit & 63i64) =>! uint64)) & 1u64) != 0u64;
+            }
+            if (!stay) { pc = pc+op.arg; continue; }
+        }
+        else if (k == SAVE) {
+            if (op.arg < 2i64*wanted) { out[op.arg] = at; }
+            // A group that starts over forgets the groups inside.
+            if ((op.arg & 1i64) == 0i64) {
+                int64:last = op.mask[0i64] =>! int64;
+                if (last >= wanted) { last = wanted-1i64; }
+                for (int64:i in (op.arg+2i64)...(2i64*last+2i64)) { out[i] = -1i64; }
+            }
+        }
+        else if (k == ACCEPT) { break; }
+        pc = pc+1i64;
+    }
+    pass NIL;
+};
+
+// Fill in the first wanted spans of the match in r. Each group and each
+// repetition is settled once, for its last round.
+pub func:find_groups = NIL(Program->:p, Text->:x, Run->:r, int64:space, wild int64->:out, int64:wanted) never fails {
+    wild Op->:ops = #wild_ptr<Op>(p.code);
+    wild Op->:info = (@ops[p.count+1i64]) =>! wild Op->;
+    int64:nodes = p.code+info.kind;
+    wild Node->:n = #wild_ptr<Node>(nodes);
+    int64:tasks = space;
+    int64:steps = tasks+(info.mask[0i64] =>! int64)*#size_of<Task>();
+    int64:todo = steps+STEPS*#size_of<Step>();
+    View:v = View{low:0i64,high:0i64,begin:0i64,endpos:0i64,words:0i64,span:0i64,base:0i64,row:0i64,
+                  rows:todo+(p.count+1i64)*8i64,saved:0i64,marks:0i64,todo:todo,heads:p.code+info.arg,steps:steps};
+    int64:left = raw add_task(tasks,0i64,0i64,0i64,r.begin,r.endpos);
+    while (left > 0i64) unbounded {
+        left = left-1i64;
+        wild Task->:t = #wild_ptr<Task>(tasks);
+        Task:job = t[left];
+        if (n[job.node].kind == GROUP) { left = raw settle_group(p,x,r,@v,nodes,@job,tasks,left,out,wanted); }
+        else { left = raw settle_rounds(p,x,r,@v,nodes,@job,tasks,left,out,wanted); }
+    }
+    pass NIL;
+};

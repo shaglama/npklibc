@@ -59,6 +59,7 @@ fi
 
 # Validate every manifest path stays strictly inside $stage before deleting anything.
 paths_to_remove=()
+declare -A folders=()
 while IFS= read -r line; do
     [[ -n "$line" ]] || continue
     kind="${line%% *}"
@@ -71,6 +72,12 @@ while IFS= read -r line; do
     [[ "$rel" != /* ]] || die "refusing absolute path in manifest: '$rel'"
     [[ "/$rel/" != *"/../"* && "$rel" != ".." && "$rel" != "." ]] \
         || die "refusing traversal path in manifest: '$rel'"
+    folder="$rel"
+    while [[ "$folder" == */* ]]; do
+        folder="${folder%/*}"
+        [[ -n "$folder" ]] || die "corrupt manifest entry '$line'"
+        folders["$folder"]=1
+    done
     if [[ ${#other_versions[@]} -gt 0 ]] && shared_path "$rel"; then
         continue
     fi
@@ -105,14 +112,11 @@ if [[ ${#other_versions[@]} -gt 0 ]]; then
     done
 fi
 
-# Prune empty directories strictly inside $stage (never deleting $stage or unrelated files).
-for sub in "sysroot/$target/$version" "sysroot/$target" "sysroot" \
-           "lib/pkgconfig" "lib" "bin" \
-           "share/npklibc/$version" "share/npklibc" "share"; do
-    dir="$stage/$sub"
-    if [[ -d "$dir" ]]; then
-        find "$dir" -depth -type d -empty -delete 2>/dev/null || true
-    fi
-done
+# Remove the directories that held tracked files, deepest first. rmdir refuses one that
+# still holds anything, and a directory that the package never used is not touched.
+while IFS= read -r folder; do
+    [[ -n "$folder" ]] || continue
+    rmdir "${stage:?}/${folder:?}" 2>/dev/null || true
+done < <(printf '%s\n' "${!folders[@]}" | sort -r)
 
 echo "Uninstalled npklibc $version ($target) from $stage"

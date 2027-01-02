@@ -100,6 +100,13 @@ static int rules(void) {
         CHECK(localtime_r(&at[j],&t));
         CHECK(t.tm_gmtoff==row[i].off[j] && !strcmp(t.tm_zone,row[i].name[j]));
     }
+#ifdef NPK
+    /* Impossible dates make the whole rule unusable, also for tzname. */
+    CHECK(!setenv("TZ","AAA3BBB,M13.1.0,M3.1.0",1));
+    tzset();
+    CHECK(!timezone && !daylight && !strcmp(tzname[0],"UTC") && !strcmp(tzname[1],"UTC"));
+    CHECK(!strcmp(localtime(&at[0])->tm_zone,"UTC"));
+#endif
     /* A failed conversion leaves the caller's fields alone. */
     struct tm t={.tm_year=INT_MAX,.tm_mon=11,.tm_mday=32,.tm_hour=5}, keep=t;
     errno=0;
@@ -215,6 +222,13 @@ int main(void) {
         int dst=stamp>=100 && stamp<200;
         CHECK(localtime_r(&stamp,&t) && t.tm_hour==dst && t.tm_isdst==dst);
     }
+#if defined NPK || defined __GLIBC__
+    /* A caller who insists gets the shift of 1970 in 2024 too. */
+    for (int dst=-1; dst<=1; dst++) {
+        t=(struct tm){.tm_year=124,.tm_mday=1,.tm_isdst=dst};
+        CHECK(mktime(&t)==1704067200L-(dst>0)*3600 && t.tm_isdst==0 && t.tm_hour==(dst>0?23:0));
+    }
+#endif
     CHECK(!unlink("fixture.tz"));
     int line;
     (void)((line=formats()) || (line=inputs()) || (line=rules()) || (line=clocks()));

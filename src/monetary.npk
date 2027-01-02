@@ -164,13 +164,14 @@ func:run_strfmon = int64(wild uint8->:s, int64:max, wild uint8->:fmt, Args->:ap,
         uint8:fill = 32u8;
         bool:no_group = false;
         bool:paren_neg = false;
+        bool:signed = false;
         bool:no_curr = false;
         bool:left_just = false;
         while (true) unbounded {
             uint8:c = fmt[i];
             if (c == 61u8 && fmt[i + 1i64] != 0u8) { fill = fmt[i + 1i64]; i = i + 2i64; }
             else if (c == 94u8) { no_group = true; i = i + 1i64; }
-            else if (c == 43u8) { paren_neg = false; i = i + 1i64; }
+            else if (c == 43u8) { signed = true; i = i + 1i64; }
             else if (c == 40u8) { paren_neg = true; i = i + 1i64; }
             else if (c == 33u8) { no_curr = true; i = i + 1i64; }
             else if (c == 45u8) { left_just = true; i = i + 1i64; }
@@ -192,6 +193,11 @@ func:run_strfmon = int64(wild uint8->:s, int64:max, wild uint8->:fmt, Args->:ap,
         if (width < 0i64) { (<-err) = 7i32; pass -1i64; }
         uint8:spec = fmt[i];
         if (spec != 105u8 && spec != 110u8) { (<-err) = 22i32; pass -1i64; }
+        // A + needs a locale that can tell the signs apart, and excludes (.
+        if (signed && (paren_neg || ((raw str_at(lconv, 8i64))[0i64] == 0u8 && (raw str_at(lconv, 9i64))[0i64] == 0u8))) {
+            (<-err) = 22i32;
+            pass -1i64;
+        }
         i = i + 1i64;
         int64:slot = raw fp_slot(ap);
         if (!(raw format_money(@out, lconv, slot, spec == 105u8, fill, no_group, paren_neg,

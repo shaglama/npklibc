@@ -210,6 +210,36 @@ static void fallbacks(void)
     CHECK(TEXTDOMAIN_MAX>=255-3 && EQ(textdomain(""),"messages"));
 }
 
+/* A catalog found through NLSPATH replaces all others. */
+static void templates(void)
+{
+    CHECK(textdomain("lng") && bindtextdomain("lng","loc") && setlocale(LC_MESSAGES,"pt_BR.UTF-8"));
+    MO("nls/pt_BR.UTF-8.lng",E("hello","full"));
+    MO("nls/lng/pt-BR-UTF-8%.mo",E("hello","parts"));
+    MO("lng",E("hello","here"));
+    store("nls/lng.cat","not a messages object, as catopen may use",41);
+    const char *const cases[][2]={
+        {"none/%L/%N.mo","oi"},{"nls/%N.cat:nls/%L.%N","full"},{"nls/%N/%l-%t-%c%%.mo:nls/%L.%N","parts"},
+        {"%N","here"},{":nls/%L.%N","here"},{"nls/%L.%N:","full"},{"none::nls/%L.%N","here"},{"none:","here"},{"","oi"}
+    };
+    for (size_t i=0;i<COUNT(cases);i++)
+        CHECK(!setenv("NLSPATH",cases[i][0],1) && EQ(gettext("hello"),cases[i][1]));
+    CHECK(!setenv("NLSPATH","nls/%L.%N",1) && !setenv("LANGUAGE","fr",1));
+    CHECK(EQ(gettext("hello"),"full") && EQ(gettext("only"),"only") && EQ(dgettext("pl","hello"),"hello"));
+    /* The category and a locale object select the name. C is never translated. */
+    MO("nls/fr_FR.lng",E("hello","salut"));
+    locale_t fr=newlocale(LC_MESSAGES_MASK,"fr_FR",(locale_t)0);
+    CHECK(fr && EQ(gettext_l("hello",fr),"salut") && EQ(dcgettext("lng","hello",LC_TIME),"hello"));
+    freelocale(fr);
+    CHECK(!setenv("NLSPATH","nls/fr_FR.%N",1) && EQ(gettext("hello"),"salut"));
+    CHECK(setlocale(LC_MESSAGES,"C") && EQ(gettext("hello"),"hello"));
+    CHECK(!unsetenv("NLSPATH") && !unsetenv("LANGUAGE"));
+    /* Binding a directory looks again for a file that was missing. */
+    CHECK(setlocale(LC_MESSAGES,"pt_BR") && bindtextdomain("late","loc") && EQ(dgettext("late","hello"),"hello"));
+    MO("loc/pt/LC_MESSAGES/late.mo",E("hello","atrasado"));
+    CHECK(EQ(dgettext("late","hello"),"hello") && bindtextdomain("late","loc") && EQ(dgettext("late","hello"),"atrasado"));
+}
+
 static void codesets(void)
 {
     MO("loc/de/LC_MESSAGES/l1.mo",E("","Content-Type: text/plain; charset=ISO-8859-1\nPlural-Forms: nplurals=2; plural=n>1;\n"),
@@ -292,6 +322,7 @@ int main(void)
 #endif
 #ifdef NPK
     fallbacks();
+    templates();
     codesets();
     rules();
     damaged();

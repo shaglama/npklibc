@@ -94,10 +94,12 @@ pub func:snapshot = int64(int64:path, Heap->:h, Thread->:self) never fails {
     pass raw read_snapshot(path,true,4194304i64,h,self);
 };
 
-// Block lists make large hosts files common. Accept any up to 1 GiB, so
-// that one cannot hide the other names or localhost.
+// Block lists make large hosts files common, and generated account files
+// can have many users. Accept any up to 1 GiB, so that a long file cannot
+// hide localhost or a user.
+pub fixed int64:LONG_FILE = 1073741824i64;
 pub func:hosts = int64(int64:path, Heap->:h, Thread->:self) never fails {
-    pass raw read_snapshot(path,true,1073741824i64,h,self);
+    pass raw read_snapshot(path,true,LONG_FILE,h,self);
 };
 
 pub func:read_snapshot = int64(int64:path, bool:optional, int64:most, Heap->:h, Thread->:self) never fails {

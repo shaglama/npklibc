@@ -21,7 +21,8 @@ struct:Catalog = { int64:next; int64:path; int64:data; int64:size; bool:big;
 // One slot per string follows each conversion.
 struct:Conversion = { int64:next; int32:codec; int64:cd; };
 // The catalogs to try, in order, for one combination of the lookup keys.
-struct:Route = { int64:next; int64:domain; int64:locale; int64:language; int32:category;
+// language and search hold the values of LANGUAGE and NLSPATH.
+struct:Route = { int64:next; int64:domain; int64:locale; int64:language; int64:search; int32:category;
                  int64:codeset; int32:codec; int64:count; };
 
 func:be32 = uint32(wild uint8->:p, int64:off) never fails {
@@ -102,10 +103,33 @@ func:forget_routes = NIL(IntlState->:st, Heap->:h) never fails {
         int64:next = r.next;
         drop dispose(h, r.domain);
         drop dispose(h, r.language);
+        drop dispose(h, r.search);
         drop dispose(h, st.routes);
         st.routes = next;
     }
     st.route_count = 0i64;
+    pass NIL;
+};
+
+// Look again for files that were missing or damaged.
+func:forget_missing = NIL(IntlState->:st, Heap->:h) never fails {
+    int64:before = 0i64;
+    int64:p = st.catalogs;
+    while (p != 0i64) unbounded {
+        wild Catalog->:c = #wild_ptr<Catalog>(p);
+        int64:next = c.next;
+        if (c.data != 0i64) { before = p; }
+        else {
+            if (before == 0i64) { st.catalogs = next; }
+            else {
+                wild Catalog->:prior = #wild_ptr<Catalog>(before);
+                prior.next = next;
+            }
+            drop dispose(h, c.path);
+            drop dispose(h, p);
+        }
+        p = next;
+    }
     pass NIL;
 };
 
@@ -153,7 +177,11 @@ func:bind = int64(int64:domain, int64:value, bool:codeset, IntlState->:st, Heap-
 pub func:c_bindtextdomain = int64(int64:domain, int64:dirname, IntlState->:st,
                                   int64:default_dir, Heap->:h, Errors->:err) never fails {
     if (domain == 0i64 || (raw octets(domain))[0i64] == 0u8) { pass 0i64; }
-    if (dirname != 0i64) { pass raw bind(domain, dirname, false, st, h, err); }
+    if (dirname != 0i64) {
+        int64:dir = raw bind(domain, dirname, false, st, h, err);
+        if (dir != 0i64) { drop forget_missing(st, h); }
+        pass dir;
+    }
     int64:p = raw find_binding(st, domain);
     if (p == 0i64) { pass default_dir; }
     wild Binding->:b = #wild_ptr<Binding>(p);
@@ -452,10 +480,76 @@ func:add_locale = bool(wild Route->:r, wild int64->:list, int64:path, int64:dir,
     pass true;
 };
 
-// LANGUAGE names come first, then the locale's own name. Names that could
-// leave the directory are skipped.
+// Expand one NLSPATH template, or only measure it when out is zero.
+func:expand_path = int64(int64:out, int64:template, int64:len, int64:name, int64:locale) never fails {
+    wild uint8->:t = raw octets(template);
+    int64:size = raw c_strlen(raw octets(locale));
+    Parts:p = raw split(locale, size);
+    int64:at = 0i64;
+    int64:i = 0i64;
+    if (len == 0i64) { t = "%N".ptr =>! wild uint8->; }
+    int64:stop = is (len == 0i64) : 2i64 : len;
+    while (i < stop) decreases stop - i {
+        int64:from = 0i64;
+        int64:n = 0i64;
+        uint8:c = is (t[i] == 37u8 && i + 1i64 < stop) : t[i + 1i64] : 0u8;
+        if (c == 78u8) { from = name; n = raw c_strlen(raw octets(name)); }
+        else if (c == 76u8) { from = locale; n = size; }
+        else if (c == 108u8) { from = locale; n = p.territory; }
+        else if (c == 116u8 && p.codeset > p.territory) {
+            from = locale + p.territory + 1i64;
+            n = p.codeset - p.territory - 1i64;
+        }
+        else if (c == 99u8 && p.modifier > p.codeset) {
+            from = locale + p.codeset + 1i64;
+            n = p.modifier - p.codeset - 1i64;
+        }
+        else if (c == 0u8 || c == 37u8) {
+            if (out != 0i64) { drop put_byte(out + at, t[i]); }
+            at = at + 1i64;
+        }
+        if (n > 0i64 && out != 0i64) { discard(raw put(out + at, from, n)); }
+        at = at + n;
+        i = i + (is (c == 0u8) : 1i64 : 2i64);
+    }
+    if (out != 0i64) { drop put_byte(out + at, 0u8); }
+    pass at;
+};
+
+// A process with borrowed privileges must not let its caller choose files.
+func:trusted = bool() never fails {
+    pass (sys(102i64) ?| -1i64) == (sys(107i64) ?| -2i64) && (sys(104i64) ?| -1i64) == (sys(108i64) ?| -2i64);
+};
+
+// Look for the first usable catalog of the NLSPATH templates. False means
+// that a file could not be examined.
+func:add_template = bool(wild Route->:r, wild int64->:list, IntlState->:st, Heap->:h, Errors->:err) never fails {
+    int64:t = r.search;
+    while (r.count == 0i64) unbounded {
+        int64:n = raw c_strcspn(raw octets(t), ":\0".ptr =>! wild uint8->);
+        int64:path = raw c_malloc((raw expand_path(0i64, t, n, r.domain, r.locale)) + 1i64, h, @err.code);
+        if (path == 0i64) { pass false; }
+        discard(raw expand_path(path, t, n, r.domain, r.locale));
+        int64:found = raw load_mo(path, st, h, err);
+        drop dispose(h, path);
+        if (found == 0i64) { pass false; }
+        wild Catalog->:c = #wild_ptr<Catalog>(found);
+        if (c.data != 0i64) { list[0i64] = found; r.count = 1i64; }
+        if ((raw octets(t))[n] == 0u8) { break; }
+        t = t + n + 1i64;
+    }
+    pass true;
+};
+
+// A catalog found through NLSPATH is the only one. Otherwise LANGUAGE names
+// come first, then the locale's own name. Names that could leave the
+// directory are skipped.
 func:fill_route = bool(wild Route->:r, wild int64->:list, int64:path, int64:dir, int64:keys,
                        IntlState->:st, Heap->:h, Errors->:err) never fails {
+    if (r.search != 0i64 && (raw trusted())) {
+        if (!(raw add_template(r, list, st, h, err))) { pass false; }
+        if (r.count != 0i64) { pass true; }
+    }
     int64:name = r.language;
     while (name != 0i64) unbounded {
         wild uint8->:s = raw octets(name);
@@ -472,7 +566,7 @@ func:fill_route = bool(wild Route->:r, wild int64->:list, int64:path, int64:dir,
     pass raw add_locale(r, list, path, dir, r.locale, raw c_strlen(raw octets(r.locale)), keys, st, h, err);
 };
 
-func:find_route = int64(int64:domain, int32:category, int64:locale, int64:language, IntlState->:st,
+func:find_route = int64(int64:domain, int32:category, int64:locale, int64:language, int64:search, IntlState->:st,
                         int64:dflt, int64:keys, Heap->:h, Errors->:err) never fails {
     int64:before = 0i64;
     int64:p = st.routes;
@@ -480,7 +574,7 @@ func:find_route = int64(int64:domain, int32:category, int64:locale, int64:langua
         wild Route->:known = #wild_ptr<Route>(p);
         // Locale names have one address each.
         if (known.category == category && known.locale == locale && (raw same(known.domain, domain)) &&
-            (raw same(known.language, language))) {
+            (raw same(known.language, language)) && (raw same(known.search, search))) {
             if (before != 0i64) {
                 wild Route->:prior = #wild_ptr<Route>(before);
                 prior.next = known.next;
@@ -523,6 +617,10 @@ func:find_route = int64(int64:domain, int32:category, int64:locale, int64:langua
         r.language = raw save_text(raw octets(language), h, @err.code);
         ok = ok && r.language != 0i64;
     }
+    if (search != 0i64) {
+        r.search = raw save_text(raw octets(search), h, @err.code);
+        ok = ok && r.search != 0i64;
+    }
     r.category = category;
     r.locale = locale;
     r.codeset = codeset;
@@ -533,6 +631,7 @@ func:find_route = int64(int64:domain, int32:category, int64:locale, int64:langua
     if (!ok) {
         drop dispose(h, r.domain);
         drop dispose(h, r.language);
+        drop dispose(h, r.search);
         drop dispose(h, p);
         pass 0i64;
     }
@@ -588,8 +687,10 @@ pub func:c_message = int64(int64:domain, int64:m1, int64:m2, uint64:n, int32:cat
     if (name == 0i64 || (raw octets(name))[0i64] == 0u8) { name = dflt; }
     int64:language = raw c_getenv(keys, env);
     if (language != 0i64 && (raw octets(language))[0i64] == 0u8) { language = 0i64; }
+    int64:search = raw c_getenv(keys + 32i64, env);
+    if (search != 0i64 && (raw octets(search))[0i64] == 0u8) { search = 0i64; }
     int32:saved = err.code;
-    int64:found = raw find_route(name, category, locale, language, st, dflt, keys, h, err);
+    int64:found = raw find_route(name, category, locale, language, search, st, dflt, keys, h, err);
     int64:answer = 0i64;
     if (found != 0i64) {
         wild Route->:r = #wild_ptr<Route>(found);
@@ -636,42 +737,6 @@ func:open_catalog = int64(int64:path, Heap->:h, Errors->:err) never fails {
     pass cat;
 };
 
-// Expand one NLSPATH template, or only measure it when out is zero.
-func:expand_path = int64(int64:out, int64:template, int64:len, int64:name, int64:locale) never fails {
-    wild uint8->:t = raw octets(template);
-    int64:size = raw c_strlen(raw octets(locale));
-    Parts:p = raw split(locale, size);
-    int64:at = 0i64;
-    int64:i = 0i64;
-    if (len == 0i64) { t = "%N".ptr =>! wild uint8->; }
-    int64:stop = is (len == 0i64) : 2i64 : len;
-    while (i < stop) decreases stop - i {
-        int64:from = 0i64;
-        int64:n = 0i64;
-        uint8:c = is (t[i] == 37u8 && i + 1i64 < stop) : t[i + 1i64] : 0u8;
-        if (c == 78u8) { from = name; n = raw c_strlen(raw octets(name)); }
-        else if (c == 76u8) { from = locale; n = size; }
-        else if (c == 108u8) { from = locale; n = p.territory; }
-        else if (c == 116u8 && p.codeset > p.territory) {
-            from = locale + p.territory + 1i64;
-            n = p.codeset - p.territory - 1i64;
-        }
-        else if (c == 99u8 && p.modifier > p.codeset) {
-            from = locale + p.codeset + 1i64;
-            n = p.modifier - p.codeset - 1i64;
-        }
-        else if (c == 0u8 || c == 37u8) {
-            if (out != 0i64) { drop put_byte(out + at, t[i]); }
-            at = at + 1i64;
-        }
-        if (n > 0i64 && out != 0i64) { discard(raw put(out + at, from, n)); }
-        at = at + n;
-        i = i + (is (c == 0u8) : 1i64 : 2i64);
-    }
-    if (out != 0i64) { drop put_byte(out + at, 0u8); }
-    pass at;
-};
-
 func:search_catalog = int64(int64:templates, int64:name, int64:locale, Heap->:h, Errors->:err) never fails {
     int64:t = templates;
     while (true) unbounded {
@@ -687,11 +752,6 @@ func:search_catalog = int64(int64:templates, int64:name, int64:locale, Heap->:h,
         t = t + n + 1i64;
     }
     pass -1i64;
-};
-
-// A process with borrowed privileges must not let its caller choose files.
-func:trusted = bool() never fails {
-    pass (sys(102i64) ?| -1i64) == (sys(107i64) ?| -2i64) && (sys(104i64) ?| -1i64) == (sys(108i64) ?| -2i64);
 };
 
 pub func:c_catopen_at = int64(int64:name, int32:flag, int64:messages, int64->:env, int64:keys, int64:dflt,

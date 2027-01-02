@@ -116,9 +116,11 @@ def reinstall(work, build):
     check(not list(prefix.glob(".npklibc-install.*")), "reinstall left its staging directory")
     verify_manifest(prefix, VERSION)
     script("uninstall.sh", f"--prefix={prefix}", f"--version={VERSION}")
-    files = {name for name, value in tree(prefix).items() if value}
-    check(files == {"bin/own", f"{SYSROOT}/usr/lib/libown.a", f"{SYSROOT}/usr/include/own/own.h"},
-          f"uninstall kept or removed the wrong files: {files}")
+    # Only the files and folders of other software stay, with the folders around them.
+    kept = {"bin/own", f"{SYSROOT}/usr/lib/libown.a", f"{SYSROOT}/usr/include/own/own.h", "lib/plugins", f"{SYSROOT}/usr/lib/empty"}
+    kept |= {str(folder) for name in kept for folder in Path(name).parents if folder != Path(".")}
+    left = {str(path.relative_to(prefix)) for path in prefix.rglob("*")}
+    check(left == kept, f"uninstall kept or removed the wrong files: {sorted(left ^ kept)}")
 
 
 def spaces_survive(work):

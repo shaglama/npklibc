@@ -1265,7 +1265,7 @@ def emit(unit, ir):
         for struct, shape in {
             "walk.WalkState": ", ".join(["i64"] * 16),
             "words.Words": "i64, i64, i64",
-            "regex.Program": "i64, i64, i64, i64",
+            "regex_code.Program": "i64, i64, i64, i64",
             "accounts.Group": "i64, i64, i32, i64",
             "accounts.Database": "i64, i64",
             "accounts.Entry": "i64, i64, i32, i32, i64, i64, i64",

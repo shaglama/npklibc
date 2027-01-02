@@ -1,0 +1,96 @@
+// The compiled form of a regular expression, shared by the compiler and
+// both matchers. After the last instruction come one that holds the set of
+// possible first bytes and one that locates the tables of groups.
+mod:regex_code;
+use "./netdb.npk".*;
+use "./multibyte.npk".*;
+
+// Program flags: 1..8 as in C, 16 UTF-8, 32 back-references, 64 a set of
+// possible first bytes, 128 tables of groups, 256 shortest repetitions by
+// default, 256 << k reference to group k, ONE_PATH.
+pub struct:Program = { int64:captures; int64:code; int64:count; int64:flags; };
+// Branches are relative, so a repeated part can be copied without fixups.
+pub struct:Op = { int64:kind; int64:arg; uint64[4]:mask; };
+pub fixed int64:DOT = -1i64;
+pub fixed int64:CLASS = -2i64;
+pub fixed int64:BOL = -3i64;
+pub fixed int64:EOL = -4i64;
+pub fixed int64:SAVE = -5i64;
+pub fixed int64:SPLIT = -6i64;
+pub fixed int64:JUMP = -7i64;
+pub fixed int64:ACCEPT = -8i64;
+pub fixed int64:REF = -9i64;
+pub fixed int64:LOOP = -10i64;
+// mask[0] of SPLIT and LOOP names the group whose optional round they start,
+// and mask[1] tells that the repetition prefers the shortest match. It then
+// starts a round only where leaving does not lead to a match. mask[0] of an
+// opening SAVE is the last group inside.
+
+// A group holds branches and a branch holds the groups and repetitions in
+// it, each linked in order. Instructions between them take one character.
+pub struct:Node = {
+    int64:kind;
+    int64:start; int64:stop;    // instructions, with the SAVEs of a group
+    int64:child; int64:next;    // node numbers or -1
+    int64:group; int64:last;    // first and last group inside, NONE without
+    int64:low; int64:high;      // rounds, high -1 without a limit
+    int64:width;                // instructions in one round
+    bool:shortest;
+};
+pub fixed int64:GROUP = 0i64;
+pub fixed int64:BRANCH = 1i64;
+pub fixed int64:REPEAT = 2i64;
+pub fixed int64:NONE = 1073741824i64;
+
+// The next character decides every branch, or the end of the match if that
+// is all that is left. A Choice for each instruction tells which characters
+// and whether the end can come next.
+pub fixed int64:ONE_PATH = 262144i64;
+pub struct:Choice = { uint64[4]:set; uint64:at_end; };
+
+// The bit of a character in a set. In UTF-8 the characters outside ASCII
+// share one.
+pub func:bit_of = int64(int64:v, int64:flags) never fails {
+    pass is ((flags & 16i64) != 0i64 && v > 128i64) : 128i64 : v;
+};
+
+// The text and the length of the latest character.
+pub struct:Text = { int64:begin; int64:endpos; int64:input; int64:flags; int64:step; };
+
+pub func:fold = int64(int64:c, int64:flags) never fails {
+    if ((flags & 2i64) != 0i64 && c >= 65i64 && c <= 90i64) { pass c+32i64; }
+    pass c;
+};
+
+pub func:matches = bool(wild Op->:op, int64:v, int64:flags) never fails {
+    if (op.kind >= 0i64) { pass op.kind == (raw fold(v,flags)); }
+    if (v == 10i64 && (flags & 4i64) != 0i64 && (op.kind == DOT || op.arg != 0i64)) { pass false; }
+    if (op.kind == DOT) { pass v != 0i64; }
+    int64:k = raw fold(v,flags);
+    bool:hit = k < 256i64 && (op.mask[k >> 6i64] & (1u64 << ((k & 63i64) =>! uint64))) != 0u64;
+    pass hit != (op.arg != 0i64);
+};
+
+// -1 at the end and for a malformed sequence.
+pub func:character = int64(Text->:x, int64:at, int64:flags) never fails {
+    x.step = 1i64;
+    if (at == x.endpos) { pass -1i64; }
+    wild uint8->:s = raw octets(x.input+at);
+    if (s[0i64] < 128u8 || (flags & 16i64) == 0i64) { pass s[0i64] => int64; }
+    State:tmp = State{pending:0i32,value:0u32};
+    int32:err = 0i32;
+    int64:n = raw decode_scalar(s,(x.endpos-at) =>! uint64,(@tmp) =>! wild State->,true,@err);
+    if (n < 0i64) { pass -1i64; }
+    x.step = n;
+    pass tmp.value => int64;
+};
+
+// Whether an anchor matches at an offset.
+pub func:holds = bool(Text->:x, int64:kind, int64:at, int64:flags) never fails {
+    wild uint8->:s = raw octets(x.input);
+    bool:lines = (flags & 4i64) != 0i64;
+    if (kind == BOL) {
+        pass (at == x.begin && (x.flags & 1i64) == 0i64) || (lines && at > x.begin && s[at-1i64] == 10u8);
+    }
+    pass (at == x.endpos && (x.flags & 2i64) == 0i64) || (lines && at < x.endpos && s[at] == 10u8);
+};

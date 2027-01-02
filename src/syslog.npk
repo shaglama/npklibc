@@ -196,8 +196,15 @@ pub func:c_vsyslog_at = int64(int32:pri, int64:fmt, Args->:ap, wild uint8->:stam
     wild uint8->:body = #wild_ptr<uint8>(msg_buf);
     while (body_len > 0i64 && body[body_len - 1i64] == 10u8) decreases body_len { body_len = body_len - 1i64; }
 
+    // Without an identifier the tag is the kernel's name for this thread,
+    // which starts as the first 15 bytes of the program's file name.
+    uint8[16]:name = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
     wild uint8->:id = #wild_ptr<uint8>(st.ident);
-    int64:ilen = is (st.ident != 0i64) : raw c_strlen(id) : 0i64;
+    if (st.ident == 0i64) {
+        discard(sys(157i64, 16i64, @name[0i64]) ?| 0i64); // PR_GET_NAME
+        id = (@name[0i64]) =>! wild uint8->;
+    }
+    int64:ilen = raw c_strlen(id);
     // Priority, time, process ID and separators take less than 80 bytes.
     int64:cap = body_len + ilen + 80i64;
     int64:block = raw c_malloc(#size_of<Pending>() + cap, h, @err.code);

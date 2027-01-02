@@ -357,7 +357,10 @@ func:describe = NIL(int64:cache, int64:utc, wild int64->:names, wild int64->:wes
         p = #wild_ptr<uint8>(cache + 8192i64);
         if (!(raw tables(p, header[0i64], @f))) { pass NIL; }
     }
-    bool:rule = (!file || f.footer != 0i64) && (raw read_rule(@p[f.footer], cache, @r));
+    // A rule with impossible dates counts for nothing, as in localtime.
+    Window:scratch = Window{first: BAD, last: 0i64, seconds: 0i64, name: 0i64, dst: 0i64};
+    bool:rule = (!file || f.footer != 0i64) && (raw read_rule(@p[f.footer], cache, @r)) &&
+                (raw posix_zone(@p[f.footer], cache, 0i64, (@scratch) =>! wild Window->));
     if (rule) {
         names[0i64] = cache + 4096i64;
         names[1i64] = cache + (is (r.summer != 0i64) : 4128i64 : 4096i64);
@@ -477,25 +480,38 @@ pub func:c_mktime = int64(wild TM->:t, int64:cache, int64:tzkey, int64->:envp, i
             if (actual.seconds == b.seconds) { stamp = wall - b.seconds; }
         }
     }
-    // The caller can name the other side of daylight saving time. Apply
-    // the nearest such offset that the zone uses within a year.
+    // The caller can name the other side of daylight saving time. Use the
+    // nearest standard time, or add the nearest shift that the zone ever
+    // makes to the standard time in effect.
     if (t.dst >= 0i32) {
         bool:summer = t.dst > 0i32;
         drop zone_at(cache, utc, stamp, @a);
         wild Window->:w = raw window(cache);
         int64:before = w.first;
         int64:after = w.last;
-        for (int64:i in 0i64...8i64) {
-            if ((a.dst != 0i32) == summer) { stamp = wall - a.seconds; break; }
-            bool:past = before > stamp - 31622400i64;
-            bool:future = after < stamp + 31622400i64;
+        int64:offset = a.seconds;
+        // The offsets in use just inside both ends, and beside the last step.
+        int64:earlier = offset;
+        int64:later = offset;
+        int64:beside = offset;
+        for (int64:i in 0i64...64i64) {
+            if ((a.dst != 0i32) == summer) {
+                stamp = wall - (is (summer) : offset + a.seconds - beside : a.seconds);
+                break;
+            }
+            bool:past = before != BAD;
+            bool:future = after != 9223372036854775807i64;
             if (!past && !future) { break; }
             if (past && (!future || stamp - before < after - stamp)) {
                 drop zone_at(cache, utc, before - 1i64, @a);
                 before = w.first;
+                beside = earlier;
+                earlier = a.seconds;
             } else {
                 drop zone_at(cache, utc, after, @a);
                 after = w.last;
+                beside = later;
+                later = a.seconds;
             }
         }
     }
