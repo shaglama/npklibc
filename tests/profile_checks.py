@@ -48,6 +48,17 @@ def compiler_supports_c23(cc):
     return p.returncode == 0 and "OK" in p.stdout
 
 
+def compiler_predeclares_nullptr_t(cc):
+    # GCC 13 (PR 111703) pre-declares nullptr_t inside cc1 even in strict -std=c17
+    # with no headers included; GCC 14+, Clang 20 and npkcee do not.
+    if cc == "npkcee":
+        cmd = [cc, "-std=c17", "-ffreestanding", "-nostdinc", "-c", "-o", "/dev/null", "-x", "c", "-"]
+    else:
+        cmd = [cc, "-std=c17", "-nostdinc", "-fsyntax-only", "-x", "c", "-"]
+    p = subprocess.run(cmd, input="extern int nullptr_t;\n", text=True, capture_output=True)
+    return p.returncode != 0
+
+
 def compile_stdin(cc, flags, source, label):
     if cc == "npkcee":
         cmd = [cc, *flags, "-ffreestanding", "-fno-builtin", "-nostdinc", "-Iinclude", "-c", "-o", "/dev/null", "-x", "c", "-"]
@@ -258,8 +269,9 @@ def check_negative_isolation(data, compilers):
 
     jobs = []
     has_c23 = {cc: compiler_supports_c23(cc) for cc in compilers}
+    predecl_nullptr = {cc: compiler_predeclares_nullptr_t(cc) for cc in compilers}
     for (hp, hdr), items in sorted(hidden.items()):
-        cc_order = [cc for cc in ("clang", "npkcee", "gcc") if cc in compilers] if hp == "c23" else list(compilers)
+        cc_order = [cc for cc in ("clang", "npkcee", "gcc") if cc in compilers] if (hp == "c23" or hdr == "stddef.h") else list(compilers)
         for cc in cc_order:
             if hp == "c23" and not has_c23[cc]:
                 continue
@@ -269,6 +281,8 @@ def check_negative_isolation(data, compilers):
             for d in items:
                 name, kind = d["name"], d["kind"]
                 if (name, kind) in seen:
+                    continue
+                if name == "nullptr_t" and predecl_nullptr[cc]:
                     continue
                 seen.add((name, kind))
                 if kind == "macro":
@@ -531,8 +545,14 @@ def check_c23_negative_compile(compilers):
         if p.returncode == 0:
             raise SystemExit(f"negative compile check unexpectedly succeeded ({cc} {std}: {label})")
 
+    predecl_nullptr = {cc: compiler_predeclares_nullptr_t(cc) for cc in compilers}
     jobs = [(cc, "c23", label, src) for cc in c23_compilers for label, src in c23_cases]
-    jobs += [(cc, "c17", label, src) for cc in compilers for label, src in c17_cases]
+    jobs += [
+        (cc, "c17", label, src)
+        for cc in compilers
+        for label, src in c17_cases
+        if not (label == "c17 rejects nullptr_t" and predecl_nullptr[cc])
+    ]
     with ThreadPoolExecutor(max_workers=4) as pool:
         for _ in pool.map(must_fail, jobs):
             pass
