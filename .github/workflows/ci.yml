@@ -37,5 +37,279 @@ jobs:
           key: npklibc-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
       - name: Set up pinned tools
         run: .github/ci/setup-tools.sh
-      - name: Verify npklibc
-        run: scripts/test.sh
+      - name: Verify 20 deliberate Package 804 faults
+        run: |
+          set -euo pipefail
+          source scripts/common.sh
+          scripts/build.sh -O0
+          python3 - <<'PY'
+          #!/usr/bin/env python3
+          """Run 20 deliberate Package 804 faults and emit deterministic FAULT/DIAG lines."""
+          import os
+          from pathlib import Path
+          import shutil
+          import subprocess
+          import sys
+          from tempfile import TemporaryDirectory
+
+          ROOT = Path.cwd()
+          sys.path.insert(0, str(ROOT / "scripts"))
+          sys.path.insert(0, str(ROOT / "tests"))
+
+          import module_checks
+          from cc import compile_c
+          from loader_checks import program
+
+          ENV_CLEAN = dict(os.environ, LC_ALL="C", TZ="UTC")
+          OUT_O0 = ROOT / "build/O0"
+          OBJECTS = [
+              "bytes", "strings", "ctype", "io", "net", "core", "language",
+              "numbers", "util", "finish", "pthreads", "math", "real_input", "trans", "advanced",
+          ]
+          FLOOR = ["floor", "fenv", "thread_entry"]
+
+
+          def rebuild_unit_o0(unit, build_shared=False):
+              stem = OUT_O0 / unit
+              subprocess.run(
+                  [str(ROOT / ".tools/npk/npkc"), f"src/{unit}.npk", "--extra-picky=no-wildx", "-o", f"{stem}.ll"],
+                  check=True, env=ENV_CLEAN,
+              )
+              abi = subprocess.check_output(
+                  [sys.executable, "scripts/abi.py", unit, f"{stem}.ll"],
+                  text=True, env=ENV_CLEAN,
+              )
+              Path(f"{stem}.abi.ll").write_text(abi)
+              subprocess.run(
+                  ["llvm-link", "--only-needed", "--internalize", f"{stem}.abi.ll", f"{stem}.ll", "-o", f"{stem}.bc"],
+                  check=True, env=ENV_CLEAN,
+              )
+              subprocess.run(
+                  ["opt", "-O0", "-disable-simplify-libcalls", "-verify-each", f"{stem}.bc", "-o", f"{stem}.opt.bc"],
+                  check=True, env=ENV_CLEAN,
+              )
+              subprocess.run(
+                  ["llc", "-O0", "-filetype=obj", "-relocation-model=static", "-function-sections",
+                   f"{stem}.opt.bc", "-o", f"{stem}.o"],
+                  check=True, env=ENV_CLEAN,
+              )
+              if build_shared:
+                  subprocess.run(
+                      ["llc", "-O0", "-filetype=obj", "-relocation-model=pic", "-function-sections",
+                       f"{stem}.opt.bc", "-o", str(OUT_O0 / "pic" / f"{unit}.o")],
+                      check=True, env=ENV_CLEAN,
+                  )
+                  shared = ["-shared", "-Bsymbolic", "-z", "text", "-z", "now", "-z", "relro"]
+                  pic_objs = [str(OUT_O0 / "pic" / f"{u}.o") for u in OBJECTS]
+                  floor_objs = [str(OUT_O0 / f"{u}.o") for u in FLOOR]
+                  subprocess.run(
+                      ["ld.lld", *shared, "--hash-style=both", "-soname", "libnpkc.so.1",
+                       "-o", str(OUT_O0 / "libnpkc.so.1"), *pic_objs, *floor_objs],
+                      check=True, env=ENV_CLEAN,
+                  )
+              else:
+                  ar_path = OUT_O0 / "libc.a"
+                  if ar_path.exists():
+                      ar_path.unlink()
+                  objs = [str(OUT_O0 / f"{u}.o") for u in OBJECTS]
+                  floor_objs = [str(OUT_O0 / f"{u}.o") for u in FLOOR]
+                  subprocess.run(["ar", "rcsD", str(ar_path), *objs, *floor_objs], check=True, env=ENV_CLEAN)
+
+
+          def last_diag(p):
+              lines = [ln.strip() for ln in (p.stderr or "").splitlines() if ln.strip()]
+              if not lines:
+                  lines = [ln.strip() for ln in (p.stdout or "").splitlines() if ln.strip()]
+              return lines[-1] if lines else f"exit {p.returncode}"
+
+
+          def run_inventory_fault():
+              p = subprocess.run([sys.executable, "scripts/inventory.py"], capture_output=True, text=True, env=ENV_CLEAN)
+              assert p.returncode != 0, "expected scripts/inventory.py failure"
+              return last_diag(p)
+
+
+          def run_isolation_fault():
+              code = (
+                  "import sys; sys.path.insert(0, 'scripts'); sys.path.insert(0, 'tests'); "
+                  "import inventory, profile_checks; "
+                  "data = inventory.load_inventory(); "
+                  "profile_checks.check_negative_isolation(data, ('clang',))"
+              )
+              p = subprocess.run([sys.executable, "-c", code], capture_output=True, text=True, env=ENV_CLEAN)
+              assert p.returncode != 0, "expected profile_checks isolation failure"
+              return last_diag(p)
+
+
+          def run_posix_options_fault():
+              out = OUT_O0 / "posix_options-fault"
+              compile_c("tests/posix_options.c", out, "npklibc", "O0", cc="clang")
+              with TemporaryDirectory(dir=OUT_O0) as tmp:
+                  p = subprocess.run(
+                      [str(out.absolute())],
+                      capture_output=True, text=True, timeout=30,
+                      env={"PATH": "/usr/bin:/bin", "TMPDIR": tmp, "LC_ALL": "C"},
+                  )
+              assert p.returncode != 0, "expected posix_options failure"
+              return last_diag(p)
+
+
+          def run_module_dladdr_fault():
+              out = OUT_O0 / "fault-modules"
+              if out.exists():
+                  shutil.rmtree(out)
+              out.mkdir(parents=True)
+              module_checks.plugins(out, "clang", "ld.lld")
+              app = out / "driver"
+              program(OUT_O0, "ld.lld", app,
+                      module_checks.obj(out, "clang", Path("tests/modules/main.c"), "driver", "-DNPK"),
+                      search="$ORIGIN:$ORIGIN/..", flags=["-E"])
+              p = subprocess.run([str(app.absolute()), "run"], cwd=out, capture_output=True, text=True, timeout=30, env=ENV_CLEAN)
+              shutil.rmtree(out)
+              assert p.returncode != 0, "expected shared module dladdr failure"
+              return f"rc={p.returncode} out={p.stdout.strip()}"
+
+
+          def replace_once(path, old, new):
+              txt = Path(path).read_text()
+              assert txt.count(old) == 1, f"{path}: expected 1 match for {old!r}, got {txt.count(old)}"
+              Path(path).write_text(txt.replace(old, new, 1))
+
+
+          # Each entry: (label, target_file_or_None, kind, mutator)
+          # kind: 'inventory', 'isolation', 'core', 'pthreads_shared'
+          FAULTS = [
+              ("inventory: unsupported header missing rationale", "roadmap/inventory.json", "inventory",
+               lambda: replace_once("roadmap/inventory.json",
+                                    '"rationale": "External libgdbm-compat on Linux; omitted by both glibc 2.43 and musl 1.2.5", ',
+                                    "")),
+
+              ("inventory: unsupported header present on disk", "include/ndbm.h", "inventory",
+               lambda: Path("include/ndbm.h").write_text("/* fault */\n")),
+
+              ("isolation: open64 leaks without __NPK_LFS64 guard", "include/fcntl.h", "isolation",
+               lambda: replace_once("include/fcntl.h", "#if __NPK_LFS64\nint open64", "#if 1\nint open64")),
+
+              ("isolation: optreset leaks without __NPK_BSD guard", "include/getopt.h", "isolation",
+               lambda: replace_once("include/getopt.h", "#if __NPK_BSD\nextern int optreset;", "#if 1\nextern int optreset;")),
+
+              ("isolation: GLOB_NOMAGIC leaks without __NPK_BSD guard", "include/glob.h", "isolation",
+               lambda: replace_once("include/glob.h", "#if __NPK_BSD\n#define GLOB_PERIOD", "#if 1\n#define GLOB_PERIOD")),
+
+              ("isolation: dladdr leaks without __NPK_GNU guard", "include/dlfcn.h", "isolation",
+               lambda: (replace_once("include/dlfcn.h", "#if __NPK_GNU\n#define RTLD_NOLOAD", "#if 1\n#define RTLD_NOLOAD"),
+                        replace_once("include/dlfcn.h", "#if __NPK_GNU\nint dladdr", "#if 1\nint dladdr"))),
+
+              ("isolation: strverscmp leaks without __NPK_GNU guard", "include/string.h", "isolation",
+               lambda: replace_once("include/string.h", "#if __NPK_GNU\nvoid *mempcpy", "#if 1\nvoid *mempcpy")),
+
+              ("isolation: posix_close leaks without POSIX 2024 guard", "include/unistd.h", "isolation",
+               lambda: replace_once("include/unistd.h",
+                                    "#if __NPK_GNU || __NPK_POSIX(202405L) || __NPK_XOPEN(800)\n#define POSIX_CLOSE_RESTART",
+                                    "#if 1\n#define POSIX_CLOSE_RESTART")),
+
+              ("option groups: sysconf(_SC_VERSION) returns 200809 instead of 202405", "src/resources.npk", "core",
+               lambda: replace_once("src/resources.npk",
+                                    "key == 235i32 || key == 236i32) { pass 202405i64; }",
+                                    "key == 235i32 || key == 236i32) { pass 200809i64; }")),
+
+              ("option groups: unsupported _SC_XOPEN_CRYPT clobbers errno", "src/resources.npk", "core",
+               lambda: replace_once("src/resources.npk",
+                                    "key == 92i32 || key == 165i32) { pass -1i64; }",
+                                    "key == 92i32 || key == 165i32) { err.code = 22i32; pass -1i64; }")),
+
+              ("posix_devctl: clobbers errno on kernel error", "src/posix.npk", "core",
+               lambda: replace_once("src/posix.npk",
+                                    "Result<int64>:r = sys(16i64, file, req, data);\n    if (r.is_error) { pass err.kernel; }",
+                                    "Result<int64>:r = sys(16i64, file, req, data);\n    if (r.is_error) { err.code = err.kernel; pass err.kernel; }")),
+
+              ("spawn: skip posix_spawn_file_actions_addchdir chdir syscall", "src/spawn.npk", "core",
+               lambda: replace_once("src/spawn.npk",
+                                    "if ((sys(80i64, node.path) ?| -1i64) < 0i64) { pass err.kernel; }",
+                                    "if (false) { pass err.kernel; }")),
+
+              ("glob: omit GLOB_NOCHECK bit on non-magic GLOB_NOMAGIC", "src/expand.npk", "core",
+               lambda: replace_once("src/expand.npk",
+                                    "if ((flags & 2048i32) != 0i32) { eff = eff | 16i32; } // GLOB_NOMAGIC without wildcards",
+                                    "if (false) { eff = eff | 16i32; } // fault")),
+
+              ("dladdr: fail symbol lookup in shared runtime", "src/modules.npk", "pthreads_shared",
+               lambda: replace_once("src/modules.npk",
+                                    "pub func:c_dladdr = int32(int64:addr, wild int64->:out, wild Thread->:t, Image->:image) never fails {",
+                                    "pub func:c_dladdr = int32(int64:addr, wild int64->:out, wild Thread->:t, Image->:image) never fails {\n    pass 0i32;")),
+
+              ("net/if: if_nametoindex returns 0", "src/posix.npk", "core",
+               lambda: replace_once("src/posix.npk",
+                                    "pub func:c_if_nametoindex = uint32(wild uint8->:name, Errors->:err) never fails {",
+                                    "pub func:c_if_nametoindex = uint32(wild uint8->:name, Errors->:err) never fails {\n    pass 0u32;")),
+
+              ("search: hsearch drops FIND lookup", "src/search.npk", "core",
+               lambda: replace_once("src/search.npk",
+                                    "pub func:c_hsearch = int64(int64:key, int64:data, int32:action, HTable->:t, Errors->:err) never fails {",
+                                    "pub func:c_hsearch = int64(int64:key, int64:data, int32:action, HTable->:t, Errors->:err) never fails {\n    if (action == 0i32) { pass 0i64; }")),
+
+              ("sysv ipc: ftok omits proj_id bits", "src/posix.npk", "core",
+               lambda: replace_once("src/posix.npk",
+                                    "uint32:key = (id << 24u32) | (dev << 16u32) | ino;",
+                                    "uint32:key = (dev << 16u32) | ino;")),
+
+              ("syslog: ignore LOG_PERROR mirroring", "src/syslog.npk", "core",
+               lambda: replace_once("src/syslog.npk",
+                                    "if ((st.option & 32i32) != 0i32) { // LOG_PERROR",
+                                    "if (false) { // LOG_PERROR fault")),
+
+              ("fmtmsg: ignore MSGVERB environment filter", "src/fmtmsg.npk", "core",
+               lambda: replace_once("src/fmtmsg.npk",
+                                    "func:parse_msgverb = int32(int64->:env, int64:key) never fails {",
+                                    "func:parse_msgverb = int32(int64->:env, int64:key) never fails {\n    pass 31i32;")),
+
+              ("libintl: skip .mo catalog lookup", "src/intl.npk", "core",
+               lambda: replace_once("src/intl.npk",
+                                    "    int64:loc = raw resolve_locale(env, keys);",
+                                    "    pass 0i64;\n    int64:loc = raw resolve_locale(env, keys);")),
+          ]
+
+
+          def main():
+              assert len(FAULTS) == 20
+              dirty_core = False
+              dirty_pthreads = False
+              for idx, (label, fpath, kind, mutate) in enumerate(FAULTS, 1):
+                  p = Path(fpath)
+                  existed = p.exists()
+                  orig = p.read_text() if existed else None
+                  try:
+                      mutate()
+                      if kind == "inventory":
+                          diag = run_inventory_fault()
+                      elif kind == "isolation":
+                          diag = run_isolation_fault()
+                      elif kind == "core":
+                          rebuild_unit_o0("core")
+                          dirty_core = True
+                          diag = run_posix_options_fault()
+                      elif kind == "pthreads_shared":
+                          rebuild_unit_o0("pthreads", build_shared=True)
+                          dirty_pthreads = True
+                          diag = run_module_dladdr_fault()
+                      else:
+                          raise AssertionError(kind)
+                  finally:
+                      if existed:
+                          p.write_text(orig)
+                      else:
+                          p.unlink(missing_ok=True)
+                  print(f"FAULT {idx}: {label}", flush=True)
+                  print(f"DIAG {idx}: {diag}", flush=True)
+              if dirty_core:
+                  rebuild_unit_o0("core")
+              if dirty_pthreads:
+                  rebuild_unit_o0("pthreads", build_shared=True)
+              (OUT_O0 / "posix_options-fault").unlink(missing_ok=True)
+
+
+          if __name__ == "__main__":
+              main()
+          PY
+          echo "All 20 deliberate Package 804 faults failed as expected; exiting 1 for disposable proof PR."
+          exit 1
