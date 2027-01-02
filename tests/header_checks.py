@@ -5,10 +5,12 @@ The inventory uses `declared` to prove that no name is missing from it.
 these headers, glibc and musl. A difference has to be listed below."""
 from concurrent.futures import ThreadPoolExecutor
 from pathlib import Path
+import json
 import os
 import re
 import subprocess
 from cc import MUSL
+from profile_checks import compiler_supports_c23
 
 INCLUDE = Path("include")
 RESERVED = re.compile(r"_(SC|PC|CS|POSIX|POSIX2|XOPEN)_|_(Exit|exit|Fork|tolower|toupper|longjmp|setjmp|IO[FLN]BF)$")
@@ -24,11 +26,11 @@ LOCAL = {
     "NCCS": 19, "NL_ARGMAX": 64, "NL_LANGMAX": 255, "PTHREAD_STACK_MIN": 16384, "RTSIG_MAX": 31, "SIGSTKSZ": 32768,
     "TMP_MAX": 1073741824, "TZNAME_MAX": 30, "UINT_FAST16_MAX": 65535,
     # Types with a smaller private layout, documented in docs/abi.md.
-    "aiocb": 144008, "atomic_int_fast16_t": 2002, "atomic_int_fast32_t": 4004, "atomic_uint_fast16_t": 2002,
+    "struct aiocb": 144008, "atomic_int_fast16_t": 2002, "atomic_int_fast32_t": 4004, "atomic_uint_fast16_t": 2002,
     "atomic_uint_fast32_t": 4004, "cnd_t": 32008, "int_fast16_t": 2002, "jmp_buf": 88008,
     "posix_spawn_file_actions_t": 24008, "posix_spawnattr_t": 32008, "pthread_attr_t": 40008,
     "pthread_barrier_t": 16004, "pthread_cond_t": 32008, "pthread_rwlock_t": 8004, "pthread_rwlockattr_t": 4004,
-    "regex_t": 32008, "sem_t": 16008, "sigaction": 32008, "sigjmp_buf": 88008, "sigset_t": 8008, "termios": 36004,
+    "regex_t": 32008, "sem_t": 16008, "struct sigaction": 32008, "sigjmp_buf": 88008, "sigset_t": 8008, "struct termios": 36004,
     "ucontext_t": 304008, "uint_fast16_t": 2002,
     # Option groups that are absent, and the 2024 edition.
     "_CS_POSIX_V7_THREADS_CFLAGS": 1202, "_CS_POSIX_V7_THREADS_LDFLAGS": 1203, "_POSIX2_CHAR_TERM": -1,
@@ -49,6 +51,7 @@ _POSIX_THREAD_PRIORITY_SCHEDULING _POSIX_THREAD_SAFE_FUNCTIONS _POSIX_TIMEOUTS _
 
 
 def public(name):
+    name = name.split()[-1]  # a tag follows its keyword
     return not name.startswith(("NPKLIBC_", "_")) or bool(RESERVED.match(name))
 
 
@@ -57,11 +60,11 @@ def file_scope(text):
     found = {}
     nested = r"\((?:[^()]|\((?:[^()]|\([^()]*\))*\))*\)"
     text = re.sub(r"(?:__attribute__|__asm__|_Alignas|_Static_assert)\s*" + nested, " ", text)
-    for m in re.finditer(r"\b(?:struct|union)\s+(\w+)\s*\{", text):
-        found[m.group(1)] = "tag"
+    for m in re.finditer(r"\b(struct|union)\s+(\w+)\s*[{;]", text):
+        found[" ".join(m.groups())] = "tag"
     for m in re.finditer(r"\benum(?:\s+(\w+))?\s*\{([^}]*)\}", text):
         if m.group(1):
-            found[m.group(1)] = "tag"
+            found["enum " + m.group(1)] = "tag"
         found.update((item.split("=")[0].strip(), "enum") for item in m.group(2).split(",") if item.strip())
     count = 1
     while count:
@@ -96,13 +99,14 @@ def preprocess(header, flags):
     return p.stdout
 
 
-def declared(header, flags):
-    """Return the public names from the header itself and its bits files."""
+def declared(header, flags, nested=False):
+    """Return the public names from the header itself and its bits files, or
+    from every header that it includes."""
     found, lines, here = {}, [], False
     for line in preprocess(header, flags).splitlines():
         m = re.match(r'# \d+ "([^"]*)"', line)
         if m:
-            here = m.group(1) == f"{INCLUDE}/{header}" or m.group(1).startswith(f"{INCLUDE}/bits/")
+            here = m.group(1) == f"{INCLUDE}/{header}" or m.group(1).startswith(f"{INCLUDE}/" + ("" if nested else "bits/"))
         elif here and line.startswith("#define"):
             found[re.match(r"#define (\w+)", line).group(1)] = "macro"
         elif here and not line.startswith("#"):
@@ -123,10 +127,8 @@ def evaluate(header, names, search):
     for name, kind in sorted(names.items()):
         if kind in ("macro", "enum"):
             rows.append((name, f"(long long)({name})"))
-        elif kind == "type":
+        elif kind in ("type", "tag"):
             rows.append((name, f"(long long)(sizeof({name})*1000+_Alignof({name}))"))
-        elif kind == "tag":
-            rows += [(name, f"(long long)(sizeof({t} {name})*1000+_Alignof({t} {name}))") for t in ("struct", "union")]
     while rows:
         text = "\n".join(f"static const long long v{i} __attribute__((used,section(\"v\"))) = "
                          f"__builtin_choose_expr(__builtin_constant_p({e}),{e},(void)0);"
@@ -152,9 +154,45 @@ def compare(header):
     return header, mine, glibc or {}, musl or {}
 
 
+def ledger(data, supported=lambda profile: True):
+    """Compare roadmap/inventory.json with the headers in every profile.
+    Return names that it lacks as {name: (header, kind, profile)} and rows
+    whose header does not declare them in the recorded profile."""
+    profiles = [p for p in data["profiles"] if supported(p)]
+    headers = [h for h, meta in data["headers"].items() if meta["status"] != "unsupported"]
+    jobs = [(h, p) for h in headers for p in profiles]
+    with ThreadPoolExecutor(min(6, os.cpu_count() or 1)) as pool:
+        rows = dict(zip(jobs, pool.map(lambda j: declared(j[0], data["profiles"][j[1]]["flags"], True), jobs)))
+        own = dict(zip(headers, pool.map(lambda h: declared(h, ["-std=gnu17", "-D_GNU_SOURCE"]), headers)))
+    listed = {d["name"] for d in data["declarations"]}
+    missing, wrong = {}, []
+    for (header, profile), found in rows.items():
+        for name, kind in found.items():
+            if name not in listed and name not in missing:
+                owner = next((h for h in headers if name in own[h] and name in rows[h, profile]), header)
+                missing[name] = (owner, kind, profile)
+    for d in data["declarations"]:
+        if d["status"] == "tested" and d["profile"] in profiles and d["name"] not in rows[d["header"], d["profile"]]:
+            if public(d["name"]):
+                wrong.append(f"<{d['header']}> does not declare {d['name']} in {d['profile']}")
+        elif d["status"] == "unsupported" and any(d["name"] in rows[d["header"], p] for p in profiles if d["header"] in headers):
+            wrong.append(f"<{d['header']}> declares {d['name']}, which is recorded as unsupported")
+    return missing, wrong
+
+
+def check_ledger():
+    data = json.loads(Path("roadmap/inventory.json").read_text())
+    missing, wrong = ledger(data, lambda p: p != "c23" or compiler_supports_c23("gcc"))
+    bad = [f"<{h}> {name} ({kind}, {profile}) is not in roadmap/inventory.json" for name, (h, kind, profile) in missing.items()]
+    if bad + wrong:
+        raise SystemExit("\n".join(bad + wrong))
+
+
 def exercise(root):
-    """Every value must equal glibc's or musl's, or the local value below.
-    Names that neither reference has are new in POSIX.1-2024."""
+    """Every declared name is in the inventory. Every value must equal glibc's
+    or musl's, or the local value above. Names that neither reference has are
+    new in POSIX.1-2024."""
+    check_ledger()
     bad, seen, counts = [], set(), [0, 0, 0]
     with ThreadPoolExecutor(min(6, os.cpu_count() or 1)) as pool:
         for header, mine, glibc, musl in pool.map(compare, all_headers()):

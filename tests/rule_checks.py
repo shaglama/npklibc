@@ -5,7 +5,7 @@ import os
 import subprocess
 from cc import compile_c, LOCAL
 
-TESTS = ("config", "format", "memory", "order", "process", "streams", "threads")
+TESTS = ("config", "format", "memory", "order", "process", "streams", "threads", "xsi")
 FLAGS = ["-D_GNU_SOURCE", "-DCHECK_NPK"]
 
 

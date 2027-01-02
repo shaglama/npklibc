@@ -199,6 +199,16 @@ open openat fcntl __npk_openat creat __npk_fcntl lseek dup dup2 dup3 pipe pipe2 
 tolower toupper read write close mmap mprotect munmap _exit _Exit __errno_location
 """.split()
 PUBLIC.extend("""
+a64l l64a drand48 erand48 lrand48 nrand48 mrand48 jrand48 srand48 seed48 lcong48 random srandom initstate setstate
+rand_r qsort_r reallocarray getsubopt secure_getenv memmem strlcpy strlcat wcslcpy wcslcat
+_Fork fexecve getentropy gethostid getresuid getresgid setresuid setresgid setreuid setregid tcgetwinsize tcsetwinsize
+posix_getdents readdir_r psiginfo sig2str str2sig
+posix_spawnattr_getschedparam posix_spawnattr_getschedpolicy posix_spawnattr_setschedparam posix_spawnattr_setschedpolicy
+timer_create timer_delete timer_gettime timer_settime timer_getoverrun clock_settime clock_getcpuclockid pthread_getcpuclockid
+daylight timezone tzname getdate getdate_err
+__npk_format_locale __npk_identity_change __npk_identity_signal
+""".split())
+PUBLIC.extend("""
 fegetround fesetround __npk_rounds feclearexcept fetestexcept feraiseexcept fesetexcept fetestexceptflag fegetexceptflag
 fesetexceptflag fegetenv feholdexcept fesetenv feupdateenv
 """.split())
@@ -231,7 +241,7 @@ def symbols(path, flag):
 
 
 def artifacts(root):
-    startup = ["__dso_handle", "__npk_fini", "__npk_vdso", "_start", "environ", "getpagesize"]
+    startup = ["__dso_handle", "__npk_fini", "__npk_secure", "__npk_signal_frame", "__npk_vdso", "_start", "environ", "getpagesize"]
     for archive, entry, extra in (("libc.a", "crt1.o", []), ("libc-pie.a", "rcrt1.o", ["__npk_relocate"])):
         exported = symbols(root / archive, "--defined-only")
         require(sorted(exported) == sorted(PUBLIC + FLOOR + extra), f"{root / archive} unexpected exports")
@@ -251,7 +261,7 @@ def artifacts(root):
         if unit in ("core", "io", "net"):
             allowed.add("pthread_testcancel")
         if unit == "core":
-            allowed.update(["__npk_mb_cur_max", "pthread_exit"])
+            allowed.update(["__npk_mb_cur_max", "pthread_exit", "__npk_format_locale", "__npk_secure", "__npk_signal_frame", "setgroups"])
         if unit == "advanced":
             allowed.update(name+s for name in ("hypot","atan2") for s in ("f","","l"))
         if unit == "io":
@@ -259,7 +269,8 @@ def artifacts(root):
         if unit in ("core", "language"):
             allowed.add("environ")
         if unit == "pthreads":
-            allowed.update(["environ", "__npk_launch", "__npk_end", "exit", "__npk_fork_snapshot", "__npk_tcache_flush"])
+            allowed.update(["environ", "__npk_launch", "__npk_end", "exit", "__npk_fork_snapshot", "__npk_tcache_flush",
+                            "__npk_identity_change", "__npk_identity_signal"])
         if unit == "thread_entry":
             allowed.add("__npk_start")
         if unit == "finish":
