@@ -63,3 +63,54 @@ pub func:c_mkdtemp = wild uint8->(wild uint8->:path, Errors->:err) never fails {
     if ((raw temporary(path, 0i32, true, err)) < 0i32) { pass NULL; }
     pass path;
 };
+
+// C17 7.21.4.4: generate a unique non-existing path within L_tmpnam (20) bytes.
+// A 30-bit atomic sequence guarantees distinct names across TMP_MAX calls;
+// 20 random bits avoid collisions across runs and existing files.
+pub func:c_tmpnam = wild uint8->(wild uint8->:out, wild uint8->:buf, wild uint32->:seq, Errors->:err) never fails {
+    wild uint8->:dst = is (out != NULL) : out : buf;
+    uint8[20]:cand = [47u8, 116u8, 109u8, 112u8, 47u8, 110u8, 112u8, 107u8, 95u8,
+                      48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 48u8, 0u8];
+    uint8[4]:bits = [0u8, 0u8, 0u8, 0u8];
+    int64[18]:st = [0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64,
+                    0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+    for (int64:attempt in 0i64...128i64) {
+        Result<int64>:r = sys(318i64, @bits[0i64], 4i64, 0i64);
+        if (r.is_error) {
+            if (err.kernel == 4i32) { continue; }
+            err.code = err.kernel;
+            pass NULL;
+        }
+        if (r.value != 4i64) { continue; }
+        uint32:n = 0u32;
+        while (true) unbounded {
+            uint32:cur = atomic_from_ptr::<uint32>(seq).load();
+            uint32:nxt = (cur +% 1u32) & 1073741823u32;
+            if (atomic_from_ptr::<uint32>(seq).compare_exchange(cur, nxt) == cur) {
+                n = cur;
+                break;
+            }
+        }
+        for (int64:i in 0i64...6i64) {
+            uint8:d = ((n >> ((i * 5i64) =>! uint32)) & 31u32) =>! uint8;
+            cand[9i64 + i] = is (d < 10u8) : d + 48u8 : d + 87u8;
+        }
+        for (int64:i in 0i64...4i64) {
+            uint8:d = bits[i] & 31u8;
+            cand[15i64 + i] = is (d < 10u8) : d + 48u8 : d + 87u8;
+        }
+        // lstat via newfstatat(AT_FDCWD, cand, &st, AT_SYMLINK_NOFOLLOW).
+        // ENOENT confirms absence without altering public errno.
+        Result<int64>:ex = sys(262i64, 0i64 - 100i64, @cand[0i64], @st[0i64], 256i64);
+        if (ex.is_error) {
+            if (err.kernel == 2i32) {
+                for (int64:i in 0i64...20i64) { dst[i] = cand[i]; }
+                pass dst;
+            }
+            err.code = err.kernel;
+            pass NULL;
+        }
+    }
+    err.code = 17i32;
+    pass NULL;
+};

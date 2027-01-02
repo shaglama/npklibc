@@ -5,12 +5,15 @@ from pathlib import Path
 import re
 import subprocess
 import sys
+from tempfile import TemporaryDirectory
 
 ROOT = Path(__file__).resolve().parent.parent
 sys.path.insert(0, str(ROOT / "scripts"))
 import inventory
 
-from cc import LOCAL, WARNINGS
+from cc import LOCAL, WARNINGS, compile_c
+from loader_checks import program
+from pie_checks import PACK, link
 
 # Standard C17 section 7.31 permits implementations to define additional macros matching
 # these reserved prefixes in <errno.h> and <signal.h>.
@@ -274,6 +277,181 @@ def check_negative_isolation(data, compilers):
     return len(jobs)
 
 
+def compiler_include_dir(cc):
+    if cc == "npkcee":
+        return str((ROOT.parent / "npkcee/include/npkcee").resolve())
+    return subprocess.check_output([cc, "-print-file-name=include"], text=True).strip()
+
+
+def check_compiler_headers(data, compilers):
+    # Package 802 exit invariant: all 29 ISO C17 headers present, zero open C17 items.
+    open_c17_hdrs = [
+        h for h, m in data["headers"].items()
+        if m["standard"] == "C17" and m["status"] == "open"
+    ]
+    if open_c17_hdrs:
+        raise SystemExit(f"open C17 headers remain: {open_c17_hdrs}")
+    open_c17_decls = [
+        f"{d['header']}:{d['name']}" for d in data["declarations"]
+        if d["profile"] == "c17" and d["status"] != "tested"
+    ]
+    if open_c17_decls:
+        raise SystemExit(f"open C17 declarations remain: {open_c17_decls}")
+
+    ours_inc = str((ROOT / "include").resolve())
+    shared_probe = (
+        "#include <complex.h>\n#include <float.h>\n#include <iso646.h>\n"
+        "#include <limits.h>\n#include <stdalign.h>\n#include <stdarg.h>\n"
+        "#include <stdatomic.h>\n#include <stdbool.h>\n#include <stddef.h>\n"
+        "#include <stdint.h>\n#include <stdnoreturn.h>\n#include <tgmath.h>\n"
+        "#include <stdio.h>\n#include <stdlib.h>\n#include <string.h>\n"
+        "#include <time.h>\n#include <signal.h>\n#include <threads.h>\n"
+        "#include <wchar.h>\n#include <inttypes.h>\n"
+        "#if defined(_POSIX_C_SOURCE) && (!defined(PATH_MAX) || !defined(SSIZE_MAX))\n"
+        "#error \"POSIX limits missing\"\n#endif\n"
+        "_Static_assert(sizeof(atomic_flag) == 1, \"atomic_flag\");\n"
+        "_Static_assert(sizeof(va_list) == 24, \"va_list\");\n"
+        "_Static_assert(sizeof(max_align_t) == 32 && alignof(max_align_t) == 16, \"max_align_t\");\n"
+        "memory_order __npk_ord = memory_order_seq_cst;\n"
+    )
+    simd_tail = (
+        "#include <emmintrin.h>\n#include <tmmintrin.h>\n"
+        "int __npk_reconcile_ok(void) {\n"
+        "  __m128i v = _mm_abs_epi32(_mm_setzero_si128()); (void)v;\n"
+        "  double _Complex z = CMPLX(1.0, 2.0);\n"
+        "  return (int)creal(z) + FLT_ROUNDS + CHAR_BIT;\n"
+        "}\n"
+    )
+    tgmath_undef = (
+        "#include <tgmath.h>\n#undef complex\n"
+        "int __npk_tg_undef(void) {\n"
+        "  int complex = 5;\n"
+        "  float _Complex z = CMPLXF(3.0f, 4.0f);\n"
+        "  _Static_assert(_Generic(fabs(z), float: 1, default: 0), \"cabsf\");\n"
+        "  _Static_assert(_Generic(sqrt(z), float _Complex: 1, default: 0), \"csqrtf\");\n"
+        "  return complex + (int)crealf(z);\n"
+        "}\n"
+    )
+    vec_va = (
+        "#include <stdarg.h>\n"
+        "typedef int __npk_v4si __attribute__((vector_size(16)));\n"
+        "int __npk_vec_va(int n, ...) {\n"
+        "  va_list ap; va_start(ap, n);\n"
+        "  __npk_v4si v = va_arg(ap, __npk_v4si);\n"
+        "  va_end(ap);\n"
+        "  return v[0] + v[3] + n;\n"
+        "}\n"
+    )
+    predef_check = (
+        "#include <stdc-predef.h>\n"
+        "#if !defined(__STDC_ISO_10646__) || __STDC_ISO_10646__ < 201706L\n"
+        "#error \"__STDC_ISO_10646__ missing\"\n#endif\n"
+        "#if !defined(__STDC_IEC_559__) || __STDC_IEC_559__ != 1\n"
+        "#error \"__STDC_IEC_559__ missing\"\n#endif\n"
+        "#if !defined(__STDC_UTF_16__) || !defined(__STDC_UTF_32__)\n"
+        "#error \"__STDC_UTF_{16,32}__ missing\"\n#endif\n"
+        "#ifdef __STDC_IEC_559_COMPLEX__\n"
+        "#error \"__STDC_IEC_559_COMPLEX__ must stay undefined without _Imaginary\"\n#endif\n"
+        "int __npk_predef_ok;\n"
+    )
+    atomic_addr = (
+        "#include <stdatomic.h>\n"
+        "void *__npk_a1 = (void *)(atomic_thread_fence);\n"
+        "void *__npk_a2 = (void *)(atomic_signal_fence);\n"
+        "void *__npk_a3 = (void *)(atomic_flag_test_and_set);\n"
+        "void *__npk_a4 = (void *)(atomic_flag_test_and_set_explicit);\n"
+        "void *__npk_a5 = (void *)(atomic_flag_clear);\n"
+        "void *__npk_a6 = (void *)(atomic_flag_clear_explicit);\n"
+    )
+
+    def run_compile(cc, flags, src, label):
+        if cc == "npkcee":
+            cmd = [cc, *flags, "-fno-builtin", "-c", "-o", "/dev/null", "-x", "c", "-"]
+        else:
+            cmd = [cc, *flags, "-Wall", "-Wextra", "-Wundef", "-Werror", "-fno-builtin",
+                   "-Wno-unused-value", "-fsyntax-only", "-x", "c", "-"]
+        p = subprocess.run(cmd, input=src, text=True, capture_output=True)
+        if p.returncode != 0:
+            for line in (p.stderr or p.stdout).strip().splitlines()[:6]:
+                print(line, file=sys.stderr)
+            raise SystemExit(f"compiler header check failed ({cc} {label})")
+
+    for cc in compilers:
+        cinc = compiler_include_dir(cc)
+        ours_then_cc = ["-nostdinc", "-isystem", ours_inc, "-isystem", cinc]
+        cc_then_ours = ["-nostdinc", "-isystem", cinc, "-isystem", ours_inc]
+
+        # 1. Recommended reconciled order (ours-then-cc): npklibc C17 + compiler SIMD intrinsics.
+        for pname, pflags in (("c17", ["-std=c17"]), ("posix2008", ["-std=c17", "-D_POSIX_C_SOURCE=200809L"])):
+            run_compile(cc, [*pflags, "-mssse3", *ours_then_cc], shared_probe + simd_tail, f"ours-then-cc [{pname}]")
+            run_compile(cc, [*pflags, "-mssse3", *cc_then_ours], shared_probe + simd_tail, f"cc-then-ours [{pname}]")
+
+        # 2. Dynamic FLT_ROUNDS and addressable stdatomic functions under ours-then-cc.
+        flt_out = subprocess.check_output(
+            [cc, "-std=c17", *ours_then_cc, "-E", "-P", "-x", "c", "-"],
+            input="#include <float.h>\nFLT_ROUNDS\n", text=True,
+        ).strip().splitlines()[-1]
+        if "__npk_rounds" not in flt_out:
+            raise SystemExit(f"compiler header check failed ({cc} ours-then-cc FLT_ROUNDS={flt_out!r})")
+        run_compile(cc, ["-std=c17", *ours_then_cc], atomic_addr, "ours-then-cc stdatomic addressable")
+
+        # 3. #undef complex + tgmath.h, vector varargs, and stdc-predef.h checks.
+        run_compile(cc, ["-std=c17", *ours_then_cc], tgmath_undef, "tgmath after #undef complex")
+        run_compile(cc, ["-std=c17", *ours_then_cc], vec_va, "stdarg vector varargs")
+        run_compile(cc, ["-std=c17", *ours_then_cc], predef_check, "stdc-predef.h")
+
+        # 4. Hosted --sysroot auto-preincludes <stdc-predef.h> on GCC and npkcee;
+        #    Clang supports explicit -include stdc-predef.h.
+        auto_predef = predef_check.replace("#include <stdc-predef.h>\n", "")
+        if cc in ("gcc", "npkcee"):
+            with TemporaryDirectory() as tmp:
+                usr_inc = Path(tmp) / "usr/include"
+                usr_inc.parent.mkdir(parents=True)
+                usr_inc.symlink_to(ours_inc)
+                run_compile(cc, ["-std=c17", f"--sysroot={tmp}"], auto_predef, "sysroot auto stdc-predef.h")
+        elif cc == "clang":
+            run_compile(cc, ["-std=c17", *ours_then_cc, "-include", "stdc-predef.h"], auto_predef, "-include stdc-predef.h")
+
+
+def conformance(root, suite=False):
+    level = "O2" if suite else root.name
+    targets = [("npklibc", "npkcee")] if suite else [("npklibc", "gcc"), ("npklibc", "clang")]
+    callers = targets if suite else [("glibc", "gcc"), ("musl", "gcc")] + targets
+    ran = 0
+    for lib, cc in callers:
+        out = root / f"c17_conformance-{lib}-{cc}"
+        flags = ["-frounding-math"] + (["-DCHECK_NPK"] if lib == "npklibc" else ["-pthread"])
+        if lib == "musl":
+            # The musl sysroot leaves stdatomic.h to the compiler.
+            flags += ["-idirafter", compiler_include_dir(cc)]
+        compile_c("tests/c17_conformance.c", out, lib, level, cc=cc, flags=flags)
+        p = subprocess.run([out.absolute()], capture_output=True, timeout=20)
+        if p.returncode or p.stderr or p.stdout != b"c17 conformance ok\n":
+            raise SystemExit(f"{out} failed ({p.returncode}, {p.stdout!r}, {p.stderr[:160]!r})")
+        ran += 1
+        if lib != "npklibc" or level != "O2":
+            continue
+        ld = {"gcc": "ld.lld", "clang": "ld.bfd", "npkcee": "npkld"}[cc]
+        for mode in ("pie", "shared"):
+            exe = root / f"c17_conformance-{cc}-{mode}"
+            obj = exe.with_suffix(".o")
+            mflags = ["-fPIE"] if mode == "pie" else ["-fPIC", "-ftls-model=initial-exec"]
+            subprocess.run(
+                [cc, "-std=c17", *LOCAL, "-fno-builtin", "-frounding-math", "-DCHECK_NPK", "-O2",
+                 *mflags, "-c", "tests/c17_conformance.c", "-o", obj],
+                check=True,
+            )
+            if mode == "pie":
+                link(root, obj, exe, ld, flags=PACK)
+            else:
+                program(root, ld, exe, obj, search=str(root.absolute()))
+            p = subprocess.run([exe.absolute()], capture_output=True, timeout=20)
+            if p.returncode or p.stderr or p.stdout != b"c17 conformance ok\n":
+                raise SystemExit(f"{exe} failed ({p.returncode}, {p.stdout!r}, {p.stderr[:160]!r})")
+            ran += 1
+    print(f"{root} c17 conformance passed ({ran} runs)", flush=True)
+
+
 def exercise(root, suite=False):
     data = inventory.load_inventory()
     stats = inventory.verify(data, check_doc=True)
@@ -282,8 +460,10 @@ def exercise(root, suite=False):
     check_header_order(data, compilers)
     if not suite:
         check_c17_macro_hygiene(data)
+    check_compiler_headers(data, compilers)
     pos_jobs = check_positive_declarations(data, compilers)
     neg_jobs = check_negative_isolation(data, compilers)
+    conformance(root, suite=suite)
     print(
         f"{root} profiles ({'/'.join(compilers)}): {stats['headers']} headers, "
         f"{stats['tested']} tested/{stats['open']} open decls, "

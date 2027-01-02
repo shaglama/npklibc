@@ -6,11 +6,11 @@ Generated from [inventory.json](inventory.json) by `scripts/inventory.py`. Every
 
 | Metric | Count |
 | --- | ---: |
-| Inventoried headers (present / open) | 98 (77 / 21) |
-| Inventoried declarations (tested / open) | 1889 (1742 / 147) |
-| Feature-guarded declarations with isolation checks | 277 |
-| Exported ABI symbols accounted for (public / private+startup) | 1157 (1098 / 59) |
-| Open items assigned to package 802 (C17 gaps) | 17 |
+| Inventoried headers (present / open) | 99 (80 / 19) |
+| Inventoried declarations (tested / open) | 1889 (1759 / 130) |
+| Feature-guarded declarations with isolation checks | 281 |
+| Exported ABI symbols accounted for (public / private+startup) | 1158 (1099 / 59) |
+| Open items assigned to package 802 (C17 gaps) | 0 |
 | Open items assigned to package 803 (C23 delta) | 98 |
 | Open items assigned to package 804 (POSIX/GNU/BSD gaps) | 32 |
 
@@ -33,26 +33,26 @@ Generated from [inventory.json](inventory.json) by `scripts/inventory.py`. Every
 | `lfs64` | `-std=c17 -D_LARGEFILE64_SOURCE` | Explicit 64-bit file offset aliases (LP64 equivalents) |
 | `gnu` | `-std=c17 -D_GNU_SOURCE` | All POSIX, XSI, BSD, LFS64, Linux and GNU extensions |
 
-## Compiler-header ownership reconciliation (for package 802)
+## Compiler-header ownership reconciliation (package 802)
 
-Callers build with `-nostdinc -Iinclude` so npklibc currently owns every header below. These 14 headers also overlap with compiler resource headers in `npkcee`, GCC and Clang and require explicit reconciliation in packages 802 and 803.
+npklibc owns all 29 ISO C17 headers plus `<stdc-predef.h>`. Callers using `-nostdinc -Iinclude` get npklibc's headers exclusively; callers needing compiler target intrinsic headers (such as `<emmintrin.h>` or `<tmmintrin.h>`) place `-isystem include` ahead of the compiler resource directory so dynamic `FLT_ROUNDS`, addressable `<stdatomic.h>` functions, POSIX `<limits.h>` constants and strict C17 hygiene stay uniform across `npkcee`, GCC and Clang. Remaining C23 additions belong to package 803.
 
 | Header | Standard | Status | Target package | Notes |
 | --- | --- | --- | --- | --- |
-| `complex.h` | C17 | partial | 802 | All 66 C17 complex functions and CMPLX macros; optional imaginary disposition in 802 |
-| `float.h` | C17 | partial | 802 | All 40 C17 macros; compiler reconciliation in 802, C23 *_NORM_MAX/SNAN in 803 |
-| `iso646.h` | C17 | open | 802 | C17 7.9 alternative operator macros; reconcile with npkcee/GCC/Clang in 802 |
+| `complex.h` | C17 | verified | - | All 66 C17 complex functions and CMPLX macros; optional imaginary omitted (reconciled in 802) |
+| `float.h` | C17 | partial | 803 | All 40 C17 macros reconciled in 802 (dynamic FLT_ROUNDS); C23 *_NORM_MAX/SNAN in 803 |
+| `iso646.h` | C17 | verified | - | All 11 C17 7.9 alternative operator macros reconciled across npkcee/GCC/Clang |
 | `limits.h` | C17 | partial | 803 | All 19 C17 limits and guarded POSIX limits; C23 *_WIDTH macros in 803 |
-| `stdalign.h` | C17 | open | 802 | C17 7.15 alignas/alignof macros; reconcile with npkcee/GCC/Clang in 802 |
-| `stdarg.h` | C17 | partial | 802 | C17/C23 va_list and va_* macros; aggregate/vector varargs and compiler ownership in 802 |
+| `stdalign.h` | C17 | verified | - | C17 7.15 alignas/alignof macros with C23 keyword transition reconciled across npkcee/GCC/Clang |
+| `stdarg.h` | C17 | verified | - | C17/C23 va_list and va_* macros; aggregate, complex and vector varargs verified in 802 |
 | `stdatomic.h` | C17 | partial | 803 | All C17 lock-free macros, 37 atomic types, 6 functions and generic ops; C23 atomic_char8_t in 803 |
 | `stdbit.h` | C23 | open | 803 | C23 7.18 bit and byte utilities |
-| `stdbool.h` | C17 | partial | 802 | C17 bool/true/false and C23 keyword transition; compiler reconciliation in 802 |
+| `stdbool.h` | C17 | verified | - | C17 bool/true/false and C23 keyword transition reconciled across npkcee/GCC/Clang in 802 |
 | `stdckdint.h` | C23 | open | 803 | C23 7.20 checked integer arithmetic macros |
 | `stddef.h` | C17 | partial | 803 | All C17 types/macros; C23 nullptr_t and unreachable in 803 |
 | `stdint.h` | C17 | partial | 803 | All 30 C17 types and 61 limit/constant macros; C23 *_WIDTH macros in 803 |
-| `stdnoreturn.h` | C17 | partial | 802 | C17 7.23 noreturn macro; compiler reconciliation in 802 |
-| `tgmath.h` | C17 | partial | 802 | All 60 C17 type-generic macros; compiler reconciliation in 802, C23 delta in 803 |
+| `stdnoreturn.h` | C17 | verified | - | C17 7.23 noreturn macro reconciled across npkcee/GCC/Clang in 802 |
+| `tgmath.h` | C17 | partial | 803 | All 60 C17 type-generic macros reconciled in 802 (#undef complex safe); C23 delta in 803 |
 
 ## Header inventory
 
@@ -62,7 +62,7 @@ Callers build with `-nostdinc -Iinclude` so npklibc currently owns every header 
 | `alloca.h` | BSD/GNU | npklibc | verified | 0 | 0 | - | Stack allocation builtin macro alloca |
 | `arpa/inet.h` | POSIX | npklibc | verified | 9 | 0 | - | hton*/ntoh* via netinet/in.h, inet_pton/ntop/addr/ntoa and guarded BSD helpers |
 | `assert.h` | C17 | npklibc | verified | 2 | 0 | - | C17 7.2 complete; C23 static_assert keyword transition guarded |
-| `complex.h` | C17 | shared-compiler | partial | 72 | 0 | 802 | All 66 C17 complex functions and CMPLX macros; optional imaginary disposition in 802 |
+| `complex.h` | C17 | shared-compiler | verified | 72 | 0 | - | All 66 C17 complex functions and CMPLX macros; optional imaginary omitted (reconciled in 802) |
 | `cpio.h` | POSIX | npklibc | open | 0 | 1 | 804 | POSIX cpio archive format constants |
 | `ctype.h` | C17 | npklibc | verified | 28 | 0 | - | All 14 C17 functions plus POSIX.1-2008 *_l variants |
 | `devctl.h` | POSIX | npklibc | open | 0 | 1 | 804 | POSIX.1-2024 posix_devctl interface |
@@ -71,8 +71,8 @@ Callers build with `-nostdinc -Iinclude` so npklibc currently owns every header 
 | `endian.h` | POSIX | npklibc | open | 0 | 1 | 804 | POSIX.1-2024 byte-order conversion macros |
 | `errno.h` | C17 | npklibc | verified | 4 | 0 | - | EDOM, EILSEQ, ERANGE, per-thread errno and Linux x86-64 codes |
 | `fcntl.h` | POSIX | npklibc | partial | 9 | 1 | 804 | open/openat/creat/fcntl/posix_fadvise/posix_fallocate; O_EXEC/F_OFD_* in 804 |
-| `fenv.h` | C17 | npklibc | partial | 24 | 3 | 802 | All 11 C17 functions and x87/SSE flags; FENV_ACCESS and C23 delta in 802/803 |
-| `float.h` | C17 | shared-compiler | partial | 40 | 7 | 802 | All 40 C17 macros; compiler reconciliation in 802, C23 *_NORM_MAX/SNAN in 803 |
+| `fenv.h` | C17 | npklibc | partial | 24 | 3 | 803 | All 11 C17 functions and x87/SSE flags reconciled in 802; C23 fesetexcept/fetestexceptflag in 803 |
+| `float.h` | C17 | shared-compiler | partial | 40 | 7 | 803 | All 40 C17 macros reconciled in 802 (dynamic FLT_ROUNDS); C23 *_NORM_MAX/SNAN in 803 |
 | `fmtmsg.h` | XSI | npklibc | open | 0 | 1 | 804 | XSI formatted diagnostic message facility |
 | `fnmatch.h` | POSIX | npklibc | verified | 1 | 0 | - | fnmatch and POSIX flags |
 | `ftw.h` | POSIX | npklibc | verified | 2 | 0 | - | ftw and nftw with FTW_PHYS/MOUNT/CHDIR/DEPTH and bounded descriptor eviction |
@@ -81,13 +81,13 @@ Callers build with `-nostdinc -Iinclude` so npklibc currently owns every header 
 | `grp.h` | POSIX | npklibc | partial | 14 | 0 | 804 | Local /etc/group lookup, enumeration and guarded BSD/GNU helpers; NSS/backends in 804 |
 | `iconv.h` | POSIX | npklibc | partial | 3 | 0 | 804 | iconv_open/iconv/iconv_close for UTF-8/16/32 and 7 single-byte charsets; more encodings in 804 |
 | `inttypes.h` | C17 | npklibc | partial | 161 | 12 | 803 | All C17 types, functions and 154 PRI/SCN macros; C23 PRIb/PRIB in 803 |
-| `iso646.h` | C17 | shared-compiler | open | 0 | 11 | 802 | C17 7.9 alternative operator macros; reconcile with npkcee/GCC/Clang in 802 |
+| `iso646.h` | C17 | shared-compiler | verified | 11 | 0 | - | All 11 C17 7.9 alternative operator macros reconciled across npkcee/GCC/Clang |
 | `langinfo.h` | POSIX | npklibc | partial | 3 | 0 | 804 | nl_langinfo and POSIX.1-2008 nl_langinfo_l; full locale catalog expansion in 804 |
 | `libgen.h` | POSIX | npklibc | verified | 2 | 0 | - | basename and dirname |
 | `libintl.h` | POSIX | npklibc | open | 0 | 1 | 804 | POSIX.1-2024 message translation (gettext/dgettext/textdomain) |
 | `limits.h` | C17 | shared-compiler | partial | 24 | 13 | 803 | All 19 C17 limits and guarded POSIX limits; C23 *_WIDTH macros in 803 |
 | `locale.h` | C17 | npklibc | partial | 18 | 0 | 804 | All C17 and POSIX.1-2008 locale_t APIs; runtime locale data beyond C/C.UTF-8/en_US in 804 |
-| `math.h` | C17 | npklibc | partial | 200 | 1 | 802 | All 171 C17 real functions and classification macros; full Annex F audit in 802, C23 in 803 |
+| `math.h` | C17 | npklibc | partial | 200 | 1 | 803 | All 171 C17 real functions and classification macros (Annex F audited in 802); C23 delta in 803 |
 | `memory.h` | BSD/GNU | npklibc | verified | 0 | 0 | - | Compatibility alias forwarding to string.h |
 | `monetary.h` | POSIX | npklibc | open | 0 | 1 | 804 | Monetary formatting (strfmon, strfmon_l) |
 | `mqueue.h` | POSIX | npklibc | verified | 10 | 0 | - | All 10 POSIX message queue functions with priority and SIGEV_THREAD notifications |
@@ -108,17 +108,18 @@ Callers build with `-nostdinc -Iinclude` so npklibc currently owns every header 
 | `setjmp.h` | C17 | npklibc | verified | 8 | 0 | - | C17 setjmp macro and longjmp plus guarded POSIX sigsetjmp/_setjmp |
 | `signal.h` | C17 | npklibc | partial | 35 | 0 | 804 | All C17 signal APIs plus POSIX actions/waits/killpg; remaining POSIX signal options in 804 |
 | `spawn.h` | POSIX | npklibc | partial | 17 | 1 | 804 | posix_spawn/spawnp, file actions and attributes; POSIX.1-2024 chdir actions in 804 |
-| `stdalign.h` | C17 | shared-compiler | open | 0 | 4 | 802 | C17 7.15 alignas/alignof macros; reconcile with npkcee/GCC/Clang in 802 |
-| `stdarg.h` | C17 | shared-compiler | partial | 6 | 0 | 802 | C17/C23 va_list and va_* macros; aggregate/vector varargs and compiler ownership in 802 |
+| `stdalign.h` | C17 | shared-compiler | verified | 4 | 0 | - | C17 7.15 alignas/alignof macros with C23 keyword transition reconciled across npkcee/GCC/Clang |
+| `stdarg.h` | C17 | shared-compiler | verified | 6 | 0 | - | C17/C23 va_list and va_* macros; aggregate, complex and vector varargs verified in 802 |
 | `stdatomic.h` | C17 | shared-compiler | partial | 86 | 3 | 803 | All C17 lock-free macros, 37 atomic types, 6 functions and generic ops; C23 atomic_char8_t in 803 |
 | `stdbit.h` | C23 | shared-compiler | open | 0 | 18 | 803 | C23 7.18 bit and byte utilities |
-| `stdbool.h` | C17 | shared-compiler | partial | 4 | 0 | 802 | C17 bool/true/false and C23 keyword transition; compiler reconciliation in 802 |
+| `stdbool.h` | C17 | shared-compiler | verified | 4 | 0 | - | C17 bool/true/false and C23 keyword transition reconciled across npkcee/GCC/Clang in 802 |
+| `stdc-predef.h` | Predef | npklibc | verified | 0 | 0 | - | Hosted compiler pre-include (__STDC_ISO_10646__, __STDC_IEC_559__, __STDC_UTF_16__, __STDC_UTF_32__) |
 | `stdckdint.h` | C23 | shared-compiler | open | 0 | 4 | 803 | C23 7.20 checked integer arithmetic macros |
 | `stddef.h` | C17 | shared-compiler | partial | 6 | 3 | 803 | All C17 types/macros; C23 nullptr_t and unreachable in 803 |
 | `stdint.h` | C17 | shared-compiler | partial | 89 | 18 | 803 | All 30 C17 types and 61 limit/constant macros; C23 *_WIDTH macros in 803 |
-| `stdio.h` | C17 | npklibc | partial | 86 | 2 | 802 | 44 of 45 C17 functions plus POSIX/GNU extensions; L_tmpnam/tmpnam in 802, C23 %b in 803 |
-| `stdlib.h` | C17 | npklibc | partial | 70 | 7 | 803 | All 39 C17 functions plus POSIX/XSI/GNU extensions; C23 free_sized/strfrom* in 803 |
-| `stdnoreturn.h` | C17 | shared-compiler | partial | 1 | 0 | 802 | C17 7.23 noreturn macro; compiler reconciliation in 802 |
+| `stdio.h` | C17 | npklibc | partial | 88 | 0 | 803 | All 45 C17 functions (including L_tmpnam/tmpnam) plus POSIX/GNU extensions; C23 %b in 803 |
+| `stdlib.h` | C17 | npklibc | partial | 70 | 7 | 803 | All 39 C17 functions (including DR 460 aligned_alloc) plus POSIX/XSI/GNU; C23 free_sized/strfrom* in 803 |
+| `stdnoreturn.h` | C17 | shared-compiler | verified | 1 | 0 | - | C17 7.23 noreturn macro reconciled across npkcee/GCC/Clang in 802 |
 | `string.h` | C17 | npklibc | partial | 39 | 2 | 803 | All 22 C17 functions plus POSIX/GNU/C23 helpers; C23 memset_explicit and QChar in 803 |
 | `strings.h` | POSIX | npklibc | partial | 5 | 0 | 804 | strcasecmp/strncasecmp/*_l and guarded ffs; ffsll/legacy bstring audit in 804 |
 | `sys/epoll.h` | Linux | npklibc | verified | 6 | 0 | - | Linux epoll_create/create1/ctl/wait/pwait/pwait2 and packed epoll_event |
@@ -146,7 +147,7 @@ Callers build with `-nostdinc -Iinclude` so npklibc currently owns every header 
 | `syslog.h` | XSI | npklibc | open | 0 | 1 | 804 | XSI system logging (openlog, syslog, closelog, setlogmask) |
 | `tar.h` | POSIX | npklibc | open | 0 | 1 | 804 | POSIX ustar archive format constants |
 | `termios.h` | POSIX | npklibc | verified | 12 | 0 | - | tcgetattr/tcsetattr/tcdrain/tcflow/tcflush/tcsendbreak/tcgetsid/cf* and guarded cfmakeraw |
-| `tgmath.h` | C17 | shared-compiler | partial | 60 | 0 | 802 | All 60 C17 type-generic macros; compiler reconciliation in 802, C23 delta in 803 |
+| `tgmath.h` | C17 | shared-compiler | partial | 60 | 0 | 803 | All 60 C17 type-generic macros reconciled in 802 (#undef complex safe); C23 delta in 803 |
 | `threads.h` | C17 | npklibc | verified | 43 | 0 | - | All 25 C17 thread/mutex/cond/tss functions, types and constants without pthread leaks |
 | `time.h` | C17 | npklibc | partial | 33 | 5 | 803 | All 10 C17 functions plus POSIX clocks/r-variants and C23 timegm; timespec_getres in 803 |
 | `uchar.h` | C17 | npklibc | verified | 11 | 1 | - | All C17 char16_t/char32_t and C23 char8_t UTF conversion APIs |
@@ -161,23 +162,6 @@ Callers build with `-nostdinc -Iinclude` so npklibc currently owns every header 
 
 | Header | Name | Kind | Profile | Section / notes |
 | --- | --- | --- | --- | --- |
-| `iso646.h` | `and` | macro | `c17` | C17 7.9 |
-| `iso646.h` | `and_eq` | macro | `c17` | C17 7.9 |
-| `iso646.h` | `bitand` | macro | `c17` | C17 7.9 |
-| `iso646.h` | `bitor` | macro | `c17` | C17 7.9 |
-| `iso646.h` | `compl` | macro | `c17` | C17 7.9 |
-| `iso646.h` | `not` | macro | `c17` | C17 7.9 |
-| `iso646.h` | `not_eq` | macro | `c17` | C17 7.9 |
-| `iso646.h` | `or` | macro | `c17` | C17 7.9 |
-| `iso646.h` | `or_eq` | macro | `c17` | C17 7.9 |
-| `iso646.h` | `xor` | macro | `c17` | C17 7.9 |
-| `iso646.h` | `xor_eq` | macro | `c17` | C17 7.9 |
-| `stdalign.h` | `__alignas_is_defined` | macro | `c17` | C17 7.15 |
-| `stdalign.h` | `__alignof_is_defined` | macro | `c17` | C17 7.15 |
-| `stdalign.h` | `alignas` | macro | `c17` | C17 7.15 |
-| `stdalign.h` | `alignof` | macro | `c17` | C17 7.15 |
-| `stdio.h` | `L_tmpnam` | macro | `c17` | C17 7.21.1 |
-| `stdio.h` | `tmpnam` | function | `c17` | C17 7.21.4.4 |
 
 ## Open C23 delta items (package 803)
 

@@ -9,6 +9,7 @@
 #define BUFSIZ 4096
 #define FOPEN_MAX 16
 #define FILENAME_MAX 4096
+#define L_tmpnam 20
 #define TMP_MAX 1073741824
 #define _IOFBF 0
 #define _IOLBF 1
@@ -43,6 +44,7 @@ int vasprintf(char **restrict, const char *restrict, __builtin_va_list);
 #endif
 
 FILE *tmpfile(void);
+char *tmpnam(char *);
 int remove(const char *);
 int rename(const char *, const char *);
 FILE *fopen(const char *restrict, const char *restrict);
