@@ -13,6 +13,24 @@ def declare():
     print("declare double @llvm.sqrt.f64(double)")
 
 
+def begin():
+    # Slots come first so that every alloca stays in the entry block.
+    print("""  call void @llvm.x86.sse.stmxcsr(ptr %csr)
+  %saved = load i32, ptr %csr
+  %control = and i32 %saved, 24576
+  %nearest = icmp eq i32 %control, 0
+  br i1 %nearest, label %try, label %full
+try:""")
+
+
+def refuse():
+    print("""back:
+  store i32 %saved, ptr %csr
+  call void @llvm.x86.sse.ldmxcsr(ptr %csr)
+  br label %full
+full:""")
+
+
 def attempt(t, args, body, finish="", final=True):
     """Run body on binary64 copies %xw and slots %xd of the arguments. It
     leaves its success in %taken and its result in %short. In a directed
@@ -25,12 +43,7 @@ def attempt(t, args, body, finish="", final=True):
     print("  %csr = alloca i32, align 4")
     for a in args:
         print(f"  %{a}d = alloca double, align 8")
-    print("""  call void @llvm.x86.sse.stmxcsr(ptr %csr)
-  %saved = load i32, ptr %csr
-  %control = and i32 %saved, 24576
-  %nearest = icmp eq i32 %control, 0
-  br i1 %nearest, label %try, label %full
-try:""")
+    begin()
     for a in args:
         if single:
             print(f"  %{a}w = fpext float %{a} to double")
@@ -54,9 +67,5 @@ try:""")
         print(finish)
     if single:
         print("  %narrow = fptrunc double %short to float")
-    print(f"""  ret {t} {"%narrow" if single else "%short"}
-back:
-  store i32 %saved, ptr %csr
-  call void @llvm.x86.sse.ldmxcsr(ptr %csr)
-  br label %full
-full:""")
+    print(f'  ret {t} {"%narrow" if single else "%short"}')
+    refuse()

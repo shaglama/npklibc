@@ -143,6 +143,12 @@ def points(p,bias,count):
                             name=="catan" and abs(a)==one and xy[1]==a):
                             continue
                         yield name,(*xy,0,0)
+            if p==53 and name in ("csqrt","clog"):
+                # Ordinary points for the short kernels, then a modulus near 1.
+                for _ in range(count):
+                    yield name,tuple(num(rng.uniform(-9,9)) for _ in range(4))
+                    t = rng.uniform(0.1,0.9)
+                    yield name,(num(t),num((1-t*t)**0.5*(1+rng.uniform(-1,1)*2**-rng.randrange(10,40))),0,0)
             if name in ("csqrt","clog","cabs","carg","casinh","cacosh","casin","cacos"):
                 for a,b in [(end,end),(1,1),(-end,1),(one,1),(1,-one)]:
                     yield name,(a,b,0,0)

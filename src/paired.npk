@@ -152,3 +152,66 @@ pub func:c_paired = int32(int64:p, int64:b, int32:op, int64:fast, int64:rows) ne
     v[0i64] = is (neg) : -y : y;
     pass 1i32;
 };
+
+// csqrt and the real part of clog start from x*x+y*y in two pieces. The
+// adapter takes the roots between steps. r[0] and r[1] hold a value in
+// two pieces and r[2] its approximate root.
+func:square_sum = Part(flt64:x, flt64:y) never fails {
+    Part:a = raw times(x,x);
+    Part:b = raw times(y,y);
+    flt64:s = a.hi+b.hi;
+    flt64:w = s-a.hi;
+    pass Part{hi: s,lo: ((a.hi-(s-w))+(b.hi-w)) + (a.lo+b.lo)};
+};
+// What the approximate root q of a leaves out.
+func:excess = flt64(Part:a, flt64:q) never fails {
+    Part:t = raw times(q,q);
+    pass (((a.hi-t.hi)-t.lo)+a.lo)/(2.0f64*q);
+};
+pub func:c_halves = int32(int64:p, int64:r, int32:step, int64:fast) never fails {
+    wild uint64->:bits = #wild_ptr<uint64>(p);
+    wild flt64->:v = #wild_ptr<flt64>(p);
+    wild flt64->:t = #wild_ptr<flt64>(r);
+    Part:a = Part{hi: t[0i64],lo: t[1i64]};
+    if (step == 0i32) {
+        for (int64:i in 0i64...2i64) {
+            uint64:m = bits[i] & 9223372036854775807u64;
+            if (m < (823u64 << 52u64) || m >= (1223u64 << 52u64)) { pass 0i32; }
+        }
+        a = raw square_sum(v[0i64],v[1i64]);
+        t[0i64] = a.hi;
+        t[1i64] = a.lo;
+    } else if (step == 1i32) {
+        // Half of |x|+|z|, which never cancels.
+        flt64:q = t[2i64];
+        flt64:x = is (v[0i64] < 0.0f64) : -v[0i64] : v[0i64];
+        flt64:s = q+x;
+        t[0i64] = 0.5f64*s;
+        t[1i64] = 0.5f64*(((q-s)+x) + (raw excess(a,q)));
+    } else if (step == 2i32) {
+        flt64:q = t[2i64];
+        flt64:c = raw excess(a,q);
+        // If nothing is left after rounding, the root may be exact. Let
+        // the full path decide the flags.
+        flt64:left = (q-(q+c))+c;
+        flt64:tiny = q*8.077935669463161e-28f64;
+        if (left < tiny && left > -tiny) { pass 0i32; }
+        flt64:y = is (v[1i64] < 0.0f64) : -v[1i64] : v[1i64];
+        flt64:o = raw divide(Part{hi: y,lo: 0.0f64},Part{hi: 2.0f64*q,lo: 2.0f64*c});
+        q = q+c;
+        bool:swap = v[0i64] < 0.0f64;
+        v[0i64] = is (swap) : o : q;
+        o = is (swap) : q : o;
+        v[1i64] = is (v[1i64] < 0.0f64) : -o : o;
+    } else {
+        // Near |z| = 1 the sum minus 1 has lost its leading bits.
+        wild uint64->:slot = #wild_ptr<uint64>(r);
+        Log:g = raw pieces(r,fast,slot[0i64]);
+        g.s = g.s+a.lo/a.hi;
+        Part:w = raw total(g);
+        flt64:y = w.hi+w.lo;
+        if (y < 9.313225746154785e-10f64 && y > -9.313225746154785e-10f64) { pass 0i32; }
+        v[0i64] = 0.5f64*y;
+    }
+    pass 1i32;
+};

@@ -100,6 +100,31 @@ def emit():
     deep_abi.emit()
 
 
+def halves(name):
+    # Three steps with a hardware root between them, or two for clog.
+    print("  %csr = alloca i32, align 4\n  %w = alloca [3 x double], align 8")
+    print("  %v = alloca { double, double }, align 8")
+    fast_abi.begin()
+    print("""  store double %ax, ptr %v
+  %vi = getelementptr double, ptr %v, i64 1
+  store double %ay, ptr %vi
+  %q = getelementptr double, ptr %w, i64 2""")
+    steps = (0,1,2) if name=="csqrt" else (0,3)
+    for i,step in enumerate(steps):
+        print(f"""  %t{i} = call i32 @__npk_halves(ptr %v, ptr %w, i32 {step}) alwaysinline
+  %ok{i} = icmp ne i32 %t{i}, 0
+  br i1 %ok{i}, label %after{i}, label %back
+after{i}:""")
+        if name=="csqrt" and i<2:
+            print(f"""  %s{i} = load double, ptr %w
+  %q{i} = call double @llvm.sqrt.f64(double %s{i})
+  store double %q{i}, ptr %q""")
+    if name=="clog":
+        print("  %angle = call double @atan2(double %ay, double %ax)\n  store double %angle, ptr %vi")
+    print("  %short = load { double, double }, ptr %v\n  ret { double, double } %short")
+    fast_abi.refuse()
+
+
 def plane(t,suffix,width,op,name):
     # SysV passes a pair of floats in one XMM register, two doubles in
     # separate registers and two extended values by value on the stack.
@@ -142,6 +167,8 @@ finish:
   %short = load {pair}, ptr %a
   ret {pair} %short
 full:""")
+    if width==8 and name in ("csqrt","clog"):
+        halves(name)
     b = "%b" if name=="cpow" else "null"
     print(f"  call i32 @__npk_plane(ptr %a, ptr {b}, i64 {width}, i32 {op})")
     print(f"  %r = load {ret}, ptr %a")

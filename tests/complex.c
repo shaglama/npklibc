@@ -75,7 +75,18 @@ int main(void) {
     EDGES(D,double,CMPLX,DBL_MAX,DBL_TRUE_MIN);
     EDGES(L,long double,CMPLXL,LDBL_MAX,LDBL_TRUE_MIN);
 #ifdef CHECK_NPK
-    double complex v=cproj(CMPLX(-1,-INFINITY));
+    /* Exact roots raise nothing, even where the sum of squares rounds. */
+    volatile double one=1, x=-0x1.8615af545dcp+22, y=-0x1.87d1d448184p+26;
+    CHECK(!feclearexcept(FE_ALL_EXCEPT));
+    double complex v=csqrt(CMPLX(-3*one,4));
+    CHECK(creal(v)==1 && cimag(v)==2);
+    v=csqrt(CMPLX(x,y));
+    CHECK(creal(v)==0x1.b22f74p+12 && cimag(v)==-0x1.ce0aap+12);
+    v=clog(CMPLX(one,0));
+    CHECK(creal(v)==0 && cimag(v)==0 && !fetestexcept(FE_ALL_EXCEPT));
+    v=clog(CMPLX(0.6*one,-0.8));
+    CHECK(fabs(creal(v))<1e-16 && creal(csqrt(CMPLX(one,2)))>1 && fetestexcept(FE_ALL_EXCEPT)==FE_INEXACT);
+    v=cproj(CMPLX(-1,-INFINITY));
     CHECK(creal(v)==INFINITY && cimag(v)==0 && signbit(cimag(v)));
     v=cexp(CMPLX(INFINITY,-0.0));
     CHECK(creal(v)==INFINITY && cimag(v)==0 && signbit(cimag(v)));
