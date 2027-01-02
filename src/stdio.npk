@@ -109,17 +109,32 @@ pub func:c_fflush = int32(int64:p, StreamList->:list, Errors->:err, int64->:self
     drop lock((@list.gate) =>! wild int32->);
     int64:cur = list.head;
     int32:rc = 0i32;
+    int64:tries = 0i64;
     while (cur != 0i64) unbounded {
         wild Stream->:f = raw stream(cur);
         if ((raw c_ftrylockfile(f,self,shared)) != 0i32) {
+            // A reader can block for as long as it likes and owes no output.
+            if (f.direction == 1i64 && f.kind < 2i64) { cur = f.next; continue; }
             drop unlock((@list.gate) =>! wild int32->);
-            discard(sys(24i64) ?| 0i64);
+            tries = tries + 1i64;
+            if (tries < 64i64) { discard(sys(24i64) ?| 0i64); }
+            else {
+                int64[2]:nap = [0i64, 1000000i64];
+                discard(sys(35i64, @nap[0i64], 0i64) ?| 0i64);
+            }
             drop lock((@list.gate) =>! wild int32->);
             cur = list.head;
             continue;
         }
         drop unlock((@list.gate) =>! wild int32->);
-        if ((f.direction == 2i64 || f.kind >= 2i64) && (raw sync(f, err)) != 0i32) { rc = -1i32; }
+        if (f.direction == 2i64 || f.kind >= 2i64) {
+            if ((raw sync(f, err)) != 0i32) { rc = -1i32; }
+        } else if (f.direction == 1i64 && f.kind == 0i64 && f.file >= 0i64) {
+            // Leave a shared file offset where the program stopped reading.
+            int32:prior = err.code;
+            discard(raw sync(f, err));
+            err.code = prior;
+        }
         drop lock((@list.gate) =>! wild int32->);
         cur = f.next;
         discard(raw c_funlockfile(f,self,shared));
@@ -182,12 +197,16 @@ pub func:c_freopen = int64(int64:path, wild uint8->:mode, int64:p, StreamList->:
             discard(sys(8i64, f.file, 0i64, origin) ?| 0i64);
             if ((flags & 8i64) != 0i64) {
                 Result<int64>:t = sys(77i64, f.file, 0i64);
-                if (t.is_error) { discard(raw failed(err)); ok = false; }
+                // Pipes, terminals and devices have no length to cut.
+                if (t.is_error && err.kernel != 22i32) { discard(raw failed(err)); ok = false; }
             }
         }
     } else {
         int64:fresh = raw open_path(path, flags, err);
-        if (fresh >= 0i64) {
+        if (fresh >= 0i64 && fresh == f.file) {
+            // The old descriptor was closed behind the stream's back.
+            ok = true;
+        } else if (fresh >= 0i64) {
             int64:opts = is ((flags & 32i64) != 0i64) : 524288i64 : 0i64;
             Result<int64>:r = sys(292i64, fresh, f.file, opts);
             if (r.is_error) { discard(raw failed(err)); }
@@ -197,7 +216,9 @@ pub func:c_freopen = int64(int64:path, wild uint8->:mode, int64:p, StreamList->:
     }
     if (!ok) {
         int32:why = err.code;
+        bool:fixed_stream = f.dynamic == 0i64;
         discard(raw c_fclose(p, list, h, err, self, shared));
+        if (fixed_stream) { discard(raw c_funlockfile(f,self,shared)); }
         err.code = why;
         pass 0i64;
     }
@@ -302,6 +323,12 @@ pub func:c_fgetc = int32(wild Stream->:f, StreamList->:list, Errors->:err) never
         f.at = f.at + 1i64;
         pass ch => int32;
     }
+    if (f.kind != 0i64 && f.encoding < 0i64 && f.direction == 1i64
+        && f.push_size == 0i64 && f.eof == 0i64 && f.pos < f.length) {
+        uint8:ch = (#wild_ptr<uint8>(f.base))[f.pos];
+        f.pos = f.pos + 1i64;
+        pass ch => int32;
+    }
     if (!(raw orient(f,-1i64,err))) { pass -1i32; }
     uint8:c = 0u8;
     if ((raw receive(f, (@c) =>! wild uint8->, 1i64, list, err)) != 1i64) { pass 0i32 - 1i32; }
@@ -350,6 +377,16 @@ pub func:c_fputc = int32(int32:c, wild Stream->:f, Heap->:h, Errors->:err) never
         f.endpos = f.endpos + 1i64;
         pass b => int32;
     }
+    // Append to open_memstream storage that has room for a terminator.
+    if (f.kind == 2i64 && f.encoding < 0i64 && f.direction == 2i64
+        && f.pos == f.length && f.size - f.pos >= 2i64) {
+        wild uint8->:bytes = #wild_ptr<uint8>(f.base);
+        bytes[f.pos] = b;
+        f.pos = f.pos + 1i64;
+        f.length = f.pos;
+        bytes[f.pos] = 0u8;
+        pass b => int32;
+    }
     if (!(raw orient(f,-1i64,err))) { pass -1i32; }
     if ((raw send(f, (@b) =>! wild uint8->, 1i64, h, err)) != 1i64) { pass 0i32 - 1i32; }
     pass b => int32;
@@ -367,8 +404,11 @@ pub func:c_fputs = int32(wild uint8->:src, wild Stream->:f, Heap->:h, Errors->:e
 
 pub func:c_puts = int32(wild uint8->:src, int64->:output, Heap->:h, Errors->:err) never fails {
     wild Stream->:f = raw stream(<-output);
-    if ((raw c_fputs(src, f, h, err)) < 0i32) { pass 0i32 - 1i32; }
-    pass raw c_fputc(10i32, f, h, err);
+    bool:held = raw gather(f, err);
+    int32:rc = raw c_fputs(src, f, h, err);
+    if (rc >= 0i32) { rc = raw c_fputc(10i32, f, h, err); }
+    if (held && !(raw deliver(f, err))) { rc = -1i32; }
+    pass rc;
 };
 
 pub func:c_feof = int32(wild Stream->:f) never fails { pass f.eof =>! int32; };

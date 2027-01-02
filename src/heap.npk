@@ -14,6 +14,8 @@ pub struct:Heap = {
     int64:threaded_ptr;
     int64[4]:kept;
     int64:kept_next;
+    int64[24]:chains;
+    int32[24]:chained;
 };
 
 // A negative span denotes a free block. prev is the size of the left
@@ -367,11 +369,27 @@ func:small_block_locked = int64(Heap->:h, int64:size, int64:need) never fails {
 
 // Take one block for the caller and fill part of its cache bin, so a run
 // of allocations does not take the gate once per block.
+//
+// Another thread's surplus arrives as a whole chain. The second word of its
+// first block links to the next chain.
 func:refill = int64(Heap->:h, int64:size, int64:k, int64->:tc_slot) never fails {
     int64:need = raw tc_span(k);
     int64:tc_addr = <-tc_slot;
     if (tc_addr == 0i64) { tc_addr = raw tcache_alloc(h, tc_slot); }
     drop lock((@h.gate) =>! wild int32->);
+    int64:chain = h.chains[k];
+    if (chain != 0i64 && tc_addr != 0i64) {
+        wild int64->:first = #wild_ptr<int64>(chain);
+        h.chains[k] = first[1i64];
+        h.chained[k] = h.chained[k] - 1i32;
+        drop unlock((@h.gate) =>! wild int32->);
+        wild TCache->:tc = #wild_ptr<TCache>(tc_addr);
+        tc.heads[k] = first[0i64];
+        tc.counts[k] = (raw tc_cap(k)) / 2i32 - 1i32;
+        wild Block->:b = raw block(chain - HEADER);
+        b.used = size;
+        pass chain;
+    }
     int64:answer = raw small_block(h, size, need);
     if (answer != 0i64 && tc_addr != 0i64) {
         wild TCache->:tc = #wild_ptr<TCache>(tc_addr);
@@ -492,7 +510,8 @@ func:release_block_locked = NIL(Heap->:h, int64:data) never fails {
     pass NIL;
 };
 
-// Return the colder half of a full bin under one acquisition.
+// Hand the colder half of a full bin to other threads, or back to the
+// arenas once enough chains of its class are waiting.
 func:flush_half = NIL(Heap->:h, wild TCache->:tc, int64:k) never fails {
     int32:keep = (raw tc_cap(k)) / 2i32;
     int64:at = tc.heads[k];
@@ -501,7 +520,15 @@ func:flush_half = NIL(Heap->:h, wild TCache->:tc, int64:k) never fails {
     int64:cur = last[0i64];
     last[0i64] = 0i64;
     tc.counts[k] = keep;
+    wild int64->:first = #wild_ptr<int64>(cur);
     drop lock((@h.gate) =>! wild int32->);
+    if (h.chained[k] < (is (k < 16i64) : 8i32 : 2i32)) {
+        first[1i64] = h.chains[k];
+        h.chains[k] = cur;
+        h.chained[k] = h.chained[k] + 1i32;
+        drop unlock((@h.gate) =>! wild int32->);
+        pass NIL;
+    }
     while (cur != 0i64) unbounded {
         int64:nxt = <-(#wild_ptr<int64>(cur));
         drop release_block(h, cur);

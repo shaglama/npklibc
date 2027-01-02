@@ -133,8 +133,8 @@ SIGNATURES = {
         "ispunct isspace isupper isxdigit tolower toupper".split(), "i32 i32"),
     "wstrings": {
         "wmemcpy": "ptr ptr ptr i64", "wmempcpy": "ptr ptr ptr i64", "wmemmove": "ptr ptr ptr i64",
-        "wmemset": "ptr ptr i32 i64", "wmemchr": "addr addr i32 i64", "wmemcmp": "i32 ptr ptr i64",
-        "wcsnlen": "i64 addr i64", "wcslen": "i64 addr", "wcsdup": "addr ptr:heap errno",
+        "wmemset": "ptr ptr i32 i64", "wmemchr": "ptr ptr i32 i64", "wmemcmp": "i32 ptr ptr i64",
+        "wcsnlen": "i64 ptr i64", "wcslen": "i64 ptr", "wcsdup": "addr ptr:heap errno",
         "wcpcpy": "ptr ptr ptr", "wcscpy": "ptr ptr ptr", "wcpncpy": "ptr ptr ptr i64",
         "wcsncpy": "ptr ptr ptr i64", "wcsncat": "ptr ptr ptr i64", "wcscat": "ptr ptr ptr",
         "wcsncmp": "i32 ptr ptr i64", "wcscmp": "i32 ptr ptr", "wcscoll": "i32 ptr ptr",
@@ -165,7 +165,7 @@ SIGNATURES = {
     "locales": {
         "setlocale": "addr i32 addr:lc_state lc_names lc_keys environ &lc_reply errno",
         "localeconv": "addr:lc_state lc_conv",
-        "__npk_mb_cur_max": "i64:lc_state",
+        "__npk_mb_cur_max": "i64:lc_state", "__npk_format_locale": "i64:lc_state",
         "newlocale": "addr i32 addr addr:&lc_slots lc_names lc_keys environ errno",
         "duplocale": "addr addr:lc_state &lc_slots errno",
         "freelocale": "void addr",
@@ -450,10 +450,10 @@ SIGNATURES = {
         "psignal": "void i32 ptr:stderr signames heap errno",
     },
     "scan": {
-        **{prefix + "scanf": "i32 addr addr ptr:encoding streams work fp errno"
+        **{prefix + "scanf": "i32 addr addr ptr:encoding streams heap work fp errno"
            for prefix in ("vs", "vf", "vsw", "vfw",
                           "__npk_c23_vs", "__npk_c23_vf", "__npk_c23_vsw", "__npk_c23_vfw")},
-        **{name: "i32 addr ptr:stdin encoding streams work fp errno"
+        **{name: "i32 addr ptr:stdin encoding streams heap work fp errno"
            for name in ("vscanf", "vwscanf", "__npk_c23_vscanf", "__npk_c23_vwscanf")},
     },
     "render": {
@@ -821,7 +821,9 @@ def wrapper(unit, module, name, sig, ir, explicit_locale=False, predicate=None, 
     expected = f'define {result} @"{symbol}"({params(n_args)}) "split-stack" null_pointer_is_valid {{'
     if expected not in ir:
         sys.exit(f"Nitpick ABI mismatch, expected {expected}")
-    if (module == "bytes" and name != "swab") or (module == "strings" and name != "strverscmp"):
+    if (module == "bytes" and name != "swab") or (module == "strings" and name != "strverscmp") or \
+            name in ("wcslen", "wcsnlen", "wmemchr"):
+        # bytes_simd.ll and strings_simd.ll define these entry points.
         return
     if unlocked:
         name = shared_abi.UNLOCKED[name]
@@ -885,10 +887,11 @@ pinned{index}:""")
             shared_abi.slot(arg)
             values.append(f"ptr %{arg}")
         elif arg == "encoding":
-            print("  %encoding = call i64 @__npk_mb_cur_max()")
+            source = "format_locale" if module in ("render", "syslog") else "mb_cur_max"
+            print(f"  %encoding = call i64 @__npk_{source}()")
             values.append("i64 %encoding")
         elif arg == "work":
-            size = {"async_io": 16, "ipc": 544, "render": 18432, "syslog": 18432, "monetary": 18432, "resolver": 3584, "legacy_db": 3584}.get(module, 12288)
+            size = {"async_io": 16, "ipc": 544, "render": 18944, "syslog": 18944, "monetary": 18432, "resolver": 3584, "legacy_db": 3584}.get(module, 12288)
             print(f"  %work = alloca [{size} x i8], align 16")
             print("  %addr = ptrtoint ptr %work to i64")
             values.append("i64 %addr")
@@ -1082,6 +1085,7 @@ def standard_streams(ir):
             '%"npk.multibyte.State" = type { i32, i32 }' not in ir:
         sys.exit("unexpected fpos_t layout")
     print("declare i64 @__npk_mb_cur_max()")
+    print("declare i64 @__npk_format_locale()")
     if f'%"npk.stream.Stream" = type {shape}' not in ir:
         sys.exit("unexpected FILE layout")
     if '%"npk.stream.StreamList" = type { i64, i32 }' not in ir:
@@ -1356,14 +1360,15 @@ def emit(unit, ir):
             if f'%"npk.env.{struct}" = type {{ {shape} }}' not in ir:
                 sys.exit(f"unexpected environment layout for {struct}")
         print("@envstate = internal global { i64, i64, i64 } zeroinitializer")
-        for struct, shape in {"Heap": "{ [32 x i64], i64, i64, i32, i32, i64, [4 x i64], i64 }",
+        for struct, shape in {"Heap": "{ [32 x i64], i64, i64, i32, i32, i64, [4 x i64], i64, [24 x i64], [24 x i32] }",
                               "Block": "{ i64, i64, i64, i64 }",
                               "Links": "{ i64, i64 }"}.items():
             if f'%"npk.heap.{struct}" = type {shape}' not in ir:
                 sys.exit(f"unexpected heap layout for {struct}")
-        print("@heap = internal global { [32 x i64], i64, i64, i32, i32, i64, [4 x i64], i64 } "
+        print("@heap = internal global { [32 x i64], i64, i64, i32, i32, i64, [4 x i64], i64, [24 x i64], [24 x i32] } "
               "{ [32 x i64] zeroinitializer, i64 0, i64 0, i32 0, i32 0, "
-              "i64 ptrtoint (ptr getelementptr (i32, ptr @__npk_shared, i64 3) to i64), [4 x i64] zeroinitializer, i64 0 }")
+              "i64 ptrtoint (ptr getelementptr (i32, ptr @__npk_shared, i64 3) to i64), [4 x i64] zeroinitializer, i64 0, "
+              "[24 x i64] zeroinitializer, [24 x i32] zeroinitializer }")
     if unit == "util":
         modules = ["util", "order", "stdbit", "prng"]
         for struct, shape in {"Rand48": "i64, i64, i64, [3 x i16]",

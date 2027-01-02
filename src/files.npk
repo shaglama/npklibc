@@ -44,7 +44,7 @@ pub func:temporary = int32(wild uint8->:path, int32:flags, bool:directory, Error
             Result<int64>:dir = sys(83i64, path, 448i64);
             if (!dir.is_error) { pass 0i32; }
         } else {
-            Result<int64>:file = sys(257i64, 0i64 - 100i64, path, (flags & 525312i32) | 194i32, 384i64);
+            Result<int64>:file = sys(257i64, 0i64 - 100i64, path, (flags & 1577984i32) | 194i32, 384i64);
             if (!file.is_error) { pass file.value =>! int32; }
         }
         if (err.kernel != 17i32) { pass raw failed(err); }

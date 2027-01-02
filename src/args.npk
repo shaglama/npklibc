@@ -10,14 +10,29 @@ func:spill = int64(Args->:ap) never fails {
     pass p;
 };
 
+func:gp_slot = int64(Args->:ap) never fails {
+    if (ap.gp >= 48i32) { pass raw spill(ap); }
+    int64:p = ap.registers + (ap.gp => int64);
+    ap.gp = ap.gp + 8i32;
+    pass p;
+};
+
 pub func:next_arg = int64(Args->:ap) never fails {
-    int64:p = 0i64;
-    if (ap.gp < 48i32) {
-        p = ap.registers + (ap.gp => int64);
-        ap.gp = ap.gp + 8i32;
-    } else { p = raw spill(ap); }
-    wild int64->:slot = #wild_ptr<int64>(p);
-    pass slot[0i64];
+    pass (#wild_ptr<int64>(raw gp_slot(ap)))[0i64];
+};
+
+// A nonzero from is the address of a numbered argument.
+pub func:argument = int64(Args->:ap, int64:from) never fails {
+    if (from != 0i64) { pass (#wild_ptr<int64>(from))[0i64]; }
+    pass raw next_arg(ap);
+};
+
+// scanf takes pointers only, so a numbered one can be found directly.
+pub func:pointer_at = int64(Args->:ap, int64:n) never fails {
+    int64:held = (48i64 - (ap.gp => int64)) / 8i64;
+    int64:p = is (n <= held) : ap.registers + (ap.gp => int64) + 8i64 * (n - 1i64)
+                             : ap.overflow + 8i64 * (n - 1i64 - held);
+    pass (#wild_ptr<int64>(p))[0i64];
 };
 
 pub func:fp_slot = int64(Args->:ap) never fails {
@@ -64,7 +79,7 @@ pub func:spec_byte = uint8(int64:fmt, bool:wide, int64:i) never fails {
 };
 
 pub func:is_length = bool(uint8:c) pure never fails {
-    pass c == 104u8 || c == 108u8 || c == 106u8 || c == 122u8 || c == 116u8;
+    pass c == 104u8 || c == 108u8 || c == 106u8 || c == 122u8 || c == 116u8 || c == 119u8;
 };
 
 pub func:field_size = int64(int64:fmt, bool:wide, int64->:at) never fails {
@@ -79,6 +94,15 @@ pub func:field_size = int64(int64:fmt, bool:wide, int64->:at) never fails {
         if (c == 108u8 && (raw spec_byte(fmt,wide,i + 1i64)) == 108u8) { i = i + 1i64; }
         (<-at) = i + 1i64;
         pass 8i64;
+    }
+    if (c == 119u8) {
+        // C23 wN and wfN. The fast types here have exactly N bits. Zero
+        // reports an unknown width.
+        i = i + 1i64;
+        if ((raw spec_byte(fmt,wide,i)) == 102u8) { i = i + 1i64; }
+        int64:bits = raw decimal_field(fmt,wide,@i);
+        (<-at) = i;
+        pass is (bits == 8i64 || bits == 16i64 || bits == 32i64 || bits == 64i64) : bits / 8i64 : 0i64;
     }
     pass 4i64;
 };
@@ -97,4 +121,62 @@ pub func:decimal_field = int64(int64:fmt, bool:wide, int64->:at) never fails {
     }
     (<-at) = i;
     pass n;
+};
+
+// NL_ARGMAX. locate() needs this many words of scratch storage.
+pub fixed int64:NUMBERED = 64i64;
+
+func:note = bool(wild int64->:slots, int64:n, int64:class, int64->:highest) never fails {
+    if (n < 1i64 || n > NUMBERED) { pass false; }
+    slots[n - 1i64] = class;
+    if (n > (<-highest)) { (<-highest) = n; }
+    pass true;
+};
+
+// printf arguments differ in class, so a %n$ format is read once to learn
+// each class and once more to print. Fill area with the address of every
+// argument. Fail on a gap or when numbered and plain conversions mix.
+pub func:locate = bool(int64:fmt, bool:wide, Args->:ap, int64:area) never fails {
+    wild int64->:slots = #wild_ptr<int64>(area);
+    for (int64:k in 0i64...NUMBERED) { slots[k] = 0i64; }
+    int64:highest = 0i64;
+    int64:i = 0i64;
+    while (true) unbounded {
+        int32:code = raw format_unit(fmt,wide,i);
+        if (code == 0i32) { break; }
+        i = i + 1i64;
+        if (code != 37i32) { continue; }
+        if ((raw spec_byte(fmt,wide,i)) == 37u8) { i = i + 1i64; continue; }
+        int64:n = raw decimal_field(fmt,wide,@i);
+        if ((raw spec_byte(fmt,wide,i)) != 36u8) { pass false; }
+        i = i + 1i64;
+        uint8:c = raw spec_byte(fmt,wide,i);
+        bool:extended_real = false;
+        // Flags, width and precision lie between space and 9.
+        while (c >= 32u8 && c <= 57u8) unbounded {
+            i = i + 1i64;
+            if (c == 42u8) {
+                int64:m = raw decimal_field(fmt,wide,@i);
+                if ((raw spec_byte(fmt,wide,i)) != 36u8 || !(raw note(slots,m,1i64,@highest))) { pass false; }
+                i = i + 1i64;
+            }
+            c = raw spec_byte(fmt,wide,i);
+        }
+        if (c == 76u8) { extended_real = true; i = i + 1i64; }
+        else if (raw is_length(c)) { discard(raw field_size(fmt,wide,@i)); }
+        c = raw spec_byte(fmt,wide,i);
+        if (c == 0u8) { pass false; }
+        i = i + 1i64;
+        int64:class = 1i64;
+        if (raw real_field(c)) { class = is (extended_real) : 3i64 : 2i64; }
+        if (!(raw note(slots,n,class,@highest))) { pass false; }
+    }
+    for (int64:k in 0i64...highest) {
+        int64:class = slots[k];
+        if (class == 0i64) { pass false; }
+        if (class == 1i64) { slots[k] = raw gp_slot(ap); }
+        else if (class == 2i64) { slots[k] = raw fp_slot(ap); }
+        else { slots[k] = raw wide_slot(ap); }
+    }
+    pass true;
 };
