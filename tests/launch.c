@@ -133,7 +133,9 @@ static int exec_calls(void) {
     if (!child) {
         struct rlimit r={64<<20, 64<<20};
         if (setrlimit(RLIMIT_AS, &r)) _exit(91);
-        for (size_t n=1<<20; n>8; n/=2) while (malloc(n)) {}
+        /* A compiler may drop an allocation whose result is unused. */
+        void *volatile kept;
+        for (size_t n=1<<20; n>8; n/=2) while ((kept=malloc(n))) {}
         execl("/bin/sh", "sh", "-c", "exit 18", (char *)0);
         _exit(92);
     }
