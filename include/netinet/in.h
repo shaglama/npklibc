@@ -42,17 +42,22 @@ struct ip_mreq { struct in_addr imr_multiaddr, imr_interface; };
 #define INADDR_LOOPBACK 0x7f000001U
 #define INADDR_BROADCAST 0xffffffffU
 #define INADDR_NONE 0xffffffffU
+#if __NPK_DEFAULT
+#define IN_MULTICAST(a) (((uint32_t)(a) & 0xf0000000U)==0xe0000000U)
+#endif
 #define IN6ADDR_ANY_INIT {{{0}}}
 #define IN6ADDR_LOOPBACK_INIT {{{0,0,0,0,0,0,0,0,0,0,0,0,0,0,0,1}}}
 extern const struct in6_addr in6addr_any, in6addr_loopback;
 
 #define IPPROTO_IP 0
 #define IPPROTO_ICMP 1
+#define IPPROTO_IGMP 2
 #define IPPROTO_TCP 6
 #define IPPROTO_UDP 17
 #define IPPROTO_IPV6 41
 #define IPPROTO_ICMPV6 58
 #define IPPROTO_RAW 255
+#define IPPORT_RESERVED 1024
 #define IP_TOS 1
 #define IP_TTL 2
 #define IP_MULTICAST_IF 32

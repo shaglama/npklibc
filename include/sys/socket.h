@@ -71,11 +71,15 @@ struct ucred { pid_t pid; uid_t uid; gid_t gid; };
 #define AF_LOCAL AF_UNIX
 #define AF_INET 2
 #define AF_INET6 10
+#define AF_NETLINK 16
+#define AF_PACKET 17
 #define PF_UNSPEC AF_UNSPEC
 #define PF_UNIX AF_UNIX
 #define PF_LOCAL AF_LOCAL
 #define PF_INET AF_INET
 #define PF_INET6 AF_INET6
+#define PF_NETLINK AF_NETLINK
+#define PF_PACKET AF_PACKET
 
 #define SOCK_STREAM 1
 #define SOCK_DGRAM 2
@@ -89,6 +93,7 @@ struct ucred { pid_t pid; uid_t uid; gid_t gid; };
 #define SHUT_WR 1
 #define SHUT_RDWR 2
 
+#define SOL_IP 0
 #define SOL_SOCKET 1
 #define SO_DEBUG 1
 #define SO_REUSEADDR 2
@@ -109,6 +114,7 @@ struct ucred { pid_t pid; uid_t uid; gid_t gid; };
 #define SO_SNDLOWAT 19
 #define SO_RCVTIMEO 20
 #define SO_SNDTIMEO 21
+#define SO_BINDTODEVICE 25
 #define SO_TIMESTAMP 29
 #define SCM_TIMESTAMP SO_TIMESTAMP
 #define SO_ACCEPTCONN 30
@@ -125,10 +131,12 @@ struct ucred { pid_t pid; uid_t uid; gid_t gid; };
 #define MSG_DONTWAIT 64
 #define MSG_EOR 128
 #define MSG_WAITALL 256
+#define MSG_CONFIRM 2048
 #define MSG_ERRQUEUE 8192
 #define MSG_NOSIGNAL 16384
 #define MSG_MORE 32768
 #define MSG_WAITFORONE 65536
+#define MSG_FASTOPEN 0x20000000
 #define MSG_CMSG_CLOEXEC 0x40000000
 
 int socket(int, int, int);
