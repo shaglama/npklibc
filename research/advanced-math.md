@@ -12,24 +12,26 @@ Each report row gives a function or component, precision (`f`, `d`, `l`), count,
 
 ## Regular run
 
-Each caller produced 41,564 real results including quotient fields, and 10,890 complex components in nearest mode. The table counts groups by their largest observed distance. There are 39 real groups and 132 complex groups. A single disagreement can put a whole group outside the bound.
+On 2027-01-02 each caller produced 52,408 real results including quotient fields, and 11,210 complex components in nearest mode. The table counts groups by their largest observed distance. There are 39 real groups and 132 complex groups. A single disagreement can put a whole group outside the bound.
 
 | Caller and report | Exact | One step | More than one finite step | Sign, zero or infinity |
 | --- | ---: | ---: | ---: | ---: |
-| [npklibc real](2026-12-31-special-npklibc.csv) | 33 | 6 | 0 | 0 |
-| [npklibc complex](2026-12-31-complex-npklibc.csv) | 121 | 11 | 0 | 0 |
-| [glibc 2.43 real](2026-12-31-special-glibc.csv) | 26 | 1 | 8 | 4 |
-| [glibc 2.43 complex](2026-12-31-complex-glibc.csv) | 40 | 55 | 34 | 3 |
-| [musl 1.2.5 real](2026-12-31-special-musl.csv) | 9 | 4 | 10 | 16 |
-| [musl 1.2.5 complex](2026-12-31-complex-musl.csv) | 35 | 13 | 26 | 58 |
+| [npklibc real](2027-01-02-special-npklibc.csv) | 33 | 6 | 0 | 0 |
+| [npklibc complex](2027-01-02-complex-npklibc.csv) | 119 | 13 | 0 | 0 |
+| [glibc 2.43 real](2027-01-02-special-glibc.csv) | 26 | 1 | 8 | 4 |
+| [glibc 2.43 complex](2027-01-02-complex-glibc.csv) | 39 | 57 | 33 | 3 |
+| [musl 1.2.5 real](2027-01-02-special-musl.csv) | 9 | 4 | 8 | 18 |
+| [musl 1.2.5 complex](2027-01-02-complex-musl.csv) | 35 | 15 | 24 | 58 |
 
-The npklibc reports agreed across GCC and Clang at O0 and O2 and the optimized npkcee caller. The reference runs use GCC at O2. The inputs deliberately favor boundaries, so the counts cannot predict how often an application sees an error. For example, both references returned a small nonzero real part for the square root of a negative real expressed as a half power. MPC gives zero. Our half-power path uses the principal square root. The musl build also lost the side of a cut for some inverse functions and returned infinities for the square root of a pair of maximum finite long doubles. Keep the two reference runs independent.
+The npklibc reports agreed across GCC and Clang at O0 and O2. The npkcee caller has not been rerun on this version. The reference runs use GCC at O2. The inputs deliberately favor boundaries, so the counts cannot predict how often an application sees an error. For example, both references returned a small nonzero real part for the square root of a negative real expressed as a half power. MPC gives zero. Our half-power path uses the principal square root. The musl build also lost the side of a cut for some inverse functions and returned infinities for the square root of a pair of maximum finite long doubles. Keep the two reference runs independent.
 
 [Real assertions](../tests/special.c) check signed zeros, poles, NaNs, overflow, underflow, invalid operations, exact cancellation and changes of rounding mode. [Complex assertions](../tests/complex.c) exercise cuts, projection, limiting values and selected flags. [Generic calls](../tests/generic.c) test promotion, pointer and scale arguments, function pointers and single evaluation. The [ABI notes](../docs/abi.md#special-and-complex-functions) describe the arithmetic and remaining limitations.
 
 ## Larger run
 
-The [real sweep](2026-12-31-special-stress.csv) and [complex sweep](2026-12-31-complex-stress.csv) increase the random sample with a fixed seed per precision. They include extra points inside the short binary64 intervals. The real sweep produced 442,240 checks, with 28 groups exact and 11 at one step. For the 180,250 complex components, 118 groups were exact and 14 reached one step. GCC at O0 and O2 and the optimized npkcee caller produced identical reports. During development, the real sweep found a two-step error at `lgamma(0x1ff2b6590d7db3p-53)`. The last cell before one now uses the extended path and the input runs in CI.
+The [real sweep](2027-01-02-special-stress.csv) and [complex sweep](2027-01-02-complex-stress.csv) increase the random sample with a fixed seed per precision. They include extra points inside the short binary64 intervals. The real sweep produced 614,284 checks, with 28 groups exact and 11 at one step. For the 189,850 complex components, 116 groups were exact and 16 reached one step. GCC at O0 and O2 produced identical reports. During development, the real sweep found a two-step error at `lgamma(0x1ff2b6590d7db3p-53)`. The last cell before one now uses the extended path and the input runs in CI.
+
+Denser sweeps in January 2027 found more binary64 errors above 1.49 units in the last place, where a result can be two steps away: `erf` near 0.0936 (1.49), `atanh` near 0.094 (1.53) and `lgamma` between 0.94 and 0.969 (1.67). Next to its negative zeros `lgamma` and `lgammal` cancelled: 3,932 units at `lgamma(-0x1.3a7fc9600f86cp+1)`. All are fixed and have inputs in the regular corpus. The short kernels now peak at 0.88 units for the hyperbolic functions, 0.79 for the error functions and 1.17 for the complex ones, and `lgamma` at 1.34 near 0.906.
 
 Run from the checkout with the [test dependencies](../README.md#test-it) installed. The last two commands need local builds of the sister tools.
 
