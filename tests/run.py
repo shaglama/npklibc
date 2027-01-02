@@ -64,7 +64,7 @@ scandir alphasort ftw nftw getopt_long getopt_long_only
 ioctl __npk_ioctl mremap __npk_mremap utime utimes
 getpwuid_r getpwuid getpwnam_r getpwnam setpwent endpwent getpwent_r getpwent fgetpwent_r fgetpwent putpwent
 getgrgid_r getgrgid getgrnam_r getgrnam setgrent endgrent getgrent_r getgrent fgetgrent_r fgetgrent putgrent
-__npk_passwd_path __npk_group_path getgrouplist setgroups initgroups
+__npk_passwd_path __npk_group_path __npk_account_hook getgrouplist setgroups initgroups
 iconv_open iconv iconv_close
 regcomp regexec regerror regfree wordexp wordfree
 getaddrinfo freeaddrinfo getnameinfo gai_strerror __npk_dbpaths
@@ -255,7 +255,8 @@ def artifacts(root):
         if unit in ("core", "language"):
             allowed.add("environ")
         if unit == "pthreads":
-            allowed.update(["environ", "__npk_launch", "__npk_end", "exit", "__npk_fork_snapshot", "__npk_tcache_flush"])
+            allowed.update(["environ", "__npk_launch", "__npk_end", "exit", "__npk_fork_snapshot", "__npk_tcache_flush",
+                            "__npk_account_hook"])
         if unit == "thread_entry":
             allowed.add("__npk_start")
         if unit == "finish":

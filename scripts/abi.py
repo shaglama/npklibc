@@ -50,6 +50,7 @@ SIGNATURES = {
         "putgrent": "i32 ptr ptr:heap errno",
         "getgrouplist": "i32 addr i32 ptr ptr:heap current &__npk_group_path",
         "__npk_initial_groups": "addr addr i32 ptr:heap current &__npk_group_path",
+        "__npk_account_release": "void:heap &pwentry &grentry",
     },
     "legacy_db": {
         "gethostbyname": "addr addr:heap current &__npk_dbpaths work &dbhost db_herr",
@@ -833,7 +834,7 @@ def wrapper(unit, module, name, sig, ir, explicit_locale=False, predicate=None, 
                 "__npk_find_step", "__npk_glob_step", "__npk_scandir_step", "__npk_nftw_step",
                 "__npk_lsearch_step", "__npk_tree_step", "__npk_twalk_step", "__npk_tdestroy_step",
                 "__npk_vstrfmon", "__npk_vstrfmon_l",
-                "__npk_message", "__npk_catopen_at", "__npk_log_enabled", "__npk_vsyslog_at", "__npk_log_finish", "__npk_getopt_long", "__npk_step48", "__npk_identity", "__npk_initial_groups", "__npk_resolve_clock", "__npk_clock_syscall", "__npk_strfrom"}
+                "__npk_message", "__npk_catopen_at", "__npk_log_enabled", "__npk_vsyslog_at", "__npk_log_finish", "__npk_getopt_long", "__npk_step48", "__npk_identity", "__npk_account_release", "__npk_initial_groups", "__npk_resolve_clock", "__npk_clock_syscall", "__npk_strfrom"}
     private_ipc = module in {"async_io", "ipc", "timers"} and name.startswith("__npk_")
     scope = "internal " if name.startswith("vexec") or name in internal or private_ipc or module == "stdbit" else ""
     if name in ("__npk_dl_pin", "__npk_tcache_flush", "__npk_locale_name", "__npk_log_time"):
@@ -907,6 +908,8 @@ pinned{index}:""")
             values.append(f"i64 ptrtoint (ptr @{arg[1:]} to i64)")
         else:
             values.append(f"ptr @{arg}")
+    if name != "__npk_account_release" and {"&pwentry", "&grentry"} & set(context.split()):
+        print("  store atomic ptr @__npk_account_release, ptr @__npk_account_hook release, align 8")
     pointer = shared_abi.stream(name, context.split())
     print(f'  %r = call {result} @{symbol}({", ".join(values)}){inline}')
     shared_abi.leave(name, context.split(), pointer)
@@ -1262,8 +1265,11 @@ def emit(unit, ir):
         db_table("__npk_console_path", ["/dev/console"], 32, "weak hidden")
         for name in ("pwdb", "grdb"):
             print(f"@{name} = internal global {{ i64, i64 }} zeroinitializer")
-        print("@grentry = internal thread_local(initialexec) global [4128 x i8] zeroinitializer, align 8")
-        print("@pwentry = internal thread_local(initialexec) global [4144 x i8] zeroinitializer, align 8")
+        # Thread exit calls the hook. Programs without these lookups leave it
+        # empty and need none of the storage.
+        print("@__npk_account_hook = hidden global ptr null, align 8")
+        print("@grentry = internal thread_local(initialexec) global [4144 x i8] zeroinitializer, align 8")
+        print("@pwentry = internal thread_local(initialexec) global [4160 x i8] zeroinitializer, align 8")
         db_table("__npk_dbpaths", ["/etc/hosts", "/etc/services", "/etc/resolv.conf"], 32, "weak hidden")
         db_table("gai_errors", ["Success", "Invalid flags", "Name or service not known",
                  "Temporary failure in name resolution", "Non-recoverable failure in name resolution",
