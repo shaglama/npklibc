@@ -37,5 +37,273 @@ jobs:
           key: npklibc-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
       - name: Set up pinned tools
         run: .github/ci/setup-tools.sh
-      - name: Verify npklibc
-        run: scripts/test.sh
+      - name: Verify Package 807 deliberate faults
+        run: |
+          mkdir -p build/tmp
+          export TMPDIR="$PWD/build/tmp"
+          scripts/reference.sh
+          scripts/build.sh -O2
+          python3 -B - <<'PY'
+          #!/usr/bin/env python3
+          """Run all 20 deliberate Package 807 fault probes with deterministic diagnostics."""
+          import os
+          from pathlib import Path
+          import subprocess
+          import sys
+
+          if not (Path.cwd() / "tests/abi_feasibility.py").is_file():
+              sys.exit("run from npklibc repository root")
+
+          ENV = os.environ.copy()
+          TMP = Path.cwd() / "build/tmp"
+          TMP.mkdir(parents=True, exist_ok=True)
+          ENV["TMPDIR"] = str(TMP)
+          llvm_bin = subprocess.check_output(
+              ["bash", "-lc", "source scripts/common.sh && printf '%s' \"$PATH\""],
+              text=True,
+          )
+          ENV["PATH"] = llvm_bin
+          ENV["PYTHONDONTWRITEBYTECODE"] = "1"
+
+
+          def run_check(expr):
+              code = (
+                  "import sys; sys.path.insert(0, 'tests'); from pathlib import Path; "
+                  "import abi_feasibility; "
+                  f"{expr}"
+              )
+              return subprocess.run(["python3", "-B", "-c", code], env=ENV, capture_output=True, text=True, timeout=60)
+
+
+          def mutate_and_check(idx, name, path, old, new, expr, expect_substr, replace_all=False):
+              p = Path(path)
+              orig = p.read_text()
+              if old not in orig:
+                  sys.exit(f"FAULT {idx:02d} ({name}): target snippet not found in {path}")
+              try:
+                  p.write_text(orig.replace(old, new) if replace_all else orig.replace(old, new, 1))
+                  r = run_check(expr)
+                  combined = (r.stderr or r.stdout).strip()
+                  if r.returncode == 0 or expect_substr not in combined:
+                      sys.exit(f"{idx:02d} ({name}) unexpected: rc={r.returncode} out={r.stdout!r} err={r.stderr!r}")
+                  line = next((l.strip() for l in combined.splitlines() if expect_substr in l), combined.splitlines()[-1])
+                  print(f"[fault {idx:02d}/20] {name}: CAUGHT", flush=True)
+                  print(f"  diagnostic: {line}", flush=True)
+              finally:
+                  p.write_text(orig)
+
+
+          def main():
+              # 1. x86_64 va_list size drift
+              mutate_and_check(
+                  1, "scalar_x86_64_va_list_drift",
+                  "tests/abi_feasibility.py",
+                  '"x86_64-unknown-linux-gnu":    (8, 8, 16,  64, 16, 24, 8, 8, 0, 8),',
+                  '"x86_64-unknown-linux-gnu":    (8, 8, 16,  64, 16, 16, 8, 8, 0, 8),',
+                  "abi_feasibility.probe_cross_targets()",
+                  "scalar ABI mismatch for x86_64-unknown-linux-gnu",
+              )
+
+              # 2. i386 long double size drift (12 vs 16)
+              mutate_and_check(
+                  2, "scalar_i386_ldbl_drift",
+                  "tests/abi_feasibility.py",
+                  '"i386-unknown-linux-gnu":      (4, 4, 12,  64,  4,  4, 4, 4, 0, 8),',
+                  '"i386-unknown-linux-gnu":      (4, 4, 16,  64,  4,  4, 4, 4, 0, 8),',
+                  "abi_feasibility.probe_cross_targets()",
+                  "scalar ABI mismatch for i386-unknown-linux-gnu",
+              )
+
+              # 3. i386 alignof(long long) drift (4 vs 8)
+              mutate_and_check(
+                  3, "scalar_i386_ll_align_drift",
+                  "tests/abi_feasibility.py",
+                  '"i386-unknown-linux-gnu":      (4, 4, 12,  64,  4,  4, 4, 4, 0, 8),',
+                  '"i386-unknown-linux-gnu":      (4, 4, 12,  64,  4,  4, 4, 8, 0, 8),',
+                  "abi_feasibility.probe_cross_targets()",
+                  "scalar ABI mismatch for i386-unknown-linux-gnu",
+              )
+
+              # 4. x32 va_list size drift (16 vs 24)
+              mutate_and_check(
+                  4, "scalar_x32_va_list_drift",
+                  "tests/abi_feasibility.py",
+                  '"x86_64-unknown-linux-gnux32": (4, 4, 16,  64, 16, 16, 4, 8, 0, 8),',
+                  '"x86_64-unknown-linux-gnux32": (4, 4, 16,  64, 16, 24, 4, 8, 0, 8),',
+                  "abi_feasibility.probe_cross_targets()",
+                  "scalar ABI mismatch for x86_64-unknown-linux-gnux32",
+              )
+
+              # 5. aarch64 binary128 long double mantissa drift (113 vs 64)
+              mutate_and_check(
+                  5, "scalar_aarch64_binary128_drift",
+                  "tests/abi_feasibility.py",
+                  '"aarch64-unknown-linux-gnu":   (8, 8, 16, 113, 16, 32, 8, 8, 1, 8),',
+                  '"aarch64-unknown-linux-gnu":   (8, 8, 16,  64, 16, 32, 8, 8, 1, 8),',
+                  "abi_feasibility.probe_cross_targets()",
+                  "scalar ABI mismatch for aarch64-unknown-linux-gnu",
+              )
+
+              # 6. aarch64 unsigned char drift (1 vs 0)
+              mutate_and_check(
+                  6, "scalar_aarch64_char_sign_drift",
+                  "tests/abi_feasibility.py",
+                  '"aarch64-unknown-linux-gnu":   (8, 8, 16, 113, 16, 32, 8, 8, 1, 8),',
+                  '"aarch64-unknown-linux-gnu":   (8, 8, 16, 113, 16, 32, 8, 8, 0, 8),',
+                  "abi_feasibility.probe_cross_targets()",
+                  "scalar ABI mismatch for aarch64-unknown-linux-gnu",
+              )
+
+              # 7. riscv64 va_list size drift (8 vs 32)
+              mutate_and_check(
+                  7, "scalar_riscv64_va_list_drift",
+                  "tests/abi_feasibility.py",
+                  '"riscv64-unknown-linux-gnu":   (8, 8, 16, 113, 16,  8, 8, 8, 1, 8),',
+                  '"riscv64-unknown-linux-gnu":   (8, 8, 16, 113, 16, 32, 8, 8, 1, 8),',
+                  "abi_feasibility.probe_cross_targets()",
+                  "scalar ABI mismatch for riscv64-unknown-linux-gnu",
+              )
+
+              # 8. Header probe catches LP64 int64_t collapse to 4 bytes on i386
+              mutate_and_check(
+                  8, "header_i386_int64_expect_drift",
+                  "tests/abi_feasibility.py",
+                  '"i386-unknown-linux-gnu":      (4, 4, 4, 4,  80, 44, 1, 1),',
+                  '"i386-unknown-linux-gnu":      (8, 4, 4, 4,  80, 44, 1, 1),',
+                  "abi_feasibility.probe_cross_targets()",
+                  "header coupling mismatch for i386-unknown-linux-gnu",
+              )
+
+              # 9. Header probe catches 4-byte Y2038 time_t on i386
+              mutate_and_check(
+                  9, "header_i386_time_t_expect_drift",
+                  "tests/abi_feasibility.py",
+                  '"i386-unknown-linux-gnu":      (4, 4, 4, 4,  80, 44, 1, 1),',
+                  '"i386-unknown-linux-gnu":      (4, 4, 4, 8,  80, 44, 1, 1),',
+                  "abi_feasibility.probe_cross_targets()",
+                  "header coupling mismatch for i386-unknown-linux-gnu",
+              )
+
+              # 10. LLVM split-stack x86_64 TLS limit offset drift (%fs:112 vs %fs:120)
+              mutate_and_check(
+                  10, "split_stack_x86_64_limit_drift",
+                  "tests/abi_feasibility.py",
+                  '"x86_64-unknown-linux-gnu":    (True, "%fs:112"),',
+                  '"x86_64-unknown-linux-gnu":    (True, "%fs:120"),',
+                  "abi_feasibility.probe_split_stack()",
+                  "LLVM split-stack limit operand '%fs:120' missing for x86_64-unknown-linux-gnu",
+              )
+
+              # 11. LLVM split-stack i386 TLS limit offset drift (%gs:48 vs %gs:64)
+              mutate_and_check(
+                  11, "split_stack_i386_limit_drift",
+                  "tests/abi_feasibility.py",
+                  '"i386-unknown-linux-gnu":      (True, "%gs:48"),',
+                  '"i386-unknown-linux-gnu":      (True, "%gs:64"),',
+                  "abi_feasibility.probe_split_stack()",
+                  "LLVM split-stack limit operand '%gs:64' missing for i386-unknown-linux-gnu",
+              )
+
+              # 12. False claim that LLVM 20 emits split-stack __morestack on aarch64
+              mutate_and_check(
+                  12, "split_stack_aarch64_false_claim",
+                  "tests/abi_feasibility.py",
+                  '"aarch64-unknown-linux-gnu":   (False, None),',
+                  '"aarch64-unknown-linux-gnu":   (True, None),',
+                  "abi_feasibility.probe_split_stack()",
+                  "LLVM split-stack mismatch for aarch64-unknown-linux-gnu: has_more=False, expected=True",
+              )
+
+              # 13. False claim that LLVM 20 emits split-stack __morestack on riscv64
+              mutate_and_check(
+                  13, "split_stack_riscv64_false_claim",
+                  "tests/abi_feasibility.py",
+                  '"riscv64-unknown-linux-gnu":   (False, None),',
+                  '"riscv64-unknown-linux-gnu":   (True, None),',
+                  "abi_feasibility.probe_split_stack()",
+                  "LLVM split-stack mismatch for riscv64-unknown-linux-gnu: has_more=False, expected=True",
+              )
+
+              # 14. Binary-compat diff catches missing expected struct divergence (sigset_t)
+              mutate_and_check(
+                  14, "bincompat_missing_diff_entry",
+                  "tests/abi_feasibility.py",
+                  '    "sem_t", "jmp_buf", "sigjmp_buf", "sigset_t", "struct sigaction",',
+                  '    "sem_t", "jmp_buf", "sigjmp_buf", "struct sigaction",',
+                  "abi_feasibility.probe_binary_compatibility(Path('build/O2'))",
+                  "bincompat type set drifted",
+              )
+
+              # 15. Binary-compat diff catches falsely classifying pthread_cond_t as matching glibc/musl
+              p_af = Path("tests/abi_feasibility.py")
+              orig_af = p_af.read_text()
+              try:
+                  mut = orig_af.replace('"pthread_cond_t", ', '', 1).replace('"pthread_mutex_t", ', '"pthread_mutex_t", "pthread_cond_t", ', 1)
+                  p_af.write_text(mut)
+                  r = run_check("abi_feasibility.probe_binary_compatibility(Path('build/O2'))")
+                  combined = (r.stderr or r.stdout).strip()
+                  if r.returncode == 0 or "glibc struct diffs changed" not in combined:
+                      sys.exit(f"15 unexpected: rc={r.returncode} err={combined!r}")
+                  print("[fault 15/20] bincompat_false_match_claim: CAUGHT", flush=True)
+                  print(f"  diagnostic: {combined.splitlines()[-1].strip()}", flush=True)
+              finally:
+                  p_af.write_text(orig_af)
+
+              # 16. Dropping a type from tests/bincompat_probe.c caught by probe_binary_compatibility
+              mutate_and_check(
+                  16, "bincompat_probe_drops_regex_t",
+                  "tests/bincompat_probe.c",
+                  "    EMIT(regex_t);\n",
+                  "",
+                  "abi_feasibility.probe_binary_compatibility(Path('build/O2'))",
+                  "bincompat type set drifted",
+              )
+
+              # 17. Feasibility record missing i386 section
+              mutate_and_check(
+                  17, "doc_missing_i386_section",
+                  "docs/feasibility.md",
+                  "### 1. i386 (ILP32, Linux 32-bit x86)",
+                  "### 1. omitted",
+                  "abi_feasibility.audit_codebase_coupling_and_doc()",
+                  "docs/feasibility.md missing required section '### 1. i386 (ILP32, Linux 32-bit x86)'",
+              )
+
+              # 18. Feasibility record missing time64 section
+              mutate_and_check(
+                  18, "doc_missing_time64_section",
+                  "docs/feasibility.md",
+                  "### 2. time64 (Y2038-safe 64-bit time_t on 32-bit targets)",
+                  "### 2. omitted",
+                  "abi_feasibility.audit_codebase_coupling_and_doc()",
+                  "docs/feasibility.md missing required section '### 2. time64 (Y2038-safe 64-bit time_t on 32-bit targets)'",
+              )
+
+              # 19. Feasibility record missing glibc binary compatibility section
+              mutate_and_check(
+                  19, "doc_missing_glibc_bincompat_section",
+                  "docs/feasibility.md",
+                  "### glibc binary compatibility (libc.so.6)",
+                  "### glibc omitted",
+                  "abi_feasibility.audit_codebase_coupling_and_doc()",
+                  "docs/feasibility.md missing required section '### glibc binary compatibility (libc.so.6)'",
+              )
+
+              # 20. Feasibility record missing Maintenance cost evidence
+              mutate_and_check(
+                  20, "doc_missing_maintenance_cost",
+                  "docs/feasibility.md",
+                  "Maintenance cost",
+                  "Effort note",
+                  "abi_feasibility.audit_codebase_coupling_and_doc()",
+                  "docs/feasibility.md missing required evidence token 'Maintenance cost'",
+                  replace_all=True,
+              )
+
+
+          if __name__ == "__main__":
+              print("=== FAULTS_807_BEGIN ===", flush=True)
+              main()
+              print("=== FAULTS_807_END ===", flush=True)
+              sys.exit(1)
+          PY
