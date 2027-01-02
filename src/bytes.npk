@@ -7,7 +7,7 @@ mod:bytes;
 // the decreasing measure lets LLVM 20 vectorize the copy and fill loops. The loop
 // condition and each checked slice still use the caller's exact length.
 fixed int64:SLICE_LIMIT = 140737488355328i64;
-fixed uint64:ONES8 = 72340172838076673u64;       // 0x0101010101010101
+pub fixed uint64:ONES8 = 72340172838076673u64;       // 0x0101010101010101
 
 // Spell unaligned loads and stores as checked bytes. LLVM 20 folds each
 // into a single mov on x86-64 at O2 while keeping all Nitpick checks.
@@ -38,7 +38,7 @@ func:store4 = NIL(wild uint8->:p, uint64:v) never fails {
     pass NIL;
 };
 
-func:load8 = uint64(wild uint8->:p) never fails {
+pub func:load8 = uint64(wild uint8->:p) never fails {
     uint8[]:s = #wild_slice<uint8>(p, 8i64);
     pass (s[0i64] => uint64) | ((s[1i64] => uint64) << 8u64)
         | ((s[2i64] => uint64) << 16u64) | ((s[3i64] => uint64) << 24u64)

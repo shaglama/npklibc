@@ -1,0 +1,229 @@
+// Match an expression with back-references. What follows then depends on
+// the text of earlier groups, so try one path after the other. The first
+// alternative and the longest repetition go first, or the shortest if the
+// expression asks for it, and the first of the longest matches counts.
+mod:regex_refs;
+use "./regex_code.npk".*;
+use "./netdb.npk".*;
+use "./heap.npk".*;
+
+// A state contains the instruction, the offset, the steps since the last
+// character, the spans of the match and all groups, and whether it waits
+// for the exit of a shortest repetition to fail.
+struct:Hunt = {
+    int64:width; int64:max_depth; int64:visits; int64:spent; int64:best;
+    int64:memo; int64:entries; int64:pending;
+};
+// An end offset while a group's optional round is open.
+fixed int64:OPTIONAL = -2i64;
+
+func:reference = int64(Text->:x, int64:at, int64:first, int64:last, int64:flags) never fails {
+    if (first < 0i64 || last < first || last-first > x.endpos-at) { pass -1i64; }
+    wild uint8->:s = raw octets(x.input);
+    for (int64:i in first...last) {
+        if ((raw fold(s[i] => int64,flags)) != (raw fold(s[at+(i-first)] => int64,flags))) { pass -1i64; }
+    }
+    pass last-first;
+};
+
+// Remember exact states of a costly back-reference search: instruction,
+// offset and the spans of the referenced groups. What follows depends on
+// nothing else, and the search ends with the first start that matches, so
+// a state seen before cannot add a match. Later entries replace earlier.
+func:repeated_state = bool(Program->:p, Hunt->:r, int64:rest_of_text, wild int64->:state, Heap->:h) never fails {
+    // Fewer steps than this may all be different.
+    int64:rest = rest_of_text;
+    if (rest > 1048576i64) { rest = 1048576i64; }
+    if (r.entries < 0i64 || r.visits < 4096i64+8i64*p.count*rest) { pass false; }
+    int64:words = 2i64;
+    for (int64:k in 1i64...10i64) { if ((p.flags & (256i64 << k)) != 0i64) { words = words+2i64; } }
+    if (r.memo == 0i64) {
+        int64:n = 262144i64;
+        while (n*words > 2097152i64) decreases n { n = n/2i64; }
+        int32:err = 0i32;
+        r.memo = raw c_calloc(n,words*8i64,h,@err);
+        r.entries = is (r.memo == 0i64) : -1i64 : n;
+        if (r.memo == 0i64) { pass false; }
+    }
+    int64[20]:key = [0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,
+                     0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64];
+    key[0i64] = state[0i64]+1i64;
+    key[1i64] = state[1i64];
+    int64:used = 2i64;
+    for (int64:k in 1i64...10i64) {
+        if ((p.flags & (256i64 << k)) == 0i64) { continue; }
+        key[used] = state[2i64*k+3i64];
+        key[used+1i64] = state[2i64*k+4i64];
+        used = used+2i64;
+    }
+    uint64:hash = 0u64;
+    for (int64:i in 0i64...words) {
+        hash = (hash ^ (key[i] =>! uint64)) *% 5871781006564002453u64;
+        hash = hash ^ (hash >> 29u64);
+    }
+    wild int64->:row = #wild_ptr<int64>(r.memo+((hash & ((r.entries-1i64) =>! uint64)) =>! int64)*words*8i64);
+    bool:same = true;
+    for (int64:i in 0i64...words) {
+        if (row[i] != key[i]) { same = false; row[i] = key[i]; }
+    }
+    pass same;
+};
+
+// Forget the groups inside one that starts over. Those that a reference
+// names keep their text, and tidy reports them as unmatched.
+func:restart = NIL(wild Op->:op, wild int64->:state, int64:flags) never fails {
+    int64:last = op.mask[0i64] =>! int64;
+    for (int64:g in (op.arg/2i64+1i64)...(last+1i64)) {
+        if (g > 9i64 || (flags & (256i64 << g)) == 0i64) { state[2i64*g+3i64] = -1i64; state[2i64*g+4i64] = -1i64; }
+    }
+    pass NIL;
+};
+
+// All paths from one start. Zero, or 12 if they need too much.
+func:explore = int32(Program->:p, Text->:x, Hunt->:r, int64:pos, Heap->:h) never fails {
+    wild int64->:best = #wild_ptr<int64>(r.best);
+    int64:size = r.width*8i64;
+    int64:top = 0i64;
+    wild int64->:seed = #wild_ptr<int64>(r.pending);
+    for (int64:i in 0i64...r.width) { seed[i] = -1i64; }
+    seed[0i64] = 0i64;
+    seed[1i64] = pos;
+    seed[2i64] = 0i64;
+    seed[3i64] = pos;
+    int64:waits = r.width-1i64;
+    while (top >= 0i64) unbounded {
+        int64:base = r.pending+top*size;
+        wild int64->:state = #wild_ptr<int64>(base);
+        int64:pc = state[0i64];
+        int64:at = state[1i64];
+        if (pc < 0i64) { top = top-1i64; continue; }
+        r.visits = r.visits+1i64;
+        if (r.visits > 16777216i64 || r.spent+r.visits > 1073741824i64) { pass 12i32; }
+        if (state[2i64] > 16i64*p.count) { top = top-1i64; continue; }
+        state[2i64] = state[2i64]+1i64;
+        wild Op->:op = #wild_ptr<Op>(p.code+pc*#size_of<Op>());
+        int64:k = op.kind;
+        int64:a = op.arg;
+        state[0i64] = pc+1i64;
+        if (k == JUMP) { state[0i64] = pc+a; continue; }
+        if (k == SPLIT || k == LOOP) {
+            if (r.visits > 4096i64 && (raw repeated_state(p,r,x.endpos-pos+1i64,state,h))) { top = top-1i64; continue; }
+            if (top+1i64 >= r.max_depth) { pass 12i32; }
+            drop copy8(base+size,base,size);
+            bool:shortest = op.mask[1i64] != 0u64;
+            bool:away = (k == LOOP) != shortest;
+            state[waits] = is (shortest) : 1i64 : 0i64;
+            state[is (away) : r.width : 0i64] = pc+a;
+            // The entering copy may not finish this round empty.
+            int64:group = op.mask[0i64] =>! int64;
+            if (group != 0i64) { state[(is (shortest) : 0i64 : r.width)+group*2i64+4i64] = OPTIONAL; }
+            top = top+1i64;
+            continue;
+        }
+        if (k == SAVE) {
+            if (state[a+3i64] == OPTIONAL && state[a+2i64] == at) { top = top-1i64; continue; }
+            if ((a & 1i64) == 0i64) { drop restart(op,state,p.flags); }
+            state[a+3i64] = at;
+            continue;
+        }
+        if (k == BOL || k == EOL) {
+            if (raw holds(x,k,at,p.flags)) { continue; }
+        } else if (k == ACCEPT) {
+            if (best[0i64] < 0i64 || at > best[1i64]) {
+                state[4i64] = at;
+                drop copy8(r.best,base+24i64,size-24i64);
+            }
+            // Nothing from this start can be longer than the whole rest.
+            if ((p.flags & 8i64) != 0i64 || at == x.endpos) { pass 0i32; }
+            // Every state below branched off this path.
+            for (int64:i in 0i64...top) {
+                wild int64->:other = #wild_ptr<int64>(r.pending+i*size);
+                if (other[waits] == 1i64) { other[0i64] = -1i64; }
+            }
+        } else if (k == REF) {
+            int64:n = raw reference(x,at,state[a+3i64],state[a+4i64],p.flags);
+            if (n >= 0i64) {
+                state[1i64] = at+n;
+                if (n != 0i64) { state[2i64] = 0i64; continue; }
+                // Repeating an empty reference only returns here.
+                wild Op->:follow = #wild_ptr<Op>(p.code+(pc+1i64)*#size_of<Op>());
+                if (follow.kind == LOOP && follow.arg == -1i64) { state[0i64] = pc+2i64; }
+                continue;
+            }
+        } else {
+            int64:v = raw character(x,at,p.flags);
+            if (v >= 0i64 && (raw matches(op,v,p.flags))) {
+                state[1i64] = at+x.step;
+                state[2i64] = 0i64;
+                continue;
+            }
+        }
+        top = top-1i64;
+    }
+    pass 0i32;
+};
+
+// A group only reports what it matched inside the span of the group
+// around it.
+func:tidy = NIL(Program->:p, wild int64->:v) never fails {
+    wild Op->:ops = #wild_ptr<Op>(p.code);
+    for (int64:pc in 0i64...p.count) {
+        if (ops[pc].kind != SAVE || (ops[pc].arg & 1i64) != 0i64) { continue; }
+        int64:g = ops[pc].arg;
+        int64:last = ops[pc].mask[0i64] =>! int64;
+        for (int64:i in (g/2i64+1i64)...(last+1i64)) {
+            if (v[g] < 0i64 || v[2i64*i] < v[g] || v[2i64*i+1i64] > v[g+1i64]) { v[2i64*i] = -1i64; v[2i64*i+1i64] = -1i64; }
+        }
+    }
+    pass NIL;
+};
+
+// Search from each start in turn and store the spans of the match and of
+// the groups, as many as wanted.
+pub func:search_refs = int32(Program->:p, Text->:x, wild int64->:out, int64:wanted, Heap->:h) never fails {
+    int64:width = 6i64+2i64*p.captures;
+    // Bound the pending branches by empty transitions per byte too.
+    int64:max_depth = 1048576i64/width;
+    int64:length = x.endpos-x.begin;
+    if (length+4i64 <= max_depth/(p.count+2i64)) { max_depth = (length+4i64)*(p.count+2i64); }
+    if (max_depth < 2i64) { pass 12i32; }
+    int32:err = 0i32;
+    int64:space = raw c_malloc((max_depth+1i64)*width*8i64,h,@err);
+    if (space == 0i64) { pass 12i32; }
+    Hunt:r = Hunt{width:width,max_depth:max_depth,visits:0i64,spent:0i64,best:space,
+                  memo:0i64,entries:0i64,pending:space+width*8i64};
+    wild int64->:best = #wild_ptr<int64>(space);
+    best[0i64] = -1i64;
+    wild Op->:ops = #wild_ptr<Op>(p.code);
+    bool:anchored = ops[0i64].kind == JUMP && ops[1i64].kind == BOL && (p.flags & 4i64) == 0i64;
+    bool:filter = (p.flags & 64i64) != 0i64 && !anchored;
+    uint64[4]:first = ops[p.count].mask;
+    wild uint8->:s = raw octets(x.input);
+    int64:pos = x.begin;
+    int32:rc = 0i32;
+    while (pos <= x.endpos && best[0i64] < 0i64 && rc == 0i32) unbounded {
+        if (filter) {
+            while (pos < x.endpos && ((first[s[pos] >> 6u8] >> ((s[pos] & 63u8) => uint64)) & 1u64) == 0u64) unbounded {
+                pos = pos+1i64;
+            }
+            if (pos == x.endpos) { break; }
+        }
+        // Count starts that stay cheap as part of reading the text.
+        if (r.visits > 4096i64) { r.spent = r.spent+r.visits; }
+        r.visits = 0i64;
+        rc = raw explore(p,x,@r,pos,h);
+        if (anchored) { break; }
+        discard(raw character(x,pos,p.flags));
+        pos = pos+x.step;
+    }
+    drop dispose(h,r.memo);
+    if (rc == 0i32) {
+        if (best[0i64] < 0i64) { rc = 1i32; }
+        else {
+            drop tidy(p,best);
+            for (int64:i in 0i64...2i64*wanted) { out[i] = best[i]; }
+        }
+    }
+    drop dispose(h,space);
+    pass rc;
+};

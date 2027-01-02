@@ -96,6 +96,88 @@ static void searches(void)
     free(s);
 }
 
+#ifdef NPK
+/* Each group takes the longest text that the rest of the match allows, or
+   the shortest if it asks for that. An independent reading of the rule
+   gave the spans. */
+static void spans(const regex_t *re,const char *text,char *out)
+{
+    regmatch_t m[10];
+    CHECK(!regexec(re,text,10,m,0) && re->re_nsub<10);
+    for (size_t i=0;i<=re->re_nsub;i++)
+        out+=sprintf(out,"%s%td,%td",i?" ":"",m[i].rm_so,m[i].rm_eo);
+}
+static void groups(void)
+{
+    const struct { const char *p; int flags; const char *s, *v; } cases[]={
+        {"(a|ab)(c|bcd)(d*)",REG_EXTENDED,"abcd","0,4 0,2 2,3 3,4"},
+        {"(a*)(ab)*(b*)",REG_EXTENDED,"abb","0,3 0,1 -1,-1 1,3"},
+        {"(a*)(ab|b)*",REG_EXTENDED,"aab","0,3 0,2 2,3"},
+        {"((a)|b)*",REG_EXTENDED,"ab","0,2 1,2 -1,-1"},
+        {"(a|ab|c|bcd)*(d*)",REG_EXTENDED,"abcd","0,4 1,4 4,4"},
+        {"(x|xy|y|yz)*",REG_EXTENDED,"xyz","0,3 1,3"},
+        {"((a|ab)(bc|c)?)*",REG_EXTENDED,"ababcab","0,7 5,7 5,7 -1,-1"},
+        {"(a?)((ab)?)(b?)",REG_EXTENDED,"ab","0,2 0,1 1,1 -1,-1 1,2"},
+        {"(a*)*(x)",REG_EXTENDED,"x","0,1 0,0 0,1"},
+        {"(a?|ab){2}",REG_EXTENDED,"aab","0,3 1,3"},
+        {"(.*?).*",REG_EXTENDED,"abcdef","0,6 0,0"},
+        {"(.*?b)(.*)",REG_EXTENDED,"aabab","0,5 0,3 3,5"},
+        {"a+?",REG_EXTENDED,"aaa","0,1"},
+        {"(a+?)(a*)",REG_EXTENDED,"aaa","0,3 0,1 1,3"},
+        {"(a?\?)(a?)",REG_EXTENDED,"a","0,1 0,0 0,1"},
+        {"(a{2,3}?)(a*)",REG_EXTENDED,"aaaaa","0,5 0,2 2,5"},
+        {"(foo|.*?);",REG_EXTENDED,"xfoo;bar;","0,5 0,4"},
+        {"(.*?)(c|$)",REG_EXTENDED,"abcabc","0,3 0,2 2,3"},
+        {"((a|b)+?)(b*)",REG_EXTENDED,"abbb","0,4 0,1 0,1 1,4"},
+        {"(a*)(.*)",REG_EXTENDED|REG_MINIMAL,"aab","0,0 0,0 0,0"},
+        {"(a*?)(b*)",REG_EXTENDED|REG_MINIMAL,"aabb","0,2 0,2 2,2"},
+        {"(a+)(a*?)",REG_EXTENDED|REG_MINIMAL,"aaa","0,3 0,1 1,3"},
+        {".*b",REG_EXTENDED|REG_MINIMAL,"abab","0,2"},
+        {"^(.*)$",REG_EXTENDED|REG_NEWLINE,"ab\ncd","0,2 0,2"},
+        {"(.*?)b(.*)$",REG_EXTENDED|REG_NEWLINE,"ab\ncd","0,2 0,1 2,2"},
+        {"((a)|b)*\\1",REG_EXTENDED,"abb","0,3 1,2 -1,-1"},
+        {"(.)(.*?)\\1",REG_EXTENDED,"abcabca","0,4 0,1 1,3"},
+        {"(é|éa)(a?)",REG_EXTENDED,"xéa","1,4 1,4 4,4"},
+    };
+    regex_t r;
+    char out[512];
+    for (size_t i=0;i<sizeof cases/sizeof *cases;i++) {
+        CHECK(!regcomp(&r,cases[i].p,cases[i].flags));
+        spans(&r,cases[i].s,out);
+        if (strcmp(out,cases[i].v)) {
+            fprintf(stderr,"%s on %s: %s instead of %s\n",cases[i].p,cases[i].s,out,cases[i].v);
+            _Exit(1);
+        }
+        regfree(&r);
+    }
+    /* The groups of a long match are settled one block of offsets at a time. */
+    const size_t n=400000;
+    char *s=malloc(n+1);
+    CHECK(s);
+    for (size_t i=0;i<n;i++) s[i]="abcd"[i%4];
+    s[n]=0;
+    CHECK(!regcomp(&r,"^((a|ab)(c|bcd)(d*))*$",REG_EXTENDED));
+    spans(&r,s,out);
+    CHECK(!strcmp(out,"0,400000 399996,400000 399996,399998 399998,399999 399999,400000"));
+    regfree(&r);
+    CHECK(!regcomp(&r,"(.*)(ab|abcd)(.*?)(d+)",REG_EXTENDED));
+    spans(&r,s,out);
+    CHECK(!strcmp(out,"0,400000 0,399996 399996,399998 399998,399999 399999,400000"));
+    regfree(&r);
+    free(s);
+    /* A basic expression has no shortest repetitions. */
+    CHECK(!regcomp(&r,"\\(a*\\)",REG_MINIMAL));
+    spans(&r,"aa",out);
+    CHECK(!strcmp(out,"0,2 0,2"));
+    regfree(&r);
+    CHECK(!regcomp(&r,"a*?",0));
+    spans(&r,"aa?",out);
+    CHECK(!strcmp(out,"0,3"));
+    regfree(&r);
+    CHECK(regcomp(&r,"a**",REG_EXTENDED)==REG_BADRPT && regcomp(&r,"a*?\?",REG_EXTENDED)==REG_BADRPT);
+}
+#endif
+
 int main(void)
 {
     static const char *patterns[]={
@@ -132,6 +214,7 @@ int main(void)
     examine("[^a].$",REG_EXTENDED,"aaa😀é",0);
     examine("x|é",REG_EXTENDED,"abè😀éx",0);
 #ifdef NPK
+    groups();
     /* One of the other libraries fails each of these. */
     const struct { const char *p; int flags; const char *s; regoff_t v[4]; } cases[]={
         {"(a*){0,3}b",REG_EXTENDED,"aab",{0,3,0,2}}, {"((a|b)*c*){2,}$",REG_EXTENDED,"abcab",{0,5,3,5}},
