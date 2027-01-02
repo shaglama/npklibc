@@ -28,6 +28,7 @@ import unix_checks
 import ipc_checks
 import shell_checks
 import profile_checks
+import install_checks
 import release_checks
 import abi_feasibility
 import thread_checks
@@ -656,6 +657,10 @@ def release(root):
     release_checks.exercise(root, executable)
 
 
+def packaging(root):
+    install_checks.exercise(root)
+
+
 def feasibility(root):
     abi_feasibility.exercise(root)
 
@@ -663,6 +668,6 @@ def feasibility(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, perf_guards, release, feasibility, profiles, shell, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, edges, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, perf_guards, release, packaging, feasibility, profiles, shell, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, edges, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

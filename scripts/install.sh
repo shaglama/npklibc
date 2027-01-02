@@ -13,17 +13,21 @@ usage: scripts/install.sh --prefix=DIR [options]
   --prefix=DIR        Target installation prefix (absolute, non-system path; required)
   --destdir=DIR       Optional staging root prepended to prefix
   --build-dir=DIR     Directory containing built artifacts (default: build/O2 or build/O0)
-  --level=-O2|-O0     Build optimization level when building automatically (default: -O2)
+  --level=-O2|-O0     Build optimization level when building automatically (default: -O2),
+                      or the level that existing artifacts must have been built at
   --version=X.Y.Z     Override package version (default: contents of VERSION)
   --no-build          Do not invoke scripts/build.sh; require existing artifacts
-  --verify            Verify installed files against MANIFEST.sha256 after install
+  --verify            Verify the new files against MANIFEST.sha256 before installing them
+
+The new files are complete before any of them replaces an installed one. A failed or
+interrupted installation leaves the previous one as it was.
 EOF
 }
 
 prefix=""
 destdir=""
 build_dir=""
-level="-O2"
+level=""
 version="$NPKLIBC_VERSION"
 no_build=0
 do_verify=0
@@ -49,7 +53,7 @@ done
 
 [[ -n "$prefix" ]] || { usage >&2; die "--prefix=DIR is required"; }
 check_version "$version"
-case "$level" in -O0|-O2) ;; *) die "unsupported --level '$level' (expected -O0 or -O2)" ;; esac
+case "$level" in ""|-O0|-O2) ;; *) die "unsupported --level '$level' (expected -O0 or -O2)" ;; esac
 
 prefix=$(check_safe_prefix "$prefix")
 if [[ -n "$destdir" ]]; then
@@ -61,6 +65,7 @@ else
 fi
 
 if [[ -z "$build_dir" ]]; then
+    level="${level:--O2}"
     build_dir="build/${level#-}"
 fi
 
@@ -73,28 +78,33 @@ if [[ $missing == 1 ]]; then
     if [[ $no_build == 1 ]]; then
         die "missing built artifacts in '$build_dir' (--no-build set)"
     fi
-    scripts/build.sh "$level"
+    scripts/build.sh "${level:--O2}"
     for art in "${artifacts[@]}"; do
         [[ -f "$build_dir/$art" ]] || die "missing artifact '$build_dir/$art' after build"
     done
 fi
 
+level=$(built_level "$build_dir" "$level")
+
+# Stage inside the prefix, so that the last step only renames within one filesystem.
+mkdir -p "$stage"
+work=$(mktemp -d "$stage/.npklibc-install.XXXXXX")
+trap 'rm -rf "${work:?}" || true' EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+trap 'exit 129' HUP
+
 target="$NPKLIBC_TARGET"
 abi="$NPKLIBC_ABI"
 sys_rel="sysroot/$target/$version"
-sys_dir="$stage/$sys_rel"
+meta_rel="share/npklibc/$version"
+new="$work/new"
+sys_dir="$new/$sys_rel"
 inc_dir="$sys_dir/usr/include"
 lib_dir="$sys_dir/usr/lib"
-pc_dir="$stage/lib/pkgconfig"
-bin_dir="$stage/bin"
-meta_dir="$stage/share/npklibc/$version"
-
-# Clean any prior install of the exact same version before installing fresh files.
-if [[ -f "$meta_dir/MANIFEST.files" ]]; then
-    dest_arg=()
-    [[ -n "$destdir" ]] && dest_arg=("--destdir=$destdir")
-    scripts/uninstall.sh --prefix="$prefix" "${dest_arg[@]}" --version="$version" >/dev/null
-fi
+pc_dir="$new/lib/pkgconfig"
+bin_dir="$new/bin"
+meta_dir="$new/$meta_rel"
 
 mkdir -p "$inc_dir" "$lib_dir" "$pc_dir" "$bin_dir" "$meta_dir"
 
@@ -135,7 +145,7 @@ ln -sfn "usr/include" "$sys_dir/include"
 record_link "$sys_rel/include" "usr/include"
 ln -sfn "usr/lib" "$sys_dir/lib"
 record_link "$sys_rel/lib" "usr/lib"
-ln -sfn "$version" "$stage/sysroot/$target/current"
+ln -sfn "$version" "$new/sysroot/$target/current"
 record_link "sysroot/$target/current" "$version"
 
 # 3. Install relocatable pkg-config files.
@@ -166,12 +176,13 @@ EOF
     record_file "lib/pkgconfig/$name"
 }
 
-static_cflags="-fno-pie -ffreestanding -fno-builtin -fno-stack-protector -nostdinc -isystem \${includedir}"
+# No -ffreestanding: Clang would give main no implicit return value and mangle it in C++.
+static_cflags="-fno-pie -fno-builtin -fno-stack-protector -nostdinc -isystem \${includedir}"
 static_libs="-static -nostdlib -L\${libdir} -Wl,--gc-sections \${crt_static} \${libc_static}"
-pie_cflags="-fPIE -ffreestanding -fno-builtin -fno-stack-protector -nostdinc -isystem \${includedir}"
+pie_cflags="-fPIE -fno-builtin -fno-stack-protector -nostdinc -isystem \${includedir}"
 pie_libs="-nostdlib -L\${libdir} -Wl,-static,-pie,--no-dynamic-linker,-z,text,-z,now,-z,relro,-z,pack-relative-relocs,--gc-sections \${crt_pie} \${libc_pie}"
-shared_cflags="-fPIC -ffreestanding -fno-builtin -fno-stack-protector -nostdinc -isystem \${includedir}"
-shared_libs="-pie -nostdlib -L\${libdir} -Wl,-z,text,-z,now,-z,relro,--allow-shlib-undefined,-dynamic-linker,\${interp},-rpath,\${libdir} \${crt_shared} \${libc_shared}"
+shared_cflags="-fPIC -fno-builtin -fno-stack-protector -nostdinc -isystem \${includedir}"
+shared_libs="-pie -nostdlib -L\${libdir} -Wl,-z,text,-z,now,-z,relro,--allow-shlib-undefined -Xlinker -dynamic-linker -Xlinker \${interp} -Xlinker -rpath -Xlinker \${libdir} \${crt_shared} \${libc_shared}"
 
 write_pc "npklibc.pc" \
     "npklibc C standard library for $target (fixed static)" \
@@ -182,226 +193,211 @@ write_pc "npklibc-$version.pc" \
 write_pc "npklibc-pie.pc" \
     "npklibc C standard library for $target (static PIE)" \
     "current" "$pie_cflags" "$pie_libs"
+# Programs record the interpreter path. Keep it matched to the startup object they contain.
 write_pc "npklibc-shared.pc" \
     "npklibc C standard library for $target (shared interpreter + libnpkc.so.$abi)" \
-    "current" "$shared_cflags" "$shared_libs"
+    "$version" "$shared_cflags" "$shared_libs"
 
 # 4. Install relocatable toolchain wrapper scripts.
-cat > "$bin_dir/npk-cc" <<EOF
+# The C and C++ drivers differ in their compiler and language options.
+write_driver() {
+    local name=$1 language=$2 compiler=$3 options=$4
+    cat > "$bin_dir/$name" <<EOF
 #!/usr/bin/env bash
-# Relocatable C compiler and linker wrapper targeting npklibc ($target).
+# Relocatable $language compiler and linker wrapper targeting npklibc ($target).
 set -euo pipefail
-SELF_NAME="\$(basename "\$0")"
-SELF_REAL="\$(readlink -f "\$0")"
-ROOT="\$(cd "\$(dirname "\$SELF_REAL")/.." && pwd -P)"
+NAME="$name"
 ABI="$abi"
 TARGET="$target"
-if [[ "\$SELF_NAME" == npk-cc-* ]]; then
-    VERSION="\${SELF_NAME#npk-cc-}"
+cc="$compiler"
+cflags=($options)
+EOF
+    cat >> "$bin_dir/$name" <<'EOF'
+SELF_NAME="$(basename "$0")"
+SELF_REAL="$(readlink -f "$0")"
+ROOT="$(cd "$(dirname "$SELF_REAL")/.." && pwd -P)"
+if [[ "$SELF_NAME" == "$NAME"-* ]]; then
+    VERSION="${SELF_NAME#"$NAME"-}"
 else
-    VERSION="\$(readlink "\$ROOT/sysroot/\$TARGET/current")"
+    VERSION="$(readlink "$ROOT/sysroot/$TARGET/current")"
 fi
-SYSROOT="\$ROOT/sysroot/\$TARGET/\$VERSION"
-INCDIR="\$SYSROOT/usr/include"
-LIBDIR="\$SYSROOT/usr/lib"
+SYSROOT="$ROOT/sysroot/$TARGET/$VERSION"
+LIBDIR="$SYSROOT/usr/lib"
+cflags+=(-nostdinc -isystem "$SYSROOT/usr/include")
 
-cc="\${NPK_CC:-gcc}"
-ld="\${NPK_LD:-}"
-mode="\${NPK_MODE:-static}"
+ld="${NPK_LD:-}"
+mode="${NPK_MODE:-static}"
 cc_includes=0
+show_version=0
 compile_only=0
 build_shared=0
+partial=0
+inputs=0
+with_libc=0
+files=0
+queries=()
+language_reset=()
 user_args=()
 
-while [[ \$# -gt 0 ]]; do
-    case "\$1" in
-        --version)
-            echo "npk-cc (npklibc \$VERSION, \$TARGET, ABI \$ABI)"
-            exit 0
-            ;;
-        --print-sysroot)
-            echo "\$SYSROOT"
-            exit 0
-            ;;
-        --print-target)
-            echo "\$TARGET"
-            exit 0
-            ;;
-        --print-abi)
-            echo "\$ABI"
-            exit 0
-            ;;
-        --mode=*) mode="\${1#--mode=}"; shift ;;
-        --mode) mode="\${2:-}"; shift 2 ;;
-        --cc=*) cc="\${1#--cc=}"; shift ;;
-        --cc) cc="\${2:-}"; shift 2 ;;
-        --ld=*) ld="\${1#--ld=}"; shift ;;
-        --ld) ld="\${2:-}"; shift 2 ;;
-        --cc-includes) cc_includes=1; shift ;;
-        -static-pie) mode="pie"; shift ;;
-        -c|-E|-S|-M|-MM|-fsyntax-only) compile_only=1; user_args+=("\$1"); shift ;;
-        -shared) build_shared=1; user_args+=("\$1"); shift ;;
-        -pthread) shift ;;
-        *) user_args+=("\$1"); shift ;;
+# Split a response file into the array words with the quoting rules of GCC and Clang.
+read_words() {
+    local ch word="" quote="" any=""
+    words=()
+    while IFS= read -r -N1 ch; do
+        if [[ "$ch" == \\ ]]; then
+            IFS= read -r -N1 ch || ch=""
+            word+="$ch"; any=1
+        elif [[ -n "$quote" ]]; then
+            if [[ "$ch" == "$quote" ]]; then quote=""; else word+="$ch"; fi
+        elif [[ "$ch" == [\'\"] ]]; then
+            quote="$ch"; any=1
+        elif [[ "$ch" == [[:space:]] ]]; then
+            [[ -z "$any" ]] || words+=("$word")
+            word=""; any=""
+        else
+            word+="$ch"; any=1
+        fi
+    done < "$1"
+    [[ -z "$any" ]] || words+=("$word")
+}
+
+while [[ $# -gt 0 ]]; do
+    arg="$1"
+    shift
+    case "$arg" in
+        --version) show_version=1 ;;
+        --print-sysroot|-print-sysroot) echo "$SYSROOT"; exit 0 ;;
+        --print-target) echo "$TARGET"; exit 0 ;;
+        --print-abi) echo "$ABI"; exit 0 ;;
+        --mode|--cc|--cxx|--ld)
+            set -- "$arg=${1:-}" "${@:2}" ;;
+        --mode=*) mode="${arg#*=}" ;;
+        --cc=*|--cxx=*) cc="${arg#*=}" ;;
+        --ld=*) ld="${arg#*=}" ;;
+        --cc-includes) cc_includes=1 ;;
+        -static) mode="static" ;;
+        -static-pie) mode="pie" ;;
+        -pthread) ;;
+        -lc) with_libc=1 ;;
+        -c|-E|-S|-M|-MM|-fsyntax-only) compile_only=1; user_args+=("$arg") ;;
+        -shared) build_shared=1; user_args+=("$arg") ;;
+        -r) partial=1; user_args+=("$arg") ;;
+        -print-*|--print-*) queries=(-B"$LIBDIR/"); user_args+=("$arg") ;;
+        # The next argument is a value, whatever it looks like.
+        -x|-o|-D|-U|-I|-L|-l|-T|-u|-z|-e|-A|-B|-MF|-MT|-MQ|-include|-imacros|-isystem|-iquote|-idirafter|\
+        -iprefix|-iwithprefix|-iwithprefixbefore|-isysroot|-imultilib|-Xlinker|-Xassembler|-Xpreprocessor|\
+        -Xclang|-mllvm|-target|-arch|-aux-info|-dumpbase|-dumpbase-ext|-dumpdir|-wrapper|--param)
+            [[ "$arg" != -x ]] || language_reset=(-x none)
+            user_args+=("$arg" "${@:1:1}")
+            shift $(($# > 0)) ;;
+        -x*) language_reset=(-x none); user_args+=("$arg") ;;
+        @*)
+            if [[ -f "${arg#@}" ]]; then
+                ((++files <= 2000)) || { echo "$NAME: too many @-files" >&2; exit 2; }
+                read_words "${arg#@}"
+                set -- "${words[@]}" "$@"
+            else
+                inputs=1; user_args+=("$arg")
+            fi ;;
+        -|[!-]*) inputs=1; user_args+=("$arg") ;;
+        *) user_args+=("$arg") ;;
     esac
 done
 
-case "\$mode" in
-    static|pie|shared) ;;
-    *) echo "npk-cc: unsupported --mode '\$mode' (expected static, pie, or shared)" >&2; exit 2 ;;
-esac
-
-cflags=(-ffreestanding -fno-builtin -fno-stack-protector -nostdinc -isystem "\$INCDIR")
-if [[ \$cc_includes == 1 ]]; then
-    if [[ "\$(basename "\$cc")" == "npkcee" ]]; then
-        cc_dir="\$(cd "\$(dirname "\$(command -v "\$cc")")/.." && pwd -P)/include/npkcee"
-        [[ -d "\$cc_dir" ]] && cflags+=(-isystem "\$cc_dir")
-    else
-        cc_dir="\$("\$cc" -print-file-name=include)"
-        [[ -d "\$cc_dir" ]] && cflags+=(-isystem "\$cc_dir")
-    fi
+if [[ $show_version == 1 ]]; then
+    echo "$NAME (npklibc $VERSION, $TARGET, ABI $ABI)"
+    exec "$cc" --version
 fi
 
-if [[ \$build_shared == 1 ]]; then
+case "$mode" in
+    static|pie|shared) ;;
+    *) echo "$NAME: unsupported --mode '$mode' (expected static, pie, or shared)" >&2; exit 2 ;;
+esac
+
+npkcee=0
+[[ "$(basename "$cc")" != "npkcee" ]] || npkcee=1
+if [[ $cc_includes == 1 ]]; then
+    if [[ $npkcee == 1 ]]; then
+        cc_dir="$(cd "$(dirname "$(command -v "$cc")")/.." && pwd -P)/include/npkcee"
+    else
+        cc_dir="$("$cc" -print-file-name=include)"
+    fi
+    [[ ! -d "$cc_dir" ]] || cflags+=(-isystem "$cc_dir")
+fi
+
+if [[ $build_shared == 1 ]]; then
     cflags+=(-fPIC)
 else
-    case "\$mode" in
+    case "$mode" in
         static) cflags+=(-fno-pie) ;;
         pie) cflags+=(-fPIE) ;;
         shared) cflags+=(-fPIC) ;;
     esac
 fi
 
-if [[ \$compile_only == 1 ]]; then
-    exec "\$cc" "\${cflags[@]}" "\${user_args[@]}"
+if [[ $compile_only == 1 ]]; then
+    exec "$cc" "${cflags[@]}" "${user_args[@]}"
 fi
 
 ld_flags=()
-if [[ -n "\$ld" ]]; then
-    if [[ "\$(basename "\$cc")" == "npkcee" ]]; then
-        ld_flags+=("--ld-path=\$ld")
+if [[ -n "$ld" ]]; then
+    if [[ $npkcee == 1 ]]; then
+        ld_flags+=("--ld-path=$ld")
     else
-        case "\$ld" in
+        case "$ld" in
             ld.lld|lld) ld_flags+=("-fuse-ld=lld") ;;
             ld.bfd|bfd) ld_flags+=("-fuse-ld=bfd") ;;
-            *) ld_flags+=("-fuse-ld=\$ld") ;;
+            *) ld_flags+=("-fuse-ld=$ld") ;;
         esac
     fi
-elif [[ "\$(basename "\$cc")" == "npkcee" ]] && command -v npkld >/dev/null 2>&1; then
+elif [[ $npkcee == 1 ]] && command -v npkld >/dev/null 2>&1; then
     ld_flags+=("--ld-path=npkld")
 fi
 
-if [[ \$build_shared == 1 ]]; then
-    exec "\$cc" "\${cflags[@]}" "\${ld_flags[@]}" -nostdlib -Wl,-z,text,-z,now,-z,relro "\${user_args[@]}"
+# Without an input file this is a question for the compiler, such as -v or -dumpmachine.
+if [[ $inputs == 0 ]]; then
+    exec "$cc" "${ld_flags[@]}" "${queries[@]}" "${user_args[@]}"
 fi
 
-case "\$mode" in
+link=("$cc" "${cflags[@]}" "${ld_flags[@]}" -nostdlib)
+if [[ $partial == 1 ]]; then
+    exec "${link[@]}" "${user_args[@]}"
+fi
+
+# A path may contain a comma, which -Wl would split.
+link+=(-L"$LIBDIR")
+if [[ $build_shared == 1 ]]; then
+    libc=()
+    [[ $with_libc == 0 ]] || libc=("${language_reset[@]}" "$LIBDIR/libnpkc.so.$ABI")
+    exec "${link[@]}" -Wl,-z,text,-z,now,-z,relro "${user_args[@]}" "${libc[@]}"
+fi
+
+case "$mode" in
     static)
-        exec "\$cc" "\${cflags[@]}" "\${ld_flags[@]}" -static -nostdlib -L"\$LIBDIR" -Wl,--gc-sections \
-            "\$LIBDIR/crt1.o" "\${user_args[@]}" "\$LIBDIR/libc.a"
+        exec "${link[@]}" -static -Wl,--gc-sections \
+            "$LIBDIR/crt1.o" "${user_args[@]}" "${language_reset[@]}" "$LIBDIR/libc.a"
         ;;
     pie)
-        exec "\$cc" "\${cflags[@]}" "\${ld_flags[@]}" -nostdlib -L"\$LIBDIR" \
+        exec "${link[@]}" \
             -Wl,-static,-pie,--no-dynamic-linker,-z,text,-z,now,-z,relro,-z,pack-relative-relocs,--gc-sections \
-            "\$LIBDIR/rcrt1.o" "\${user_args[@]}" "\$LIBDIR/libc-pie.a"
+            "$LIBDIR/rcrt1.o" "${user_args[@]}" "${language_reset[@]}" "$LIBDIR/libc-pie.a"
         ;;
     shared)
-        exec "\$cc" "\${cflags[@]}" "\${ld_flags[@]}" -pie -nostdlib -L"\$LIBDIR" \
-            -Wl,-z,text,-z,now,-z,relro,--allow-shlib-undefined,-dynamic-linker,"\$LIBDIR/ld-npk.so.\$ABI",-rpath,"\$LIBDIR" \
-            "\$LIBDIR/dcrt1.o" "\${user_args[@]}" "\$LIBDIR/libnpkc.so.\$ABI"
+        exec "${link[@]}" -pie -Wl,-z,text,-z,now,-z,relro,--allow-shlib-undefined \
+            -Xlinker -dynamic-linker -Xlinker "$LIBDIR/ld-npk.so.$ABI" -Xlinker -rpath -Xlinker "$LIBDIR" \
+            "$LIBDIR/dcrt1.o" "${user_args[@]}" "${language_reset[@]}" "$LIBDIR/libnpkc.so.$ABI"
         ;;
 esac
 EOF
-chmod 0755 "$bin_dir/npk-cc"
-record_file "bin/npk-cc"
+    chmod 0755 "$bin_dir/$name"
+    record_file "bin/$name"
+}
+
+common="-fno-builtin -fno-stack-protector"
+write_driver npk-cc "C" '${NPK_CC:-gcc}' "$common"
+write_driver npk-c++ "freestanding C++" '${NPK_CXX:-g++}' "$common -fno-rtti -fno-exceptions -nostdinc++"
 ln -sfn "npk-cc" "$bin_dir/npk-cc-$version"
 record_link "bin/npk-cc-$version" "npk-cc"
-
-cat > "$bin_dir/npk-c++" <<EOF
-#!/usr/bin/env bash
-# Relocatable freestanding C++ wrapper targeting npklibc ($target), without libstdc++.
-set -euo pipefail
-SELF_REAL="\$(readlink -f "\$0")"
-ROOT="\$(cd "\$(dirname "\$SELF_REAL")/.." && pwd -P)"
-ABI="$abi"
-TARGET="$target"
-VERSION="\$(readlink "\$ROOT/sysroot/\$TARGET/current")"
-SYSROOT="\$ROOT/sysroot/\$TARGET/\$VERSION"
-INCDIR="\$SYSROOT/usr/include"
-LIBDIR="\$SYSROOT/usr/lib"
-
-cxx="\${NPK_CXX:-g++}"
-ld="\${NPK_LD:-}"
-mode="\${NPK_MODE:-static}"
-compile_only=0
-user_args=()
-
-while [[ \$# -gt 0 ]]; do
-    case "\$1" in
-        --version)
-            echo "npk-c++ (npklibc \$VERSION, \$TARGET, ABI \$ABI)"
-            exit 0
-            ;;
-        --print-sysroot)
-            echo "\$SYSROOT"
-            exit 0
-            ;;
-        --mode=*) mode="\${1#--mode=}"; shift ;;
-        --mode) mode="\${2:-}"; shift 2 ;;
-        --cxx=*) cxx="\${1#--cxx=}"; shift ;;
-        --cxx) cxx="\${2:-}"; shift 2 ;;
-        --ld=*) ld="\${1#--ld=}"; shift ;;
-        --ld) ld="\${2:-}"; shift 2 ;;
-        -c|-E|-S|-M|-MM|-fsyntax-only) compile_only=1; user_args+=("\$1"); shift ;;
-        -pthread) shift ;;
-        *) user_args+=("\$1"); shift ;;
-    esac
-done
-
-case "\$mode" in
-    static|pie|shared) ;;
-    *) echo "npk-c++: unsupported --mode '\$mode' (expected static, pie, or shared)" >&2; exit 2 ;;
-esac
-
-cxxflags=(-ffreestanding -fno-builtin -fno-stack-protector -fno-rtti -fno-exceptions -nostdinc -nostdinc++ -isystem "\$INCDIR")
-case "\$mode" in
-    static) cxxflags+=(-fno-pie) ;;
-    pie) cxxflags+=(-fPIE) ;;
-    shared) cxxflags+=(-fPIC) ;;
-esac
-
-if [[ \$compile_only == 1 ]]; then
-    exec "\$cxx" "\${cxxflags[@]}" "\${user_args[@]}"
-fi
-
-ld_flags=()
-if [[ -n "\$ld" ]]; then
-    case "\$ld" in
-        ld.lld|lld) ld_flags+=("-fuse-ld=lld") ;;
-        ld.bfd|bfd) ld_flags+=("-fuse-ld=bfd") ;;
-        *) ld_flags+=("-fuse-ld=\$ld") ;;
-    esac
-fi
-
-case "\$mode" in
-    static)
-        exec "\$cxx" "\${cxxflags[@]}" "\${ld_flags[@]}" -static -nostdlib -Wl,--gc-sections \
-            "\$LIBDIR/crt1.o" "\${user_args[@]}" "\$LIBDIR/libc.a"
-        ;;
-    pie)
-        exec "\$cxx" "\${cxxflags[@]}" "\${ld_flags[@]}" -nostdlib \
-            -Wl,-static,-pie,--no-dynamic-linker,-z,text,-z,now,-z,relro,-z,pack-relative-relocs,--gc-sections \
-            "\$LIBDIR/rcrt1.o" "\${user_args[@]}" "\$LIBDIR/libc-pie.a"
-        ;;
-    shared)
-        exec "\$cxx" "\${cxxflags[@]}" "\${ld_flags[@]}" -pie -nostdlib \
-            -Wl,-z,text,-z,now,-z,relro,--allow-shlib-undefined,-dynamic-linker,"\$LIBDIR/ld-npk.so.\$ABI",-rpath,"\$LIBDIR" \
-            "\$LIBDIR/dcrt1.o" "\${user_args[@]}" "\$LIBDIR/libnpkc.so.\$ABI"
-        ;;
-esac
-EOF
-chmod 0755 "$bin_dir/npk-c++"
-record_file "bin/npk-c++"
 
 cat > "$bin_dir/npk-ld" <<EOF
 #!/usr/bin/env bash
@@ -417,6 +413,7 @@ LIBDIR="\$SYSROOT/usr/lib"
 
 ld="\${NPK_LD:-ld.lld}"
 mode="\${NPK_MODE:-static}"
+partial=0
 user_args=()
 
 while [[ \$# -gt 0 ]]; do
@@ -433,20 +430,26 @@ while [[ \$# -gt 0 ]]; do
         --mode) mode="\${2:-}"; shift 2 ;;
         --ld=*) ld="\${1#--ld=}"; shift ;;
         --ld) ld="\${2:-}"; shift 2 ;;
+        -r|--relocatable|-shared|--shared) partial=1; user_args+=("\$1"); shift ;;
         *) user_args+=("\$1"); shift ;;
     esac
 done
 
+# An object or a library for a later link needs no startup files.
+if [[ \$partial == 1 ]]; then
+    exec "\$ld" -L"\$LIBDIR" "\${user_args[@]}"
+fi
+
 case "\$mode" in
     static)
-        exec "\$ld" -static --gc-sections "\$LIBDIR/crt1.o" "\${user_args[@]}" "\$LIBDIR/libc.a"
+        exec "\$ld" -static -L"\$LIBDIR" --gc-sections "\$LIBDIR/crt1.o" "\${user_args[@]}" "\$LIBDIR/libc.a"
         ;;
     pie)
-        exec "\$ld" -static -pie --no-dynamic-linker -z text -z now -z relro -z pack-relative-relocs --gc-sections \
+        exec "\$ld" -static -pie -L"\$LIBDIR" --no-dynamic-linker -z text -z now -z relro -z pack-relative-relocs --gc-sections \
             "\$LIBDIR/rcrt1.o" "\${user_args[@]}" "\$LIBDIR/libc-pie.a"
         ;;
     shared)
-        exec "\$ld" -pie -z text -z now -z relro --allow-shlib-undefined \
+        exec "\$ld" -pie -L"\$LIBDIR" -z text -z now -z relro --allow-shlib-undefined \
             -dynamic-linker "\$LIBDIR/ld-npk.so.\$ABI" -rpath "\$LIBDIR" \
             "\$LIBDIR/dcrt1.o" "\${user_args[@]}" "\$LIBDIR/libnpkc.so.\$ABI"
         ;;
@@ -474,9 +477,9 @@ record_file "bin/npk-pkg-config"
 
 # 5. Install licenses and deterministic build metadata.
 install -m 0644 LICENSE "$meta_dir/LICENSE"
-record_file "share/npklibc/$version/LICENSE"
+record_file "$meta_rel/LICENSE"
 install -m 0644 data/UNICODE-LICENSE.txt "$meta_dir/UNICODE-LICENSE.txt"
-record_file "share/npklibc/$version/UNICODE-LICENSE.txt"
+record_file "$meta_rel/UNICODE-LICENSE.txt"
 
 cat > "$meta_dir/METADATA" <<EOF
 version=$version
@@ -488,22 +491,39 @@ npkc_sha256=$NPKC_SHA256
 llvm_version=$LLVM_VERSION
 EOF
 chmod 0644 "$meta_dir/METADATA"
-record_file "share/npklibc/$version/METADATA"
+record_file "$meta_rel/METADATA"
 
 # 6. Emit deterministic MANIFEST.files and MANIFEST.sha256.
 printf '%s\n' "${manifest_files[@]}" | sort > "$meta_dir/MANIFEST.files"
 chmod 0644 "$meta_dir/MANIFEST.files"
 
-(
-    cd "$stage"
-    awk '$1 == "F" { print substr($0, 3) }' "share/npklibc/$version/MANIFEST.files" \
-        | xargs -r sha256sum > "share/npklibc/$version/MANIFEST.sha256"
-)
+# The next version replaces the shared files, so only the others have lasting checksums.
+own=()
+for entry in "${manifest_files[@]}"; do
+    path="${entry#F }"
+    [[ "$entry" != "F "* ]] || shared_path "$path" || own+=("$path")
+done
+(cd "$new" && printf '%s\0' "${own[@]}" | sort -z | xargs -0 sha256sum) > "$meta_dir/MANIFEST.sha256"
 chmod 0644 "$meta_dir/MANIFEST.sha256"
 
 if [[ $do_verify == 1 ]]; then
-    (cd "$stage" && sha256sum --check --status "share/npklibc/$version/MANIFEST.sha256") \
-        || die "manifest checksum verification failed in '$stage'"
+    (cd "$new" && sha256sum --check --status "$meta_rel/MANIFEST.sha256") \
+        || die "manifest checksum verification failed for '$stage'"
 fi
+
+# 7. Put the finished files in place, this version's directories first and "current" last.
+others=()
+while IFS= read -r entry; do
+    path="${entry#? }"
+    path="${path%% -> *}"
+    [[ "$path" == "$sys_rel/"* || "$path" == "$meta_rel/"* ]] || others+=("$path")
+done < "$meta_dir/MANIFEST.files"
+status=0
+python3 scripts/swap.py "$new" "$stage" "$sys_rel" "$meta_rel" -- "${others[@]}" || status=$?
+if ((status > 1)); then
+    trap - EXIT
+    die "the previous files that could not be restored are in '$work'"
+fi
+((status == 0)) || exit 1
 
 echo "Installed npklibc $version ($target) into $stage"

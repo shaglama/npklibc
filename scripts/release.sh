@@ -10,8 +10,8 @@ usage() {
     cat <<'EOF'
 usage: scripts/release.sh [options]
   --out=DIR                Output directory for release artifacts (default: build/release)
-  --build-dir=DIR          Directory containing built artifacts (default: build/O2 or build/O0)
-  --level=-O2|-O0          Build optimization level (default: -O2)
+  --build-dir=DIR          Package the existing artifacts in DIR (implies --no-build)
+  --level=-O2|-O0          Build optimization level (default: -O2, or the one DIR was built at)
   --version=X.Y.Z          Override release version (default: contents of VERSION)
   --source-date-epoch=SEC  Deterministic archive timestamp (default: git HEAD commit time)
   --no-build               Package existing artifacts without running scripts/build.sh
@@ -21,7 +21,7 @@ EOF
 
 out_dir="build/release"
 build_dir=""
-level="-O2"
+level=""
 version="$NPKLIBC_VERSION"
 epoch="${SOURCE_DATE_EPOCH:-}"
 no_build=0
@@ -47,8 +47,15 @@ while [[ $# -gt 0 ]]; do
 done
 
 check_version "$version"
-case "$level" in -O0|-O2) ;; *) die "unsupported --level '$level' (expected -O0 or -O2)" ;; esac
-[[ -z "$build_dir" ]] && build_dir="build/${level#-}"
+case "$level" in ""|-O0|-O2) ;; *) die "unsupported --level '$level' (expected -O0 or -O2)" ;; esac
+if [[ -n "$build_dir" ]]; then
+    # Building would refresh build/O0 or build/O2 and package these files unchanged.
+    [[ $verify_repro == 0 ]] || die "--verify-reproducible cannot be combined with --build-dir"
+    no_build=1
+else
+    level="${level:--O2}"
+    build_dir="build/${level#-}"
+fi
 
 if [[ -z "$epoch" ]]; then
     if git rev-parse --is-inside-work-tree >/dev/null 2>&1; then
@@ -77,7 +84,7 @@ pack_bundle() {
     tmp=$(mktemp -d "${TMPDIR:-/tmp}/npklibc-release.XXXXXX")
     tmp_dirs+=("$tmp")
     local stage="$tmp/$bundle"
-    scripts/install.sh --prefix="$stage" --build-dir="$src_build" --level="$level" \
+    scripts/install.sh --prefix="$stage" --build-dir="$src_build" ${level:+--level="$level"} \
         --version="$version" --no-build --verify >/dev/null
     tar --sort=name --mtime="@$epoch" --owner=0 --group=0 --numeric-owner --format=gnu \
         -C "$tmp" -cf - "$bundle" | gzip -n > "$dest_tar"
@@ -101,6 +108,7 @@ else
     pack_bundle "$build_dir" "$tarball"
 fi
 
+level=$(built_level "$build_dir" "$level")
 tar_sha=$(sha256sum "$tarball" | awk '{print $1}')
 printf '%s  %s\n' "$tar_sha" "$bundle.tar.gz" > "$out_dir/$bundle.sha256"
 
