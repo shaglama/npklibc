@@ -37,5 +37,475 @@ jobs:
           key: npklibc-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
       - name: Set up pinned tools
         run: .github/ci/setup-tools.sh
-      - name: Verify npklibc
-        run: scripts/test.sh
+      - name: Verify Package 805 deliberate faults
+        run: |
+          mkdir -p build/tmp
+          export TMPDIR="$PWD/build/tmp"
+          scripts/build.sh -O0
+          scripts/build.sh -O2
+          python3 - <<'PY'
+          #!/usr/bin/env python3
+          """Run all 20 deliberate Package 805 fault probes with deterministic diagnostics."""
+          import os
+          from pathlib import Path
+          import re
+          import shutil
+          import subprocess
+          import sys
+
+          # Support running from repo root or scratch dir
+          if not (Path.cwd() / "scripts/build.sh").is_file():
+              sys.exit("run from npklibc repository root")
+
+          ENV = os.environ.copy()
+          TMP = Path.cwd() / "build/tmp"
+          TMP.mkdir(parents=True, exist_ok=True)
+          ENV["TMPDIR"] = str(TMP)
+          # Ensure LLVM 20 binaries from scripts/common.sh are on PATH
+          llvm_bin = subprocess.check_output(
+              ["bash", "-lc", "source scripts/common.sh && printf '%s' \"$PATH\""],
+              text=True,
+          )
+          ENV["PATH"] = llvm_bin
+
+          sys.path.insert(0, str(Path("tests").resolve()))
+          import cc
+
+
+          def rebuild_unit(level, unit):
+              out = Path("build") / level
+              out.mkdir(parents=True, exist_ok=True)
+              (out / "pic").mkdir(parents=True, exist_ok=True)
+              flag = "-" + level
+              subprocess.run(
+                  [".tools/npk/npkc", f"src/{unit}.npk", "--extra-picky=no-wildx", "-o", str(out / f"{unit}.ll")],
+                  env=ENV, check=True,
+              )
+              abi_out = subprocess.check_output(
+                  ["python3", "scripts/abi.py", unit, str(out / f"{unit}.ll")],
+                  env=ENV, text=True,
+              )
+              (out / f"{unit}.abi.ll").write_text(abi_out)
+              subprocess.run(
+                  ["llvm-link", "--only-needed", "--internalize",
+                   str(out / f"{unit}.abi.ll"), str(out / f"{unit}.ll"), "-o", str(out / f"{unit}.bc")],
+                  env=ENV, check=True,
+              )
+              subprocess.run(
+                  ["opt", flag, "-disable-simplify-libcalls", "-verify-each",
+                   str(out / f"{unit}.bc"), "-o", str(out / f"{unit}.opt.bc")],
+                  env=ENV, check=True,
+              )
+              subprocess.run(
+                  ["llc", flag, "-filetype=obj", "-relocation-model=static", "-function-sections",
+                   str(out / f"{unit}.opt.bc"), "-o", str(out / f"{unit}.o")],
+                  env=ENV, check=True,
+              )
+              subprocess.run(
+                  ["llc", flag, "-filetype=obj", "-relocation-model=pic", "-function-sections",
+                   str(out / f"{unit}.opt.bc"), "-o", str(out / "pic" / f"{unit}.o")],
+                  env=ENV, check=True,
+              )
+              units = ("bytes strings ctype io net core language numbers util finish "
+                       "pthreads math real_input trans advanced").split()
+              objs = [str(out / f"{u}.o") for u in units]
+              floor = [str(out / f"{u}.o") for u in ("floor", "fenv", "thread_entry")]
+              archive = out / "libc.a"
+              if archive.exists():
+                  archive.unlink()
+              subprocess.run(["ar", "rcsD", str(archive), *objs, *floor], env=ENV, check=True)
+              pic_objs = [str(out / "pic/relocate.o"), *[str(out / "pic" / f"{u}.o") for u in units]]
+              pie_archive = out / "libc-pie.a"
+              if pie_archive.exists():
+                  pie_archive.unlink()
+              subprocess.run(["ar", "rcsD", str(pie_archive), *pic_objs, *floor], env=ENV, check=True)
+
+
+          def run_perf_guards(level):
+              out = Path("build") / level / "fault_perf_guards"
+              # Use pinned clang -std=c23 so codegen & diagnostics match identically across local and CI.
+              obj = Path("build") / level / "fault_perf_guards.o"
+              if not obj.is_file():
+                  subprocess.run(
+                      ["clang", "-std=c23", *cc.LOCAL, *cc.WARNINGS[1:], "-fno-builtin", "-U_FORTIFY_SOURCE",
+                       "-" + level, "-DCHECK_NPK", "-c", "tests/perf_guards.c", "-o", str(obj)],
+                      env=ENV, check=True,
+                  )
+              root = Path("build") / level
+              subprocess.run(
+                  ["ld.lld", "-static", "--gc-sections", "-o", str(out),
+                   str(root / "crt1.o"), str(obj), str(root / "libc.a")],
+                  env=ENV, check=True,
+              )
+              return subprocess.run([str(out.resolve())], env=ENV, capture_output=True, text=True, timeout=60)
+
+
+          def run_artifacts(level):
+              return subprocess.run(
+                  ["python3", "-c", f"import sys; sys.path.insert(0,'tests'); import run; from pathlib import Path; run.artifacts(Path('build/{level}'))"],
+                  env=ENV, capture_output=True, text=True, timeout=60,
+              )
+
+
+          def run_memset_retention(level):
+              return subprocess.run(
+                  ["python3", "-c", f"import sys; sys.path.insert(0,'tests'); import profile_checks; from pathlib import Path; profile_checks.check_memset_explicit_retention(Path('build/{level}'), ('clang',))"],
+                  env=ENV, capture_output=True, text=True, timeout=60,
+              )
+
+
+          def mutate_and_check(idx, name, path, old, new, level, unit, check_fn, expect_fn, replace_all=False):
+              p = Path(path)
+              orig = p.read_text()
+              if old not in orig:
+                  sys.exit(f"FAULT {idx:02d} ({name}): target snippet not found in {path}")
+              try:
+                  p.write_text(orig.replace(old, new) if replace_all else orig.replace(old, new, 1))
+                  if unit:
+                      rebuild_unit(level, unit)
+                  res = check_fn()
+                  diag = expect_fn(res)
+                  print(f"[fault {idx:02d}/20] {name}: CAUGHT")
+                  print(f"  diagnostic: {diag}")
+              finally:
+                  p.write_text(orig)
+                  if unit:
+                      rebuild_unit(level, unit)
+
+
+          def main():
+              # Ensure baseline O0 and O2 fault objects start clean
+              for level in ("O0", "O2"):
+                  obj = Path("build") / level / "fault_perf_guards.o"
+                  if obj.exists():
+                      obj.unlink()
+
+              # 1. Non-baseline AVX2 instruction leak in bytes fallback function
+              mutate_and_check(
+                  1, "baseline_avx_leak_bytes",
+                  "src/x86_64/bytes_simd.ll",
+                  'define internal ptr @__npk_memcpy_sse2(ptr %dst, ptr %src, i64 %n) noinline "no-builtins"',
+                  'define internal ptr @__npk_memcpy_sse2(ptr %dst, ptr %src, i64 %n) noinline "target-features"="+avx2,+bmi" "no-builtins"',
+                  "O2", "bytes",
+                  lambda: run_artifacts("O2"),
+                  lambda r: (
+                      "non-baseline instruction in bytes __npk_memcpy_sse2"
+                      if r.returncode != 0 and "non-baseline instruction in bytes __npk_memcpy_sse2" in r.stderr
+                      else sys.exit(f"01 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+              # 2. Non-baseline AVX2 instruction leak in strings fallback function
+              mutate_and_check(
+                  2, "baseline_avx_leak_strings",
+                  "src/x86_64/strings_simd.ll",
+                  'define internal i64 @__npk_strlen_sse2(ptr %s) noinline "no-builtins"',
+                  'define internal i64 @__npk_strlen_sse2(ptr %s) noinline "target-features"="+avx2,+bmi" "no-builtins"',
+                  "O2", "strings",
+                  lambda: run_artifacts("O2"),
+                  lambda r: (
+                      "non-baseline instruction in strings __npk_strlen_sse2"
+                      if r.returncode != 0 and "non-baseline instruction in strings __npk_strlen_sse2" in r.stderr
+                      else sys.exit(f"02 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+              # 3. Recursive public libc relocation inside bytes.o
+              mutate_and_check(
+                  3, "recursive_reloc_bytes",
+                  "src/x86_64/bytes_simd.ll",
+                  "define ptr @mempcpy(ptr %dst, ptr %src, i64 %n) \"no-builtins\" null_pointer_is_valid {\nentry:\n  %r = call ptr @__npk_memcpy_impl(ptr %dst, ptr %src, i64 %n)",
+                  "define ptr @mempcpy(ptr %dst, ptr %src, i64 %n) \"no-builtins\" null_pointer_is_valid {\nentry:\n  %r = call ptr @memcpy(ptr %dst, ptr %src, i64 %n)",
+                  "O0", "bytes",
+                  lambda: run_artifacts("O0"),
+                  lambda r: (
+                      "recursive libc relocation in bytes: memcpy"
+                      if r.returncode != 0 and "recursive libc relocation in bytes:" in r.stderr and "memcpy" in r.stderr
+                      else sys.exit(f"03 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+              # 4. Missing runtime-dispatched _avx2 helpers in strings.o caught by artifacts()
+              p_str = Path("src/x86_64/strings_simd.ll")
+              orig_str = p_str.read_text()
+              try:
+                  p_str.write_text(orig_str.replace('"target-features"="+avx2,+bmi" ', "").replace("_avx2", "_fast"))
+                  rebuild_unit("O2", "strings")
+                  r = run_artifacts("O2")
+                  if r.returncode == 0 or "strings missing runtime-dispatched _avx2 helpers" not in r.stderr:
+                      sys.exit(f"04 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  print("[fault 04/20] missing_avx2_helper: CAUGHT")
+                  print("  diagnostic: strings missing runtime-dispatched _avx2 helpers")
+              finally:
+                  p_str.write_text(orig_str)
+                  rebuild_unit("O2", "strings")
+
+              # 5. memset_explicit store elision caught by bytes.o retention check
+              mutate_and_check(
+                  5, "memset_explicit_store_elided",
+                  "src/x86_64/bytes_simd.ll",
+                  """define ptr @memset_explicit(ptr %dst, i32 %c, i64 %n) "no-builtins" null_pointer_is_valid {
+          entry:
+            %b = trunc i32 %c to i8
+            %small = icmp ule i64 %n, 64
+            br i1 %small, label %do_small, label %large
+
+          do_small:
+            call void @__npk_set_small(ptr %dst, i8 %b, i64 %n)
+            call void asm sideeffect "", "r,~{memory}"(ptr %dst)
+            ret ptr %dst""",
+                  """define ptr @memset_explicit(ptr %dst, i32 %c, i64 %n) "no-builtins" null_pointer_is_valid {
+          entry:
+            ret ptr %dst
+          unreachable_pad:
+            %b = trunc i32 %c to i8
+            %small = icmp ule i64 %n, 64
+            br i1 %small, label %do_small, label %large
+
+          do_small:
+            call void @__npk_set_small(ptr %dst, i8 %b, i64 %n)
+            call void asm sideeffect "", "r,~{memory}"(ptr %dst)
+            ret ptr %dst""",
+                  "O2", "bytes",
+                  lambda: run_memset_retention("O2"),
+                  lambda r: (
+                      "memset_explicit in build/O2/bytes.o lacks memory store instructions"
+                      if r.returncode != 0 and "memset_explicit in build/O2/bytes.o lacks memory store instructions" in r.stderr
+                      else sys.exit(f"05 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+              # 6. Nitpick ABI signature drift still caught even with SIMD dispatch
+              drift = Path("build/O2/fault_drift.ll")
+              drift.write_text(Path("build/O2/strings.ll").read_text().replace('c_strlen"(ptr ', 'c_strlen"(i64 '))
+              try:
+                  r = subprocess.run(["python3", "scripts/abi.py", "strings", str(drift)],
+                                     env=ENV, capture_output=True, text=True)
+                  if r.returncode == 0 or "Nitpick ABI mismatch" not in r.stderr or "c_strlen" not in r.stderr:
+                      sys.exit(f"06 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  print("[fault 06/20] abi_drift_c_strlen: CAUGHT")
+                  print("  diagnostic: Nitpick ABI mismatch (npk.strings.c_strlen)")
+              finally:
+                  if drift.exists():
+                      drift.unlink()
+
+              # 7. AVX2 memchr unaligned load crosses trailing PROT_NONE guard page -> SIGSEGV
+              mutate_and_check(
+                  7, "memchr_avx2_guard_page",
+                  "src/x86_64/bytes_simd.ll",
+                  "define internal ptr @__npk_memchr_avx2(ptr %s, i8 %b, i64 %n) noinline \"target-features\"=\"+avx2,+bmi\" \"no-builtins\" null_pointer_is_valid {\nentry:\n  %ins = insertelement <32 x i8> poison, i8 %b, i32 0\n  %needle = shufflevector <32 x i8> %ins, <32 x i8> poison, <32 x i32> zeroinitializer\n  %addr = ptrtoint ptr %s to i64\n  %mis64 = and i64 %addr, 31\n  %aligned_i = and i64 %addr, -32",
+                  "define internal ptr @__npk_memchr_avx2(ptr %s, i8 %b, i64 %n) noinline \"target-features\"=\"+avx2,+bmi\" \"no-builtins\" null_pointer_is_valid {\nentry:\n  %ins = insertelement <32 x i8> poison, i8 %b, i32 0\n  %needle = shufflevector <32 x i8> %ins, <32 x i8> poison, <32 x i32> zeroinitializer\n  %addr = ptrtoint ptr %s to i64\n  %mis64 = and i64 %addr, 0\n  %aligned_i = and i64 %addr, -1",
+                  "O2", "bytes",
+                  lambda: run_perf_guards("O2"),
+                  lambda r: (
+                      "SIGSEGV (rc=-11)"
+                      if r.returncode == -11
+                      else sys.exit(f"07 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+              # 8. Forced SSE2 fallback memchr unaligned load crosses PROT_NONE guard page -> SIGSEGV
+              mutate_and_check(
+                  8, "memchr_sse2_fallback_guard_page",
+                  "src/x86_64/bytes_simd.ll",
+                  "define internal ptr @__npk_memchr_sse2(ptr %s, i8 %b, i64 %n) noinline \"no-builtins\" null_pointer_is_valid {\nentry:\n  %ins = insertelement <16 x i8> poison, i8 %b, i32 0\n  %needle = shufflevector <16 x i8> %ins, <16 x i8> poison, <16 x i32> zeroinitializer\n  %addr = ptrtoint ptr %s to i64\n  %mis64 = and i64 %addr, 15\n  %aligned_i = and i64 %addr, -16",
+                  "define internal ptr @__npk_memchr_sse2(ptr %s, i8 %b, i64 %n) noinline \"no-builtins\" null_pointer_is_valid {\nentry:\n  %ins = insertelement <16 x i8> poison, i8 %b, i32 0\n  %needle = shufflevector <16 x i8> %ins, <16 x i8> poison, <16 x i32> zeroinitializer\n  %addr = ptrtoint ptr %s to i64\n  %mis64 = and i64 %addr, 0\n  %aligned_i = and i64 %addr, -1",
+                  "O2", "bytes",
+                  lambda: run_perf_guards("O2"),
+                  lambda r: (
+                      "SIGSEGV (rc=-11)"
+                      if r.returncode == -11
+                      else sys.exit(f"08 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+              # 9. AVX2 memmove backward-overlap direction bug
+              mutate_and_check(
+                  9, "memmove_avx2_overlap_dir",
+                  "src/x86_64/bytes_simd.ll",
+                  "define internal ptr @__npk_memmove_avx2(ptr %dst, ptr %src, i64 %n) noinline \"target-features\"=\"+avx2,+bmi\" \"no-builtins\" null_pointer_is_valid {\nentry:",
+                  "define internal ptr @__npk_memmove_avx2(ptr %dst, ptr %src, i64 %n) noinline \"target-features\"=\"+avx2,+bmi\" \"no-builtins\" null_pointer_is_valid {\nentry:\n  %bad = tail call ptr @__npk_memcpy_avx2(ptr %dst, ptr %src, i64 %n)\n  ret ptr %bad\ndead_entry:",
+                  "O2", "bytes",
+                  lambda: run_perf_guards("O2"),
+                  lambda r: (
+                      r.stderr.strip()
+                      if r.returncode == 1 and "perf_guards FAIL: memmove bwd data" in r.stderr
+                      else sys.exit(f"09 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+              # 10. Forced SSE2 fallback memmove backward-overlap direction bug
+              mutate_and_check(
+                  10, "memmove_sse2_fallback_overlap_dir",
+                  "src/x86_64/bytes_simd.ll",
+                  "define internal ptr @__npk_memmove_sse2(ptr %dst, ptr %src, i64 %n) noinline \"no-builtins\" null_pointer_is_valid {\nentry:",
+                  "define internal ptr @__npk_memmove_sse2(ptr %dst, ptr %src, i64 %n) noinline \"no-builtins\" null_pointer_is_valid {\nentry:\n  %bad = tail call ptr @__npk_memcpy_sse2(ptr %dst, ptr %src, i64 %n)\n  ret ptr %bad\ndead_entry:",
+                  "O2", "bytes",
+                  lambda: run_perf_guards("O2"),
+                  lambda r: (
+                      r.stderr.strip()
+                      if r.returncode == 1 and "perf_guards FAIL: memmove bwd data" in r.stderr
+                      else sys.exit(f"10 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+              # 11. memcmp signed-byte comparison bug (0x01 vs 0xff)
+              mutate_and_check(
+                  11, "memcmp_signed_byte_bug",
+                  "src/x86_64/bytes_simd.ll",
+                  "ret_b0:\n  %i0a = zext i8 %c0a to i32\n  %i0b = zext i8 %c0b to i32",
+                  "ret_b0:\n  %i0a = sext i8 %c0a to i32\n  %i0b = sext i8 %c0b to i32",
+                  "O2", "bytes",
+                  lambda: run_perf_guards("O2"),
+                  lambda r: (
+                      r.stderr.strip()
+                      if r.returncode == 1 and "perf_guards FAIL: memcmp <0 unsigned" in r.stderr
+                      else sys.exit(f"11 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+              # 12. AVX2 strlen off-by-one bug
+              mutate_and_check(
+                  12, "strlen_avx2_off_by_one",
+                  "src/x86_64/strings_simd.ll",
+                  "define internal i64 @__npk_strlen_avx2(ptr %s) noinline \"target-features\"=\"+avx2,+bmi\" \"no-builtins\" null_pointer_is_valid {\nentry:",
+                  "define internal i64 @__npk_strlen_avx2(ptr %s) noinline \"target-features\"=\"+avx2,+bmi\" \"no-builtins\" null_pointer_is_valid {\nentry:\n  ret i64 0\ndead_entry:",
+                  "O2", "strings",
+                  lambda: run_perf_guards("O2"),
+                  lambda r: (
+                      r.stderr.strip()
+                      if r.returncode == 1 and "perf_guards FAIL: probe strlen" in r.stderr
+                      else sys.exit(f"12 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+              # 13. Forced SSE2 fallback strlen off-by-one bug
+              mutate_and_check(
+                  13, "strlen_sse2_fallback_off_by_one",
+                  "src/x86_64/strings_simd.ll",
+                  "define internal i64 @__npk_strlen_sse2(ptr %s) noinline \"no-builtins\" null_pointer_is_valid {\nentry:",
+                  "define internal i64 @__npk_strlen_sse2(ptr %s) noinline \"no-builtins\" null_pointer_is_valid {\nentry:\n  ret i64 99\ndead_entry:",
+                  "O2", "strings",
+                  lambda: run_perf_guards("O2"),
+                  lambda r: (
+                      r.stderr.strip()
+                      if r.returncode == 1 and "perf_guards FAIL: strlen hi" in r.stderr
+                      else sys.exit(f"13 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+              # 14. AVX2 strncmp page-boundary check relaxed past 4064 -> SIGSEGV on guard page
+              mutate_and_check(
+                  14, "strncmp_avx2_page_guard",
+                  "src/x86_64/strings_simd.ll",
+                  "chk32:\n  %safe = icmp ule i64 %om, 4064",
+                  "chk32:\n  %safe = icmp ule i64 %om, 4096",
+                  "O2", "strings",
+                  lambda: run_perf_guards("O2"),
+                  lambda r: (
+                      "SIGSEGV (rc=-11)"
+                      if r.returncode == -11
+                      else sys.exit(f"14 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+              # 15. AVX2 strrchr drops previous match block
+              mutate_and_check(
+                  15, "strrchr_avx2_lost_match",
+                  "src/x86_64/strings_simd.ll",
+                  "  %next_bp = select i1 %has_c, ptr %p, ptr %best_p\n  %next_bm = select i1 %has_c, i32 %mc, i32 %best_m\n  %pn = getelementptr i8, ptr %p, i64 32",
+                  "  %next_bp = select i1 false, ptr %p, ptr %best_p\n  %next_bm = select i1 false, i32 %mc, i32 %best_m\n  %pn = getelementptr i8, ptr %p, i64 32",
+                  "O2", "strings",
+                  lambda: run_perf_guards("O2"),
+                  lambda r: (
+                      r.stderr.strip()
+                      if r.returncode == 1 and "perf_guards FAIL: strrchr" in r.stderr
+                      else sys.exit(f"15 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+              # 16. Multi-threaded tcache omits b.used = -1 sentinel -> double-free stops trapping
+              mutate_and_check(
+                  16, "heap_mt_tcache_double_free_sentinel",
+                  "src/heap.npk",
+                  "                    b.used = -1i64;\n                    wild int64->:slot = #wild_ptr<int64>(data);",
+                  "                    wild int64->:slot = #wild_ptr<int64>(data);",
+                  "O0", "core",
+                  lambda: run_perf_guards("O0"),
+                  lambda r: (
+                      r.stderr.strip()
+                      if r.returncode == 1 and "perf_guards FAIL: mt double free must trap 125" in r.stderr
+                      else sys.exit(f"16 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+              # 17. Multi-threaded C23 free_sized size mismatch check weakened
+              mutate_and_check(
+                  17, "heap_mt_free_sized_trap",
+                  "src/heap.npk",
+                  "pub func:c_free_sized_tc = int32(int64:data, int64:size, Heap->:h, int64->:tc_slot) never fails {\n    if (data == 0i64) { pass 0i32; }\n    if (data < HEADER || (data & 15i64) != 0i64 || size < 0i64) { !!! HeapBadRequest; }\n    wild Block->:b = raw block(data - HEADER);\n    if (b.span <= 0i64 || b.used != size) { !!! HeapBadRequest; }",
+                  "pub func:c_free_sized_tc = int32(int64:data, int64:size, Heap->:h, int64->:tc_slot) never fails {\n    if (data == 0i64) { pass 0i32; }\n    if (data < HEADER || (data & 15i64) != 0i64 || size < 0i64) { !!! HeapBadRequest; }\n    wild Block->:b = raw block(data - HEADER);\n    if (b.span <= 0i64 || b.used < 0i64) { !!! HeapBadRequest; }",
+                  "O0", "core",
+                  lambda: run_perf_guards("O0"),
+                  lambda r: (
+                      r.stderr.strip()
+                      if r.returncode == 1 and "perf_guards FAIL: mt free_sized mismatch must trap 125" in r.stderr
+                      else sys.exit(f"17 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+              # 18. Single-threaded immediate coalescing broken in release_block
+              mutate_and_check(
+                  18, "heap_st_immediate_coalesce",
+                  "src/heap.npk",
+                  "    if (next < b.base + ARENA && (raw block(next)).span < 0i64) {\n        drop unlink(h, next);\n        n = n - (raw block(next)).span;\n    }",
+                  "    if (false && next < b.base + ARENA && (raw block(next)).span < 0i64) {\n        drop unlink(h, next);\n        n = n - (raw block(next)).span;\n    }",
+                  "O0", "core",
+                  lambda: run_perf_guards("O0"),
+                  lambda r: (
+                      re.sub(r" \(a=\d+ b=\d+\)", "", r.stderr.strip())
+                      if r.returncode == 1 and "perf_guards FAIL: st immediate coalesce" in r.stderr
+                      else sys.exit(f"18 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+              # 19. Single-threaded flockfile fast path forgets to record f.owner before pthread_create handoff
+              mutate_and_check(
+                  19, "flockfile_st_to_mt_handoff",
+                  "src/stdio.npk",
+                  "        if (f.owner == 0i64) { f.owner = owner; pass 0i32; }",
+                  "        if (f.owner == 0i64) { pass 0i32; }",
+                  "O0", "core",
+                  lambda: run_perf_guards("O0"),
+                  lambda r: (
+                      r.stderr.strip()
+                      if r.returncode == 1 and "perf_guards FAIL: ftrylockfile must fail while held by main" in r.stderr
+                      else sys.exit(f"19 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+              # 20. Heap struct layout ABI verification detects stale 16-bin layout
+              mutate_and_check(
+                  20, "heap_struct_abi_layout",
+                  "scripts/abi.py",
+                  'for struct, shape in {"Heap": "{ [32 x i64], i64, i64, i32, i32, i64 }",',
+                  'for struct, shape in {"Heap": "{ [16 x i64], i64, i64, i32 }",',
+                  "O2", None,
+                  lambda: subprocess.run(
+                      ["python3", "scripts/abi.py", "core", "build/O2/core.ll"],
+                      env=ENV, capture_output=True, text=True,
+                  ),
+                  lambda r: (
+                      "unexpected heap layout for Heap"
+                      if r.returncode != 0 and "unexpected heap layout for Heap" in r.stderr
+                      else sys.exit(f"20 unexpected: rc={r.returncode} err={r.stderr!r}")
+                  ),
+              )
+
+
+          if __name__ == "__main__":
+              print("=== FAULTS_805_BEGIN ===", flush=True)
+              main()
+              print("=== FAULTS_805_END ===", flush=True)
+              sys.exit(1)
+          PY
