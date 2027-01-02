@@ -28,10 +28,7 @@ func:integral = NIL(Real->:x, int32:op, FP->:fp) never fails {
     if (op == 1i32) { up = !x.minus; }
     else if (op == 2i32) { up = x.minus; }
     else if (op == 4i32 || op == 7i32) { up = cmp >= 0i32; }
-    else if (op == 5i32 || op == 6i32 || op == 8i32) {
-        up = raw increment(fp.mode, x.minus, (v & 1u64) != 0u64, cmp);
-        if (op != 6i32) { fp.raised = fp.raised | 32i32; }
-    }
+    else if (op == 6i32) { up = raw increment(fp.mode, x.minus, (v & 1u64) != 0u64, cmp); }
     x.m = is (up) : v + 1u64 : v;
     x.e = 63i64;
     drop normalize(x);
@@ -135,7 +132,8 @@ pub func:c_element = int64(int64:p, int64:w, int32:op, int64:n, int64:out, FP->:
 // For binary32 and binary64, the integer bit can be implicit. Remove
 // fractional bits directly and let a carry reach the encoded exponent.
 // The wrapper sends non-finite operands through a hardware quieting add.
-pub func:c_whole = uint64(uint64:bits, int64:width, int32:op) never fails {
+// Only nearbyint supplies the rounding mode.
+pub func:c_whole = uint64(uint64:bits, int64:width, int32:op, int32:mode) never fails {
     uint64:sign = is (width == 4i64) : 2147483648u64 : ONE;
     uint64:value = bits & (sign - 1u64);
     uint64:minus = bits & sign;
@@ -144,6 +142,24 @@ pub func:c_whole = uint64(uint64:bits, int64:width, int32:op) never fails {
     int64:e = ((value >> (places =>! uint64)) =>! int64) - b;
     if (value == 0u64 || e >= places) { pass bits; }
     bool:away = (op == 1i32 && minus == 0u64) || (op == 2i32 && minus != 0u64);
+    if (op == 6i32) {
+        // Below 1, compare the encoding with that of one half.
+        uint64:next = (b =>! uint64) << (places =>! uint64);
+        uint64:half = ((b-1i64) =>! uint64) << (places =>! uint64);
+        uint64:rest = value;
+        bool:odd = false;
+        if (e >= 0i64) {
+            next = 1u64 << ((places-e) =>! uint64);
+            half = next >> 1u64;
+            rest = value & (next-1u64);
+            // In [1,2) the lowest integer bit is the implicit one.
+            odd = e == 0i64 || (value & next) != 0u64;
+        }
+        if (rest == 0u64) { pass bits; }
+        int32:cmp = is (rest < half) : -1i32 : (is (rest == half) : 0i32 : 1i32);
+        if (raw increment(mode,minus != 0u64,odd,cmp)) { pass minus | (value-rest+next); }
+        pass minus | (value-rest);
+    }
     if (e < 0i64) {
         if (away || (op == 4i32 && e == -1i64)) {
             pass minus | ((b =>! uint64) << (places =>! uint64));

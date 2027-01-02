@@ -20,13 +20,14 @@ func:vanishes = bool(W:x, int64:n, wild int128->:c) never fails {
     pass r.neg && r.m != 0i128 && r.e >= 10i64;
 };
 
-// Start the recurrence high enough that the unwanted solution has
-// died out 2^150 below the values used, then let it fall to order 0.
+// Start the recurrence high enough that the unwanted solution has died
+// out 2^150 below the values used, then let it fall to order 0. The sum
+// then misses 2^-75 of itself. Y needs more: it can cancel its sums.
 func:descend = Fall(int64:n, int64:floor_x, int256:h, bool:second, wild int256->:t) never fails {
     int64:k = is (n > floor_x) : n : floor_x;
     int64:j = 1i64;
     while (j*j*j < k) unbounded { j = j+1i64; }
-    k = k + 16i64*j + 24i64;
+    k = k + (is (second) : 16i64*j+24i64 : 14i64*j+8i64);
     Fall:r = Fall{term: raw zero(false),f0: 0i256,f1: 0i256,sum: 0i256,y0: 0i256,y1: 0i256};
     int256:high = 1i256 << 230i256;
     int256:g = h*(k => int256);

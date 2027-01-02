@@ -108,7 +108,7 @@ SIGNATURES = {
                  "__npk_plane": "i32 addr addr i64 i32:&constants &digits fp errno"},
     "quick": {"__npk_quick": "i32 addr addr i32:&fast"},
     "trans": {"__npk_trans": "i32 addr addr i64 i32:&constants &digits fp errno"},
-    "math": {"__npk_whole": "i64 i64 i64 i32",
+    "math": {"__npk_whole": "i64 i64 i64 i32 i32",
              "__npk_element": "i64 addr i64 i32 i64 addr:fp errno"},
     "va_probe": {"probe": "i64 ptr i32 ptr"},
     "bytes": {

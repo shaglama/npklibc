@@ -13,7 +13,12 @@ pub struct:Two = { int256:a; int256:b; };
 
 pub func:done = int256() never fails { pass 1i256 << 224i256; };
 pub func:dmul = int256(int256:x, int256:y) never fails {
-    pass (((x => int512) *% (y => int512)) >> 224i512) =>! int256;
+    // Unsigned, then corrected for negative factors. See mul.
+    uint256:a = x =>! uint256;
+    uint256:b = y =>! uint256;
+    uint512:p = (a => uint512) *% (b => uint512);
+    uint256:high = (is (x < 0i256) : b : 0u256) +% (is (y < 0i256) : a : 0u256);
+    pass (((p >> 224u512) =>! uint256) -% (high << 32u256)) =>! int256;
 };
 pub func:dmag = int256(int256:x) never fails { pass is (x < 0i256) : 0i256-x : x; };
 pub func:deepen = int256(int128:x) never fails { pass (x => int256) << 116i256; };
