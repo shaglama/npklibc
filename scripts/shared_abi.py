@@ -46,7 +46,7 @@ def slot(arg):
 def uses_process_gate(name, context):
     # Enumeration cursors and shared process tables use the process-data lock.
     return (("environ" in context and name != "system") or
-            any(k in context for k in ("pwdb", "grdb", "protodb", "netdb_cur", "htab", "log_state", "intl_state")))
+            any(k in context for k in ("pwdb", "grdb", "hostdb", "servdb", "protodb", "netdb_cur", "htab", "log_state", "intl_state")))
 
 
 def enter(name, context):

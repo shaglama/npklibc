@@ -26,8 +26,14 @@ struct netent {
     int n_addrtype;
     uint32_t n_net;
 };
+struct hostent *gethostent(void);
+void sethostent(int);
+void endhostent(void);
 struct servent *getservbyname(const char *, const char *);
 struct servent *getservbyport(int, const char *);
+struct servent *getservent(void);
+void setservent(int);
+void endservent(void);
 struct protoent *getprotobyname(const char *);
 struct protoent *getprotobynumber(int);
 struct protoent *getprotoent(void);

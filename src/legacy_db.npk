@@ -93,8 +93,84 @@ pub func:c_getservbyport = int64(int32:port, int64:proto, Heap->:h, Thread->:sel
     pass raw lookup(0i64,(raw c_htons(port =>! uint16)) => int32,proto,h,self,paths,out);
 };
 
-// Package 804: POSIX protocol and network databases (/etc/protocols, /etc/networks).
+// Enumeration and the POSIX protocol and network databases
+// (/etc/protocols, /etc/networks). Each cursor holds one file snapshot.
 pub struct:DbCursor = { int64:buf; int64:at; };
+
+pub func:c_sethostent = int32(int32:stay, DbCursor->:db, Heap->:h) never fails {
+    if (db.buf != 0i64) { drop dispose(h, db.buf); db.buf = 0i64; }
+    db.at = 0i64;
+    pass 0i32;
+};
+
+pub func:c_endhostent = int32(DbCursor->:db, Heap->:h) never fails {
+    pass raw c_sethostent(0i32, db, h);
+};
+
+// Each row of the hosts file is one entry with one address. Keep up to
+// 16 aliases behind the vectors, in the buffer that host lookups use.
+pub func:c_gethostent = int64(Heap->:h, Thread->:self, int64:path, DbCursor->:db, int64:out) never fails {
+    if (db.buf == 0i64) {
+        int64:b = raw hosts(path, h, self);
+        if (b <= 0i64) { pass 0i64; }
+        db.buf = b;
+        db.at = b;
+    }
+    while (true) unbounded {
+        int64:row = raw line(@db.at);
+        if (row == 0i64) { pass 0i64; }
+        int64:ip = raw field(@row);
+        int64:name = raw field(@row);
+        if (name == 0i64 || (raw len8(name)) > 253i64) { continue; }
+        int64:family = 2i64;
+        if ((raw c_inet_pton(2i32, raw octets(ip), raw octets(out + 440i64), self)) != 1i32) {
+            family = 10i64;
+            if ((raw c_inet_pton(10i32, raw octets(ip), raw octets(out + 440i64), self)) != 1i32) { continue; }
+        }
+        wild int64->:v = #wild_ptr<int64>(out);
+        v[0i64] = out + 32i64;
+        v[1i64] = out + 288i64;
+        v[2i64] = family | ((is (family == 2i64) : 4i64 : 16i64) << 32i64);
+        v[3i64] = out + 424i64;
+        v[53i64] = out + 440i64;
+        v[54i64] = 0i64;
+        discard(raw c_strcpy(raw octets(out + 32i64), raw octets(name)));
+        int64:pos = out + 456i64;
+        int64:i = 0i64;
+        while (i < 16i64) unbounded {
+            int64:a = raw field(@row);
+            if (a == 0i64) { break; }
+            int64:sz = (raw len8(a)) + 1i64;
+            if (pos + sz > out + 1792i64) { break; }
+            v[36i64 + i] = pos;
+            drop copy8(pos, a, sz);
+            pos = pos + sz;
+            i = i + 1i64;
+        }
+        v[36i64 + i] = 0i64;
+        pass out;
+    }
+    pass 0i64;
+};
+
+pub func:c_setservent = int32(int32:stay, DbCursor->:db, Heap->:h) never fails {
+    pass raw c_sethostent(0i32, db, h);
+};
+
+pub func:c_endservent = int32(DbCursor->:db, Heap->:h) never fails {
+    pass raw c_sethostent(0i32, db, h);
+};
+
+pub func:c_getservent = int64(Heap->:h, Thread->:self, int64:paths, DbCursor->:db, int64:out) never fails {
+    if (db.buf == 0i64) {
+        int64:b = raw snapshot(paths + 32i64, h, self);
+        if (b <= 0i64) { pass 0i64; }
+        db.buf = b;
+        db.at = b;
+    }
+    Ports:ports = Ports{tcp:-1i32, udp:-1i32};
+    pass is (raw service_scan(@db.at, 0i64, -1i32, 0i32, 0i64, @ports, out)) : out : 0i64;
+};
 
 func:fill_proto_str = int64(int64:out, wild uint8->:name, int64:nlen, int32:num, int64:rest) never fails {
     wild int64->:v = #wild_ptr<int64>(out);
