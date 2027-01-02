@@ -1,5 +1,7 @@
 #ifndef NPKLIBC_STDBIT_H
 #define NPKLIBC_STDBIT_H
+#include <bits/size_t.h>
+#include <stdint.h>
 
 #define __STDC_VERSION_STDBIT_H__ 202311L
 #define __STDC_ENDIAN_LITTLE__ 1234

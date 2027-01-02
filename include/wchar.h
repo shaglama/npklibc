@@ -135,6 +135,10 @@ int wcsncasecmp_l(const wchar_t *, const wchar_t *, size_t, locale_t);
 int wcscoll_l(const wchar_t *, const wchar_t *, locale_t);
 size_t wcsxfrm_l(wchar_t *restrict, const wchar_t *restrict, size_t, locale_t);
 #endif
+#if __NPK_DEFAULT || __NPK_POSIX(202405L)
+size_t wcslcpy(wchar_t *restrict, const wchar_t *restrict, size_t);
+size_t wcslcat(wchar_t *restrict, const wchar_t *restrict, size_t);
+#endif
 #if __NPK_GNU || __NPK_HAS_XOPEN
 int wcwidth(wchar_t);
 int wcswidth(const wchar_t *, size_t);

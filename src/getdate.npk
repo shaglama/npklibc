@@ -1,0 +1,232 @@
+// getdate: the first template line of the DATEMSK file that matches the
+// whole input names the fields, and the current time supplies the rest.
+mod:getdate;
+use "./calendar.npk".*;
+use "./dates.npk".*;
+use "./strings.npk".*;
+use "./match.npk".*;
+use "./ctype.npk".*;
+use "./files.npk".*;
+use "./bytes.npk".*;
+use "./env.npk".*;
+
+fixed int32:UNSET = -2147483647i32;
+struct:Partial = { int32:pm; int32:century; int32:two; int32:zone; };
+
+func:spaces = int64(wild uint8->:s, int64:at) never fails {
+    int64:i = at;
+    while ((raw c_isspace(s[i] => int32)) != 0i32) unbounded { i = i + 1i64; }
+    pass i;
+};
+func:letter = bool(uint8:c) never fails { pass (raw c_isalpha(c => int32)) != 0i32; };
+
+// The index past a zone name. Names outside TZ set zone to 2.
+func:zone_name = int64(wild uint8->:s, int64:at, wild Partial->:p, wild int64->:names) never fails {
+    int64:best = 0i64;
+    for (int64:k in 0i64...2i64) {
+        wild uint8->:name = #wild_ptr<uint8>(names[k]);
+        int64:n = raw c_strlen(name);
+        if (n > best && (raw c_strncasecmp(@s[at], name, n =>! uint64)) == 0i32) { best = n; p.zone = k =>! int32; }
+    }
+    if (best != 0i64 && (raw c_strcmp(#wild_ptr<uint8>(names[0i64]), #wild_ptr<uint8>(names[1i64]))) == 0i32) { p.zone = -1i32; }
+    if (best == 0i64 && raw letter(s[at])) {
+        p.zone = 2i32;
+        while (raw letter(s[at + best])) unbounded { best = best + 1i64; }
+    }
+    pass at + best;
+};
+
+func:field = bool(uint8:c, int32:v, wild TM->:t, wild Partial->:p) never fails {
+    if (c == 89u8) { t.year = v - 1900i32; pass true; }
+    if (c == 67u8) { p.century = v; pass true; }
+    if (c == 121u8) { p.two = v; pass true; }
+    if (c == 109u8) { t.month = v - 1i32; pass v >= 1i32 && v <= 12i32; }
+    if (c == 100u8 || c == 101u8) { t.mday = v; pass v >= 1i32 && v <= 31i32; }
+    if (c == 72u8) { t.hour = v; pass v < 24i32; }
+    if (c == 73u8) { t.hour = v % 12i32; pass v >= 1i32 && v <= 12i32; }
+    if (c == 77u8) { t.minute = v; pass v < 60i32; }
+    if (c == 83u8) { t.sec = v; pass v <= 60i32; }
+    if (c == 119u8) { t.wday = v; pass v < 7i32; }
+    pass false;
+};
+
+func:matches_line = bool(wild uint8->:s, wild uint8->:line, wild TM->:t, wild Partial->:p,
+                         wild int64->:names, int64:data) never fails {
+    int64:i = 0i64;
+    int64:j = 0i64;
+    int64:back = -1i64;
+    wild uint8->:f = line;
+    while (true) unbounded {
+        j = raw spaces(s, j);
+        uint8:c = f[i];
+        i = i + 1i64;
+        if (c == 0u8) {
+            if (back < 0i64) { break; }
+            i = back;
+            back = -1i64;
+            f = line;
+            continue;
+        }
+        if ((raw c_isspace(c => int32)) != 0i32) { continue; }
+        if (c != 37u8 || f[i] == 37u8) {
+            if (c == 37u8) { i = i + 1i64; }
+            if ((raw c_tolower(s[j] => int32)) != (raw c_tolower(c => int32))) { pass false; }
+            j = j + 1i64;
+            continue;
+        }
+        if (f[i] == 69u8 || f[i] == 79u8) { i = i + 1i64; }
+        c = f[i];
+        if (c == 0u8) { pass false; }
+        i = i + 1i64;
+        if (c == 110u8 || c == 116u8) { continue; }
+        int64:sub = raw composite(c);
+        if (sub >= 0i64) {
+            if (back >= 0i64) { pass false; }
+            back = i;
+            i = 0i64;
+            f = #wild_ptr<uint8>(data + 336i64 + sub * 32i64);
+            continue;
+        }
+        if (c == 97u8 || c == 65u8 || c == 98u8 || c == 66u8 || c == 104u8) {
+            wild uint8->:name = "%b\0".ptr =>! wild uint8->;
+            if (c == 97u8 || c == 65u8) { name = "%a\0".ptr =>! wild uint8->; }
+            wild uint8->:after = raw c_strptime(@s[j], name, t, data);
+            if (after == NULL) { pass false; }
+            while ((@s[j]) != after) unbounded { j = j + 1i64; }
+            continue;
+        }
+        if (c == 112u8) {
+            bool:late = (raw c_strncasecmp(@s[j], #wild_ptr<uint8>(data + 320i64), 2u64)) == 0i32;
+            if (!late && (raw c_strncasecmp(@s[j], #wild_ptr<uint8>(data + 304i64), 2u64)) != 0i32) { pass false; }
+            p.pm = is (late) : 1i32 : 0i32;
+            j = j + 2i64;
+            continue;
+        }
+        if (c == 90u8) { j = raw zone_name(s, j, p, names); continue; }
+        int64:first = j;
+        int64:most = is (c == 89u8) : 4i64 : (is (c == 119u8) : 1i64 : 2i64);
+        int32:v = 0i32;
+        while (j - first < most && s[j] >= 48u8 && s[j] <= 57u8) unbounded {
+            v = v * 10i32 + (s[j] => int32) - 48i32;
+            j = j + 1i64;
+        }
+        if (j == first || !(raw field(c, v, t, p))) { pass false; }
+    }
+    pass s[j] == 0u8;
+};
+
+func:clear = NIL(wild TM->:t, wild Partial->:p) never fails {
+    t.sec = UNSET; t.minute = UNSET; t.hour = UNSET; t.mday = UNSET;
+    t.month = UNSET; t.year = UNSET; t.wday = UNSET; t.yday = 0i32;
+    p.pm = -1i32; p.century = -1i32; p.two = -1i32; p.zone = -1i32;
+    pass NIL;
+};
+
+// Fill the fields the input left open. False means no such day.
+func:complete = bool(wild TM->:t, wild Partial->:p, wild TM->:now) never fails {
+    if (t.year == UNSET && (p.two >= 0i32 || p.century >= 0i32)) {
+        int32:hundreds = is (p.century >= 0i32) : p.century : (is (p.two < 69i32) : 20i32 : 19i32);
+        t.year = hundreds * 100i32 + (is (p.two >= 0i32) : p.two : 0i32) - 1900i32;
+    }
+    if (p.pm == 1i32 && t.hour != UNSET && t.hour < 12i32) { t.hour = t.hour + 12i32; }
+    bool:date = t.year != UNSET || t.month != UNSET || t.mday != UNSET;
+    bool:clock = t.hour != UNSET || t.minute != UNSET || t.sec != UNSET;
+    int32:shift = 0i32; // days to add to a day that is already valid
+    if (!date) {
+        if (t.wday != UNSET) { shift = (t.wday - now.wday + 7i32) % 7i32; }
+        else if (t.hour != UNSET && t.hour < now.hour) { shift = 1i32; }
+    } else if (t.month != UNSET && t.mday == UNSET) {
+        if (t.year == UNSET) { t.year = now.year + (is (t.month < now.month) : 1i32 : 0i32); }
+        t.mday = 1i32;
+        if (t.wday != UNSET) {
+            int64:y = (t.year => int64) + 1900i64;
+            int64:d = 0i64;
+            for (int64:m in 0i64...(t.month => int64)) { d = d + (raw month_days(y, m)); }
+            int32:first = (raw weekday((raw jan(y)) + d)) =>! int32;
+            shift = (t.wday - first + 7i32) % 7i32;
+        }
+    }
+    if (t.year == UNSET) { t.year = now.year; }
+    if (t.month == UNSET) { t.month = now.month; }
+    if (t.mday == UNSET) { t.mday = now.mday; }
+    if (!clock) { t.hour = now.hour; t.minute = now.minute; t.sec = now.sec; }
+    if (t.hour == UNSET) { t.hour = 0i32; }
+    if (t.minute == UNSET) { t.minute = 0i32; }
+    if (t.sec == UNSET) { t.sec = 0i32; }
+    if ((t.mday => int64) > raw month_days((t.year => int64) + 1900i64, t.month => int64)) { pass false; }
+    t.mday = t.mday + shift;
+    t.dst = -1i32;
+    pass true;
+};
+
+// Read the whole template file, zero terminated, into a private mapping.
+func:templates = int64(int64:path, int64->:size) never fails {
+    int64:file = sys(257i64, -100i64, path, 526336i64, 0i64) ?| -1i64;
+    if (file < 0i64) { pass -2i64; }
+    int64[18]:info = [0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64];
+    int64:p = -3i64;
+    if ((sys(5i64, file, @info[0i64]) ?| -1i64) == 0i64) {
+        p = -4i64;
+        if ((info[3i64] & 61440i64) == 32768i64) {
+            p = -6i64;
+            int64:n = info[6i64];
+            if (n < 1073741824i64) {
+                (<-size) = n + 1i64;
+                int64:map = sys(9i64, 0i64, n + 1i64, 3i64, 34i64, -1i64, 0i64) ?| 0i64;
+                if (map != 0i64) {
+                    p = map;
+                    int64:used = 0i64;
+                    while (used < n) unbounded {
+                        int64:got = sys(0i64, file, map + used, n - used) ?| -1i64;
+                        if (got < 0i64) { p = -5i64; break; }
+                        if (got == 0i64) { break; }
+                        used = used + got;
+                    }
+                    if (p < 0i64) { discard(sys(11i64, map, n + 1i64) ?| 0i64); }
+                }
+            }
+        }
+    }
+    discard(sys(3i64, file) ?| 0i64);
+    pass p;
+};
+
+pub func:c_getdate = wild TM->(wild uint8->:s, wild TM->:t, wild int32->:why, int64:mask, int64:data,
+                               int64:cache, int64:tzkey, int64->:envp, int64:utc, wild int64->:names,
+                               wild int64->:west, wild int32->:daylight, Errors->:err) never fails {
+    int64:path = raw c_getenv(mask, envp);
+    if (path == 0i64 || (#wild_ptr<uint8>(path))[0i64] == 0u8) { why[0i64] = 1i32; pass NULL; }
+    int64:size = 0i64;
+    int64:p = raw templates(path, @size);
+    if (p < 0i64) { why[0i64] = (0i64 - p) =>! int32; pass NULL; }
+    int64[2]:stamp = [0i64, 0i64];
+    discard(sys(228i64, 0i64, @stamp[0i64]) ?| 0i64);
+    TM:now = TM{sec: 0i32, minute: 0i32, hour: 0i32, mday: 0i32, month: 0i32, year: 0i32,
+                wday: 0i32, yday: 0i32, dst: 0i32, pad: 0i32, offset: 0i64, zone: 0i64};
+    discard(raw c_localtime_r(@stamp[0i64], (@now) =>! wild TM->, cache, tzkey, envp, utc, names, west, daylight, err));
+    wild uint8->:text = #wild_ptr<uint8>(p);
+    Partial:part = Partial{pm: 0i32, century: 0i32, two: 0i32, zone: 0i32};
+    wild Partial->:q = (@part) =>! wild Partial->;
+    int32:code = 7i32;
+    int64:at = 0i64;
+    while (at < size - 1i64) unbounded {
+        int64:stop = at;
+        while (text[stop] != 0u8 && text[stop] != 10u8) unbounded { stop = stop + 1i64; }
+        text[stop] = 0u8;
+        drop clear(t, q);
+        if (stop != at && raw matches_line(s, #wild_ptr<uint8>(p + at), t, q, names, data)) { code = 0i32; break; }
+        at = stop + 1i64;
+    }
+    discard(sys(11i64, p, size) ?| 0i64);
+    if (code == 0i32) {
+        code = 8i32;
+        if (q.zone != 2i32 && raw complete(t, q, (@now) =>! wild TM->)) {
+            err.code = 0i32;
+            t.wday = -1i32;
+            discard(raw c_mktime(t, cache, tzkey, envp, utc, names, west, daylight, err));
+            if (t.wday >= 0i32 && (q.zone < 0i32 || q.zone == t.dst)) { code = 0i32; }
+        }
+    }
+    if (code != 0i32) { why[0i64] = code; pass NULL; }
+    pass t;
+};

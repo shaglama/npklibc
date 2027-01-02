@@ -16,6 +16,7 @@ struct shmid_ds {
 #define SHM_RDONLY 010000
 #define SHM_RND 020000
 #define SHMLBA 4096
+#define SHM_FAILED ((void *)-1)
 int shmget(key_t, size_t, int);
 void *shmat(int, const void *, int);
 int shmdt(const void *);

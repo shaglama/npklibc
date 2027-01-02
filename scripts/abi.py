@@ -1,6 +1,7 @@
 #!/usr/bin/env python3
 """Emit the C side of the pinned Nitpick ABI. Never rewrite compiler output."""
 from pathlib import Path
+import re
 import sys
 import locale_abi
 import shared_abi
@@ -536,6 +537,9 @@ SIGNATURES = {
         "clock": "i64",
         "clock_getcpuclockid": "i32 i32 ptr:errno",
     },
+    "getdate": {
+        "getdate": "ptr ptr:getdate_tm getdate_err &datemsk_key &dates &zone &tzkey environ &utc tzname timezone daylight errno",
+    },
     "calendar": {
         "gmtime": "ptr ptr:tm &utc errno",
         "gmtime_r": "ptr ptr ptr:&utc errno",
@@ -614,7 +618,7 @@ SIGNATURES = {
         "cfgetispeed": "i32 ptr",
         "cfsetispeed": "i32 ptr i32:errno",
         "cfsetospeed": "i32 ptr i32:errno",
-        "sysconf": "i64 i32:errno",
+        "sysconf": "i64 i32:&sysconf_values __npk_signal_frame errno",
     },
     "posix": {
         "nice": "i32 i32:errno",
@@ -1104,6 +1108,44 @@ def standard_streams(ir):
     print("@fseeko = alias i32 (ptr, i64, i32), ptr @fseek")
 
 
+def sysconf_values():
+    """One answer for every _SC_ name in unistd.h. MEASURE is found at run time."""
+    MEASURE, UNKNOWN, POSIX = -2, -3, 202405
+    groups = {
+        POSIX: "ADVISORY_INFO ASYNCHRONOUS_IO BARRIERS CLOCK_SELECTION CPUTIME DEVICE_CONTROL FSYNC IPV6 MAPPED_FILES "
+               "MEMLOCK MEMLOCK_RANGE MEMORY_PROTECTION MESSAGE_PASSING MONOTONIC_CLOCK PRIORITY_SCHEDULING RAW_SOCKETS "
+               "READER_WRITER_LOCKS REALTIME_SIGNALS SEMAPHORES SHARED_MEMORY_OBJECTS SPAWN SPIN_LOCKS SYNCHRONIZED_IO "
+               "THREADS THREAD_ATTR_STACKADDR THREAD_ATTR_STACKSIZE THREAD_CPUTIME THREAD_PRIORITY_SCHEDULING "
+               "THREAD_SAFE_FUNCTIONS TIMEOUTS TIMERS VERSION 2_VERSION 2_C_BIND",
+        1: "JOB_CONTROL SAVED_IDS REGEXP SHELL V7_LP64_OFF64 V8_LP64_OFF64 XOPEN_UNIX XOPEN_SHM XOPEN_ENH_I18N",
+        # Options the library lacks, utilities it does not provide, and limits it does not set.
+        -1: "PRIORITIZED_IO SPORADIC_SERVER THREAD_PRIO_INHERIT THREAD_PRIO_PROTECT THREAD_PROCESS_SHARED "
+            "THREAD_ROBUST_PRIO_INHERIT THREAD_ROBUST_PRIO_PROTECT THREAD_SPORADIC_SERVER TYPED_MEMORY_OBJECTS "
+            "V7_ILP32_OFF32 V7_ILP32_OFFBIG V7_LPBIG_OFFBIG V8_ILP32_OFF32 V8_ILP32_OFFBIG V8_LPBIG_OFFBIG "
+            "2_CHAR_TERM 2_C_DEV 2_FORT_RUN 2_LOCALEDEF 2_SW_DEV 2_UPE "
+            "XOPEN_CRYPT XOPEN_REALTIME XOPEN_REALTIME_THREADS XOPEN_UUCP "
+            "MQ_OPEN_MAX SEM_NSEMS_MAX SS_REPL_MAX THREAD_THREADS_MAX TIMER_MAX",
+        MEASURE: "ARG_MAX CHILD_MAX OPEN_MAX SIGQUEUE_MAX NPROCESSORS_CONF NPROCESSORS_ONLN PHYS_PAGES AVPHYS_PAGES "
+                 "MINSIGSTKSZ SIGSTKSZ",
+    }
+    known = {name: value for value, names in groups.items() for name in names.split()}
+    known |= dict(XOPEN_VERSION=800, CLK_TCK=100, GETGR_R_SIZE_MAX=4096, GETPW_R_SIZE_MAX=4096, NSIG="NSIG_MAX",
+                  THREAD_DESTRUCTOR_ITERATIONS="PTHREAD_DESTRUCTOR_ITERATIONS", THREAD_KEYS_MAX="PTHREAD_KEYS_MAX",
+                  THREAD_STACK_MIN="PTHREAD_STACK_MIN")
+    limits = {}
+    for header in ("limits", "bits/pthread"):
+        for name, value in re.findall(r"#define (\w+) (\w+)\n", Path(f"include/{header}.h").read_text()):
+            limits[name] = value
+    def limit(name):
+        while not str(name).isdigit():
+            name = limits[name]
+        return int(name)
+    table = [UNKNOWN] * 307
+    for name, number in re.findall(r"#define _SC_(\w+) (\d+)\n", Path("include/unistd.h").read_text()):
+        table[int(number)] = known[name] if isinstance(known.get(name), int) else limit(known.get(name, name))
+    return table
+
+
 def emit(unit, ir):
     print('target triple = "x86_64-unknown-linux-gnu"')
     print('declare void @npk_trap(i32) noreturn')
@@ -1149,7 +1191,7 @@ def emit(unit, ir):
     if unit == "advanced":
         modules.append("ordinary")
     if unit == "language":
-        modules = ["locales", "multibyte", "wide", "calendar", "dates", "wnumbers", "monetary"]
+        modules = ["locales", "multibyte", "wide", "calendar", "dates", "getdate", "wnumbers", "monetary"]
         if '%"npk.locales.LocaleState" = type { i64, i64 }' not in ir:
             sys.exit("unexpected locale state layout")
         if '%"npk.multibyte.State" = type { i32, i32 }' not in ir:
@@ -1176,6 +1218,9 @@ def emit(unit, ir):
         print("@tzname = weak global [2 x ptr] [ptr @utc, ptr @utc]")
         print("@timezone = weak global i64 0")
         print("@daylight = weak global i32 0")
+        print("@getdate_err = weak global i32 0")
+        print("@getdate_tm = internal global [56 x i8] zeroinitializer, align 8")
+        print('@datemsk_key = internal constant [8 x i8] c"DATEMSK\\00"')
         print(r'@tzkey = internal constant [18 x i8] c"TZ\00/etc/localtime\00"')
         print(r'@utc = internal constant [4 x i8] c"GMT\00"')
         words = ("Sunday Monday Tuesday Wednesday Thursday Friday Saturday "
@@ -1303,6 +1348,10 @@ def emit(unit, ir):
             sys.exit("unexpected errno layout")
         print("@environ = external global ptr")
         print("@__npk_secure = external global i32")
+        print("@__npk_signal_frame = external global i64")
+        values = sysconf_values()
+        print(f"@sysconf_values = internal constant [{len(values)} x i64] [" +
+              ", ".join(f"i64 {v}" for v in values) + "]")
         for struct in ("Owned", "Environment"):
             if f'%"npk.env.{struct}" = type {{ i64, i64 }}' not in ir:
                 sys.exit(f"unexpected environment layout for {struct}")

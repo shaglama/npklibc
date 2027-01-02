@@ -18,6 +18,6 @@
 #define SIOCATMARK 0x8905
 #define SIOCGIFNAME 0x8910
 #define SIOCGIFINDEX 0x8933
-struct winsize { unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel; };
+#include <bits/winsize.h>
 int ioctl(int, unsigned long, ...);
 #endif

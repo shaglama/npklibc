@@ -17,7 +17,7 @@ func:conversion = uint8(wild uint8->:f, int64->:index) never fails {
     pass f[i];
 };
 
-func:composite = int64(uint8:c) never fails {
+pub func:composite = int64(uint8:c) never fails {
     if (c == 70u8) { pass 0i64; }
     if (c == 84u8 || c == 88u8) { pass 1i64; }
     if (c == 82u8) { pass 2i64; }

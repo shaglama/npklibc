@@ -2,6 +2,9 @@
 #define NPKLIBC_SEMAPHORE_H
 #include <bits/features.h>
 #include <time.h>
+#if __NPK_GNU || __NPK_POSIX(202405L)
+#include <bits/open_flags.h>
+#endif
 
 typedef struct { unsigned long __state; int __shared, __skip; } sem_t;
 #define SEM_FAILED ((sem_t *)0)

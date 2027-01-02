@@ -11,18 +11,21 @@
 #define RTLD_DEFAULT ((void *)0)
 #define RTLD_NEXT ((void *)-1)
 #endif
-#if __NPK_GNU
-#define RTLD_NOLOAD 4
-#define RTLD_NODELETE 4096
-#define RTLD_DI_LMID 1
-#define RTLD_DI_LINKMAP 2
-#define RTLD_DI_ORIGIN 6
+#if __NPK_GNU || __NPK_POSIX(202405L)
 typedef struct {
     const char *dli_fname;
     void *dli_fbase;
     const char *dli_sname;
     void *dli_saddr;
-} Dl_info;
+} Dl_info_t;
+#endif
+#if __NPK_GNU
+typedef Dl_info_t Dl_info;
+#define RTLD_NOLOAD 4
+#define RTLD_NODELETE 4096
+#define RTLD_DI_LMID 1
+#define RTLD_DI_LINKMAP 2
+#define RTLD_DI_ORIGIN 6
 struct link_map {
     unsigned long l_addr;
     char *l_name;
@@ -39,8 +42,10 @@ void *dlopen(const char *, int);
 void *dlsym(void *, const char *);
 int dlclose(void *);
 char *dlerror(void);
+#if __NPK_GNU || __NPK_POSIX(202405L)
+int dladdr(const void *restrict, Dl_info_t *restrict);
+#endif
 #if __NPK_GNU
-int dladdr(const void *, Dl_info *);
 int dlinfo(void *restrict, int, void *restrict);
 #endif
 #ifdef __cplusplus
