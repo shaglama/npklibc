@@ -21,9 +21,9 @@ pub func:c_strcasecmp = int32(wild uint8->:a, wild uint8->:b) never fails {
 };
 
 pub func:c_getopt = int32(int32:argc, wild int64->:argv, wild uint8->:spec,
-                          int64->:arg, int32->:idx, int32->:report, int32->:opt, int64->:cursor) never fails {
+                          int64->:arg, int32->:idx, int32->:report, int32->:opt, int32->:reset, int64->:cursor) never fails {
     (<-arg) = 0i64;
-    if ((<-idx) <= 0i32) { (<-idx) = 1i32; (<-cursor) = 0i64; }
+    if ((<-reset) != 0i32 || (<-idx) <= 0i32) { (<-reset) = 0i32; (<-idx) = 1i32; (<-cursor) = 0i64; }
     if ((<-idx) >= argc) { pass -1i32; }
     int64:p = argv[(<-idx) => int64];
     wild uint8->:word = #wild_ptr<uint8>(p);
@@ -156,10 +156,10 @@ func:match_long = int32(int32:argc, wild int64->:argv, wild uint8->:word, int64:
 
 pub func:c_getopt_long = int32(int32:argc, wild int64->:argv, wild uint8->:spec,
                                wild int64->:longopts, wild int32->:longindex, int32:long_only,
-                               int64->:arg, int32->:idx, int32->:report, int32->:opt,
+                               int64->:arg, int32->:idx, int32->:report, int32->:opt, int32->:reset,
                                int64->:cursor, int32->:skipped, int64->:env, int64:posix_key) never fails {
     (<-arg) = 0i64;
-    if ((<-idx) <= 0i32) { (<-idx) = 1i32; (<-cursor) = 0i64; (<-skipped) = 0i32; }
+    if ((<-reset) != 0i32 || (<-idx) <= 0i32) { (<-reset) = 0i32; (<-idx) = 1i32; (<-cursor) = 0i64; (<-skipped) = 0i32; }
     if ((<-idx) >= argc) { (<-skipped) = 0i32; pass -1i32; }
     int32:mode = 0i32;
     int64:spec_at = 0i64;
@@ -213,7 +213,7 @@ pub func:c_getopt_long = int32(int32:argc, wild int64->:argv, wild uint8->:spec,
     }
     if (rc == -2i32) {
         wild uint8->:short_spec = @spec[spec_at];
-        rc = raw c_getopt(argc, argv, short_spec, arg, idx, report, opt, cursor);
+        rc = raw c_getopt(argc, argv, short_spec, arg, idx, report, opt, reset, cursor);
     }
     if ((<-cursor) == 0i64 && (<-skipped) > 0i32) {
         int64:nonopt = start_idx - ((<-skipped) => int64);

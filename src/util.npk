@@ -42,3 +42,33 @@ pub func:c_ffs = int32(int32:n) never fails {
     }
     pass bit;
 };
+
+pub func:c_ffsl = int32(int64:n) never fails {
+    if (n == 0i64) { pass 0i32; }
+    uint64:u = n =>! uint64;
+    int32:bit = 1i32;
+    while ((u & 1u64) == 0u64) unbounded {
+        u = u >> 1u64;
+        bit = bit + 1i32;
+    }
+    pass bit;
+};
+
+pub func:c_htobe16 = uint16(uint16:v) never fails {
+    pass ((v & 255u16) << 8u16) | (v >> 8u16);
+};
+
+pub func:c_htobe32 = uint32(uint32:v) never fails {
+    pass ((v & 255u32) << 24u32) | ((v & 65280u32) << 8u32) |
+         ((v >> 8u32) & 65280u32) | (v >> 24u32);
+};
+
+pub func:c_htobe64 = uint64(uint64:v) never fails {
+    uint64:lo = (raw c_htobe32((v & 4294967295u64) =>! uint32)) => uint64;
+    uint64:hi = (raw c_htobe32((v >> 32u64) =>! uint32)) => uint64;
+    pass (lo << 32u64) | hi;
+};
+
+pub func:c_htole16 = uint16(uint16:v) never fails { pass v; };
+pub func:c_htole32 = uint32(uint32:v) never fails { pass v; };
+pub func:c_htole64 = uint64(uint64:v) never fails { pass v; };

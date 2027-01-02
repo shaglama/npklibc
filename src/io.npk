@@ -837,3 +837,94 @@ pub func:c_setpriority = int32(int32:a0, int32:a1, int32:a2) {
     if (r.is_error) { fail r.err; }
     pass 0i32;
 };
+
+// Package 804: POSIX.1-2024 close/devctl, XSI mknod, Linux prlimit, and System V IPC.
+pub func:c_mknod = int32(wild uint8->:path, int32:mode, uint64:dev) {
+    Result<int64>:r = sys(133i64, path, mode, dev =>! int64);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
+
+pub func:c_mknodat = int32(int32:dir, wild uint8->:path, int32:mode, uint64:dev) {
+    Result<int64>:r = sys(259i64, dir, path, mode, dev =>! int64);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
+
+pub func:c_prlimit = int32(int32:proc, int32:res, wild uint8->:new_lim, wild uint8->:old_lim) {
+    Result<int64>:r = sys(302i64, proc, res, new_lim, old_lim);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
+
+pub func:c_msgget = int32(int32:key, int32:flags) {
+    Result<int64>:r = sys(68i64, key, flags);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_msgsnd = int32(int32:id, wild uint8->:msgp, int64:msgsz, int32:flags) {
+    Result<int64>:r = sys(4096i64 + 69i64, id, msgp, msgsz, flags);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
+
+pub func:c_msgrcv = int64(int32:id, wild uint8->:msgp, int64:msgsz, int64:msgtyp, int32:flags) {
+    Result<int64>:r = sys(4096i64 + 70i64, id, msgp, msgsz, msgtyp, flags);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_msgctl = int32(int32:id, int32:cmd, wild uint8->:buf) {
+    Result<int64>:r = sys(71i64, id, cmd, buf);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_semget = int32(int32:key, int32:nsems, int32:flags) {
+    Result<int64>:r = sys(64i64, key, nsems, flags);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_semop = int32(int32:id, wild uint8->:sops, int64:nsops) {
+    Result<int64>:r = sys(4096i64 + 65i64, id, sops, nsops);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
+
+pub func:c_semtimedop = int32(int32:id, wild uint8->:sops, int64:nsops, wild uint8->:timeout) {
+    Result<int64>:r = sys(4096i64 + 220i64, id, sops, nsops, timeout);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
+
+pub func:c_semctl = int32(int32:id, int32:semnum, int32:cmd, int64:arg) {
+    Result<int64>:r = sys(66i64, id, semnum, cmd, arg);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_shmget = int32(int32:key, int64:size, int32:flags) {
+    Result<int64>:r = sys(29i64, key, size, flags);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_shmat = int64(int32:id, int64:addr, int32:flags) {
+    Result<int64>:r = sys(30i64, id, addr, flags);
+    if (r.is_error) { fail r.err; }
+    pass r.value;
+};
+
+pub func:c_shmdt = int32(int64:addr) {
+    Result<int64>:r = sys(67i64, addr);
+    if (r.is_error) { fail r.err; }
+    pass 0i32;
+};
+
+pub func:c_shmctl = int32(int32:id, int32:cmd, wild uint8->:buf) {
+    Result<int64>:r = sys(31i64, id, cmd, buf);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};

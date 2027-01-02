@@ -15,8 +15,29 @@ struct servent {
     int s_port;
     char *s_proto;
 };
+struct protoent {
+    char *p_name;
+    char **p_aliases;
+    int p_proto;
+};
+struct netent {
+    char *n_name;
+    char **n_aliases;
+    int n_addrtype;
+    uint32_t n_net;
+};
 struct servent *getservbyname(const char *, const char *);
 struct servent *getservbyport(int, const char *);
+struct protoent *getprotobyname(const char *);
+struct protoent *getprotobynumber(int);
+struct protoent *getprotoent(void);
+void setprotoent(int);
+void endprotoent(void);
+struct netent *getnetbyname(const char *);
+struct netent *getnetbyaddr(uint32_t, int);
+struct netent *getnetent(void);
+void setnetent(int);
+void endnetent(void);
 
 #if __NPK_BSD
 #define h_addr h_addr_list[0]

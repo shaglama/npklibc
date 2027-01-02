@@ -91,6 +91,7 @@ int pause(void);
 #if __NPK_DEFAULT || __NPK_POSIX(199309L) || __NPK_XOPEN(500)
 int sigwaitinfo(const sigset_t *restrict, siginfo_t *restrict);
 int sigtimedwait(const sigset_t *restrict, siginfo_t *restrict, const struct timespec *restrict);
+int sigqueue(pid_t, int, union sigval);
 #endif
 #if __NPK_DEFAULT || __NPK_POSIX(199506L) || __NPK_XOPEN(500)
 int sigwait(const sigset_t *restrict, int *restrict);

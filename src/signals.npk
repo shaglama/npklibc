@@ -141,3 +141,17 @@ pub func:c_sigwait = int32(wild int64->:set, int32->:out, Errors->:err) never fa
     }
     pass 0i32;
 };
+
+pub func:c_sigqueue = int32(int32:proc, int32:sig, int64:val, Errors->:err) never fails {
+    if (sig < 0i32 || sig >= 65i32) { err.code = 22i32; pass -1i32; }
+    int64[16]:info = [0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64];
+    wild int32->:w = (@info[0i64]) =>! wild int32->;
+    w[0i64] = sig;
+    w[2i64] = -1i32; // SI_QUEUE
+    w[4i64] = (sys(39i64) ?| 0i64) =>! int32;
+    w[5i64] = (sys(102i64) ?| 0i64) =>! int32;
+    info[3i64] = val;
+    Result<int64>:r = sys(129i64, proc, sig, @info[0i64]);
+    if (r.is_error) { pass raw failed(err); }
+    pass 0i32;
+};

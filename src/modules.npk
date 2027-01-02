@@ -412,3 +412,137 @@ pub func:c_dl_step = int64(int64:op, int64:arg, int64:extra, int64:pc,
     atomic_from_ptr::<int32>(@t.disabled).store(f.prior =>! int32);
     pass 0i64;
 };
+
+// Locate an address within any live ELF object's PT_LOAD segments, including the main PIE.
+func:owns_addr = bool(Object->:obj, int64:addr) never fails {
+    int64:base = obj.im.base;
+    for (int64:i in 0i64...obj.im.count) {
+        wild int64->:p = #wild_ptr<int64>(base + 64i64 + 56i64 * i);
+        if ((p[0i64] & 4294967295i64) != 1i64) { continue; }
+        int64:lo = base + p[2i64];
+        int64:sz = p[5i64];
+        if (addr >= lo && addr - lo < sz) { pass true; }
+    }
+    pass false;
+};
+
+pub func:c_dladdr = int32(int64:addr, wild int64->:out, wild Thread->:t, Image->:image) never fails {
+    if (out == NULL || addr == 0i64 || image.templates == 0i64) { pass 0i32; }
+    Graph->:g = raw graph(image);
+    int32:prior = atomic_from_ptr::<int32>(@t.disabled).swap(1i32);
+    drop claim(g,t);
+    int64:hit = -1i64;
+    for (int64:i in 0i64...g.count) {
+        int64:k = g.pool.live[i];
+        if (raw owns_addr(@g.pool.objects[k], addr)) { hit = k; break; }
+    }
+    if (hit < 0i64) {
+        drop leave(g);
+        atomic_from_ptr::<int32>(@t.disabled).store(prior);
+        pass 0i32;
+    }
+    Object->:obj = @g.pool.objects[hit];
+    out[0i64] = is (obj.path != 0i64) : obj.path : obj.name;
+    out[1i64] = obj.im.base;
+    out[2i64] = 0i64;
+    out[3i64] = 0i64;
+    int64:best_addr = 0i64;
+    int64:best_name = 0i64;
+    int64:symtab = obj.im.base + obj.tags[6i64];
+    for (int64:i in 1i64...obj.symbols) {
+        wild int64->:sym = #wild_ptr<int64>(symtab + i * 24i64);
+        int64:head = sym[0i64];
+        int64:st_name = head & 4294967295i64;
+        int64:info = (head >> 32i64) & 255i64;
+        int64:bind = info >> 4i64;
+        int64:kind = info & 15i64;
+        int64:shndx = (head >> 48i64) & 65535i64;
+        if (st_name == 0i64 || shndx == 0i64 || shndx == 65521i64 || kind == 6i64 ||
+            (bind != 1i64 && bind != 2i64)) { continue; }
+        int64:saddr = obj.im.base + sym[1i64];
+        int64:ssize = sym[2i64];
+        if (saddr > addr) { continue; }
+        if (ssize != 0i64 && addr - saddr >= ssize) { continue; }
+        if (saddr >= best_addr) {
+            int64:nm = raw name_at(obj, st_name);
+            if (nm != 0i64) {
+                best_addr = saddr;
+                best_name = nm;
+            }
+        }
+    }
+    out[2i64] = best_name;
+    out[3i64] = best_addr;
+    drop leave(g);
+    atomic_from_ptr::<int32>(@t.disabled).store(prior);
+    pass 1i32;
+};
+
+pub func:c_dlinfo = int32(int64:h, int32:request, int64:out, int64:base_maps,
+                          wild Thread->:t, Image->:image) never fails {
+    if (image.templates == 0i64) { drop failure(t,"shared startup required",0i64); pass -1i32; }
+    if (out == 0i64) { drop failure(t,"invalid dlinfo buffer",0i64); pass -1i32; }
+    Graph->:g = raw graph(image);
+    int32:prior = atomic_from_ptr::<int32>(@t.disabled).swap(1i32);
+    drop claim(g,t);
+    discard(raw c_dlerror(t));
+    int64:k = is (h == 0i64) : 0i64 : raw handle(g, h);
+    if (k < 0i64) {
+        drop failure(t,"invalid handle",0i64);
+        drop leave(g);
+        atomic_from_ptr::<int32>(@t.disabled).store(prior);
+        pass -1i32;
+    }
+    Object->:obj = @g.pool.objects[k];
+    int32:rc = 0i32;
+    if (request == 1i32) { // RTLD_DI_LMID
+        wild int64->:lmid = #wild_ptr<int64>(out);
+        lmid[0i64] = 0i64;
+    } else if (request == 2i32) { // RTLD_DI_LINKMAP
+        // Refresh the 5-word link_map nodes for live objects in load order.
+        wild int64->:maps = #wild_ptr<int64>(base_maps);
+        for (int64:i in 0i64...g.count) {
+            int64:slot = g.pool.live[i];
+            Object->:o = @g.pool.objects[slot];
+            int64:pos = slot * 5i64;
+            maps[pos + 0i64] = o.im.base;
+            maps[pos + 1i64] = is (o.path != 0i64) : o.path : o.name;
+            maps[pos + 2i64] = o.im.base + o.im.dynamic;
+            maps[pos + 3i64] = is (i + 1i64 < g.count) : base_maps + g.pool.live[i + 1i64] * 40i64 : 0i64;
+            maps[pos + 4i64] = is (i > 0i64) : base_maps + g.pool.live[i - 1i64] * 40i64 : 0i64;
+        }
+        wild int64->:lm = #wild_ptr<int64>(out);
+        lm[0i64] = base_maps + k * 40i64;
+    } else if (request == 6i32) { // RTLD_DI_ORIGIN
+        int64:src_p = is (obj.path != 0i64) : obj.path : obj.name;
+        wild uint8->:dst = #wild_ptr<uint8>(out);
+        if (src_p == 0i64) {
+            dst[0i64] = 46u8;
+            dst[1i64] = 0u8;
+        } else {
+            wild uint8->:s = #wild_ptr<uint8>(src_p);
+            int64:last_slash = -1i64;
+            int64:i = 0i64;
+            while (s[i] != 0u8) unbounded {
+                if (s[i] == 47u8) { last_slash = i; }
+                i = i + 1i64;
+            }
+            if (last_slash < 0i64) {
+                dst[0i64] = 46u8;
+                dst[1i64] = 0u8;
+            } else if (last_slash == 0i64) {
+                dst[0i64] = 47u8;
+                dst[1i64] = 0u8;
+            } else {
+                for (int64:j in 0i64...last_slash) { dst[j] = s[j]; }
+                dst[last_slash] = 0u8;
+            }
+        }
+    } else {
+        drop failure(t,"unsupported dlinfo request",0i64);
+        rc = -1i32;
+    }
+    drop leave(g);
+    atomic_from_ptr::<int32>(@t.disabled).store(prior);
+    pass rc;
+};

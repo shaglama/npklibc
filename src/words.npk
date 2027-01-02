@@ -19,12 +19,15 @@ struct:Field = {
 };
 
 func:empty_paths = Paths() never fails {
-    pass Paths{count:0i64, items:0i64, offset:0i64, capacity:0i64};
+    pass raw empty_paths_val();
 };
 
 pub func:c_wordfree = int32(Words->:w, Heap->:h) never fails {
     if (w.items != 0i64) {
-        Paths:g = Paths{count:w.count,items:w.items,offset:w.offset,capacity:0i64};
+        Paths:g = raw empty_paths_val();
+        g.count = w.count;
+        g.items = w.items;
+        g.offset = w.offset;
         discard(raw c_globfree(@g,h));
     }
     w.items = 0i64;
@@ -62,10 +65,13 @@ func:flush = int32(Field->:f, Heap->:h, Errors->:err) never fails {
     int32:rc = 3i32;
     if (f.magic) {
         Cursor:s = Cursor{problem:0i64,code:0i64,pattern:0i64,before:0i64,i:0i64,start:0i64,
-            j:0i64,slash:0i64,cur:raw empty_paths(),next:raw empty_paths()};
+            j:0i64,slash:0i64,phase:0i64,dir:0i64,cand:0i64,cand_len:0i64,
+            open_arg:0i64,flags_eff:0i64,meta:0i64,read_err:0i64,
+            cur:raw empty_paths(),next:raw empty_paths(),
+            st:[0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64]};
         rc = -1i32;
         while (rc == -1i32) unbounded {
-            rc = raw c_glob_step(@s,b,32i32,@f.out,0i32,f.dot,h,err);
+            rc = raw c_glob_step(@s,b,32i32,@f.out,0i64,f.dot,NULL,0i64,0i64,h,NULL,err);
         }
     }
     if (rc == 3i32) {

@@ -218,3 +218,10 @@ pub func:c_epoll_pwait2 = int32(int32:ep, wild uint8->:events, int32:count, wild
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
+
+pub func:c_sockatmark = int32(int32:sock) {
+    int32:mark = 0i32;
+    Result<int64>:r = sys(16i64, sock, 35077i64, @mark);
+    if (r.is_error) { fail r.err; }
+    pass mark;
+};

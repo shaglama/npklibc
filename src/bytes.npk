@@ -121,3 +121,16 @@ pub func:c_memrchr = wild uint8->(wild uint8->:s, int32:c, uint64:n) never fails
     }
     pass NULL;
 };
+
+pub func:c_swab = int32(wild uint8->:src, wild uint8->:dst, int64:n) never fails {
+    if (n <= 1i64) { pass 0i32; }
+    int64:pairs = n / 2i64;
+    for (int64:i in 0i64...pairs) {
+        int64:k = i * 2i64;
+        uint8:a = src[k];
+        uint8:b = src[k + 1i64];
+        dst[k] = b;
+        dst[k + 1i64] = a;
+    }
+    pass 0i32;
+};

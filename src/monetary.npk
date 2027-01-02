@@ -1,0 +1,244 @@
+// POSIX monetary formatting: strfmon and strfmon_l (<monetary.h>).
+// Shares localeconv tables and real_output exact IEEE 754 decimal conversion.
+mod:monetary;
+use "./locales.npk".*;
+use "./args.npk".*;
+use "./binary.npk".*;
+use "./real_output.npk".*;
+use "./bytes.npk".*;
+use "./strings.npk".*;
+
+struct:Out = { wild uint8->:buf; int64:at; int64:cap; bool:overflow; };
+
+func:put1 = NIL(Out->:o, uint8:c) never fails {
+    if (o.at + 1i64 >= o.cap) { o.overflow = true; pass NIL; }
+    o.buf[o.at] = c;
+    o.at = o.at + 1i64;
+    pass NIL;
+};
+
+func:put_str = NIL(Out->:o, wild uint8->:s, int64:n) never fails {
+    for (int64:i in 0i64...n) { drop put1(o, s[i]); }
+    pass NIL;
+};
+
+func:put_rep = NIL(Out->:o, uint8:c, int64:n) never fails {
+    for (int64:i in 0i64...n) { drop put1(o, c); }
+    pass NIL;
+};
+
+func:str_at = wild uint8->(int64:lconv, int64:field_idx) never fails {
+    wild int64->:ptrs = #wild_ptr<int64>(lconv);
+    pass #wild_ptr<uint8>(ptrs[field_idx]);
+};
+
+func:u8_at = int32(int64:lconv, int64:byte_idx) never fails {
+    wild uint8->:bytes = #wild_ptr<uint8>(lconv + 80i64);
+    pass bytes[byte_idx] => int32;
+};
+
+func:format_money = bool(Out->:out, int64:lconv, int64:val_slot, bool:intl,
+                         uint8:fill, bool:no_group, bool:paren_neg, bool:no_curr,
+                         bool:left_just, int64:width, int64:left_prec, int64:right_prec,
+                         int64:work, FP->:fp) never fails {
+    Real:x = Real{m:0u64,e:0i64,minus:false};
+    drop unpack(val_slot, 8i64, @x);
+    bool:neg = x.minus;
+    // Choose precision: explicit .p, else locale frac_digits/int_frac_digits, else 2.
+    int32:loc_frac = raw u8_at(lconv, is (intl) : 0i64 : 1i64);
+    int64:frac = right_prec;
+    if (frac < 0i64) { frac = is (loc_frac >= 0i32 && loc_frac < 127i32) : (loc_frac => int64) : 2i64; }
+    if (frac > 100i64) { frac = 100i64; }
+
+    // Currency symbol, decimal point, thousands separator, grouping, sign.
+    wild uint8->:csym = raw str_at(lconv, is (intl) : 3i64 : 4i64);
+    int64:clen = is (no_curr) : 0i64 : raw c_strlen(csym);
+    wild uint8->:dec = raw str_at(lconv, 5i64);
+    int64:dlen = 1i64;
+    if (dec[0i64] == 0u8) { dec = ".".ptr =>! wild uint8->; }
+    else { dlen = raw c_strlen(dec); }
+    wild uint8->:thou = raw str_at(lconv, 6i64);
+    wild uint8->:grp = raw str_at(lconv, 7i64);
+    bool:do_group = !no_group && thou[0i64] != 0u8 && grp[0i64] > 0u8 && grp[0i64] < 127u8;
+    int64:gstep = is (do_group) : (grp[0i64] => int64) : 0i64;
+    int64:tlen = is (do_group) : raw c_strlen(thou) : 0i64;
+
+    wild uint8->:sign_s = raw str_at(lconv, is (neg) : 9i64 : 8i64);
+    int64:slen = 0i64;
+    if (neg && sign_s[0i64] == 0u8) { sign_s = "-".ptr =>! wild uint8->; slen = 1i64; }
+    else { slen = raw c_strlen(sign_s); }
+
+    // Format digits into temporary buffer at work + 14336 (4096 bytes available).
+    uint8[256]:num_buf = [
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    int64:nlen = 0i64;
+    if (x.e == SPECIAL && x.m != ONE) {
+        discard(raw c_memcpy((@num_buf[0i64]) =>! wild uint8->, "nan".ptr =>! wild uint8->, 3i64));
+        nlen = 3i64;
+    } else if (x.e == SPECIAL) {
+        discard(raw c_memcpy((@num_buf[0i64]) =>! wild uint8->, "inf".ptr =>! wild uint8->, 3i64));
+        nlen = 3i64;
+    } else {
+        Digits:d = Digits{addr:0i64,count:0i64,point:0i64,exp:0i64};
+        drop decimal_digits(@x, @d, work);
+        drop round_digits(@d, d.point + frac, false, neg, fp.mode);
+        wild uint8->:digs = #wild_ptr<uint8>(d.addr);
+        int64:int_digs = is (d.point > 0i64) : d.point : 1i64;
+        // Left precision padding (digits + expected group separators).
+        int64:pad_chars = 0i64;
+        if (left_prec > 0i64 && left_prec > int_digs) {
+            pad_chars = left_prec - int_digs;
+            if (do_group && gstep > 0i64) {
+                int64:g_need = (left_prec - 1i64) / gstep;
+                int64:g_have = (int_digs - 1i64) / gstep;
+                if (g_need > g_have) { pad_chars = pad_chars + (g_need - g_have) * tlen; }
+            }
+        }
+        for (int64:k in 0i64...pad_chars) {
+            if (nlen < 250i64) { num_buf[nlen] = fill; nlen = nlen + 1i64; }
+        }
+        if (d.point <= 0i64) {
+            num_buf[nlen] = 48u8; nlen = nlen + 1i64;
+        } else {
+            for (int64:i in 0i64...d.point) {
+                if (do_group && gstep > 0i64 && i > 0i64 && ((d.point - i) % gstep) == 0i64) {
+                    for (int64:t in 0i64...tlen) {
+                        if (nlen < 250i64) { num_buf[nlen] = thou[t]; nlen = nlen + 1i64; }
+                    }
+                }
+                uint8:ch = is (i < d.count) : (48u8 + digs[i]) : 48u8;
+                if (nlen < 250i64) { num_buf[nlen] = ch; nlen = nlen + 1i64; }
+            }
+        }
+        if (frac > 0i64) {
+            for (int64:k in 0i64...dlen) {
+                if (nlen < 250i64) { num_buf[nlen] = dec[k]; nlen = nlen + 1i64; }
+            }
+            for (int64:f in 0i64...frac) {
+                int64:pos = d.point + f;
+                uint8:ch = is (pos >= 0i64 && pos < d.count) : (48u8 + digs[pos]) : 48u8;
+                if (nlen < 250i64) { num_buf[nlen] = ch; nlen = nlen + 1i64; }
+            }
+        }
+    }
+
+    // Assemble complete monetary field: optional sign / '(', currency, number, optional ')'.
+    // When left_prec > 0 and value is positive, reserve 1 space for the sign column (glibc/POSIX).
+    bool:pos_pad = !neg && left_prec >= 0i64 && (paren_neg || slen == 0i64);
+    int64:lead_len = is (neg) : (is (paren_neg) : 1i64 : slen) : (is (pos_pad) : 1i64 : slen);
+    int64:trail_len = is (neg && paren_neg) : 1i64 : 0i64;
+    int64:total = lead_len + clen + nlen + trail_len;
+
+    if (!left_just && width > total) { drop put_rep(out, 32u8, width - total); }
+    if (neg) {
+        if (paren_neg) { drop put1(out, 40u8); }
+        else { drop put_str(out, sign_s, slen); }
+    } else if (pos_pad) {
+        drop put1(out, 32u8);
+    } else if (slen > 0i64) {
+        drop put_str(out, sign_s, slen);
+    }
+    if (clen > 0i64) { drop put_str(out, csym, clen); }
+    drop put_str(out, (@num_buf[0i64]) =>! wild uint8->, nlen);
+    if (neg && paren_neg) { drop put1(out, 41u8); }
+    if (left_just && width > total) { drop put_rep(out, 32u8, width - total); }
+    pass !out.overflow;
+};
+
+func:run_strfmon = int64(wild uint8->:s, int64:max, wild uint8->:fmt, Args->:ap,
+                         int64:lconv, int64:work, FP->:fp, int32->:err) never fails {
+    if (max <= 0i64) { (<-err) = 7i32; pass -1i64; }
+    Out:out = Out{buf:s, at:0i64, cap:max, overflow:false};
+    int64:i = 0i64;
+    while (fmt[i] != 0u8) unbounded {
+        if (fmt[i] != 37u8) {
+            drop put1(@out, fmt[i]);
+            i = i + 1i64;
+            continue;
+        }
+        i = i + 1i64;
+        if (fmt[i] == 37u8) { drop put1(@out, 37u8); i = i + 1i64; continue; }
+        uint8:fill = 32u8;
+        bool:no_group = false;
+        bool:paren_neg = false;
+        bool:no_curr = false;
+        bool:left_just = false;
+        while (true) unbounded {
+            uint8:c = fmt[i];
+            if (c == 61u8 && fmt[i + 1i64] != 0u8) { fill = fmt[i + 1i64]; i = i + 2i64; }
+            else if (c == 94u8) { no_group = true; i = i + 1i64; }
+            else if (c == 43u8) { paren_neg = false; i = i + 1i64; }
+            else if (c == 40u8) { paren_neg = true; i = i + 1i64; }
+            else if (c == 33u8) { no_curr = true; i = i + 1i64; }
+            else if (c == 45u8) { left_just = true; i = i + 1i64; }
+            else { break; }
+        }
+        int64:width = 0i64;
+        while (fmt[i] >= 48u8 && fmt[i] <= 57u8) unbounded {
+            width = width * 10i64 + ((fmt[i] - 48u8) => int64);
+            i = i + 1i64;
+        }
+        int64:left_prec = -1i64;
+        if (fmt[i] == 35u8) {
+            i = i + 1i64;
+            left_prec = 0i64;
+            while (fmt[i] >= 48u8 && fmt[i] <= 57u8) unbounded {
+                left_prec = left_prec * 10i64 + ((fmt[i] - 48u8) => int64);
+                i = i + 1i64;
+            }
+        }
+        int64:right_prec = -1i64;
+        if (fmt[i] == 46u8) {
+            i = i + 1i64;
+            right_prec = 0i64;
+            while (fmt[i] >= 48u8 && fmt[i] <= 57u8) unbounded {
+                right_prec = right_prec * 10i64 + ((fmt[i] - 48u8) => int64);
+                i = i + 1i64;
+            }
+        }
+        uint8:spec = fmt[i];
+        if (spec != 105u8 && spec != 110u8) { (<-err) = 22i32; pass -1i64; }
+        i = i + 1i64;
+        int64:slot = raw fp_slot(ap);
+        if (!(raw format_money(@out, lconv, slot, spec == 105u8, fill, no_group, paren_neg,
+                               no_curr, left_just, width, left_prec, right_prec, work, fp))) {
+            (<-err) = 7i32; // E2BIG
+            pass -1i64;
+        }
+    }
+    if (out.overflow) { (<-err) = 7i32; pass -1i64; }
+    out.buf[out.at] = 0u8;
+    pass out.at;
+};
+
+pub func:c_vstrfmon = int64(wild uint8->:s, int64:max, wild uint8->:fmt, Args->:ap,
+                            LocaleState->:state, wild int64->:forms, int64:work, FP->:fp, int32->:err) never fails {
+    int64:lconv = raw c_localeconv(state, forms);
+    pass raw run_strfmon(s, max, fmt, ap, lconv, work, fp, err);
+};
+
+pub func:c_vstrfmon_l = int64(wild uint8->:s, int64:max, int64:loc, wild uint8->:fmt, Args->:ap,
+                              int64:table, wild int64->:forms, int64:work, FP->:fp, int32->:err) never fails {
+    int64:bits = (loc - table) / 8i64;
+    if (loc < table || loc >= table + 32768i64 || (loc & 7i64) != 0i64 || (((bits >> 6i64) & ~bits) != 0i64)) {
+        (<-err) = 22i32;
+        pass -1i64;
+    }
+    int64:lconv = forms[((bits >> 7i64) & 1i64) | ((bits >> 9i64) & 2i64)];
+    pass raw run_strfmon(s, max, fmt, ap, lconv, work, fp, err);
+};

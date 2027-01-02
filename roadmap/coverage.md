@@ -86,28 +86,14 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 
 [Package 803](../docs/testing.md#c23-conformance-retention-and-negative-compile-checks) closes all 98 open ISO/IEC 9899:2024 (C23) declarations across 16 headers (leaving zero open C23 items in [inventory.md](inventory.md)), adding [stdbit.h](../include/stdbit.h) (all 70 addressable typed functions and 14 generic macros), [stdckdint.h](../include/stdckdint.h), `memset_explicit` with hosted `-O2` optimizer-retention verification, trapping `free_sized`/`free_aligned_sized` and `memalignment`, `strfrom{f,d,l}`, `fesetexcept`/`fetestexceptflag`, `TIME_{MONOTONIC,ACTIVE,THREAD_ACTIVE}` and `timespec_getres`, all 15 `__STDC_VERSION_*_H__` macros, all `<limits.h>`/`<stdint.h>` `*_WIDTH` macros, `<float.h>` `*_NORM_MAX`/`*_SNAN`, `nullptr_t`, `unreachable()`, `atomic_char8_t` (hiding `ATOMIC_VAR_INIT` in C23), `PRIb*`/`PRIB*`/`SCNb*`, C23 `%i` binary scanning, variadic `assert(...)` and all 11 QChar const-preserving generics with 56 negative compile checks. See [N42](../research/findings.md#n42--c23-delta-qchar-generics-and-optimizer-retention).
 
+[Package 804](../docs/testing.md#posix-option-groups-aliases-and-feature-isolation) closes all remaining open POSIX.1-2024 option groups, transitional LFS64 aliases and prioritized GNU/BSD additions (leaving zero open headers and zero open declarations in [inventory.md](inventory.md): 99 headers with 98 present and 1 explicitly `unsupported`, 2,184 declarations with 2,182 tested and 2 explicitly `unsupported`, and 1,381 accounted exports). It adds 16 headers (`cpio.h`, `devctl.h`, `endian.h`, `fmtmsg.h`, `libintl.h`, `monetary.h`, `net/if.h`, `nl_types.h`, `search.h`, `sys/ipc.h`, `sys/msg.h`, `sys/sem.h`, `sys/shm.h`, `syslog.h`, `tar.h`, `utmpx.h`), 128 public symbols (plus 3 private helpers), full `<unistd.h>` / `sysconf(_SC_*)` option-group agreement (advertising `-1` for unsupported optional groups), LFS64 aliases enabling native `stat64`/`glob64`/`open64` detection and `--enable-glob` builds in `dash 0.5.12`, `GLOB_NOMAGIC`/`GLOB_ALTDIRFUNC`/`GLOB_TILDE`, `optreset`, `dladdr`/`dlinfo`, `posix_spawn_file_actions_add[f]chdir[_np]`, `posix_close`, `posix_devctl`, `sigqueue`, `sockatmark`, `mknod`/`mknodat`, `prlimit`, `strverscmp`/`versionsort`, `ffsl`/`ffsll`, `swab`, `getproto*`/`getnet*`, System V IPC, `<search.h>`, `<syslog.h>`, `<fmtmsg.h>`, `<monetary.h>`, binary `.mo` `<libintl.h>` and `.cat` `<nl_types.h>`. See the [support matrix](../docs/posix-matrix.md) and [N43](../research/findings.md#n43--posix-option-groups-lfs64-aliases-and-consumer-compatibility).
+
 ## Remaining work
 
-| Area | First package | Remaining work and profiles |
-| --- | --- | --- |
-| Process startup, exit handlers, errno | 003, 006, 110, 204, 305, 405, 601, 602, 605, 701, 702, 703, 704 | 804 for POSIX startup and exit profile audit |
-| string.h, strings.h, memory.h | 004, 005, 108, 305, 506, 609, 803 | C23 complete; 804 for additional collation data and extensions |
-| ctype.h, locale.h, langinfo.h | 007, 506, 507, 605, 705 | 804 for additional profiles, linguistic collation and runtime locale data |
-| stddef.h, stdint.h, limits.h, inttypes.h, assert.h, stdbool.h, stdlib.h | 101–110, 407, 409, 502, 507, 508, 803 | C17/C23 complete; 804 for POSIX/GNU extensions |
-| float.h, stdarg.h, stdalign.h, stdnoreturn.h, iso646.h, stdatomic.h, stdbit.h, stdckdint.h | 301, 501, 604, 802, 803 | C17/C23 complete and compiler-reconciled |
-| unistd.h, fcntl.h, sys/types.h, sys/stat.h, sys/mman.h, sys/uio.h | 006, 102, 201, 202, 401, 407, 408, 607, 609, 705, 706, 707 | 804 for remaining POSIX I/O, VM, metadata and process options |
-| stdio.h | 203–207, 302–305, 407, 503, 508, 509, 605, 707, 803 | C23 complete; 804 for positional arguments and remaining POSIX options |
-| dirent.h, libgen.h, glob.h, fnmatch.h, sys/wait.h, spawn.h, sys/resource.h, termios.h | 401–408, 707 | 804 for remaining Unix and BSD/GNU options |
-| time.h, sys/time.h, utime.h, signal.h, setjmp.h | 403–406, 506, 605, 609, 706, 707, 803 | C23 complete; TZif rule tails and remaining POSIX variants in 804 |
-| math.h, fenv.h, complex.h, tgmath.h | 501, 504, 505, 802, 803 | C17/C23 complete (optional `_Imaginary` omitted) |
-| wchar.h, wctype.h, uchar.h | 507, 508, 705, 803 | C23 complete; 804 for further locale data |
-| pthread.h, sched.h, threads.h, semaphore.h | 602–605, 706 | Priority protocols, shared mutexes and conditions and profile audit in 804 |
-| sys/socket.h, sys/un.h, netinet/in.h, netinet/tcp.h, arpa/inet.h | 606, 607 | More options and protocols in 804 |
-| poll.h, sys/poll.h, sys/select.h, sys/epoll.h | 606 | Additional Linux flags and profile audit in 804 |
-| netdb.h | 608 | Database enumeration, reentrant extensions and protocol and network databases remain open |
-| sys/ioctl.h | 609, 707 | Selected Linux descriptor, terminal and PTY requests. More device constants and Unix options in 804 |
-| pwd.h, grp.h | 609, 705 | 804 for account backends, process-wide credential changes and extensions |
-| dlfcn.h | 704 | 804 for remaining profiles, lookup extensions and deferred binding |
-| iconv.h, regex.h, wordexp.h | 705 | 804 for more encodings, collating symbols, Unicode classes, capture ties and parameter operators |
-| aio.h, mqueue.h | 706 | Optional prioritized I/O, notification resource failure and extension profiles in 804 |
-| alloca.h, paths.h, getopt.h, ftw.h, sys/times.h, sys/utsname.h, sys/statvfs.h, sys/file.h, sys/param.h | 707 | 804 for BSD/GNU extensions (`optreset`, LFS64 aliases, `GLOB_ALTDIRFUNC`) and profile audit |
+Packages 801–804 close all inventoried C17, C23 and POSIX/XSI/GNU/BSD header and declaration gaps (zero open rows in [inventory.md](inventory.md); unsupported optional groups are explicitly classified in the [POSIX support matrix](../docs/posix-matrix.md)). The three remaining Stage 8 packages focus on performance, hardening and release readiness:
+
+| Package | Focus |
+| --- | --- |
+| `805` | Performance tuning against glibc and musl across hot string, memory, allocator, stream, math, thread and loader paths |
+| `806` | Fuzzing, fault injection and hardening for parsers, allocators, streams, regex, DNS, ELF loaders and IPC |
+| `807` | Packaging, installable sysroot, compiler/linker integration and release verification |

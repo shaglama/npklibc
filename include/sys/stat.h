@@ -69,4 +69,29 @@ int fchmodat(int, const char *, mode_t, int);
 #define UTIME_OMIT 1073741822L
 int utimensat(int, const char *, const struct timespec [2], int);
 int futimens(int, const struct timespec [2]);
+#if __NPK_DEFAULT || __NPK_XOPEN(500)
+int mknod(const char *, mode_t, dev_t);
+int mknodat(int, const char *, mode_t, dev_t);
+#endif
+#if __NPK_LFS64
+struct stat64 {
+    dev_t st_dev;
+    ino_t st_ino;
+    nlink_t st_nlink;
+    mode_t st_mode;
+    uid_t st_uid;
+    gid_t st_gid;
+    int __pad;
+    dev_t st_rdev;
+    off64_t st_size;
+    blksize_t st_blksize;
+    blkcnt_t st_blocks;
+    struct timespec st_atim, st_mtim, st_ctim;
+    long __reserved[3];
+};
+int stat64(const char *restrict, struct stat64 *restrict);
+int fstat64(int, struct stat64 *);
+int lstat64(const char *restrict, struct stat64 *restrict);
+int fstatat64(int, const char *restrict, struct stat64 *restrict, int);
+#endif
 #endif

@@ -34,7 +34,24 @@ import sqlite_checks
 from cc import compile_c, LOCAL, WARNINGS
 
 PUBLIC = """
-mempcpy memccpy memrchr stpcpy stpncpy strchrnul ffs strsignal psignal
+mempcpy memccpy memrchr stpcpy stpncpy strchrnul strverscmp ffs ffsl ffsll swab strsignal psignal
+htobe16 be16toh htobe32 be32toh htobe64 be64toh htole16 le16toh htole32 le32toh htole64 le64toh
+posix_close posix_devctl mknod mknodat prlimit prlimit64 sigqueue sockatmark
+if_nametoindex if_indextoname if_nameindex if_freenameindex
+ftok msgget msgsnd msgrcv msgctl semget semop semtimedop semctl __npk_semctl shmget shmat shmdt shmctl
+insque remque lfind lsearch hcreate hdestroy hsearch tsearch tfind tdelete twalk tdestroy
+openlog syslog vsyslog closelog setlogmask fmtmsg strfmon strfmon_l
+gettext dgettext dcgettext ngettext dngettext dcngettext textdomain bindtextdomain bind_textdomain_codeset
+catopen catgets catclose setutxent endutxent getutxent getutxid getutxline pututxline
+getprotobyname getprotobynumber getprotoent setprotoent endprotoent __npk_proto_path
+getnetbyname getnetbyaddr getnetent setnetent endnetent __npk_net_path
+dladdr dlinfo optreset
+posix_spawn_file_actions_addchdir posix_spawn_file_actions_addfchdir
+posix_spawn_file_actions_addchdir_np posix_spawn_file_actions_addfchdir_np
+open64 openat64 creat64 stat64 lstat64 fstat64 fstatat64 lseek64 truncate64 ftruncate64 lockf64
+posix_fadvise64 posix_fallocate64 mmap64 getrlimit64 setrlimit64 statvfs64 fstatvfs64
+fopen64 freopen64 tmpfile64 fseeko64 ftello64 fgetpos64 fsetpos64
+readdir64 scandir64 alphasort64 versionsort versionsort64 glob64 globfree64
 times uname gethostname wait3 wait4 waitid vfork killpg siginterrupt sigwait sigwaitinfo sigtimedwait
 getpriority setpriority nice tcgetpgrp tcsetpgrp tcgetsid ttyname ttyname_r ctermid getlogin getlogin_r
 posix_openpt grantpt unlockpt ptsname ptsname_r

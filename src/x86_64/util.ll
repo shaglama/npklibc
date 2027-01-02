@@ -3,6 +3,13 @@
 @imaxabs = alias i64 (i64), ptr @labs
 @lldiv = alias { i64, i64 } (i64, i64), ptr @ldiv
 @imaxdiv = alias { i64, i64 } (i64, i64), ptr @ldiv
+@ffsll = alias i32 (i64), ptr @ffsl
+@be16toh = alias i16 (i16), ptr @htobe16
+@be32toh = alias i32 (i32), ptr @htobe32
+@be64toh = alias i64 (i64), ptr @htobe64
+@le16toh = alias i16 (i16), ptr @htole16
+@le32toh = alias i32 (i32), ptr @htole32
+@le64toh = alias i64 (i64), ptr @htole64
 
 define { i64, i64 } @ldiv(i64 %n, i64 %d) "split-stack" {
   %slot = alloca i64

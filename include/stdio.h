@@ -114,4 +114,15 @@ ssize_t getdelim(char **restrict, size_t *restrict, int, FILE *restrict);
 FILE *fmemopen(void *restrict, size_t, const char *restrict);
 FILE *open_memstream(char **, size_t *);
 #endif
+#if __NPK_LFS64
+#include <sys/types.h>
+typedef fpos_t fpos64_t;
+FILE *fopen64(const char *restrict, const char *restrict);
+FILE *freopen64(const char *restrict, const char *restrict, FILE *restrict);
+FILE *tmpfile64(void);
+int fseeko64(FILE *, off64_t, int);
+off64_t ftello64(FILE *);
+int fgetpos64(FILE *restrict, fpos64_t *restrict);
+int fsetpos64(FILE *, const fpos64_t *);
+#endif
 #endif

@@ -106,13 +106,13 @@ def check_standalone_and_wundef(compilers):
 def check_header_order(data, compilers):
     c17_headers = sorted(
         h for h, m in data["headers"].items()
-        if m["standard"] == "C17" and m["status"] != "open"
+        if m["standard"] == "C17" and m["status"] not in ("open", "unsupported")
     )
     c23_headers = sorted(
         h for h, m in data["headers"].items()
-        if m["standard"] in ("C17", "C23") and m["status"] != "open"
+        if m["standard"] in ("C17", "C23") and m["status"] not in ("open", "unsupported")
     )
-    all_pub = sorted(h for h, m in data["headers"].items() if m["status"] != "open")
+    all_pub = sorted(h for h, m in data["headers"].items() if m["status"] not in ("open", "unsupported"))
     for cc in compilers:
         for order_name, seq in (("forward", c17_headers), ("reverse", list(reversed(c17_headers)))):
             src = "".join(f"#include <{h}>\n" for h in seq) + "int __npk_order_ok;\n"
@@ -132,7 +132,7 @@ def check_header_order(data, compilers):
 def check_c17_macro_hygiene(data):
     c17_headers = sorted(
         h for h, m in data["headers"].items()
-        if m["standard"] == "C17" and m["status"] != "open"
+        if m["standard"] == "C17" and m["status"] not in ("open", "unsupported")
     )
     allowed_by_hdr = defaultdict(set)
     for d in data["declarations"]:
@@ -276,7 +276,7 @@ def check_negative_isolation(data, compilers):
             if hp == "c23" and not has_c23[cc]:
                 continue
             flags = profiles[hp]["flags"]
-            lines = [f"#include <{hdr}>"]
+            lines = [f"#include <{hdr}>", "struct __npk_neg_probe { int __x; };"]
             seen = set()
             for d in items:
                 name, kind = d["name"], d["kind"]
@@ -290,7 +290,7 @@ def check_negative_isolation(data, compilers):
                     lines.append(f'#error "leaked macro {name} from <{hdr}> in [{hp}]"')
                     lines.append("#endif")
                 elif kind in ("function", "object", "type"):
-                    lines.append(f"extern int {name};")
+                    lines.append(f"extern struct __npk_neg_probe {name};")
             lines.append("int __npk_neg_ok;")
             jobs.append((cc, flags, "\n".join(lines) + "\n", f"negative <{hdr}> [{hp}]"))
 
@@ -333,6 +333,16 @@ def check_compiler_headers(data, compilers):
     ]
     if open_c23_decls:
         raise SystemExit(f"open C23 declarations remain: {open_c23_decls}")
+    # Package 804 exit invariant: zero open headers or open declarations remain.
+    open_any_hdrs = [h for h, m in data["headers"].items() if m["status"] == "open"]
+    if open_any_hdrs:
+        raise SystemExit(f"open headers remain: {open_any_hdrs}")
+    open_any_decls = [
+        f"{d['header']}:{d['name']}" for d in data["declarations"]
+        if d["status"] == "open"
+    ]
+    if open_any_decls:
+        raise SystemExit(f"open declarations remain: {open_any_decls}")
 
     ours_inc = str((ROOT / "include").resolve())
     shared_probe = (
@@ -699,6 +709,42 @@ def conformance(root, suite=False):
         check_memset_explicit_retention(root, ("npkcee",) if suite else ("clang", "gcc"))
     print(f"{root} c23 conformance passed ({c23_ran} runs)", flush=True)
 
+    # Package 804: POSIX option groups, LFS64 aliases and GNU/BSD additions.
+    p804_ccs = ["npkcee"] if suite else ["gcc", "clang"]
+    p804_ran = 0
+    for cc in p804_ccs:
+        out = root / f"posix_options-{cc}"
+        compile_c("tests/posix_options.c", out, "npklibc", level, cc=cc)
+        with TemporaryDirectory(dir=root) as tmp:
+            p = subprocess.run([out.absolute()], capture_output=True, timeout=30,
+                               env={"PATH": "/usr/bin:/bin", "TMPDIR": tmp, "LC_ALL": "C"})
+        if p.returncode or p.stderr or p.stdout != b"posix options ok\n":
+            raise SystemExit(f"{out} failed ({p.returncode}, {p.stdout!r}, {p.stderr[:240]!r})")
+        p804_ran += 1
+        if level != "O2":
+            continue
+        ld = {"gcc": "ld.lld", "clang": "ld.bfd", "npkcee": "npkld"}[cc]
+        for mode in ("pie", "shared"):
+            exe = root / f"posix_options-{cc}-{mode}"
+            obj = exe.with_suffix(".o")
+            mflags = ["-fPIE"] if mode == "pie" else ["-fPIC", "-ftls-model=initial-exec"]
+            subprocess.run(
+                [cc, "-std=c17", *LOCAL, "-fno-builtin", "-O2",
+                 *mflags, "-c", "tests/posix_options.c", "-o", obj],
+                check=True,
+            )
+            if mode == "pie":
+                link(root, obj, exe, ld, flags=PACK)
+            else:
+                program(root, ld, exe, obj, search=str(root.absolute()))
+            with TemporaryDirectory(dir=root) as tmp:
+                p = subprocess.run([exe.absolute()], capture_output=True, timeout=30,
+                                   env={"PATH": "/usr/bin:/bin", "TMPDIR": tmp, "LC_ALL": "C"})
+            if p.returncode or p.stderr or p.stdout != b"posix options ok\n":
+                raise SystemExit(f"{exe} failed ({p.returncode}, {p.stdout!r}, {p.stderr[:240]!r})")
+            p804_ran += 1
+    print(f"{root} posix options conformance passed ({p804_ran} runs)", flush=True)
+
 
 def exercise(root, suite=False):
     data = inventory.load_inventory()
@@ -714,8 +760,9 @@ def exercise(root, suite=False):
     c23_neg = check_c23_negative_compile(compilers)
     conformance(root, suite=suite)
     print(
-        f"{root} profiles ({'/'.join(compilers)}): {stats['headers']} headers, "
-        f"{stats['tested']} tested/{stats['open']} open decls, "
+        f"{root} profiles ({'/'.join(compilers)}): {stats['headers']} headers "
+        f"({stats['headers_present']} present/{stats['headers_unsupported']} unsupported), "
+        f"{stats['tested']} tested/{stats['unsupported']} unsupported/{stats['open']} open decls, "
         f"{stand_jobs} standalone/-Wundef, {pos_jobs} positive, {neg_jobs} negative isolation, "
         f"{c23_neg} C23 negative-compile checks passed",
         flush=True,

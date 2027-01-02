@@ -72,7 +72,7 @@ pub func:c_posix_spawn_file_actions_destroy = int32(wild Actions->:a, Heap->:h) 
 };
 func:enqueue = int32(wild Actions->:a, int32:file, int32:source, wild uint8->:path,
                      int32:flags, int32:mode, Heap->:h) never fails {
-    if (file < 0i32) { pass 9i32; }
+    if (file < 0i32 && file != -2i32 && file != -3i32) { pass 9i32; }
     int32:why = 0i32;
     int64:p = raw c_malloc(40i64, h, @why);
     if (p == 0i64) { pass why; }
@@ -107,6 +107,14 @@ pub func:c_posix_spawn_file_actions_adddup2 = int32(wild Actions->:a, int32:sour
 pub func:c_posix_spawn_file_actions_addopen = int32(wild Actions->:a, int32:file, wild uint8->:path, int32:flags, int32:mode, Heap->:h) never fails {
     pass raw enqueue(a, file, -1i32, path, flags, mode, h);
 };
+pub func:c_posix_spawn_file_actions_addchdir = int32(wild Actions->:a, wild uint8->:path, Heap->:h) never fails {
+    if (path == NULL) { pass 22i32; }
+    pass raw enqueue(a, -2i32, -2i32, path, 0i32, 0i32, h);
+};
+pub func:c_posix_spawn_file_actions_addfchdir = int32(wild Actions->:a, int32:file, Heap->:h) never fails {
+    if (file < 0i32) { pass 9i32; }
+    pass raw enqueue(a, -3i32, file, NULL, 0i32, 0i32, h);
+};
 
 func:attributes = int32(wild Attributes->:a, Errors->:err) never fails {
     if (a == NULL) { pass 0i32; }
@@ -137,17 +145,23 @@ func:apply_actions = int32(wild Actions->:a, Errors->:err) never fails {
         wild Action->:node = #wild_ptr<Action>(p);
         int64:file = node.file;
         int64:from_file = node.source;
-        if (node.path != 0i64) {
-            discard(sys(3i64, file) ?| 0i64);
-            from_file = sys(257i64, -100i64, node.path, node.flags, node.mode) ?| -1i64;
-            if (from_file < 0i64) { pass err.kernel; }
-        }
-        if (from_file < 0i64) { discard(sys(3i64, file) ?| 0i64); }
-        else if (from_file == file) {
-            if (node.path == 0i64 && (sys(72i64, file, 2i64, 0i64) ?| -1i64) < 0i64) { pass err.kernel; }
+        if (file == -2i64) {
+            if ((sys(80i64, node.path) ?| -1i64) < 0i64) { pass err.kernel; }
+        } else if (file == -3i64) {
+            if ((sys(81i64, from_file) ?| -1i64) < 0i64) { pass err.kernel; }
         } else {
-            if ((sys(33i64, from_file, file) ?| -1i64) < 0i64) { pass err.kernel; }
-            if (node.path != 0i64) { discard(sys(3i64, from_file) ?| 0i64); }
+            if (node.path != 0i64) {
+                discard(sys(3i64, file) ?| 0i64);
+                from_file = sys(257i64, -100i64, node.path, node.flags, node.mode) ?| -1i64;
+                if (from_file < 0i64) { pass err.kernel; }
+            }
+            if (from_file < 0i64) { discard(sys(3i64, file) ?| 0i64); }
+            else if (from_file == file) {
+                if (node.path == 0i64 && (sys(72i64, file, 2i64, 0i64) ?| -1i64) < 0i64) { pass err.kernel; }
+            } else {
+                if ((sys(33i64, from_file, file) ?| -1i64) < 0i64) { pass err.kernel; }
+                if (node.path != 0i64) { discard(sys(3i64, from_file) ?| 0i64); }
+            }
         }
         p = node.next;
     }

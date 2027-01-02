@@ -118,3 +118,35 @@ pub func:c_strxfrm = int64(wild uint8->:dst, wild uint8->:src, uint64:n) never f
     }
     pass len;
 };
+
+func:is_ascii_digit = bool(uint8:c) pure never fails {
+    pass c >= 48u8 && c <= 57u8;
+};
+
+pub func:c_strverscmp = int32(wild uint8->:l, wild uint8->:r) never fails {
+    int64:i = 0i64;
+    int64:dp = 0i64;
+    bool:z = true;
+    while (l[i] == r[i]) unbounded {
+        uint8:c = l[i];
+        if (c == 0u8) { pass 0i32; }
+        if (!(raw is_ascii_digit(c))) {
+            dp = i + 1i64;
+            z = true;
+        } else if (c != 48u8) {
+            z = false;
+        }
+        i = i + 1i64;
+    }
+    if (l[dp] >= 49u8 && l[dp] <= 57u8 && r[dp] >= 49u8 && r[dp] <= 57u8) {
+        int64:j = i;
+        while (raw is_ascii_digit(l[j])) unbounded {
+            if (!(raw is_ascii_digit(r[j]))) { pass 1i32; }
+            j = j + 1i64;
+        }
+        if (raw is_ascii_digit(r[j])) { pass -1i32; }
+    } else if (z && dp < i && ((raw is_ascii_digit(l[i])) || (raw is_ascii_digit(r[i])))) {
+        pass ((l[i] -% 48u8) => int32) - ((r[i] -% 48u8) => int32);
+    }
+    pass (l[i] => int32) - (r[i] => int32);
+};

@@ -28,6 +28,10 @@ use "./posix.npk".*;
 use "./walk.npk".*;
 use "./wio.npk".*;
 use "./stream.npk".*;
+use "./search.npk".*;
+use "./syslog.npk".*;
+use "./fmtmsg.npk".*;
+use "./intl.npk".*;
 use "./thread_lock.npk".*;
 
 // Called with the registry and shared library gates held and signals

@@ -43,6 +43,9 @@ void *mremap(void *, size_t, size_t, int, ...);
 int shm_open(const char *, int, mode_t);
 int shm_unlink(const char *);
 void *mmap(void *, size_t, int, int, int, off_t);
+#if __NPK_LFS64
+void *mmap64(void *, size_t, int, int, int, off64_t);
+#endif
 int mprotect(void *, size_t, int);
 int munmap(void *, size_t);
 int msync(void *, size_t, int);

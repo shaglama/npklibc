@@ -1,5 +1,6 @@
 #ifndef NPKLIBC_RESOURCE_H
 #define NPKLIBC_RESOURCE_H
+#include <bits/features.h>
 #include <sys/time.h>
 typedef unsigned long rlim_t;
 #define RLIM_INFINITY (~0UL)
@@ -36,4 +37,17 @@ int setrlimit(int, const struct rlimit *);
 int getrusage(int, struct rusage *);
 int getpriority(int, id_t);
 int setpriority(int, id_t, int);
+#if __NPK_GNU
+int prlimit(pid_t, int, const struct rlimit *, struct rlimit *);
+#endif
+#if __NPK_LFS64
+typedef unsigned long rlim64_t;
+#define RLIM64_INFINITY (~0UL)
+struct rlimit64 { rlim64_t rlim_cur, rlim_max; };
+int getrlimit64(int, struct rlimit64 *);
+int setrlimit64(int, const struct rlimit64 *);
+#if __NPK_GNU
+int prlimit64(pid_t, int, const struct rlimit64 *, struct rlimit64 *);
+#endif
+#endif
 #endif

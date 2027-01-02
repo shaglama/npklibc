@@ -7,6 +7,52 @@
 #define STDIN_FILENO 0
 #define STDOUT_FILENO 1
 #define STDERR_FILENO 2
+#define _POSIX_VERSION 202405L
+#define _POSIX2_VERSION 202405L
+#define _POSIX2_C_BIND 202405L
+#define _POSIX_JOB_CONTROL 1
+#define _POSIX_SAVED_IDS 1
+#define _POSIX_REALTIME_SIGNALS 202405L
+#define _POSIX_PRIORITY_SCHEDULING 202405L
+#define _POSIX_ASYNCHRONOUS_IO 202405L
+#define _POSIX_FSYNC 202405L
+#define _POSIX_MAPPED_FILES 202405L
+#define _POSIX_MEMLOCK 202405L
+#define _POSIX_MEMLOCK_RANGE 202405L
+#define _POSIX_MEMORY_PROTECTION 202405L
+#define _POSIX_MESSAGE_PASSING 202405L
+#define _POSIX_SEMAPHORES 202405L
+#define _POSIX_SHARED_MEMORY_OBJECTS 202405L
+#define _POSIX_THREADS 202405L
+#define _POSIX_THREAD_SAFE_FUNCTIONS 202405L
+#define _POSIX_THREAD_ATTR_STACKADDR 202405L
+#define _POSIX_THREAD_ATTR_STACKSIZE 202405L
+#define _POSIX_THREAD_PRIORITY_SCHEDULING 202405L
+#define _POSIX_BARRIERS 202405L
+#define _POSIX_CLOCK_SELECTION 202405L
+#define _POSIX_MONOTONIC_CLOCK 202405L
+#define _POSIX_READER_WRITER_LOCKS 202405L
+#define _POSIX_SPAWN 202405L
+#define _POSIX_SPIN_LOCKS 202405L
+#define _POSIX_TIMEOUTS 202405L
+#define _POSIX_ADVISORY_INFO 202405L
+#define _POSIX_IPV6 202405L
+#define _POSIX_RAW_SOCKETS 202405L
+#define _POSIX_REGEXP 1
+#define _POSIX_SHELL 1
+#define _POSIX_V7_LP64_OFF64 1
+#define _POSIX_V8_LP64_OFF64 1
+#define _POSIX_TIMERS (-1)
+#define _POSIX_PRIORITIZED_IO (-1)
+#define _POSIX_TYPED_MEMORY_OBJECTS (-1)
+#define _POSIX_THREAD_PRIO_INHERIT (-1)
+#define _POSIX_THREAD_PRIO_PROTECT (-1)
+#define _POSIX_THREAD_PROCESS_SHARED (-1)
+#if __NPK_GNU || __NPK_HAS_XOPEN
+#define _XOPEN_VERSION 800
+#define _XOPEN_UNIX 1
+#define _XOPEN_CRYPT (-1)
+#endif
 extern char **environ;
 #if __NPK_DEFAULT
 int getpagesize(void);
@@ -22,6 +68,13 @@ ssize_t pread64(int, void *, size_t, off64_t);
 ssize_t pwrite64(int, const void *, size_t, off64_t);
 #endif
 int close(int);
+#if __NPK_GNU || __NPK_POSIX(202405L) || __NPK_XOPEN(800)
+#define POSIX_CLOSE_RESTART 0
+int posix_close(int, int);
+#endif
+#if __NPK_DEFAULT || __NPK_HAS_XOPEN
+void swab(const void *restrict, void *restrict, ssize_t);
+#endif
 _Noreturn void _exit(int);
 
 #include <bits/seek.h>
@@ -30,6 +83,12 @@ _Noreturn void _exit(int);
 #define W_OK 2
 #define R_OK 4
 off_t lseek(int, off_t, int);
+#if __NPK_LFS64
+off64_t lseek64(int, off64_t, int);
+int truncate64(const char *, off64_t);
+int ftruncate64(int, off64_t);
+int lockf64(int, int, off64_t);
+#endif
 int dup(int);
 int dup2(int, int);
 int pipe(int [2]);
@@ -61,6 +120,9 @@ int fsync(int);
 int fdatasync(int);
 extern char *optarg;
 extern int optind, opterr, optopt;
+#if __NPK_BSD
+extern int optreset;
+#endif
 int getopt(int, char *const [], const char *);
 unsigned sleep(unsigned);
 unsigned alarm(unsigned);
@@ -135,10 +197,18 @@ long sysconf(int);
 #define _SC_NGROUPS_MAX 3
 #define _SC_OPEN_MAX 4
 #define _SC_STREAM_MAX 5
+#define _SC_JOB_CONTROL 7
+#define _SC_SAVED_IDS 8
+#define _SC_REALTIME_SIGNALS 9
 #define _SC_PRIORITY_SCHEDULING 10
+#define _SC_TIMERS 11
 #define _SC_ASYNCHRONOUS_IO 12
 #define _SC_PRIORITIZED_IO 13
 #define _SC_FSYNC 15
+#define _SC_MAPPED_FILES 16
+#define _SC_MEMLOCK 17
+#define _SC_MEMLOCK_RANGE 18
+#define _SC_MEMORY_PROTECTION 19
 #define _SC_MESSAGE_PASSING 20
 #define _SC_SEMAPHORES 21
 #define _SC_SHARED_MEMORY_OBJECTS 22
@@ -151,15 +221,41 @@ long sysconf(int);
 #define _SC_PAGESIZE 30
 #define _SC_PAGE_SIZE _SC_PAGESIZE
 #define _SC_SEM_VALUE_MAX 33
+#define _SC_2_VERSION 46
+#define _SC_2_C_BIND 47
 #define _SC_IOV_MAX 60
 #define _SC_UIO_MAXIOV _SC_IOV_MAX
+#define _SC_THREADS 67
+#define _SC_THREAD_SAFE_FUNCTIONS 68
 #define _SC_GETGR_R_SIZE_MAX 69
 #define _SC_GETPW_R_SIZE_MAX 70
 #define _SC_THREAD_DESTRUCTOR_ITERATIONS 73
 #define _SC_THREAD_KEYS_MAX 74
 #define _SC_THREAD_STACK_MIN 75
 #define _SC_THREAD_THREADS_MAX 76
+#define _SC_THREAD_ATTR_STACKADDR 77
+#define _SC_THREAD_ATTR_STACKSIZE 78
+#define _SC_THREAD_PRIORITY_SCHEDULING 79
+#define _SC_THREAD_PRIO_INHERIT 80
+#define _SC_THREAD_PRIO_PROTECT 81
+#define _SC_THREAD_PROCESS_SHARED 82
 #define _SC_NPROCESSORS_ONLN 84
 #define _SC_PHYS_PAGES 85
 #define _SC_AVPHYS_PAGES 86
+#define _SC_XOPEN_VERSION 89
+#define _SC_XOPEN_UNIX 91
+#define _SC_XOPEN_CRYPT 92
+#define _SC_ADVISORY_INFO 132
+#define _SC_BARRIERS 133
+#define _SC_CLOCK_SELECTION 137
+#define _SC_MONOTONIC_CLOCK 149
+#define _SC_READER_WRITER_LOCKS 153
+#define _SC_SPIN_LOCKS 154
+#define _SC_REGEXP 155
+#define _SC_SHELL 157
+#define _SC_SPAWN 159
+#define _SC_TIMEOUTS 164
+#define _SC_TYPED_MEMORY_OBJECTS 165
+#define _SC_IPV6 235
+#define _SC_RAW_SOCKETS 236
 #endif

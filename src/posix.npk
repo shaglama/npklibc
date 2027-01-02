@@ -421,3 +421,193 @@ pub func:c_sync = int32() never fails {
     discard(sys(162i64) ?| 0i64);
     pass 0i32;
 };
+
+// XSI ftok: combine low 8 bits of proj_id, low 8 bits of st_dev, low 16 bits of st_ino.
+pub func:c_ftok = int32(wild uint8->:path, int32:proj_id, Errors->:err) never fails {
+    int64[18]:st = [0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64];
+    Result<int64>:r = sys(262i64, -100i64, path, @st[0i64], 0i64);
+    if (r.is_error) { pass raw failed(err); }
+    uint32:id = (proj_id & 255i32) =>! uint32;
+    uint32:dev = (st[0i64] & 255i64) =>! uint32;
+    uint32:ino = (st[1i64] & 65535i64) =>! uint32;
+    uint32:key = (id << 24u32) | (dev << 16u32) | ino;
+    pass key =>! int32;
+};
+
+// POSIX <net/if.h>: interface index and name lookup via AF_UNIX ioctl + /proc/net/dev.
+func:if_socket = int32() never fails {
+    Result<int64>:r = sys(41i64, 1i64, 524290i64, 0i64); // AF_UNIX, SOCK_DGRAM|SOCK_CLOEXEC
+    if (r.is_error) { pass -1i32; }
+    pass r.value =>! int32;
+};
+
+pub func:c_if_nametoindex = uint32(wild uint8->:name, Errors->:err) never fails {
+    int64:n = raw c_strnlen(name, 16u64);
+    if (n == 0i64 || n >= 16i64) { err.code = 19i32; pass 0u32; }
+    int32:sock = raw if_socket();
+    if (sock < 0i32) { err.code = err.kernel; pass 0u32; }
+    uint8[40]:req = [
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    discard(raw c_memcpy((@req[0i64]) =>! wild uint8->, name, n));
+    Result<int64>:r = sys(16i64, sock, 35123i64, @req[0i64]); // SIOCGIFINDEX = 0x8933
+    int32:kerr = err.kernel;
+    discard(sys(3i64, sock) ?| 0i64);
+    if (r.is_error) { err.code = kerr; pass 0u32; }
+    wild uint32->:w = (@req[16i64]) =>! wild uint32->;
+    pass w[0i64];
+};
+
+pub func:c_if_indextoname = wild uint8->(uint32:ifindex, wild uint8->:ifname, Errors->:err) never fails {
+    if (ifindex == 0u32) { err.code = 6i32; pass NULL; }
+    int32:sock = raw if_socket();
+    if (sock < 0i32) { err.code = err.kernel; pass NULL; }
+    uint8[40]:req = [
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    wild uint32->:w = (@req[16i64]) =>! wild uint32->;
+    w[0i64] = ifindex;
+    Result<int64>:r = sys(16i64, sock, 35088i64, @req[0i64]); // SIOCGIFNAME = 0x8910
+    int32:kerr = err.kernel;
+    discard(sys(3i64, sock) ?| 0i64);
+    if (r.is_error) {
+        err.code = is (kerr == 19i32) : 6i32 : kerr;
+        pass NULL;
+    }
+    int64:n = raw c_strnlen((@req[0i64]) =>! wild uint8->, 15u64);
+    discard(raw c_memcpy(ifname, (@req[0i64]) =>! wild uint8->, n));
+    ifname[n] = 0u8;
+    pass ifname;
+};
+
+pub func:c_if_nameindex = int64(Heap->:h, Errors->:err) never fails {
+    uint8[16]:path = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    discard(raw c_memcpy((@path[0i64]) =>! wild uint8->, "/proc/net/dev".ptr =>! wild uint8->, 13i64));
+    Result<int64>:pfd = sys(257i64, -100i64, @path[0i64], 524288i64, 0i64);
+    if (pfd.is_error) { discard(raw failed(err)); pass 0i64; }
+    int64:cap = 4096i64;
+    int64:buf = raw c_malloc(cap + 1i64, h, @err.code);
+    if (buf == 0i64) { discard(sys(3i64, pfd.value) ?| 0i64); pass 0i64; }
+    int64:used = 0i64;
+    while (true) unbounded {
+        Result<int64>:n = sys(0i64, pfd.value, buf + used, cap - used);
+        if (n.is_error) {
+            if (err.kernel == 4i32) { continue; }
+            int32:kerr = err.kernel;
+            discard(sys(3i64, pfd.value) ?| 0i64);
+            drop dispose(h, buf);
+            err.code = kerr;
+            pass 0i64;
+        }
+        if (n.value == 0i64) { break; }
+        used = used + n.value;
+        if (used == cap) {
+            cap = cap * 2i64;
+            int64:next = raw c_realloc(buf, cap + 1i64, h, @err.code);
+            if (next == 0i64) { discard(sys(3i64, pfd.value) ?| 0i64); drop dispose(h, buf); pass 0i64; }
+            buf = next;
+        }
+    }
+    discard(sys(3i64, pfd.value) ?| 0i64);
+    wild uint8->:s = #wild_ptr<uint8>(buf);
+    s[used] = 0u8;
+    // Count interface rows (lines after the 2 header lines containing ':').
+    int64:count = 0i64;
+    int64:line_no = 0i64;
+    int64:i = 0i64;
+    while (i < used) unbounded {
+        int64:start = i;
+        int64:colon = -1i64;
+        while (i < used && s[i] != 10u8) unbounded {
+            if (s[i] == 58u8 && colon < 0i64) { colon = i; }
+            i = i + 1i64;
+        }
+        if (line_no >= 2i64 && colon > start) { count = count + 1i64; }
+        line_no = line_no + 1i64;
+        if (i < used) { i = i + 1i64; }
+    }
+    // Single contiguous block: (count + 1) * 16 bytes for struct if_nameindex, then count * 16 bytes for names.
+    int64:total = (count + 1i64) * 16i64 + count * 16i64;
+    int64:out = raw c_malloc(total, h, @err.code);
+    if (out == 0i64) { drop dispose(h, buf); pass 0i64; }
+    discard(raw c_memset(#wild_ptr<uint8>(out), 0i32, total));
+    int32:sfd = raw if_socket();
+    if (sfd < 0i32) {
+        int32:kerr = err.kernel;
+        drop dispose(h, out);
+        drop dispose(h, buf);
+        err.code = kerr;
+        pass 0i64;
+    }
+    int64:out_n = 0i64;
+    int64:names_base = out + (count + 1i64) * 16i64;
+    line_no = 0i64;
+    i = 0i64;
+    while (i < used && out_n < count) unbounded {
+        int64:start = i;
+        int64:colon = -1i64;
+        while (i < used && s[i] != 10u8) unbounded {
+            if (s[i] == 58u8 && colon < 0i64) { colon = i; }
+            i = i + 1i64;
+        }
+        if (line_no >= 2i64 && colon > start) {
+            int64:a = start;
+            while (a < colon && (s[a] == 32u8 || s[a] == 9u8)) unbounded { a = a + 1i64; }
+            int64:b = colon;
+            while (b > a && (s[b - 1i64] == 32u8 || s[b - 1i64] == 9u8)) unbounded { b = b - 1i64; }
+            int64:nlen = b - a;
+            if (nlen > 0i64 && nlen < 16i64) {
+                uint8[40]:req = [
+                    0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+                    0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+                    0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+                discard(raw c_memcpy((@req[0i64]) =>! wild uint8->, @s[a], nlen));
+                Result<int64>:r = sys(16i64, sfd, 35123i64, @req[0i64]);
+                if (!r.is_error) {
+                    wild uint32->:iw = (@req[16i64]) =>! wild uint32->;
+                    int64:nptr = names_base + out_n * 16i64;
+                    wild uint8->:np = #wild_ptr<uint8>(nptr);
+                    discard(raw c_memcpy(np, @s[a], nlen));
+                    np[nlen] = 0u8;
+                    wild uint32->:ent_u32 = #wild_ptr<uint32>(out + out_n * 16i64);
+                    wild int64->:ent_i64 = #wild_ptr<int64>(out + out_n * 16i64);
+                    ent_u32[0i64] = iw[0i64];
+                    ent_i64[1i64] = nptr;
+                    out_n = out_n + 1i64;
+                }
+            }
+        }
+        line_no = line_no + 1i64;
+        if (i < used) { i = i + 1i64; }
+    }
+    discard(sys(3i64, sfd) ?| 0i64);
+    drop dispose(h, buf);
+    pass out;
+};
+
+pub func:c_if_freenameindex = int32(int64:list, Heap->:h) never fails {
+    if (list != 0i64) { drop dispose(h, list); }
+    pass 0i32;
+};
+
+pub func:c_posix_close = int32(int32:file, int32:flag, Errors->:err) never fails {
+    if (flag != 0i32) { err.code = 22i32; pass -1i32; }
+    Result<int64>:r = sys(3i64, file);
+    if (r.is_error) {
+        if (err.kernel == 4i32) { pass 0i32; }
+        pass raw failed(err);
+    }
+    pass 0i32;
+};
+
+// POSIX.1-2024 posix_devctl returns 0 or a positive error number directly
+// without modifying errno.
+pub func:c_posix_devctl = int32(int32:file, int32:dcmd, int64:data, int64:nbyte, wild int32->:info, Errors->:err) never fails {
+    int64:req = (dcmd =>! uint32) => int64;
+    Result<int64>:r = sys(16i64, file, req, data);
+    if (r.is_error) { pass err.kernel; }
+    if (info != NULL) { info[0i64] = r.value =>! int32; }
+    pass 0i32;
+};

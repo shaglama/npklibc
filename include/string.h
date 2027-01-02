@@ -27,6 +27,7 @@ void *memccpy(void *restrict, const void *restrict, int, size_t);
 #if __NPK_GNU
 void *mempcpy(void *restrict, const void *restrict, size_t);
 void *memrchr(const void *, int, size_t);
+int strverscmp(const char *, const char *);
 #endif
 #if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_XOPEN(700)
 char *stpcpy(char *restrict, const char *restrict);

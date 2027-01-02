@@ -58,6 +58,16 @@ SIGNATURES = {
         "getservbyname": "addr addr addr:heap current &__npk_dbpaths &dbserv",
         "getservbyport": "addr i32 addr:heap current &__npk_dbpaths &dbserv",
         "hstrerror": "addr i32:&host_errors",
+        "getprotobyname": "addr addr:heap current &__npk_proto_path &dbproto",
+        "getprotobynumber": "addr i32:heap current &__npk_proto_path &dbproto",
+        "setprotoent": "void i32:protodb heap",
+        "endprotoent": "void:protodb heap",
+        "getprotoent": "addr:heap current &__npk_proto_path protodb &dbproto",
+        "getnetbyname": "addr addr:heap current &__npk_net_path &dbnet",
+        "getnetbyaddr": "addr i32 i32:heap current &__npk_net_path &dbnet",
+        "setnetent": "void i32:netdb_cur heap",
+        "endnetent": "void:netdb_cur heap",
+        "getnetent": "addr:heap current &__npk_net_path netdb_cur &dbnet",
     },
     "resolver": {
         "getaddrinfo": "i32 addr addr ptr ptr:heap current &__npk_dbpaths work",
@@ -89,6 +99,7 @@ SIGNATURES = {
         "ppoll": "i32 ptr i64 ptr ptr:current", "select": "i32 i32 ptr ptr ptr ptr:current",
         "pselect": "i32 i32 ptr ptr ptr ptr ptr:current", "epoll_pwait": "i32 i32 ptr i32 i32 ptr",
         "epoll_pwait2": "i32 i32 ptr i32 ptr ptr",
+        "sockatmark": "i32 i32",
     },
     "ordinary": {"__npk_ordinary": "i32 addr i32:&ordinary",
                  "__npk_fast_plane": "i32 addr i32:&ordinary"},
@@ -105,14 +116,14 @@ SIGNATURES = {
         "memcmp": "i32 ptr ptr i64",
         "memchr": "ptr ptr i32 i64",
         "mempcpy": "ptr ptr ptr i64", "memccpy": "ptr ptr ptr i32 i64",
-        "memrchr": "ptr ptr i32 i64",
+        "memrchr": "ptr ptr i32 i64", "swab": "void ptr ptr i64",
     },
     "strings": {
         "strlen": "i64 ptr", "strnlen": "i64 ptr i64",
         "strcoll": "i32 ptr ptr", "strxfrm": "i64 ptr ptr i64",
         "strcmp": "i32 ptr ptr", "strncmp": "i32 ptr ptr i64",
         "strchr": "ptr ptr i32", "strrchr": "ptr ptr i32",
-        "strchrnul": "ptr ptr i32",
+        "strchrnul": "ptr ptr i32", "strverscmp": "i32 ptr ptr",
         "strcpy": "ptr ptr ptr", "strncpy": "ptr ptr ptr i64",
         "stpcpy": "ptr ptr ptr", "stpncpy": "ptr ptr ptr i64",
     },
@@ -174,10 +185,56 @@ SIGNATURES = {
         "strtok": "addr addr ptr:token", "strtok_r": "addr addr ptr ptr",
         "strstr": "ptr ptr ptr",
     },
+    "monetary": {
+        "__npk_vstrfmon": "i64 ptr i64 ptr ptr:lc_state lc_conv work fp errno",
+        "__npk_vstrfmon_l": "i64 ptr i64 addr ptr ptr:&lc_slots lc_conv work fp errno",
+    },
+    "search": {
+        "insque": "void addr addr",
+        "remque": "void addr",
+        "__npk_lsearch_step": "i32 ptr addr addr ptr i64 i32 i32",
+        "hcreate": "i32 i64:htab heap errno",
+        "hdestroy": "void:htab heap",
+        "hsearch": "addr addr addr i32:htab errno",
+        "__npk_tree_step": "i32 ptr addr ptr i32 i32:heap errno",
+        "__npk_twalk_step": "i32 ptr addr",
+        "__npk_tdestroy_step": "i32 ptr addr i32:heap",
+    },
+    "syslog": {
+        "openlog": "void addr i32 i32:log_state",
+        "closelog": "void:log_state",
+        "setlogmask": "i32 i32:log_state",
+        "vsyslog": "void i32 addr ptr:log_state messages scratch encoding heap work fp errno",
+    },
+    "fmtmsg": {
+        "fmtmsg": "i32 i64 addr i32 addr addr addr:environ &msgverb_key heap errno",
+    },
+    "intl": {
+        "textdomain": "addr addr:intl_state &intl_defaults heap errno",
+        "bindtextdomain": "addr addr addr:intl_state &intl_default_dir heap errno",
+        "bind_textdomain_codeset": "addr addr addr:intl_state heap errno",
+        "dcgettext": "addr addr addr i32:intl_state &intl_defaults environ &intl_keys heap errno",
+        "dgettext": "addr addr addr:intl_state &intl_defaults environ &intl_keys heap errno",
+        "gettext": "addr addr:intl_state &intl_defaults environ &intl_keys heap errno",
+        "dcngettext": "addr addr addr addr i64 i32:intl_state &intl_defaults environ &intl_keys heap errno",
+        "dngettext": "addr addr addr addr i64:intl_state &intl_defaults environ &intl_keys heap errno",
+        "ngettext": "addr addr addr i64:intl_state &intl_defaults environ &intl_keys heap errno",
+        "catopen": "addr addr i32:heap errno",
+        "catgets": "addr addr i32 i32 addr",
+        "catclose": "i32 addr:heap errno",
+        "setutxent": "void",
+        "endutxent": "void",
+        "getutxent": "addr",
+        "getutxid": "addr addr",
+        "getutxline": "addr addr",
+        "pututxline": "addr addr",
+    },
     "util": {
         "abs": "i32 i32", "labs": "i64 i64", "div": "i64 i32 i32",
         "__npk_quotient": "i64 i64 i64 ptr", "srand": "void i32:seed", "rand": "i32:seed",
-        "ffs": "i32 i32",
+        "ffs": "i32 i32", "ffsl": "i32 i64",
+        "htobe16": "i16 i16", "htobe32": "i32 i32", "htobe64": "i64 i64",
+        "htole16": "i16 i16", "htole32": "i32 i32", "htole64": "i64 i64",
     },
     "stdbit": {
         **{f"__npk_stdc_{op}": "i32 i64 i32" for op in (
@@ -323,7 +380,9 @@ SIGNATURES = {
     "modules": {"__npk_dl_pin": "i32 addr:current tls_image",
                 "__npk_dl_lookup": "addr addr addr addr:current tls_image",
                 "__npk_dl_step": "addr i64 i64 i64 addr ptr:current tls_image",
-                "__npk_dlerror": "addr:current"},
+                "__npk_dlerror": "addr:current",
+                "dladdr": "i32 addr ptr:current tls_image",
+                "dlinfo": "i32 addr i32 addr:&link_maps current tls_image"},
     "lifecycle": {"__npk_lifecycle": "addr i64 ptr:tls_image current"},
     "tls": {
         "__tls_get_addr": "addr ptr:current tls_image",
@@ -428,20 +487,21 @@ SIGNATURES = {
         "basename": "ptr ptr:dot",
         "dirname": "ptr ptr:dot",
         "alphasort": "i32 ptr ptr",
+        "versionsort": "i32 ptr ptr",
         "__npk_scandir_step": "i32 ptr ptr i32 i32 i32 ptr:heap errno",
     },
     "walk": {
         "__npk_nftw_step": "i32 ptr ptr i32 i32 i32 ptr ptr i32:heap errno",
     },
     "match": {
-        "getopt": "i32 i32 ptr ptr:optarg optind opterr optopt optpos",
-        "__npk_getopt_long": "i32 i32 ptr ptr ptr ptr i32:optarg optind opterr optopt optpos optskip environ &posix_key",
+        "getopt": "i32 i32 ptr ptr:optarg optind opterr optopt optreset optpos",
+        "__npk_getopt_long": "i32 i32 ptr ptr ptr ptr i32:optarg optind opterr optopt optreset optpos optskip environ &posix_key",
         "fnmatch": "i32 ptr ptr i32",
         "strcasecmp": "i32 ptr ptr",
         "strncasecmp": "i32 ptr ptr i64",
     },
     "expand": {
-        "__npk_glob_step": "i32 ptr ptr i32 ptr i32:&dot heap errno",
+        "__npk_glob_step": "i32 ptr ptr i32 ptr i64:&dot environ &home_key &__npk_passwd_path heap current errno",
         "globfree": "void ptr:heap",
     },
     "clocks": {
@@ -484,6 +544,7 @@ SIGNATURES = {
         "sigtimedwait": "i32 ptr ptr ptr:errno",
         "sigwaitinfo": "i32 ptr ptr:errno",
         "sigwait": "i32 ptr ptr:errno",
+        "sigqueue": "i32 i32 i32 i64:errno",
     },
     "execute": {
         "execv": "i32 addr addr:environ errno",
@@ -502,6 +563,8 @@ SIGNATURES = {
         "posix_spawn_file_actions_addclose": "i32 ptr i32:heap",
         "posix_spawn_file_actions_adddup2": "i32 ptr i32 i32:heap",
         "posix_spawn_file_actions_addopen": "i32 ptr i32 ptr i32 i32:heap",
+        "posix_spawn_file_actions_addchdir": "i32 ptr ptr:heap",
+        "posix_spawn_file_actions_addfchdir": "i32 ptr i32:heap",
         "posix_spawnattr_init": "i32 ptr",
         "posix_spawnattr_destroy": "i32 ptr",
         "posix_spawnattr_getflags": "i32 ptr ptr",
@@ -549,6 +612,13 @@ SIGNATURES = {
         "posix_fallocate": "i32 i32 i64 i64:errno",
         "posix_madvise": "i32 addr i64 i32:errno",
         "sync": "void",
+        "ftok": "i32 ptr i32:errno",
+        "if_nametoindex": "i32 ptr:errno",
+        "if_indextoname": "ptr i32 ptr:errno",
+        "if_nameindex": "addr:heap errno",
+        "if_freenameindex": "void addr:heap",
+        "posix_close": "i32 i32 i32:errno",
+        "posix_devctl": "i32 i32 i32 addr i64 ptr:errno",
     },
     "vdso": {"__npk_resolve_clock": "addr addr ptr"},
     "io": {
@@ -678,6 +748,14 @@ SIGNATURES = {
         "__npk_mremap": "addr addr i64 i64 i32 addr",
         "__npk_ioctl": "i32 i32 i64 i64",
         "utime": "i32 ptr ptr", "utimes": "i32 ptr ptr",
+        "mknod": "i32 ptr i32 i64", "mknodat": "i32 i32 ptr i32 i64",
+        "prlimit": "i32 i32 i32 ptr ptr",
+        "msgget": "i32 i32 i32", "msgsnd": "i32 i32 ptr i64 i32",
+        "msgrcv": "i64 i32 ptr i64 i64 i32", "msgctl": "i32 i32 i32 ptr",
+        "semget": "i32 i32 i32 i32", "semop": "i32 i32 ptr i64",
+        "semtimedop": "i32 i32 ptr i64 ptr", "__npk_semctl": "i32 i32 i32 i32 i64",
+        "shmget": "i32 i32 i64 i32", "shmat": "addr i32 addr i32",
+        "shmdt": "i32 addr", "shmctl": "i32 i32 i32 ptr",
     },
 }
 
@@ -722,6 +800,8 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None, unlock
                 "__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
                 "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_scandir_step", "__npk_nftw_step",
+                "__npk_lsearch_step", "__npk_tree_step", "__npk_twalk_step", "__npk_tdestroy_step",
+                "__npk_vstrfmon", "__npk_vstrfmon_l",
                 "__npk_getopt_long", "__npk_resolve_clock", "__npk_clock_syscall", "__npk_strfrom"}
     private_ipc = module in {"async_io", "ipc"} and name.startswith("__npk_")
     scope = "internal " if name.startswith("vexec") or name in internal or private_ipc or module == "stdbit" else ""
@@ -731,7 +811,7 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None, unlock
     # at the C callback boundary, retaining the Nitpick checks.
     inline = " alwaysinline" if name in ("__npk_once_done", "__npk_whole", "__npk_quick", "__npk_ordinary", "__npk_fast_plane") or module == "stdbit" else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid{inline} {{')
-    if name in ("close", "mq_close", "system", "getaddrinfo", "getnameinfo"):
+    if name in ("close", "posix_close", "mq_close", "system", "getaddrinfo", "getnameinfo"):
         print("  call void @pthread_testcancel()")
     values = []
     for j, t in enumerate(args):
@@ -767,7 +847,7 @@ pinned{index}:""")
             print("  %encoding = call i64 @__npk_mb_cur_max()")
             values.append("i64 %encoding")
         elif arg == "work":
-            size = {"async_io": 16, "ipc": 544, "render": 18432, "resolver": 3584, "legacy_db": 3584}.get(module, 12288)
+            size = {"async_io": 16, "ipc": 544, "render": 18432, "syslog": 18432, "monetary": 18432, "resolver": 3584, "legacy_db": 3584}.get(module, 12288)
             print(f"  %work = alloca [{size} x i8], align 16")
             print("  %addr = ptrtoint ptr %work to i64")
             values.append("i64 %addr")
@@ -836,6 +916,7 @@ normal:""")
                     "nanosleep", "pause", "sigsuspend", "tcdrain", "wait", "waitpid", "wait3", "wait4", "waitid", "msync",
                     "pread", "pwrite", "readv", "writev", "preadv", "pwritev", "preadv2", "pwritev2",
                     "mq_send", "mq_timedsend", "mq_receive", "mq_timedreceive",
+                    "msgsnd", "msgrcv", "semop", "semtimedop",
                     "sendmsg", "recvmsg", "sendmmsg", "recvmmsg",
                     "accept", "accept4", "connect", "recv", "send", "recvfrom", "sendto",
                     "poll", "ppoll", "select", "pselect", "epoll_wait", "epoll_pwait", "epoll_pwait2"}:
@@ -1002,6 +1083,18 @@ def emit(unit, ir):
             print(f"@{op}64 = alias i64 (i32, ptr, i64, i64), ptr @{op}")
             print(f"@{op}v64 = alias i64 (i32, ptr, i32, i64), ptr @{op}v")
             print(f"@{op}v64v2 = alias i64 (i32, ptr, i32, i64, i32), ptr @{op}v2")
+        print("@creat64 = alias i32 (ptr, i32), ptr @creat")
+        print("@stat64 = alias i32 (ptr, ptr), ptr @stat")
+        print("@lstat64 = alias i32 (ptr, ptr), ptr @lstat")
+        print("@fstat64 = alias i32 (i32, ptr), ptr @fstat")
+        print("@fstatat64 = alias i32 (i32, ptr, ptr, i32), ptr @fstatat")
+        print("@lseek64 = alias i64 (i32, i64, i32), ptr @lseek")
+        print("@truncate64 = alias i32 (ptr, i64), ptr @truncate")
+        print("@ftruncate64 = alias i32 (i32, i64), ptr @ftruncate")
+        print("@mmap64 = alias ptr (ptr, i64, i32, i32, i32, i64), ptr @mmap")
+        print("@getrlimit64 = alias i32 (i32, ptr), ptr @getrlimit")
+        print("@setrlimit64 = alias i32 (i32, ptr), ptr @setrlimit")
+        print("@prlimit64 = alias i32 (i32, i32, ptr, ptr), ptr @prlimit")
     if unit == "net":
         modules.append("inet")
         print("declare ptr @llvm.thread.pointer()")
@@ -1015,11 +1108,15 @@ def emit(unit, ir):
     if unit == "advanced":
         modules.append("ordinary")
     if unit == "language":
-        modules = ["locales", "multibyte", "wide", "calendar", "dates", "wnumbers"]
+        modules = ["locales", "multibyte", "wide", "calendar", "dates", "wnumbers", "monetary"]
         if '%"npk.locales.LocaleState" = type { i64, i64 }' not in ir:
             sys.exit("unexpected locale state layout")
         if '%"npk.multibyte.State" = type { i32, i32 }' not in ir:
             sys.exit("unexpected mbstate_t layout")
+        if '%"npk.args.Args" = type { i32, i32, i64, i64 }' not in ir:
+            sys.exit("unexpected SysV va_list layout")
+        print("declare void @llvm.va_start.p0(ptr)")
+        print("declare void @llvm.va_end.p0(ptr)")
         print("@environ = external global ptr")
         print("""define double @difftime(i64 %end, i64 %start) {
   %later = icmp sge i64 %end, %start
@@ -1049,7 +1146,8 @@ def emit(unit, ir):
     if unit == "core":
         modules = ["core", "resolver", "legacy_db", "accounts", "convert", "regex", "words", "heap", "env", "wstrings", "text", "files", "stdio", "wio", "extended", "render", "scan",
                    "diagnostics", "directory", "walk", "match", "expand", "clocks",
-                   "signals", "execute", "spawn", "resources", "posix"]
+                   "signals", "execute", "spawn", "resources", "posix",
+                   "search", "syslog", "fmtmsg", "intl"]
         for struct, shape in {
             "walk.WalkState": ", ".join(["i64"] * 16),
             "words.Words": "i64, i64, i64",
@@ -1057,12 +1155,16 @@ def emit(unit, ir):
             "accounts.Group": "i64, i64, i32, i64",
             "accounts.Database": "i64, i64",
             "accounts.Entry": "i64, i64, i32, i32, i64, i64, i64",
+            "legacy_db.DbCursor": "i64, i64",
+            "search.HTable": "i64, i64, i64",
+            "syslog.LogState": "i64, i32, i32, i32, i32",
+            "intl.IntlState": "i64, i64, [96 x i64], i64, [64 x i64]",
             "resolver.Info": "i32, i32, i32, i32, i32, i64, i64, i64",
             "spawn.Attributes": "i32, i32, i64, i64",
             "spawn.Actions": "i64, i64, i64",
             "spawn.Action": "i64, i64, i64, i64, i32, i32",
-            "expand.Paths": "i64, i64, i64, i64",
-            "expand.Cursor": 'i64, ' * 8 + '%"npk.expand.Paths", %"npk.expand.Paths"',
+            "expand.Paths": "i64, i64, i64, i32, i32, i64, i64, i64, i64, i64",
+            "expand.Cursor": 'i64, ' * 16 + '%"npk.expand.Paths", %"npk.expand.Paths", [18 x i64]',
         }.items():
             if f'%"npk.{struct}" = type {{ {shape} }}' not in ir:
                 sys.exit(f"unexpected layout for {struct}")
@@ -1090,6 +1192,19 @@ def emit(unit, ir):
         db_table("ifs_key", ["IFS"], 8)
         db_table("logname_key", ["LOGNAME"], 8)
         db_table("posix_key", ["POSIXLY_CORRECT"], 16)
+        db_table("msgverb_key", ["MSGVERB"], 8)
+        db_table("intl_defaults", ["messages", "/usr/share/locale"], 32)
+        print("@intl_default_dir = internal alias [32 x i8], ptr getelementptr (i8, ptr @intl_defaults, i64 32)")
+        db_table("intl_keys", ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"], 16)
+        print("@htab = internal global { i64, i64, i64 } zeroinitializer")
+        print("@log_state = internal global { i64, i32, i32, i32, i32 } zeroinitializer")
+        print("@intl_state = internal global { i64, i64, [96 x i64], i64, [64 x i64] } zeroinitializer")
+        db_table("__npk_proto_path", ["/etc/protocols"], 32, "weak hidden")
+        db_table("__npk_net_path", ["/etc/networks"], 32, "weak hidden")
+        for name in ("protodb", "netdb_cur"):
+            print(f"@{name} = internal global {{ i64, i64 }} zeroinitializer")
+        print("@dbproto = internal thread_local(initialexec) global [1024 x i8] zeroinitializer, align 8")
+        print("@dbnet = internal thread_local(initialexec) global [1024 x i8] zeroinitializer, align 8")
         print('@devtty = internal constant [9 x i8] c"/dev/tty\\00"')
         print("@tmpnam_buf = internal global [20 x i8] zeroinitializer")
         print("@tmpnam_seq = internal global i32 0, align 4")
@@ -1124,6 +1239,7 @@ def emit(unit, ir):
         print("@optind = global i32 1")
         print("@opterr = global i32 1")
         print("@optopt = global i32 63")
+        print("@optreset = global i32 0")
         print("@optpos = internal global i64 0")
         print("@optskip = internal global i32 0")
         print("@npk_handlers = external global [65 x ptr]")
@@ -1200,6 +1316,7 @@ def emit(unit, ir):
             if f'%"npk.tls.{struct}" = type {{ {shape} }}' not in ir:
                 sys.exit(f"unexpected TLS layout for {struct}")
         print("@tls_image = internal global [6 x i64] zeroinitializer")
+        print("@link_maps = internal global [320 x i64] zeroinitializer")
         print("declare ptr @llvm.thread.pointer()")
     if unit == "finish":
         print("declare i32 @__npk_dl_pin(ptr)")
@@ -1251,6 +1368,21 @@ def emit(unit, ir):
     if unit in ("real_input", "language"):
         import math_abi
         math_abi.conversions(wide=unit == "language")
+    if unit == "language":
+        print("""define i64 @strfmon(ptr %a0, i64 %a1, ptr %a2, ...) null_pointer_is_valid {
+  %ap = alloca { i32, i32, ptr, ptr }, align 16
+  call void @llvm.va_start.p0(ptr %ap)
+  %rc = call i64 @__npk_vstrfmon(ptr %a0, i64 %a1, ptr %a2, ptr %ap) noinline
+  call void @llvm.va_end.p0(ptr %ap)
+  ret i64 %rc
+}
+define i64 @strfmon_l(ptr %a0, i64 %a1, ptr %a2, ptr %a3, ...) null_pointer_is_valid {
+  %ap = alloca { i32, i32, ptr, ptr }, align 16
+  call void @llvm.va_start.p0(ptr %ap)
+  %rc = call i64 @__npk_vstrfmon_l(ptr %a0, i64 %a1, ptr %a2, ptr %a3, ptr %ap) noinline
+  call void @llvm.va_end.p0(ptr %ap)
+  ret i64 %rc
+}""")
     if unit == "pthreads":
         print(Path("src/x86_64/ipc.ll").read_text())
         print(Path("src/x86_64/async_io.ll").read_text())

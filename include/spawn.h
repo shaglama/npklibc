@@ -1,5 +1,6 @@
 #ifndef NPKLIBC_SPAWN_H
 #define NPKLIBC_SPAWN_H
+#include <bits/features.h>
 #include <sys/types.h>
 #include <bits/sigset.h>
 #include <signal.h>
@@ -18,6 +19,14 @@ int posix_spawn_file_actions_destroy(posix_spawn_file_actions_t *);
 int posix_spawn_file_actions_addclose(posix_spawn_file_actions_t *, int);
 int posix_spawn_file_actions_adddup2(posix_spawn_file_actions_t *, int, int);
 int posix_spawn_file_actions_addopen(posix_spawn_file_actions_t *, int, const char *, int, mode_t);
+#if __NPK_GNU || __NPK_POSIX(202405L) || __NPK_XOPEN(800)
+int posix_spawn_file_actions_addchdir(posix_spawn_file_actions_t *restrict, const char *restrict);
+int posix_spawn_file_actions_addfchdir(posix_spawn_file_actions_t *, int);
+#endif
+#if __NPK_GNU
+int posix_spawn_file_actions_addchdir_np(posix_spawn_file_actions_t *restrict, const char *restrict);
+int posix_spawn_file_actions_addfchdir_np(posix_spawn_file_actions_t *, int);
+#endif
 int posix_spawnattr_init(posix_spawnattr_t *);
 int posix_spawnattr_destroy(posix_spawnattr_t *);
 int posix_spawnattr_setflags(posix_spawnattr_t *, short);
