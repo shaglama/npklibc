@@ -198,6 +198,7 @@ static void single(void) {
     errno = ENOENT;
     perror("label");
     int after = errno;
+    (void)after;
     psignal(SIGTERM, "sig");
     dup2(saved, 2);
     close(saved);
@@ -249,7 +250,10 @@ static void memory(void) {
     for (int i = 0; i < 5000; i++) CHECK(fputc('a' + i % 26, f) == 'a' + i % 26);
     CHECK(!fflush(f) && n == 5000 && !s[5000] && s[4999] == 'a' + 4999 % 26);
     CHECK(!fseek(f, 10, SEEK_SET) && fputc('#', f) == '#' && !fseek(f, 0, SEEK_END) && fputc('$', f) == '$');
-    CHECK(!fclose(f) && n == 5001 && s[10] == '#' && s[5000] == '$' && !s[5001]);
+    CHECK(!fclose(f) && s[10] == '#');
+#ifndef CHECK_GLIBC  /* seeks to the end of its storage instead */
+    CHECK(n == 5001 && s[5000] == '$' && !s[5001]);
+#endif
     f = fmemopen(s, n, "r");
     for (size_t i = 0; i < n; i++) CHECK(fgetc(f) == (unsigned char)s[i]);
     CHECK(fgetc(f) == EOF && feof(f) && ungetc('u', f) == 'u' && fgetc(f) == 'u' && !fclose(f));
