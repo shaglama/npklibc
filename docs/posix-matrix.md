@@ -8,10 +8,10 @@ Every option macro in [unistd.h](../include/unistd.h) agrees numerically with `s
 
 | Option group | `<unistd.h>` macro | `sysconf` key | Value | Status | Backing implementation |
 | --- | --- | --- | ---: | --- | --- |
-| Base POSIX.1-2024 | `_POSIX_VERSION` | `_SC_VERSION` | `202405L` | Supported | Core library + POSIX.1-2024 additions (`posix_close`, `posix_devctl`, `endian.h`, `libintl.h`, `accept4`, `ppoll`, `pipe2`, `dup3`, `asprintf`, `strchrnul`, `ptsname_r`, `posix_spawn_file_actions_add[f]chdir`, `*_clocklock`/`*_clockwait`) |
+| Base POSIX.1-2024 | `_POSIX_VERSION` | `_SC_VERSION` | `202405L` | Supported | Core library + POSIX.1-2024 additions (`posix_close`, `posix_devctl`, `endian.h`, `libintl.h` with its `_l` functions, `getlocalename_l`, `ALTMON_*`/`ABALTMON_*`, `accept4`, `ppoll`, `pipe2`, `dup3`, `asprintf`, `strchrnul`, `ptsname_r`, `posix_spawn_file_actions_add[f]chdir`, `*_clocklock`/`*_clockwait`) |
 | Shell & Utilities | `_POSIX2_VERSION`, `_POSIX_SHELL`, `_POSIX2_C_BIND` | `_SC_2_VERSION`, `_SC_SHELL`, `_SC_2_C_BIND` | `202405L` / `1` | Supported | [words.npk](../src/words.npk), [regex.npk](../src/regex.npk), [expand.npk](../src/expand.npk), [match.npk](../src/match.npk), verified with `dash 0.5.12` |
 | Job Control & Saved IDs | `_POSIX_JOB_CONTROL`, `_POSIX_SAVED_IDS` | `_SC_JOB_CONTROL`, `_SC_SAVED_IDS` | `1` | Supported | [io.npk](../src/io.npk), [posix.npk](../src/posix.npk) |
-| Regular Expressions | `_POSIX_REGEXP` | `_SC_REGEXP` | `1` | Supported | [regex.npk](../src/regex.npk) (BRE/ERE, UTF-8 byte offsets) |
+| Regular Expressions | `_POSIX_REGEXP` | `_SC_REGEXP` | `1` | Supported | [regex.npk](../src/regex.npk) (BRE/ERE, UTF-8 byte offsets). Not implemented: the leftmost-longest rule for subexpressions (among matches of equal length the first alternative wins), `REG_MINIMAL` and the lazy modifiers (`REG_BADRPT`), equivalence classes and collating symbols. See [the reasons](abi.md#regular-expressions) |
 | Threads & Thread-Safe Functions | `_POSIX_THREADS`, `_POSIX_THREAD_SAFE_FUNCTIONS` | `_SC_THREADS`, `_SC_THREAD_SAFE_FUNCTIONS` | `202405L` | Supported | [pthreads.npk](../src/pthreads.npk), [tls.npk](../src/tls.npk), reentrant `*_r` APIs |
 | Thread Stack & Priority Attrs | `_POSIX_THREAD_ATTR_STACKADDR`, `_POSIX_THREAD_ATTR_STACKSIZE`, `_POSIX_THREAD_PRIORITY_SCHEDULING` | `_SC_THREAD_ATTR_STACKADDR`, `_SC_THREAD_ATTR_STACKSIZE`, `_SC_THREAD_PRIORITY_SCHEDULING` | `202405L` | Supported | [thread_attr.npk](../src/thread_attr.npk), [pthreads.npk](../src/pthreads.npk) |
 | Barriers, RW Locks, Spin Locks, Timeouts | `_POSIX_BARRIERS`, `_POSIX_READER_WRITER_LOCKS`, `_POSIX_SPIN_LOCKS`, `_POSIX_TIMEOUTS` | `_SC_BARRIERS`, `_SC_READER_WRITER_LOCKS`, `_SC_SPIN_LOCKS`, `_SC_TIMEOUTS` | `202405L` | Supported | [thread_barrier.npk](../src/thread_barrier.npk), [thread_rw.npk](../src/thread_rw.npk), [thread_mutex.npk](../src/thread_mutex.npk), [thread_cond.npk](../src/thread_cond.npk) |
@@ -24,7 +24,7 @@ Every option macro in [unistd.h](../include/unistd.h) agrees numerically with `s
 | Message Passing, Semaphores, Shared Memory | `_POSIX_MESSAGE_PASSING`, `_POSIX_SEMAPHORES`, `_POSIX_SHARED_MEMORY_OBJECTS` | `_SC_MESSAGE_PASSING`, `_SC_SEMAPHORES`, `_SC_SHARED_MEMORY_OBJECTS` | `202405L` | Supported | [ipc.npk](../src/ipc.npk), [io.npk](../src/io.npk), [thread_sem.npk](../src/thread_sem.npk) |
 | Asynchronous I/O | `_POSIX_ASYNCHRONOUS_IO` | `_SC_ASYNCHRONOUS_IO` | `202405L` | Supported | [async_io.npk](../src/async_io.npk) (256 slots, 64 descriptor queues) |
 | IPv6 & Raw Sockets | `_POSIX_IPV6`, `_POSIX_RAW_SOCKETS` | `_SC_IPV6`, `_SC_RAW_SOCKETS` | `202405L` | Supported | [net.npk](../src/net.npk), [inet.npk](../src/inet.npk), [resolver.npk](../src/resolver.npk), [posix.npk](../src/posix.npk) (`<net/if.h>`) |
-| X/Open System Interfaces (XSI) | `_XOPEN_VERSION`, `_XOPEN_UNIX` | `_SC_XOPEN_VERSION`, `_SC_XOPEN_UNIX` | `800` / `1` | Supported | SysV IPC (`sys/{ipc,msg,sem,shm}.h`), `<search.h>`, `<syslog.h>`, `<fmtmsg.h>`, `<monetary.h>`, `<nl_types.h>`, `<utmpx.h>` (empty DB matching musl), `mknod`, `swab` |
+| X/Open System Interfaces (XSI) | `_XOPEN_VERSION`, `_XOPEN_UNIX` | `_SC_XOPEN_VERSION`, `_SC_XOPEN_UNIX` | `800` / `1` | Supported | SysV IPC (`sys/{ipc,msg,sem,shm}.h`), `<search.h>`, `<syslog.h>`, `<fmtmsg.h>`, `<monetary.h>`, `<nl_types.h>` with `NLSPATH`, `<utmpx.h>` (empty DB matching musl), `mknod`, `swab`. Not implemented: the `NLSPATH` search for `gettext` |
 | POSIX Timers (`timer_create` et al.) | `_POSIX_TIMERS` | `_SC_TIMERS` | `-1` | Unsupported (`-1`) | Interval timers (`getitimer`/`setitimer`) and `clock_gettime`/`clock_nanosleep` are present; per-process `timer_create` option is explicitly advertised `-1` |
 | Prioritized I/O | `_POSIX_PRIORITIZED_IO` | `_SC_PRIORITIZED_IO` | `-1` | Unsupported (`-1`) | `aio_reqprio == 0` only; `_SC_AIO_PRIO_DELTA_MAX == 0` |
 | Typed Memory Objects | `_POSIX_TYPED_MEMORY_OBJECTS` | `_SC_TYPED_MEMORY_OBJECTS` | `-1` | Unsupported (`-1`) | Not applicable on standard Linux x86-64 (also `-1` in glibc and musl) |
@@ -76,7 +76,7 @@ Legacy non-LFS64 aliases and compatibility layers:
 | `prlimit` / `prlimit64` | [sys/resource.h](../include/sys/resource.h) | `__NPK_GNU` | Direct Linux `prlimit64(2)` wrapper |
 | `semtimedop` | [sys/sem.h](../include/sys/sem.h) | `__NPK_GNU` | Timed System V semaphore wait (cancellation point) |
 | `tdestroy` | [search.h](../include/search.h) | `__NPK_GNU` | Iterative post-order tree destruction with optional key callback |
-| `vsyslog`, `LOG_PERROR` | [syslog.h](../include/syslog.h) | `__NPK_BSD` | `va_list` syslog entry and stderr mirroring |
+| `vsyslog`, `LOG_PERROR` | [syslog.h](../include/syslog.h) | `__NPK_BSD` | `va_list` syslog entry and stderr mirroring without priority and time |
 | `F_OFD_GETLK`, `F_OFD_SETLK`, `F_OFD_SETLKW` | [fcntl.h](../include/fcntl.h) | `__NPK_GNU \|\| __NPK_POSIX(202405L) \|\| __NPK_XOPEN(800)` | Open file description locks |
 
 ## Real consumer support matrix
