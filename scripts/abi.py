@@ -1220,7 +1220,11 @@ def emit(unit, ir):
                     scalar = ord(bytes([byte]).decode(codec))
                 except UnicodeDecodeError:
                     scalar = 0x110000
-                mappings.append(f"i32 {scalar}")
+                mappings.append(scalar)
+        # Reverse pages follow, sorted by scalar with the byte in the low bits.
+        for page in range(0, 640, 128):
+            mappings += sorted(scalar << 8 | 128 + i for i, scalar in enumerate(mappings[page:page+128]))
+        mappings = [f"i32 {value}" for value in mappings]
         print(f"@codepages = internal constant [{len(mappings)} x i32] [{', '.join(mappings)}]")
         db_table("regex_errors", ["Success", "No match", "Invalid regular expression",
                  "Invalid collating element", "Invalid character class", "Trailing backslash",
