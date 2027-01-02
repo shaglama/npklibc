@@ -121,11 +121,26 @@ def reinstall(work, build):
           f"uninstall kept or removed the wrong files: {files}")
 
 
+def spaces_survive(work):
+    """Whether this pkg-config escapes a space in the argument of -isystem. pkgconf 1.8 does not."""
+    probe = work/"p r/probe.pc"
+    probe.parent.mkdir(parents=True)
+    probe.write_text("Name: probe\nDescription: probe\nVersion: 1\nCflags: -isystem ${pcfiledir}\n")
+    out = run_cmd(["pkg-config", "--cflags", "probe"], env=os.environ | {"PKG_CONFIG_PATH": str(probe.parent)}).stdout
+    return shlex.split(out.decode()) == ["-isystem", str(probe.parent)]
+
+
 def versions(work, build, cc):
     """Later versions leave earlier checksums and programs alone, and removal selects the newest one left."""
-    prefix = work/"a,b c"
     source = work/"probe.c"
     source.write_text(PROBE)
+    # The wrappers do not depend on pkg-config.
+    spaced = work/"d e"
+    install(spaced, build)
+    for mode in ("static", "pie", "shared"):
+        run_cmd([spaced/"bin/npk-cc", f"--cc={cc}", f"--mode={mode}", source, "-o", work/mode])
+        check(run_cmd([work/mode]).stdout == b"ok", f"--mode={mode} failed in a prefix with a space")
+    prefix = work/("a,b c" if spaces_survive(work) else "a,b")
 
     def linked(name):
         flags = run_cmd([prefix/"bin/npk-pkg-config", "--cflags", "--libs", "npklibc-shared"]).stdout.decode()
