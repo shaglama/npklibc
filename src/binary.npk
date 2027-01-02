@@ -14,7 +14,11 @@ pub func:bias = int64(int64:w) never fails {
 };
 pub func:normalize = NIL(Real->:x) never fails {
     if (x.m == 0u64) { x.e = 0i64; pass NIL; }
-    while (x.m < ONE) unbounded { x.e = x.e - 1i64; x.m = x.m << 1u64; }
+    int64:n = 32i64;
+    while (n > 0i64) decreases n {
+        if (x.m < (1u64 << ((64i64-n) =>! uint64))) { x.e = x.e-n; x.m = x.m << (n =>! uint64); }
+        n = n >> 1i64;
+    }
     pass NIL;
 };
 pub func:unpack = NIL(int64:addr, int64:w, Real->:x) never fails {
@@ -43,6 +47,8 @@ pub func:unpack = NIL(int64:addr, int64:w, Real->:x) never fails {
     e = e & (2i64 * b + 1i64);
     x.e = e - b;
     if (e == 0i64) { x.e = 1i64 - b; drop normalize(x); }
+    // The x87 unit rejects a clear integer bit here. Act as a signaling NaN.
+    else if (x.m < ONE) { x.e = SPECIAL; x.m = ONE | 1u64; }
     else if (e > 2i64 * b) { x.e = SPECIAL; }
     pass NIL;
 };

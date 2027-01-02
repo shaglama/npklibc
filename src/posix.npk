@@ -330,14 +330,19 @@ pub func:c_fstatvfs = int32(int32:file, wild int64->:out, Errors->:err) never fa
     pass 0i32;
 };
 
-func:pathconf_value = int64(int32:name, int64:namelen, Errors->:err) never fails {
+func:pathconf_value = int64(int32:name, int64:block, int64:namelen, Errors->:err) never fails {
     if (name == 0i32) { pass 127i64; }
     if (name == 1i32 || name == 2i32) { pass 255i64; }
     if (name == 3i32) { pass is (namelen > 0i64) : namelen : 255i64; }
+    if (name == 22i32) { pass is (namelen > 3i64) : namelen - 3i64 : 252i64; }
     if (name == 4i32 || name == 5i32) { pass 4096i64; }
     if (name == 6i32 || name == 7i32 || name == 9i32 || name == 10i32 || name == 20i32) { pass 1i64; }
     if (name == 8i32) { pass 0i64; }
-    if (name == 11i32 || name == 19i32) { pass -1i64; }
+    // Linux does not report these for a file, or sets no limit.
+    if (name == 11i32 || name == 19i32 || name == 21i32 || name == 23i32) { pass -1i64; }
+    // Transfers and allocation are best done in whole blocks.
+    if (name == 15i32) { pass -1i64; }
+    if (name == 14i32 || name == 16i32 || name == 17i32 || name == 18i32) { pass block; }
     if (name == 13i32) { pass 64i64; }
     err.code = 22i32;
     pass -1i64;
@@ -347,22 +352,28 @@ pub func:c_pathconf = int64(wild uint8->:path, int32:name, Errors->:err) never f
     int64[15]:sf = [0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64];
     Result<int64>:r = sys(137i64, path, @sf[0i64]);
     if (r.is_error) { discard(raw failed(err)); pass -1i64; }
-    pass raw pathconf_value(name, sf[8i64], err);
+    pass raw pathconf_value(name, sf[1i64], sf[8i64], err);
 };
 
 pub func:c_fpathconf = int64(int32:file, int32:name, Errors->:err) never fails {
     int64[15]:sf = [0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64];
     Result<int64>:r = sys(138i64, file, @sf[0i64]);
     if (r.is_error) { discard(raw failed(err)); pass -1i64; }
-    pass raw pathconf_value(name, sf[8i64], err);
+    pass raw pathconf_value(name, sf[1i64], sf[8i64], err);
 };
 
 pub func:c_confstr = int64(int32:name, wild uint8->:buf, uint64:len, Errors->:err) never fails {
-    if (name != 0i32) { err.code = 22i32; pass 0i64; }
-    wild uint8->:val = "/bin:/usr/bin".ptr =>! wild uint8->;
-    int64:n = 13i64;
+    // LP64 needs no compiler flags, and one environment suits every utility.
+    wild uint8->:val = "\0".ptr =>! wild uint8->;
+    int64:n = 0i64;
+    if (name == 0i32) { val = "/bin:/usr/bin\0".ptr =>! wild uint8->; }
+    else if (name == 5i32) { val = "POSIX_V7_LP64_OFF64\0".ptr =>! wild uint8->; }
+    else if (name == 1200i32) { val = "POSIX_V8_LP64_OFF64\0".ptr =>! wild uint8->; }
+    else if (name == 1149i32 || name == 1201i32) { val = "POSIXLY_CORRECT=1\0".ptr =>! wild uint8->; }
+    else if ((name < 1132i32 || name > 1146i32) && (name < 1202i32 || name > 1217i32)) { err.code = 22i32; pass 0i64; }
+    n = raw c_strlen(val);
     if (buf != NULL && len > 0u64) {
-        int64:copy = is (len > 13u64) : n : ((len - 1u64) =>! int64);
+        int64:copy = is (len > (n =>! uint64)) : n : ((len - 1u64) =>! int64);
         if (copy > 0i64) { discard(raw c_memcpy(buf, val, copy)); }
         buf[copy] = 0u8;
     }
@@ -482,11 +493,79 @@ pub func:c_if_indextoname = wild uint8->(uint32:ifindex, wild uint8->:ifname, Er
     pass ifname;
 };
 
+// List the links through route netlink (RTM_GETLINK). Each row of 24
+// bytes holds an index and a name, until the result size is known.
+func:link_names = int64(Heap->:h, Errors->:err) never fails {
+    int64:file = sys(41i64, 16i64, 524291i64, 0i64) ?| -1i64;
+    if (file < 0i64) { discard(raw failed(err)); pass 0i64; }
+    int64[4]:request = [32i64 | (18i64 << 32i64) | (769i64 << 48i64), 1i64, 0i64, 0i64];
+    int32:code = 0i32;
+    if ((sys(44i64, file, @request[0i64], 32i64, 0i64, 0i64, 0i64) ?| -1i64) < 0i64) { code = err.kernel; }
+    int64:cap = 1536i64;
+    int64:buf = raw c_malloc(32768i64, h, @code);
+    int64:rows = raw c_malloc(cap, h, @code);
+    int64:count = 0i64;
+    bool:done = false;
+    while (!done && code == 0i32) unbounded {
+        int64:n = sys(0i64, file, buf, 32768i64) ?| -1i64;
+        if (n < 0i64) {
+            if (err.kernel != 4i32) { code = err.kernel; }
+            continue;
+        }
+        if (n == 0i64) { code = 5i32; }
+        int64:i = 0i64;
+        while (i + 16i64 <= n && !done && code == 0i32) unbounded {
+            wild uint32->:size = #wild_ptr<uint32>(buf + i);
+            wild uint16->:kind = #wild_ptr<uint16>(buf + i);
+            int64:stop = i + (size[0i64] => int64);
+            if (stop < i + 16i64 || stop > n || kind[2i64] == 2u16) { code = 5i32; break; }
+            done = kind[2i64] == 3u16;
+            int64:at = i + 32i64;
+            while (kind[2i64] == 16u16 && at + 4i64 <= stop) unbounded {
+                wild uint16->:attr = #wild_ptr<uint16>(buf + at);
+                int64:len = attr[0i64] => int64;
+                if (len < 4i64 || at + len > stop) { break; }
+                if (attr[1i64] == 3u16 && len > 4i64 && len <= 20i64) {
+                    if ((count + 1i64) * 24i64 > cap) {
+                        cap = cap * 2i64;
+                        int64:next = raw c_realloc(rows, cap, h, @code);
+                        if (next == 0i64) { break; }
+                        rows = next;
+                    }
+                    wild int64->:row = #wild_ptr<int64>(rows + count * 24i64);
+                    row[0i64] = size[5i64] => int64;
+                    discard(raw c_memcpy(#wild_ptr<uint8>(rows + count * 24i64 + 8i64), #wild_ptr<uint8>(buf + at + 4i64), len - 4i64));
+                    count = count + 1i64;
+                }
+                at = at + ((len + 3i64) & -4i64);
+            }
+            i = (stop + 3i64) & -4i64;
+        }
+    }
+    discard(sys(3i64, file) ?| 0i64);
+    if (buf != 0i64) { drop dispose(h, buf); }
+    int64:names = (count + 1i64) * 16i64;
+    int64:out = 0i64;
+    if (code == 0i32) { out = raw c_malloc(names + count * 16i64, h, @code); }
+    for (int64:i in 0i64...(is (out == 0i64) : 0i64 : count)) {
+        wild int64->:row = #wild_ptr<int64>(rows + i * 24i64);
+        wild int64->:entry = #wild_ptr<int64>(out + i * 16i64);
+        entry[0i64] = row[0i64];
+        entry[1i64] = out + names + i * 16i64;
+        discard(raw c_memcpy(#wild_ptr<uint8>(entry[1i64]), #wild_ptr<uint8>(rows + i * 24i64 + 8i64), 16i64));
+    }
+    if (out != 0i64) { discard(raw c_memset(#wild_ptr<uint8>(out + count * 16i64), 0i32, 16i64)); }
+    if (rows != 0i64) { drop dispose(h, rows); }
+    if (code != 0i32) { err.code = code; }
+    pass out;
+};
+
+// Read /proc/net/dev. A chroot or sandbox may lack it.
 pub func:c_if_nameindex = int64(Heap->:h, Errors->:err) never fails {
     uint8[16]:path = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
     discard(raw c_memcpy((@path[0i64]) =>! wild uint8->, "/proc/net/dev".ptr =>! wild uint8->, 13i64));
     Result<int64>:pfd = sys(257i64, -100i64, @path[0i64], 524288i64, 0i64);
-    if (pfd.is_error) { discard(raw failed(err)); pass 0i64; }
+    if (pfd.is_error) { pass raw link_names(h, err); }
     int64:cap = 4096i64;
     int64:buf = raw c_malloc(cap + 1i64, h, @err.code);
     if (buf == 0i64) { discard(sys(3i64, pfd.value) ?| 0i64); pass 0i64; }
@@ -610,4 +689,57 @@ pub func:c_posix_devctl = int32(int32:file, int32:dcmd, int64:data, int64:nbyte,
     if (r.is_error) { pass err.kernel; }
     if (info != NULL) { info[0i64] = r.value =>! int32; }
     pass 0i32;
+};
+
+// Linux never splits a request of at most 256 bytes once its pool is
+// ready. Until then a signal can interrupt the wait.
+pub func:c_getentropy = int32(wild uint8->:data, uint64:n, Errors->:err) never fails {
+    if (n > 256u64) { err.code = 22i32; pass -1i32; }
+    int64:size = n =>! int64;
+    int64:done = 0i64;
+    while (done < size) unbounded {
+        Result<int64>:r = sys(318i64, @data[done], size - done, 0i64);
+        if (!r.is_error) { done = done + r.value; }
+        else if (err.kernel != 4i32) { pass raw failed(err); }
+    }
+    pass 0i32;
+};
+
+// struct posix_dent has the layout of linux_dirent64. Linux has no
+// close-on-fork descriptors, so there is no flag to accept.
+pub func:c_posix_getdents = int64(int32:file, wild uint8->:data, uint64:n, int32:flags, Errors->:err) never fails {
+    if (flags != 0i32) { err.code = 22i32; pass -1i64; }
+    Result<int64>:r = sys(217i64, file, data, is (n > 2147483647u64) : 2147483647u64 : n);
+    if (r.is_error) { pass raw failed(err) => int64; }
+    pass r.value;
+};
+
+// /etc/hostid wins when the administrator set one. Otherwise hash the
+// machine ID, which must not be published itself, or the host name.
+pub func:c_gethostid = int64(int64:work) never fails {
+    wild uint8->:data = #wild_ptr<uint8>(work);
+    int64:n = -1i64;
+    int64:file = sys(257i64, -100i64, "/etc/hostid\0".ptr, 524288i64) ?| -1i64;
+    if (file >= 0i64) {
+        n = sys(0i64, file, @data[0i64], 4i64) ?| -1i64;
+        discard(sys(3i64, file) ?| 0i64);
+        if (n == 4i64) {
+            uint32:id = (data[0i64] => uint32) | ((data[1i64] => uint32) << 8u32)
+                      | ((data[2i64] => uint32) << 16u32) | ((data[3i64] => uint32) << 24u32);
+            pass (id =>! int32) => int64;
+        }
+    }
+    n = 0i64;
+    file = sys(257i64, -100i64, "/etc/machine-id\0".ptr, 524288i64) ?| -1i64;
+    if (file >= 0i64) {
+        n = sys(0i64, file, @data[0i64], 32i64) ?| 0i64;
+        discard(sys(3i64, file) ?| 0i64);
+    }
+    if (n <= 0i64) {
+        n = 0i64;
+        if ((sys(63i64, @data[0i64]) ?| -1i64) == 0i64) { n = 130i64; }
+    }
+    uint32:hash = 2166136261u32;
+    for (int64:i in 0i64...n) { hash = (hash ^ (data[i] => uint32)) *% 16777619u32; }
+    pass (hash =>! int32) => int64;
 };

@@ -1,0 +1,138 @@
+// Per-process timers. Linux signals the process directly. A timer with
+// SIGEV_THREAD instead signals one private helper, which starts a
+// detached thread for every expiration.
+mod:timers;
+use "./tls.npk".*;
+use "./modules.npk".*;
+use "./ipc.npk".*;
+use "./async_io.npk".*;
+
+// A handle below 4 GiB is the Linux timer number. Otherwise it is the
+// address of this page, which the helper frees as its last action.
+struct:Timer = {
+    int32:number; int32:task; int32:stopping; int32:pad;
+    int64:value; int64:callback; int64[5]:attr;
+};
+fixed int64:PAGES = 4294967296i64;
+
+func:timer_number = int64(int64:handle) never fails {
+    if (handle < PAGES) { pass handle; }
+    wild Timer->:a = #wild_ptr<Timer>(handle);
+    pass a.number => int64;
+};
+
+func:fail_with = int32(wild Thread->:t, int32:code) never fails {
+    t.code = code;
+    pass -1i32;
+};
+
+// Return 1 when the adapter must start a helper for the page at held.
+pub func:c_timer_begin = int32(int32:clock, wild Event->:ev, wild int64->:out, wild int64->:held,
+                               wild Thread->:t, Image->:image) never fails {
+    held[0i64] = 0i64;
+    if (ev != NULL && ev.kind == 2i32) {
+        if (ev.callback == 0i64 || (raw c_dl_pin(ev.callback, t, image)) != 0i32) { pass raw fail_with(t, 22i32); }
+        int64:p = raw page();
+        if (p == 0i64) { pass raw fail_with(t, 11i32); }
+        wild Timer->:a = #wild_ptr<Timer>(p);
+        a.value = ev.value;
+        a.callback = ev.callback;
+        drop attributes(ev.attr, @a.attr[0i64]);
+        held[0i64] = p;
+        pass 1i32;
+    }
+    if (ev != NULL && ((ev.kind != 0i32 && ev.kind != 1i32) ||
+        (ev.kind == 0i32 && (ev.signum < 1i32 || ev.signum > 64i32 || ev.signum == 32i32 || ev.signum == 33i32)))) {
+        pass raw fail_with(t, 22i32);
+    }
+    int32:number = 0i32;
+    if ((sys(222i64, clock, ev, @number) ?| -1i64) < 0i64) { pass raw fail_with(t, t.kernel); }
+    out[0i64] = number => int64;
+    pass 0i32;
+};
+
+// The caller creates the timer so CLOCK_THREAD_CPUTIME_ID means its thread.
+pub func:c_timer_finish = int32(int32:clock, int64:p, wild int64->:out, int32:started, wild Thread->:t) never fails {
+    wild Timer->:a = #wild_ptr<Timer>(p);
+    if (started != 0i32) {
+        drop release_page(p);
+        pass raw fail_with(t, 11i32);
+    }
+    int32:task = atomic_from_ptr::<int32>(@a.task).load();
+    while (task == 0i32) unbounded {
+        discard(sys(202i64, @a.task, 128i64, 0i64, 0i64) ?| 0i64);
+        task = atomic_from_ptr::<int32>(@a.task).load();
+    }
+    int64[8]:event = [p, 17179869216i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64]; // signal 32, SIGEV_THREAD_ID
+    event[2i64] = task => int64;
+    int32:number = 0i32;
+    if ((sys(222i64, clock, @event[0i64], @number) ?| -1i64) < 0i64) {
+        int32:why = t.kernel;
+        drop stop_helper(a, task);
+        pass raw fail_with(t, why);
+    }
+    a.number = number;
+    out[0i64] = p;
+    pass 0i32;
+};
+func:stop_helper = NIL(wild Timer->:a, int32:task) never fails {
+    int64:process_id = sys(39i64) ?| 0i64;
+    atomic_from_ptr::<int32>(@a.stopping).store(1i32);
+    // The helper leaves only on this signal, so its ID cannot be reused.
+    while ((sys(234i64, process_id, task, 32i64) ?| -1i64) < 0i64) unbounded {
+        discard(sys(24i64) ?| 0i64);
+    }
+    pass NIL;
+};
+
+// Report one expiration as a notice for aio_notify, or 0 to finish.
+pub func:c_timer_wait = int64(int64:p, wild int64->:attr, wild Thread->:t) never fails {
+    wild Timer->:a = #wild_ptr<Timer>(p);
+    if (atomic_from_ptr::<int32>(@a.task).load() == 0i32) {
+        int64:mask = 2147483648i64;
+        discard(sys(14i64, 0i64, @mask, 0i64, 8i64) ?| 0i64);
+        atomic_from_ptr::<int32>(@a.task).store((sys(186i64) ?| 0i64) =>! int32);
+        discard(sys(202i64, @a.task, 129i64, 1i64) ?| 0i64);
+    }
+    while (true) unbounded {
+        int64[16]:info = [0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64];
+        int64:mask = 2147483648i64;
+        if ((sys(128i64, @mask, @info[0i64], 0i64, 8i64) ?| -1i64) < 0i64) { continue; }
+        int32:code = info[1i64] =>! int32;
+        if (code == -6i32 && atomic_from_ptr::<int32>(@a.stopping).load() != 0i32) {
+            drop release_page(p);
+            pass 0i64;
+        }
+        if (code != -2i32 || info[3i64] != p) { continue; }
+        int64:notice = raw page();
+        if (notice == 0i64) { continue; }
+        wild Notice->:n = #wild_ptr<Notice>(notice);
+        n.kind = 2i32;
+        n.value = a.value;
+        n.callback = a.callback;
+        for (int64:i in 0i64...5i64) { attr[i] = a.attr[i]; }
+        pass notice;
+    }
+    pass 0i64;
+};
+
+pub func:c_timer_delete = int32(int64:handle, wild Thread->:t) never fails {
+    int32:task = 0i32;
+    if (handle >= PAGES) { task = (#wild_ptr<Timer>(handle)).task; }
+    if ((sys(226i64, raw timer_number(handle)) ?| -1i64) < 0i64) { pass raw fail_with(t, t.kernel); }
+    if (handle >= PAGES) { drop stop_helper(#wild_ptr<Timer>(handle), task); }
+    pass 0i32;
+};
+pub func:c_timer_settime = int32(int64:handle, int32:flags, wild uint8->:next, wild uint8->:prior, wild Thread->:t) never fails {
+    if ((sys(223i64, raw timer_number(handle), flags, next, prior) ?| -1i64) < 0i64) { pass raw fail_with(t, t.kernel); }
+    pass 0i32;
+};
+pub func:c_timer_gettime = int32(int64:handle, wild uint8->:out, wild Thread->:t) never fails {
+    if ((sys(224i64, raw timer_number(handle), out) ?| -1i64) < 0i64) { pass raw fail_with(t, t.kernel); }
+    pass 0i32;
+};
+pub func:c_timer_getoverrun = int32(int64:handle, wild Thread->:t) never fails {
+    int64:n = sys(225i64, raw timer_number(handle)) ?| -1i64;
+    if (n < 0i64) { pass raw fail_with(t, t.kernel); }
+    pass n =>! int32;
+};

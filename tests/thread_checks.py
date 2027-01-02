@@ -140,6 +140,8 @@ def exercise(root, executable, run, suite=False):
             elif name == "thread_exit":
                 check(run(path) == b"MA", f"{path} initial thread exit")
                 check(run(path, "join") == b"MJWA", f"{path} initial thread join and last exit")
+                if target:
+                    check(run(path, "x", status=42) == b"SC", f"{path} concurrent exits")
             elif name == "pcount":
                 counts(path, run)
             else:

@@ -1,0 +1,13 @@
+function,rounding,cases,steps,mode,order,operand,actual_le,expected_le
+j0,nearest,1284,0,0,0,0x1.33d152e971b3fp+1,ba06b2dbf96ba83c,ba06b2dbf96ba83c
+j0,directed,3852,0,1,0,0x1.33d152e971b3fp+1,ba06b2dbf96ba83c,ba06b2dbf96ba83c
+j1,nearest,1286,0,0,1,0x1.ea75575af6f08p+1,472b2f76eee9a03c,472b2f76eee9a03c
+j1,directed,3858,0,1,1,0x1.ea75575af6f08p+1,472b2f76eee9a03c,472b2f76eee9a03c
+jn,nearest,8133,0,0,2,0x1.48ae0929c0e4ep+2,f04af047a875af3c,f04af047a875af3c
+jn,directed,24399,0,1,2,0x1.48ae0929c0e4ep+2,ef4af047a875af3c,ef4af047a875af3c
+y0,nearest,1283,0,0,0,0x1.c982eb8d417eap-1,04130ffa4bf77abc,04130ffa4bf77abc
+y0,directed,3849,0,1,0,0x1.c982eb8d417eap-1,04130ffa4bf77abc,04130ffa4bf77abc
+y1,nearest,1283,0,0,1,0x1.193bed4dff242p+1,08cea16d51b5adbc,08cea16d51b5adbc
+y1,directed,3849,0,1,1,0x1.193bed4dff242p+1,07cea16d51b5adbc,07cea16d51b5adbc
+yn,nearest,8128,0,0,2,0x1.b12ed58fd5169p+1,2f5248d91f5456bc,2f5248d91f5456bc
+yn,directed,24384,0,1,2,0x1.b12ed58fd5169p+1,2f5248d91f5456bc,2f5248d91f5456bc

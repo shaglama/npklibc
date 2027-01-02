@@ -1,0 +1,56 @@
+// Linux keeps user and group IDs per task. POSIX gives a process one set.
+// Each change runs here first. Once it succeeds, signal 33 repeats the
+// same system call in every other thread while the registry gate is held,
+// so no thread can start or retire with the old identity.
+mod:identity;
+use "./tls.npk".*;
+use "./thread_lock.npk".*;
+
+// Shared with __npk_identity_signal in floor.asm.
+pub struct:Change = {
+    int64:number; int64:first; int64:second; int64:third;
+    int32:pending; int32:failures;
+};
+
+pub func:spread = NIL(wild Change->:q, wild int64->:chains, int64:handler, int64:restore, wild Thread->:self) never fails {
+    atomic_from_ptr::<int32>(@q.pending).store(0i32);
+    atomic_from_ptr::<int32>(@q.failures).store(0i32);
+    // SA_RESTORER | SA_RESTART with every signal blocked in the handler.
+    int64[4]:action = [handler, 335544320i64, restore, -1i64];
+    int64:process_id = sys(39i64) ?| 0i64;
+    bool:ready = (sys(13i64, 33i64, @action[0i64], 0i64, 8i64) ?| -1i64) == 0i64;
+    int64:p = 0i64;
+    int64:chain = 0i64;
+    while (true) unbounded {
+        if (p == 0i64) {
+            if (chain == 256i64) { break; }
+            p = chains[chain];
+            chain = chain + 1i64;
+            continue;
+        }
+        wild Thread->:t = #wild_ptr<Thread>(p);
+        p = t.next;
+        int32:task = atomic_from_ptr::<int32>(@t.kernel_id).load();
+        // State 2 has passed its last application code.
+        if (t.address == self.address || task <= 0i32 ||
+            atomic_from_ptr::<int32>(@t.exiting).load() == 2i32) { continue; }
+        discard(atomic_from_ptr::<int32>(@q.pending).fetch_add(1i32));
+        while (ready && (sys(234i64, process_id, task, 33i64) ?| -1i64) < 0i64) unbounded {
+            if (self.kernel != 11i32) { ready = false; break; }
+            discard(sys(24i64) ?| 0i64);
+        }
+        if (!ready) { break; }
+    }
+    while (ready) unbounded {
+        int32:n = atomic_from_ptr::<int32>(@q.pending).load();
+        if (n == 0i32) { break; }
+        discard(sys(202i64, @q.pending, 128i64, n, 0i64) ?| 0i64);
+    }
+    // Threads with different identities would be a security hole. Stop
+    // the process instead, as no return value can describe that state.
+    if (!ready || atomic_from_ptr::<int32>(@q.failures).load() != 0i32) {
+        discard(sys(62i64, process_id, 9i64) ?| 0i64);
+        !!! Unreachable;
+    }
+    pass NIL;
+};

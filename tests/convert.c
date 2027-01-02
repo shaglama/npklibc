@@ -43,9 +43,42 @@ static void boundary(void)
     CHECK(!iconv_close(cd));
 }
 
+/* Every high byte and back. The undefined byte of CP1251 is left out. */
+static void single_bytes(void)
+{
+    const char *const names[]={"ISO-8859-2","CP1251","KOI8-R","ISO-8859-15"};
+    for (size_t k=0;k<sizeof names/sizeof *names;k++) {
+        iconv_t to=iconv_open("UTF-8",names[k]),from=iconv_open(names[k],"UTF-8");
+        CHECK(to!=(iconv_t)-1 && from!=(iconv_t)-1);
+        for (int c=128;c<256;c++) {
+            if (k==1 && c==0x98) continue;
+            char byte=(char)c,text[4],back=0,*in=&byte,*out=text;
+            size_t n=1,m=sizeof text;
+            CHECK(!iconv(to,&in,&n,&out,&m));
+            CHECK(fwrite(text,1,4-m,stdout)==4-m);
+            in=text; out=&back; n=4-m; m=1;
+            CHECK(!iconv(from,&in,&n,&out,&m) && !n && !m && back==byte);
+        }
+#ifdef NPK
+        int known=0;
+        for (int v=0x80;v<0x10000;v++) {
+            if (v>=0xd800 && v<0xe000) continue;
+            char text[3]={(char)(0xe0|v>>12),(char)(0x80|(v>>6&63)),(char)(0x80|(v&63))},back,*in=text,*out=&back;
+            size_t n=3,m=1;
+            if (v<0x800) { text[0]=(char)(0xc0|v>>6); text[1]=text[2]; n=2; }
+            if (!iconv(from,&in,&n,&out,&m)) known++;
+            else CHECK(errno==EILSEQ);
+        }
+        CHECK(known==(k==1?127:128));
+#endif
+        CHECK(!iconv_close(to) && !iconv_close(from));
+    }
+}
+
 int main(void)
 {
     boundary();
+    single_bytes();
     const char text[]="A\0\xc2\xa2\xe2\x82\xac\xf0\x9f\x98\x80";
     const char small[]="A\0\0\0\xa2\0\xac\x20\x3d\xd8\0\xde";
     const char wide[]="\0\0\0A\0\0\0\0\0\0\0\xa2\0\0\x20\xac\0\x01\xf6\0";

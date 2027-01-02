@@ -22,7 +22,7 @@ struct:Group = {
     int64:list; int64:notice;
     int32:n; int32:index; int32:refs; int32:mode; int32:failed; int32:failed_submit;
 };
-struct:Notice = {
+pub struct:Notice = {
     int64:next; int64:value; int32:signum; int32:kind;
     int64:callback; int64[5]:attr;
 };
@@ -33,10 +33,10 @@ func:error_result = int32(wild Thread->:t, int32:rc) never fails {
     pass -1i32;
 };
 
-func:page = int64() never fails {
+pub func:page = int64() never fails {
     pass sys(9i64,0i64,4096i64,3i64,34i64,-1i64,0i64) ?| 0i64;
 };
-func:release_page = NIL(int64:p) never fails {
+pub func:release_page = NIL(int64:p) never fails {
     if (p != 0i64) { discard(sys(11i64,p,4096i64) ?| 0i64); }
     pass NIL;
 };
@@ -47,7 +47,7 @@ func:snapshot = int64(wild Event->:ev, wild Thread->:t) never fails {
     if (ev == NULL || ev.kind == 1i32 || (ev.kind == 0i32 && ev.signum == 0i32)) { pass 0i64; }
     if ((ev.kind != 0i32 && ev.kind != 2i32) ||
         (ev.kind == 2i32 && ev.callback == 0i64) ||
-        (ev.kind == 0i32 && (ev.signum < 0i32 || ev.signum > 64i32 || ev.signum == 32i32))) {
+        (ev.kind == 0i32 && (ev.signum < 0i32 || ev.signum > 64i32 || ev.signum == 32i32 || ev.signum == 33i32))) {
         t.code = 22i32;
         pass -1i64;
     }
@@ -356,7 +356,8 @@ pub func:c_aio_next = int64(wild Group->:g, int32:previous, wild int32->:op, wil
         wild AioRequest->:cb = #wild_ptr<AioRequest>(items[g.index-1i32]);
         cb.amount = -1i64;
         atomic_from_ptr::<int32>(@cb.status).store(t.code);
-        g.failed_submit = 1i32;
+        // A full queue is a shortage of resources, not an I/O error.
+        if (g.failed_submit != 11i32) { g.failed_submit = is (t.code == 11i32) : 11i32 : 5i32; }
     }
     while (g.index < g.n) unbounded {
         int64:v = items[g.index];
@@ -381,7 +382,8 @@ pub func:c_aio_end = int32(int64:p, wild int64->:out, wild Engine->:e, wild Thre
         drop lock(@e.gate);
         if (rc != 0i32) { break; }
     }
-    if (rc == 0i32 && (g.failed_submit != 0i32 || (g.mode == 0i32 && g.failed != 0i32))) { rc = 5i32; }
+    if (rc == 0i32) { rc = g.failed_submit; }
+    if (rc == 0i32 && g.mode == 0i32 && g.failed != 0i32) { rc = 5i32; }
     drop finish_group(p,0i32,out);
     drop unlock(@e.gate);
     if (rc == 125i32) { pass CANCEL; }

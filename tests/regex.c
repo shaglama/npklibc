@@ -64,6 +64,38 @@ static void errors(void)
     }
 }
 
+static void long_text(const char *pattern,int flags,char *s,size_t n,long from,long to)
+{
+    regex_t r;
+    regmatch_t m[3];
+    CHECK(!regcomp(&r,pattern,flags));
+    s[n]=0;
+    CHECK(regexec(&r,s,3,m,0)==(from<0?REG_NOMATCH:0));
+    if (from>=0) CHECK(m[0].rm_so==from && m[0].rm_eo==to);
+    regfree(&r);
+}
+/* Back-reference searches whose states repeat, and misses in long text. */
+static void searches(void)
+{
+    examine("\\(a*\\)*\\1b",0,"aaaaaaaaaaaa",0);
+    examine("\\([a-z]*\\)*-\\1",0,"abcdefghijkl",0);
+    examine("^\\(.*\\)\\1$",0,"abcabcabcabc",0);
+    char *s=malloc(1500001);
+    CHECK(s);
+    for (int i=0;i<1500000;i++) s[i]="abc"[i%3];
+    long_text("\\(.\\)\\1",0,s,1500000,-1,-1);
+    long_text("needle",0,s,1500000,-1,-1);
+    memcpy(s+1400000,"\nXNeeDle",8);
+    long_text("^x(needle|nail)",REG_EXTENDED|REG_ICASE|REG_NEWLINE,s,1500000,1400001,1400008);
+    memset(s,'x',1000);
+    long_text("\\(.*\\)=\\1",0,s,1000,-1,-1);
+    s[700]='=';
+#if defined(__GLIBC__) || defined(NPK)
+    long_text("\\(.*\\)=\\1",0,s,1000,401,1000);
+#endif
+    free(s);
+}
+
 int main(void)
 {
     static const char *patterns[]={
@@ -84,20 +116,47 @@ int main(void)
     examine("^\\(ab\\)\\{2,3\\}$",0,"ababab",0);
     examine("\\([a-z][a-z]*\\) \\1",0,"ABC abc abc",0);
     examine("a+b",0,"aa+a+b",0);
+    /* An optional repetition does not take an empty match. */
+    examine("(a*){1,2}",REG_EXTENDED,"a",0);
+    examine("(a*)*",REG_EXTENDED,"b",0);
+    examine("\\(a*\\)*\\1",0,"aa",0);
     corpus();
     errors();
+    searches();
     regex_t r;
     CHECK(!regcomp(&r,"^([a-z]+)$",REG_EXTENDED|REG_NOSUB));
     CHECK(!regexec(&r,"sample",0,NULL,0) && regexec(&r,"42",0,NULL,0)==REG_NOMATCH);
     regfree(&r);
     CHECK(setlocale(LC_CTYPE,"C.UTF-8"));
     examine("(é+).",REG_EXTENDED,"aéé😀",0);
+    examine("[^a].$",REG_EXTENDED,"aaa😀é",0);
+    examine("x|é",REG_EXTENDED,"abè😀éx",0);
 #ifdef NPK
+    /* One of the other libraries fails each of these. */
+    const struct { const char *p; int flags; const char *s; regoff_t v[4]; } cases[]={
+        {"(a*){0,3}b",REG_EXTENDED,"aab",{0,3,0,2}}, {"((a|b)*c*){2,}$",REG_EXTENDED,"abcab",{0,5,3,5}},
+        {"\\(.\\)\\(.\\).*\\2\\1$",0,"xabcdeba",{1,8,1,2}}, {"(()|a)+b",REG_EXTENDED,"aab",{0,3,1,2}},
+        {"(([a-z]*)*)\\1(a|[b-c]?)x",REG_EXTENDED,"acx",{1,3,1,1}}, {"(a*)*\\1*b",REG_EXTENDED,"aaab",{0,4,0,3}}
+    };
+    for (size_t i=0;i<sizeof cases/sizeof *cases;i++) {
+        regmatch_t v[2];
+        CHECK(!regcomp(&r,cases[i].p,cases[i].flags) && !regexec(&r,cases[i].s,2,v,0));
+        regoff_t got[]={v[0].rm_so,v[0].rm_eo,v[1].rm_so,v[1].rm_eo};
+        if (memcmp(got,cases[i].v,sizeof got)) {
+            fprintf(stderr,"%s: %d,%d %d,%d\n",cases[i].p,(int)got[0],(int)got[1],(int)got[2],(int)got[3]);
+            _Exit(1);
+        }
+        regfree(&r);
+    }
     regmatch_t m[2]={{2,6},{0,0}};
     CHECK(!regcomp(&r,"b+",REG_EXTENDED));
     CHECK(!regexec(&r,"bb\0bbb",1,m,REG_STARTEND) && m[0].rm_so==3 && m[0].rm_eo==6);
     regfree(&r);
     CHECK(regcomp(&r,"\\1",0)==REG_ESUBREG);
+    const struct { const char *p; int error; } bad[]={{"a\\{1a\\}",REG_BADBR},{"a\\{1",REG_EBRACE},{"a\\{",REG_EBRACE},
+        {"a\\{1}",REG_EBRACE},{"a**",REG_BADRPT},{"a\\{2,1\\}",REG_BADBR}};
+    for (size_t i=0;i<sizeof bad/sizeof *bad;i++) CHECK(regcomp(&r,bad[i].p,0)==bad[i].error);
+    CHECK(regcomp(&r,"a{1",REG_EXTENDED)==REG_EBRACE && regcomp(&r,"a{1a}",REG_EXTENDED)==REG_BADBR);
     CHECK(regcomp(&r,"(a{2000}){2000}",REG_EXTENDED)==REG_ESPACE);
     char *hay=malloc(32769);
     CHECK(hay);

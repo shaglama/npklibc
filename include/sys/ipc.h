@@ -1,6 +1,8 @@
 #ifndef NPKLIBC_SYS_IPC_H
 #define NPKLIBC_SYS_IPC_H
 #include <sys/types.h>
+#include <bits/features.h>
+__NPK_BEGIN
 struct ipc_perm {
     key_t __key;
     uid_t uid;
@@ -21,4 +23,5 @@ struct ipc_perm {
 #define IPC_SET 1
 #define IPC_STAT 2
 key_t ftok(const char *, int);
+__NPK_END
 #endif

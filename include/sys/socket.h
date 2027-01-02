@@ -4,6 +4,7 @@
 #include <bits/null.h>
 #include <sys/types.h>
 #include <bits/iovec.h>
+__NPK_BEGIN
 
 typedef unsigned int socklen_t;
 typedef unsigned short sa_family_t;
@@ -71,11 +72,15 @@ struct ucred { pid_t pid; uid_t uid; gid_t gid; };
 #define AF_LOCAL AF_UNIX
 #define AF_INET 2
 #define AF_INET6 10
+#define AF_NETLINK 16
+#define AF_PACKET 17
 #define PF_UNSPEC AF_UNSPEC
 #define PF_UNIX AF_UNIX
 #define PF_LOCAL AF_LOCAL
 #define PF_INET AF_INET
 #define PF_INET6 AF_INET6
+#define PF_NETLINK AF_NETLINK
+#define PF_PACKET AF_PACKET
 
 #define SOCK_STREAM 1
 #define SOCK_DGRAM 2
@@ -89,6 +94,7 @@ struct ucred { pid_t pid; uid_t uid; gid_t gid; };
 #define SHUT_WR 1
 #define SHUT_RDWR 2
 
+#define SOL_IP 0
 #define SOL_SOCKET 1
 #define SO_DEBUG 1
 #define SO_REUSEADDR 2
@@ -109,6 +115,7 @@ struct ucred { pid_t pid; uid_t uid; gid_t gid; };
 #define SO_SNDLOWAT 19
 #define SO_RCVTIMEO 20
 #define SO_SNDTIMEO 21
+#define SO_BINDTODEVICE 25
 #define SO_TIMESTAMP 29
 #define SCM_TIMESTAMP SO_TIMESTAMP
 #define SO_ACCEPTCONN 30
@@ -125,10 +132,12 @@ struct ucred { pid_t pid; uid_t uid; gid_t gid; };
 #define MSG_DONTWAIT 64
 #define MSG_EOR 128
 #define MSG_WAITALL 256
+#define MSG_CONFIRM 2048
 #define MSG_ERRQUEUE 8192
 #define MSG_NOSIGNAL 16384
 #define MSG_MORE 32768
 #define MSG_WAITFORONE 65536
+#define MSG_FASTOPEN 0x20000000
 #define MSG_CMSG_CLOEXEC 0x40000000
 
 int socket(int, int, int);
@@ -136,18 +145,18 @@ int socketpair(int, int, int, int [2]);
 int bind(int, const struct sockaddr *, socklen_t);
 int listen(int, int);
 int connect(int, const struct sockaddr *, socklen_t);
-int accept(int, struct sockaddr *restrict, socklen_t *restrict);
+int accept(int, struct sockaddr *__restrict, socklen_t *__restrict);
 #if __NPK_GNU || __NPK_POSIX(202405L) || __NPK_XOPEN(800)
-int accept4(int, struct sockaddr *restrict, socklen_t *restrict, int);
+int accept4(int, struct sockaddr *__restrict, socklen_t *__restrict, int);
 #endif
-int getsockname(int, struct sockaddr *restrict, socklen_t *restrict);
-int getpeername(int, struct sockaddr *restrict, socklen_t *restrict);
-int getsockopt(int, int, int, void *restrict, socklen_t *restrict);
+int getsockname(int, struct sockaddr *__restrict, socklen_t *__restrict);
+int getpeername(int, struct sockaddr *__restrict, socklen_t *__restrict);
+int getsockopt(int, int, int, void *__restrict, socklen_t *__restrict);
 int setsockopt(int, int, int, const void *, socklen_t);
 ssize_t send(int, const void *, size_t, int);
 ssize_t recv(int, void *, size_t, int);
 ssize_t sendto(int, const void *, size_t, int, const struct sockaddr *, socklen_t);
-ssize_t recvfrom(int, void *restrict, size_t, int, struct sockaddr *restrict, socklen_t *restrict);
+ssize_t recvfrom(int, void *__restrict, size_t, int, struct sockaddr *__restrict, socklen_t *__restrict);
 ssize_t sendmsg(int, const struct msghdr *, int);
 ssize_t recvmsg(int, struct msghdr *, int);
 #if __NPK_GNU
@@ -156,4 +165,5 @@ int recvmmsg(int, struct mmsghdr *, unsigned int, int, struct timespec *);
 #endif
 int shutdown(int, int);
 int sockatmark(int);
+__NPK_END
 #endif

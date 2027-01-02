@@ -79,11 +79,31 @@ def cases(bits, bias, count):
             for e in (-bias-bits, 1-bias-bits, 2-bias-bits, 1-bias, -1, 1, bias, bias+1):
                 v = num(e if name=="exp2" else e*0.6931471805599453)
                 for i in (-2,-1,0,1,2): add(v+i)
+            # Normal results whose correction terms can be subnormal.
+            for _ in range(24): add(num(-rng.uniform(0.94,1)*bias*(1 if name=="exp2" else 0.6931471805599453)))
         if name in ("sin","cos","tan"):
             for j in (0,1,2,12,bits,bias//2,bias):
                 for i in range(-4,5):
                     add(halfpi+j*unit+i)
                     add(-(halfpi+j*unit+i))
+        if name in ("asin","acos"):
+            # The linear term of acos matters far below the point where
+            # asin(x) rounds to x. Next to 1 the result is a small root.
+            for e in range(25,66):
+                for m in (0,unit//3,unit-1,rng.randrange(unit)):
+                    for sign in (1,-1): add(sign*(one-e*unit+m))
+            for k in (*range(1,40),*(rng.randrange(1<<j,2<<j) for j in range(5,bits-1))):
+                add(one-k)
+                add(k-one)
+        if name=="hypot":
+            # Exact lengths, whole and subnormal, stay exact in every mode.
+            for a,b in ((5,12),(8,15),(7,24),(20,21),(9,40)):
+                for e in (0,1,-9,bias-7):
+                    add(num(a)+e*unit,num(b)+e*unit)
+                for k in (1,3,2**9): add(k*a,k*b)
+            for _ in range(24):
+                m,n = rng.randrange(2,1<<(bits//2-1)),rng.randrange(1,1<<(bits//2-1))
+                if m!=n: add(num(abs(m*m-n*n)),num(2*m*n))
         if name=="atan2":
             # A small vertical coordinate still moves the angle away
             # from pi on the negative horizontal axis.
@@ -101,28 +121,53 @@ def cases(bits, bias, count):
                     add(a,-one-e*unit)
                 for k in (1-bias-bits, 2-bias-bits, bias, bias+1):
                     add(a,num(k))
+            # Large powers of a base near 1, and the limits on y.
+            for e in range(3,31):
+                a = num(1+rng.uniform(-1,1)*min(0.5,90/2**e))
+                for y in (2.0**e,-2.0**e*rng.uniform(1,2)): add(a,num(y))
+                add(a,num(2.0**e)-1)
+            for x,y in ((3,20),(1.5,11),(7,-9)): add(num(x),num(y))
+        if name in ("sin","cos","tan") and bits<64:
+            # Close to multiples of pi/2, and across the short reduction.
+            for j in range(count):
+                add(num(rng.randrange(1,1<<20)*1.5707963267948966)*(-1)**j)
+                add(num(rng.uniform(-2.0**20,2.0**20)))
         if bits==53:
             # Either side of the short kernels and grid cell edges.
             bounds = {"exp":[2.0**-45,700], "exp2":[2.0**-45,700],
                       "log":[0.75,1.5,2.0,2.0**-1022],
-                      "sin":[2.0**-25,0.7853981633974483],
-                      "cos":[2.0**-25,0.7853981633974483],
-                      "tan":[2.0**-25,0.7853981633974483],
-                      "asin":[0.875], "acos":[0.875], "cbrt":[0.5,2,4,8]}
+                      "sin":[2.0**-25,0.7853981633974483,2.0**20],
+                      "cos":[2.0**-25,0.7853981633974483,2.0**20],
+                      "tan":[2.0**-25,0.7853981633974483,2.0**20],
+                      "log2":[0.75,1.5,2.0**-1022,2.0**1023], "log10":[0.75,1.5,1e22],
+                      "log1p":[2.0**-54,2.0**-8,0.5,1,2.0**53,2.0**960],
+                      "expm1":[2.0**-54,0.6931471805599453/256,1,37,100,700],
+                      "asin":[0.0625,0.875], "acos":[0.875], "atan":[0.0625,16,2.0**-100], "cbrt":[0.5,2,4,8]}
+            # Two-step errors of the earlier kernels, next to zero or pi/4.
+            for a,b in {"asin":[("0x1.1c2224f8c7p-7","0")], "atan":[("0x1.0573a0c720d7dp-7","0")],
+                        "tan":[("0x1.8f740f47a004ep-1","0")], "atan2":[("0x1.1a132adcf4fdap-7","0x1.fffd35362b94ep-1")]}.get(name,[]):
+                add(num(float.fromhex(a)),num(float.fromhex(b)))
             for a in bounds.get(name,[]):
                 for j in (-1,0,1):
                     add(num(a)+j)
-                    if name!="log": add(-num(a)+j)
+                    if name not in ("log","log2","log10") and (name!="log1p" or a<1): add(-num(a)+j)
             for j in range(count):
                 a = rng.uniform(-0.785,0.785)
                 if name in ("exp","exp2"):
                     add(num(a*880))
+                elif name=="expm1":
+                    add(num(a*880))
+                    add(num(a/64))
                 elif name in ("sin","cos","tan","asin","acos","atan"):
                     add(num(a))
+                    add(num(a/32))
                 elif name in ("pow","atan2","hypot"):
                     add(num(1+a),num(rng.uniform(-8,8)))
-                elif name in ("log","cbrt"):
+                elif name in ("log","log2","log10","cbrt"):
                     add(num(1+a))
+                elif name=="log1p":
+                    add(num(a))
+                    add(num(a/64))
         for j in range(count):
             x = rng.randint(1,biggest)
             if j%2: x = rng.randint(one-6*unit,one+3*unit)
@@ -200,8 +245,10 @@ def check(path, library, count=64):
         for k,r in worst.items():
             steps = "class" if r[0] == float("inf") else r[0]
             w.writerow((*k,counts[k],steps,*r[1:]))
-    bad = [(k,v) for k,v in worst.items() if v[0]>1]
-    print(f"{path} vs MPFR, {len(rows)} results, {len(bad)} groups above one step",flush=True)
+    # Lengths are correctly rounded except by the short binary64 kernel.
+    bad = [(k,v) for k,v in worst.items()
+           if v[0]>(k[0]!="hypot" or k[1:]==("d","nearest") or library!="npklibc")]
+    print(f"{path} vs MPFR, {len(rows)} results, {len(bad)} groups outside bounds",flush=True)
     if library=="npklibc" and bad:
         for k,v in bad[:12]: print(*k,*v,flush=True)
         raise SystemExit(f"{path} outside MPFR bound")

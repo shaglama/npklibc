@@ -22,11 +22,11 @@ define { i64, i64 } @ldiv(i64 %n, i64 %d) "split-stack" {
 
 ; Nitpick chooses addresses and maintains search / sort state. Only these
 ; two indirect calls use the foreign comparator's calling convention.
-define void @qsort(ptr %base, i64 %n, i64 %width, ptr %compare) "split-stack" {
+define void @qsort_r(ptr %base, i64 %n, i64 %width, ptr %compare, ptr %arg) "split-stack" {
 entry:
-  %state = alloca [7 x i64]
+  %state = alloca [203 x i64]
   %right = getelementptr i64, ptr %state, i64 1
-  %phase = getelementptr i64, ptr %state, i64 6
+  %phase = getelementptr i64, ptr %state, i64 2
   store i64 0, ptr %phase
   br label %step
 step:
@@ -37,9 +37,15 @@ step:
 ask:
   %a = load ptr, ptr %state
   %b = load ptr, ptr %right
-  %order = call i32 %compare(ptr %a, ptr %b)
+  %order = call i32 %compare(ptr %a, ptr %b, ptr %arg)
   br label %step
 finish:
+  ret void
+}
+
+; A two-argument comparator ignores the extra register, as in the SysV ABI.
+define void @qsort(ptr %base, i64 %n, i64 %width, ptr %compare) "split-stack" {
+  tail call void @qsort_r(ptr %base, i64 %n, i64 %width, ptr %compare, ptr null)
   ret void
 }
 
@@ -62,4 +68,36 @@ ask:
   br label %step
 finish:
   ret ptr %a
+}
+
+; The 48-bit sequence. Every state is exact in a double.
+define double @erand48(ptr %x) "split-stack" {
+  %n = call i64 @__npk_step48(ptr %x)
+  %d = uitofp i64 %n to double
+  %r = fmul double %d, 0x3CF0000000000000
+  ret double %r
+}
+define i64 @nrand48(ptr %x) "split-stack" {
+  %n = call i64 @__npk_step48(ptr %x)
+  %r = lshr i64 %n, 17
+  ret i64 %r
+}
+define i64 @jrand48(ptr %x) "split-stack" {
+  %n = call i64 @__npk_step48(ptr %x)
+  %high = lshr i64 %n, 16
+  %word = trunc i64 %high to i32
+  %r = sext i32 %word to i64
+  ret i64 %r
+}
+define double @drand48() "split-stack" {
+  %r = tail call double @erand48(ptr null)
+  ret double %r
+}
+define i64 @lrand48() "split-stack" {
+  %r = tail call i64 @nrand48(ptr null)
+  ret i64 %r
+}
+define i64 @mrand48() "split-stack" {
+  %r = tail call i64 @jrand48(ptr null)
+  ret i64 %r
 }

@@ -15,24 +15,32 @@ import file_programs
 import floating
 import trans_oracle
 import advanced
+import bessel
 import locale_checks
 import wide_checks
 import lua_checks
 import tls_checks
 import pie_checks
 import loader_checks
+import loader_edges
 import binding_checks
 import module_checks
 import unix_checks
 import ipc_checks
 import shell_checks
 import profile_checks
+import install_checks
 import release_checks
 import abi_feasibility
 import thread_checks
 import network_checks
 import message_checks
 import resolver_checks
+import names_checks
+import rule_checks
+import cxx_checks
+import own_names
+import header_checks
 import sqlite_checks
 from cc import compile_c, LOCAL, WARNINGS
 
@@ -43,12 +51,14 @@ posix_close posix_devctl mknod mknodat prlimit prlimit64 sigqueue sockatmark
 if_nametoindex if_indextoname if_nameindex if_freenameindex
 ftok msgget msgsnd msgrcv msgctl semget semop semtimedop semctl __npk_semctl shmget shmat shmdt shmctl
 insque remque lfind lsearch hcreate hdestroy hsearch tsearch tfind tdelete twalk tdestroy
-openlog syslog vsyslog closelog setlogmask fmtmsg strfmon strfmon_l
-gettext dgettext dcgettext ngettext dngettext dcngettext textdomain bindtextdomain bind_textdomain_codeset
+openlog syslog vsyslog closelog setlogmask __npk_log_time __npk_log_path __npk_console_path fmtmsg strfmon strfmon_l
+gettext dgettext dcgettext ngettext dngettext dcngettext gettext_l dgettext_l dcgettext_l ngettext_l dngettext_l dcngettext_l textdomain bindtextdomain bind_textdomain_codeset
 catopen catgets catclose setutxent endutxent getutxent getutxid getutxline pututxline
 getprotobyname getprotobynumber getprotoent setprotoent endprotoent __npk_proto_path
 getnetbyname getnetbyaddr getnetent setnetent endnetent __npk_net_path
 dladdr dlinfo optreset
+j0 j1 jn y0 y1 yn signgam sincos sincosf sincosl
+bcmp bcopy bzero index rindex isascii toascii usleep ualarm setpgrp
 posix_spawn_file_actions_addchdir posix_spawn_file_actions_addfchdir
 posix_spawn_file_actions_addchdir_np posix_spawn_file_actions_addfchdir_np
 open64 openat64 creat64 stat64 lstat64 fstat64 fstatat64 lseek64 truncate64 ftruncate64 lockf64
@@ -64,11 +74,12 @@ scandir alphasort ftw nftw getopt_long getopt_long_only
 ioctl __npk_ioctl mremap __npk_mremap utime utimes
 getpwuid_r getpwuid getpwnam_r getpwnam setpwent endpwent getpwent_r getpwent fgetpwent_r fgetpwent putpwent
 getgrgid_r getgrgid getgrnam_r getgrnam setgrent endgrent getgrent_r getgrent fgetgrent_r fgetgrent putgrent
-__npk_passwd_path __npk_group_path getgrouplist setgroups initgroups
+__npk_passwd_path __npk_group_path __npk_account_hook getgrouplist setgroups initgroups
 iconv_open iconv iconv_close
 regcomp regexec regerror regfree wordexp wordfree
 getaddrinfo freeaddrinfo getnameinfo gai_strerror __npk_dbpaths
 gethostbyname gethostbyname2 gethostbyaddr __h_errno_location hstrerror getservbyname getservbyport
+sethostent gethostent endhostent setservent getservent endservent
 pread pwrite readv writev preadv pwritev preadv2 pwritev2 pread64 pwrite64 preadv64 pwritev64 preadv64v2 pwritev64v2
 sendmsg recvmsg sendmmsg recvmmsg
 htons ntohs htonl ntohl in6addr_any in6addr_loopback inet_pton inet_ntop
@@ -113,8 +124,8 @@ pthread_attr_getstacksize pthread_attr_setstacksize pthread_attr_getguardsize pt
 pthread_attr_getscope pthread_attr_setscope pthread_attr_getdetachstate pthread_attr_setdetachstate
 pthread_attr_getinheritsched pthread_attr_setinheritsched pthread_attr_getschedparam pthread_attr_setschedparam
 pthread_attr_getschedpolicy pthread_attr_setschedpolicy
-__npk_launch __npk_start __npk_end
-__stack_chk_fail __stack_chk_fail_local __cxa_thread_atexit __cxa_thread_atexit_impl
+__npk_launch __npk_start __npk_end __npk_vfork __npk_vfork_child
+__stack_chk_fail __stack_chk_fail_local __cxa_atexit __cxa_thread_atexit __cxa_thread_atexit_impl
 dlopen dlsym dlclose dlerror __npk_dl_pin
 __tls_get_addr __npk_lifecycle __npk_tls_init __npk_tls_create __npk_tls_release __npk_tls_dtors
 flockfile ftrylockfile funlockfile getc_unlocked getchar_unlocked putc_unlocked putchar_unlocked
@@ -136,7 +147,7 @@ wcpcpy wcscpy wcpncpy wcsncpy wcsncat wcscat wcsncmp wcscmp wcscoll wcscoll_l
 wcsxfrm wcsxfrm_l wcschrnul wcschr wcsrchr wcsspn wcscspn wcspbrk wcstok wcsstr wcswcs
 btowc wctob mbsinit mbrlen mbrtowc wcrtomb mbrtoc8 mbrtoc16 mbrtoc32 c8rtomb c16rtomb c32rtomb
 mblen mbtowc wctomb mbstowcs wcstombs mbsrtowcs wcsrtombs mbsnrtowcs wcsnrtombs
-setlocale localeconv __npk_mb_cur_max newlocale duplocale freelocale uselocale
+setlocale localeconv __npk_mb_cur_max newlocale duplocale freelocale uselocale getlocalename_l __npk_locale_name
 nl_langinfo nl_langinfo_l strcoll strxfrm strcoll_l strxfrm_l strerror_l
 strcasecmp_l strncasecmp_l strftime_l strptime_l
 strtol_l strtoul_l strtoll_l strtoull_l strtof_l strtod_l strtold_l
@@ -195,6 +206,16 @@ open openat fcntl __npk_openat creat __npk_fcntl lseek dup dup2 dup3 pipe pipe2 
 tolower toupper read write close mmap mprotect munmap _exit _Exit __errno_location
 """.split()
 PUBLIC.extend("""
+a64l l64a drand48 erand48 lrand48 nrand48 mrand48 jrand48 srand48 seed48 lcong48 random srandom initstate setstate
+rand_r qsort_r reallocarray getsubopt secure_getenv memmem strlcpy strlcat wcslcpy wcslcat
+_Fork fexecve getentropy gethostid getresuid getresgid setresuid setresgid setreuid setregid tcgetwinsize tcsetwinsize
+posix_getdents readdir_r psiginfo sig2str str2sig
+posix_spawnattr_getschedparam posix_spawnattr_getschedpolicy posix_spawnattr_setschedparam posix_spawnattr_setschedpolicy
+timer_create timer_delete timer_gettime timer_settime timer_getoverrun clock_settime clock_getcpuclockid pthread_getcpuclockid
+daylight timezone tzname getdate getdate_err
+__npk_format_locale __npk_identity_change __npk_identity_signal
+""".split())
+PUBLIC.extend("""
 fegetround fesetround __npk_rounds feclearexcept fetestexcept feraiseexcept fesetexcept fetestexceptflag fegetexceptflag
 fesetexceptflag fegetenv feholdexcept fesetenv feupdateenv
 """.split())
@@ -222,12 +243,14 @@ def output(*cmd):
 
 
 def symbols(path, flag):
-    return [line.split()[0] for line in output("nm", "-P", "-g", flag, path).splitlines()
-            if line and not line.endswith(":")]
+    """Skip the private twins. tests/own_names.py checks them."""
+    names = [line.split()[0] for line in output("nm", "-P", "-g", flag, path).splitlines()
+             if line and not line.endswith(":")]
+    return [name for name in names if not name.startswith(own_names.PREFIX)]
 
 
 def artifacts(root):
-    startup = ["__dso_handle", "__npk_fini", "__npk_vdso", "_start", "environ", "getpagesize"]
+    startup = ["__dso_handle", "__npk_fini", "__npk_secure", "__npk_signal_frame", "__npk_vdso", "_start", "environ", "getpagesize"]
     for archive, entry, extra in (("libc.a", "crt1.o", []), ("libc-pie.a", "rcrt1.o", ["__npk_relocate"])):
         exported = symbols(root / archive, "--defined-only")
         require(sorted(exported) == sorted(PUBLIC + FLOOR + extra), f"{root / archive} unexpected exports")
@@ -247,7 +270,8 @@ def artifacts(root):
         if unit in ("core", "io", "net"):
             allowed.add("pthread_testcancel")
         if unit == "core":
-            allowed.update(["__npk_mb_cur_max", "pthread_exit"])
+            allowed.update(["__npk_mb_cur_max", "pthread_exit", "__npk_vfork", "__npk_format_locale", "__npk_locale_name", "__npk_log_time",
+                            "__npk_secure", "__npk_signal_frame", "setgroups"])
         if unit == "advanced":
             allowed.update(name+s for name in ("hypot","atan2") for s in ("f","","l"))
         if unit == "io":
@@ -255,9 +279,10 @@ def artifacts(root):
         if unit in ("core", "language"):
             allowed.add("environ")
         if unit == "pthreads":
-            allowed.update(["environ", "__npk_launch", "__npk_end", "exit", "__npk_fork_snapshot", "__npk_tcache_flush"])
+            allowed.update(["environ", "__npk_launch", "__npk_end", "exit", "__npk_fork_snapshot", "__npk_tcache_flush",
+                            "__npk_identity_change", "__npk_identity_signal", "__npk_account_hook"])
         if unit == "thread_entry":
-            allowed.add("__npk_start")
+            allowed.update(["__npk_start", "__npk_vfork_child"])
         if unit == "finish":
             allowed.update(["__npk_dl_pin", "_Exit", "fflush", "__npk_tls_dtors", "__npk_fini"])
         require(set(refs) <= allowed, f"{unit} unexpected calls {refs}")
@@ -272,7 +297,9 @@ def artifacts(root):
         relocs = output("readelf", "-rW", obj)
         for line in relocs.splitlines():
             fields = line.split()
-            if len(fields) >= 5 and fields[2].startswith("R_X86_64_"):
+            if line.startswith("Relocation section"):
+                legacy = ".text.bzero'" in line or ".text.bcopy'" in line  # these call memset and memmove
+            elif len(fields) >= 5 and fields[2].startswith("R_X86_64_") and not legacy:
                 require(fields[4] not in PUBLIC, f"recursive libc relocation in {unit}: {line}")
         # Baseline x86-64 fallback functions must never contain AVX/AVX2/BMI2/SSE4 instructions.
         asm = output("objdump", "-d", obj)
@@ -383,6 +410,10 @@ def termination(root):
         for mode, status, expected in (("q", 40, b"AB"), ("i", 41, b""),
                                        ("e", 43, b"BA"), ("m", 44, b"CBA")):
             require(run(path, mode, status=status) == expected, f"{path} {mode} handler order")
+        many = "".join("A" if i % 255 else "B" for i in range(699, 0, -1)).encode()
+        if lib != "musl":  # musl has room for 32 quick exit handlers
+            require(run(path, "l", status=45) == many + b"A", f"{path} many exit handlers")
+            require(run(path, "L", status=46) == many[:-1] + b"AB", f"{path} many quick exit handlers")
         run(path, "a", status=-6)
         p = subprocess.run([path, "f"], capture_output=True, timeout=5)
         require(p.returncode == -6 and not p.stdout and
@@ -390,7 +421,6 @@ def termination(root):
                 f"wrong assertion outcome {p}")
         if lib == "npklibc":
             require(run(path, "r", status=42) == b"RA", "recursive exit")
-            require(run(path, "l", status=45) == b"A" * 64, "exit handler capacity")
             p = subprocess.run([path, "a"], preexec_fn=inhibit_abort, capture_output=True, timeout=5)
             require(p.returncode == -signal.SIGABRT and not p.stdout, "blocked or ignored abort")
     compile_c("tests/finish.c", root / "disabled", "npklibc", root.name, flags=["-DNDEBUG"])
@@ -551,6 +581,10 @@ def resolver(root):
     resolver_checks.exercise(root, executable, run)
 
 
+def names(root):
+    names_checks.exercise(root, executable)
+
+
 def messages(root):
     message_checks.exercise(root, executable, run)
 
@@ -584,6 +618,10 @@ def loader(root):
     loader_checks.exercise(root)
 
 
+def edges(root):
+    loader_edges.exercise(root)
+
+
 def pie(root):
     pie_checks.exercise(root)
 
@@ -603,6 +641,15 @@ def system(root):
 
 def shell(root):
     shell_checks.exercise(root, executable)
+
+
+def headers(root):
+    if root.name == "O0":
+        header_checks.exercise(root)
+
+
+def rules(root):
+    rule_checks.exercise(root)
 
 
 def perf_guards(root):
@@ -651,6 +698,10 @@ def release(root):
     release_checks.exercise(root, executable)
 
 
+def packaging(root):
+    install_checks.exercise(root)
+
+
 def feasibility(root):
     abi_feasibility.exercise(root)
 
@@ -658,6 +709,6 @@ def feasibility(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, perf_guards, release, feasibility, profiles, shell, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, pie, differential, sqlite, resolver, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, headers, cxx_checks.exercise, own_names.exercise, rules, perf_guards, release, packaging, feasibility, profiles, shell, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, edges, pie, differential, sqlite, resolver, names, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, bessel.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

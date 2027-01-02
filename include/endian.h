@@ -2,11 +2,12 @@
 #define NPKLIBC_ENDIAN_H
 #include <bits/features.h>
 #include <stdint.h>
+__NPK_BEGIN
 
 #define LITTLE_ENDIAN 1234
 #define BIG_ENDIAN 4321
 #define BYTE_ORDER LITTLE_ENDIAN
-#if __NPK_GNU || __NPK_BSD
+#if __NPK_GNU || __NPK_DEFAULT
 #define PDP_ENDIAN 3412
 #define __LITTLE_ENDIAN 1234
 #define __BIG_ENDIAN 4321
@@ -51,4 +52,5 @@ uint64_t le64toh(uint64_t);
 #define le32toh(x) ((uint32_t)(x))
 #define htole64(x) ((uint64_t)(x))
 #define le64toh(x) ((uint64_t)(x))
+__NPK_END
 #endif

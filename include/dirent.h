@@ -2,6 +2,7 @@
 #define NPKLIBC_DIRENT_H
 #include <bits/features.h>
 #include <sys/types.h>
+__NPK_BEGIN
 typedef struct __npk_dir DIR;
 struct dirent {
     ino_t d_ino;
@@ -18,9 +19,26 @@ struct dirent {
 #define DT_REG 8
 #define DT_LNK 10
 #define DT_SOCK 12
+/* Linux reports these as regular files, so the values never appear. */
+#define DT_MQ 64
+#define DT_SEM 65
+#define DT_SHM 66
+#define DT_TMO 67
+#if __NPK_GNU || __NPK_POSIX(202405L)
+#include <bits/reclen.h>
+struct posix_dent {
+    ino_t d_ino;
+    off_t d_off;
+    reclen_t d_reclen;
+    unsigned char d_type;
+    char d_name[];
+};
+ssize_t posix_getdents(int, void *, size_t, int);
+#endif
 DIR *opendir(const char *);
 DIR *fdopendir(int);
 struct dirent *readdir(DIR *);
+int readdir_r(DIR *__restrict, struct dirent *__restrict, struct dirent **__restrict);
 int closedir(DIR *);
 int dirfd(DIR *);
 void rewinddir(DIR *);
@@ -46,4 +64,5 @@ int alphasort64(const struct dirent64 **, const struct dirent64 **);
 int versionsort64(const struct dirent64 **, const struct dirent64 **);
 #endif
 #endif
+__NPK_END
 #endif

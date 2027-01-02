@@ -13,10 +13,13 @@ int main(int argc, char **argv)
     switch (argv[1][0]) {
         case 'a': abort();
         case 'l':
-            for (int i = 1; i < 64; i++) if (atexit(a)) return 7;
-            for (int i = 2; i < 64; i++) if (at_quick_exit(b)) return 8;
-            if (!atexit(b) || !at_quick_exit(b)) return 9;
+            /* No fixed limit. The list grows past its static part twice. */
+            for (int i = 1; i < 700; i++) if (atexit(i % 255 ? a : b)) return 7;
+            for (int i = 2; i < 700; i++) if (at_quick_exit(b)) return 8;
             return 45;
+        case 'L':
+            for (int i = 2; i < 700; i++) if (at_quick_exit(i % 255 ? a : b)) return 8;
+            quick_exit(46);
         case 'f': assert(argc == 0); return 5;
         case 'q': quick_exit(40);
         case 'i': _Exit(41);

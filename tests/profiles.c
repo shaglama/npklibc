@@ -164,14 +164,14 @@ int strptime_l, strtol_l, strtoul_l, strtoll_l, strtoull_l, strtof_l, strtod_l, 
 #ifdef NL_LOCALE_NAME
 #error GNU locale names leaked
 #endif
-int clearenv, getpagesize, putenv, mkostemp;
+int clearenv, getpagesize, putenv;
 #if _POSIX_C_SOURCE >= 202405L
 _Static_assert(sizeof(&asprintf) && sizeof(&vasprintf) && sizeof(&pipe2) && sizeof(&dup3) &&
-               sizeof(&strchrnul) && sizeof(&ptsname_r),
+               sizeof(&strchrnul) && sizeof(&ptsname_r) && sizeof(&mkostemp),
                "POSIX 2024 extensions");
 _Static_assert(MAP_ANONYMOUS == 32, "POSIX 2024 anonymous mappings");
 #else
-int asprintf, vasprintf, pipe2, dup3, strchrnul, ptsname_r;
+int asprintf, vasprintf, pipe2, dup3, strchrnul, ptsname_r, mkostemp;
 #ifdef MAP_ANONYMOUS
 #error anonymous mapping leaked
 #endif
@@ -197,7 +197,7 @@ int flockfile, ftrylockfile, funlockfile, getc_unlocked, getchar_unlocked, putc_
 int open_wmemstream, wcsftime_l;
 int mbsnrtowcs, wcsnrtombs, wcsdup, wcsnlen, wcpcpy, wcpncpy, wcscasecmp, wcsncasecmp;
 int iswalpha_l, wctype_l, towlower_l, towctrans_l, wcscoll_l, wcsxfrm_l;
-int locale_t, newlocale, duplocale, freelocale, uselocale, nl_langinfo_l;
+int locale_t, newlocale, duplocale, freelocale, uselocale, nl_langinfo_l, getlocalename_l;
 int strcoll_l, strxfrm_l, strcasecmp_l, strncasecmp_l, strerror_l, strftime_l, isalpha_l, toupper_l;
 #if defined(LC_ALL_MASK) || defined(LC_MESSAGES) || defined(LC_GLOBAL_LOCALE)
 #error POSIX locale names leaked

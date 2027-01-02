@@ -2,6 +2,7 @@
 #define NPKLIBC_NETDB_H
 #include <bits/features.h>
 #include <netinet/in.h>
+__NPK_BEGIN
 
 struct hostent {
     char *h_name;
@@ -26,8 +27,14 @@ struct netent {
     int n_addrtype;
     uint32_t n_net;
 };
+struct hostent *gethostent(void);
+void sethostent(int);
+void endhostent(void);
 struct servent *getservbyname(const char *, const char *);
 struct servent *getservbyport(int, const char *);
+struct servent *getservent(void);
+void setservent(int);
+void endservent(void);
 struct protoent *getprotobyname(const char *);
 struct protoent *getprotobynumber(int);
 struct protoent *getprotoent(void);
@@ -39,7 +46,7 @@ struct netent *getnetent(void);
 void setnetent(int);
 void endnetent(void);
 
-#if __NPK_BSD
+#if __NPK_DEFAULT
 #define h_addr h_addr_list[0]
 #define HOST_NOT_FOUND 1
 #define TRY_AGAIN 2
@@ -76,6 +83,7 @@ struct addrinfo {
 #define NI_NOFQDN 4
 #define NI_NAMEREQD 8
 #define NI_DGRAM 16
+#define NI_NUMERICSCOPE 256
 #define EAI_BADFLAGS (-1)
 #define EAI_NONAME (-2)
 #define EAI_AGAIN (-3)
@@ -90,11 +98,12 @@ struct addrinfo {
 #define EAI_NODATA (-5)
 #define EAI_ADDRFAMILY (-9)
 #endif
-int getaddrinfo(const char *restrict, const char *restrict, const struct addrinfo *restrict,
-                struct addrinfo **restrict);
+int getaddrinfo(const char *__restrict, const char *__restrict, const struct addrinfo *__restrict,
+                struct addrinfo **__restrict);
 void freeaddrinfo(struct addrinfo *);
 const char *gai_strerror(int);
-int getnameinfo(const struct sockaddr *restrict, socklen_t, char *restrict, socklen_t,
-                char *restrict, socklen_t, int);
+int getnameinfo(const struct sockaddr *__restrict, socklen_t, char *__restrict, socklen_t,
+                char *__restrict, socklen_t, int);
 #endif
+__NPK_END
 #endif

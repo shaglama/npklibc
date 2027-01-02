@@ -1,5 +1,9 @@
 #ifndef NPKLIBC_STDBIT_H
 #define NPKLIBC_STDBIT_H
+#include <bits/features.h>
+#include <bits/size_t.h>
+#include <stdint.h>
+__NPK_BEGIN
 
 #define __STDC_VERSION_STDBIT_H__ 202311L
 #define __STDC_ENDIAN_LITTLE__ 1234
@@ -66,11 +70,11 @@ unsigned int stdc_count_ones_ui(unsigned int);
 unsigned int stdc_count_ones_ul(unsigned long);
 unsigned int stdc_count_ones_ull(unsigned long long);
 
-_Bool stdc_has_single_bit_uc(unsigned char);
-_Bool stdc_has_single_bit_us(unsigned short);
-_Bool stdc_has_single_bit_ui(unsigned int);
-_Bool stdc_has_single_bit_ul(unsigned long);
-_Bool stdc_has_single_bit_ull(unsigned long long);
+__NPK_BOOL stdc_has_single_bit_uc(unsigned char);
+__NPK_BOOL stdc_has_single_bit_us(unsigned short);
+__NPK_BOOL stdc_has_single_bit_ui(unsigned int);
+__NPK_BOOL stdc_has_single_bit_ul(unsigned long);
+__NPK_BOOL stdc_has_single_bit_ull(unsigned long long);
 
 unsigned int stdc_bit_width_uc(unsigned char);
 unsigned int stdc_bit_width_us(unsigned short);
@@ -90,6 +94,8 @@ unsigned int stdc_bit_ceil_ui(unsigned int);
 unsigned long stdc_bit_ceil_ul(unsigned long);
 unsigned long long stdc_bit_ceil_ull(unsigned long long);
 
+/* The type-generic forms need C. C++ callers name the typed functions. */
+#ifndef __cplusplus
 #define __NPK_STDBIT(fn, x) \
     _Generic((x), \
         unsigned char: fn##_uc, \
@@ -113,4 +119,6 @@ unsigned long long stdc_bit_ceil_ull(unsigned long long);
 #define stdc_bit_floor(x) __NPK_STDBIT(stdc_bit_floor, (x))
 #define stdc_bit_ceil(x) __NPK_STDBIT(stdc_bit_ceil, (x))
 
+#endif
+__NPK_END
 #endif

@@ -68,7 +68,7 @@ def exercise(root, executable, run, suite=False):
     callers = [("npklibc","npkcee")] if suite else [
         ("npklibc","gcc"), ("npklibc","clang"), ("glibc","gcc"), ("musl","gcc")]
     for lib,cc in callers:
-        names = ["inet","inet_legacy","sockets","events","net_cancel"]
+        names = ["inet","inet_legacy","sockets","events","net_cancel","net_names"]
         for name in names:
             path = root/f"{name}-{lib}-{cc}"
             flags = ["-DNPK"] if lib=="npklibc" else ["-pthread"]

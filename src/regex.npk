@@ -1,5 +1,7 @@
 // Compile BRE and ERE to relative branches. A group is a contiguous
 // instruction range, so bounded repetitions can copy it without fixups.
+// Program flags: 1..8 as in C, 16 UTF-8, 32 back-references, 64 a set of
+// possible first bytes after the last instruction, 256 << k reference to k.
 mod:regex;
 use "./netdb.npk".*;
 use "./match.npk".*;
@@ -21,6 +23,8 @@ fixed int64:JUMP = -7i64;
 fixed int64:ACCEPT = -8i64;
 fixed int64:REF = -9i64;
 fixed int64:LOOP = -10i64;
+// An end offset while a group's optional iteration is open.
+fixed int64:OPTIONAL = -2i64;
 
 func:room = bool(Program->:p, Builder->:b, int64:need, Heap->:h) never fails {
     if (need <= b.capacity) { pass true; }
@@ -53,6 +57,15 @@ func:include_byte = NIL(wild Op->:node, int64:c, int64:flags) never fails {
     pass NIL;
 };
 
+// One end of a range, or -1 for a collating element of several bytes.
+func:element = int64(wild uint8->:s, int64->:at) never fails {
+    int64:i = <-at;
+    bool:single = raw single_element(s,i);
+    if (!single && s[i] == 91u8 && (s[i+1i64] == 46u8 || s[i+1i64] == 61u8)) { pass -1i64; }
+    (<-at) = i+(is (single) : 5i64 : 1i64);
+    pass s[i+(is (single) : 2i64 : 0i64)] => int64;
+};
+
 func:brackets = int32(Program->:p, Builder->:b, wild uint8->:s) never fails {
     drop emit(p,CLASS,0i64);
     wild Op->:node = #wild_ptr<Op>(p.code+(p.count-1i64)*#size_of<Op>());
@@ -77,15 +90,14 @@ func:brackets = int32(Program->:p, Builder->:b, wild uint8->:s) never fails {
             i = i+2i64;
             continue;
         }
-        if (s[i] == 91u8 && (s[i+1i64] == 46u8 || s[i+1i64] == 61u8)) { pass 3i32; }
-        int64:lo = s[i] => int64;
-        i = i+1i64;
+        int64:lo = raw element(s,@i);
         int64:hi = lo;
         if (s[i] == 45u8 && s[i+1i64] != 0u8 && s[i+1i64] != 93u8) {
-            hi = s[i+1i64] => int64;
-            if (lo > hi) { pass 11i32; }
-            i = i+2i64;
+            i = i+1i64;
+            hi = raw element(s,@i);
+            if (hi >= 0i64 && lo > hi) { pass 11i32; }
         }
+        if (lo < 0i64 || hi < 0i64) { pass 3i32; }
         if ((p.flags & 16i64) != 0i64 && hi >= 128i64) { pass 3i32; }
         for (int64:c in lo...(hi+1i64)) { drop include_byte(node,c,p.flags); }
     }
@@ -103,28 +115,40 @@ func:number = int64(Builder->:b, wild uint8->:s) never fails {
     pass is (at == b.at) : -1i64 : n;
 };
 
+// Without a closing brace the error is REG_EBRACE, otherwise REG_BADBR.
 func:bounds = int32(Builder->:b, wild uint8->:s, bool:ere) never fails {
     b.low = raw number(b,s);
-    if (b.low < 0i64) { pass 10i32; }
     b.high = b.low;
-    if (s[b.at] == 44u8) {
+    bool:ok = b.low >= 0i64;
+    if (ok && s[b.at] == 44u8) {
         b.at = b.at+1i64;
         b.high = raw number(b,s);
-        if (b.high != -1i64 && b.high < b.low) { pass 10i32; }
+        ok = b.high == -1i64 || b.high >= b.low;
     }
-    if (!ere) {
-        if (s[b.at] != 92u8) { pass 9i32; }
+    if (ok && (ere || s[b.at] == 92u8)) {
+        if (!ere) { b.at = b.at+1i64; }
+        if (s[b.at] == 125u8) { b.at = b.at+1i64; pass 0i32; }
+    }
+    while (s[b.at] != 0u8) unbounded {
+        if (s[b.at] == 125u8 && (ere || s[b.at-1i64] == 92u8)) { pass 10i32; }
         b.at = b.at+1i64;
     }
-    if (s[b.at] != 125u8) { pass 9i32; }
-    b.at = b.at+1i64;
-    pass 0i32;
+    pass 9i32;
+};
+
+// Tell a branch which group's optional iteration it enters.
+func:mark = NIL(Program->:p, int64:group) never fails {
+    wild Op->:ops = #wild_ptr<Op>(p.code);
+    ops[p.count-1i64].mask[0i64] = group =>! uint64;
+    pass NIL;
 };
 
 func:repeat_atom = bool(Program->:p, Builder->:b, int64:first, Heap->:h) never fails {
     if (b.high == 0i64) { p.count = first; pass true; }
     int64:width = p.count-first;
     int64:size = #size_of<Op>();
+    wild Op->:atom = #wild_ptr<Op>(p.code+first*size);
+    int64:group = is (atom.kind == SAVE) : atom.arg : 0i64;
     int64:max = is (b.high < 0i64) : b.low : b.high;
     if (max == 0i64) { max = 1i64; }
     int64:endpos = first+max*width+(max-b.low);
@@ -138,11 +162,11 @@ func:repeat_atom = bool(Program->:p, Builder->:b, int64:first, Heap->:h) never f
         p.count = p.count+width;
     }
     for (int64:i in 1i64...max) {
-        if (i >= b.low) { drop emit(p,SPLIT,endpos-p.count); }
+        if (i >= b.low) { drop emit(p,SPLIT,endpos-p.count); drop mark(p,group); }
         drop copy8(p.code+p.count*size,src,width*size);
         p.count = p.count+width;
     }
-    if (b.high < 0i64) { drop emit(p,LOOP,0i64-width); }
+    if (b.high < 0i64) { drop emit(p,LOOP,0i64-width); drop mark(p,group); }
     pass true;
 };
 
@@ -169,8 +193,11 @@ func:compile = int32(Program->:p, int64:pattern, wild Frame->:frames, Heap->:h) 
     drop emit(p,JUMP,1i64);
     int64:last = -1i64;
     int64:closed = 0i64;
+    bool:repeated = false;
     while (s[b.at] != 0u8) unbounded {
         if (!(raw room(p,@b,p.count+3i64,h))) { pass 12i32; }
+        bool:again = repeated;
+        repeated = false;
         uint8:c = s[b.at];
         b.at = b.at+1i64;
         bool:esc = c == 92u8;
@@ -205,7 +232,7 @@ func:compile = int32(Program->:p, int64:pattern, wild Frame->:frames, Heap->:h) 
             f.branch = p.count;
             drop emit(p,JUMP,1i64);
             last = -1i64;
-        } else if ((!esc && c == 42u8 && (ere || last >= 0i64)) ||
+        } else if ((!esc && c == 42u8 && (ere || last >= 0i64 || again)) ||
                    (special && (c == 43u8 || c == 63u8 || c == 123u8))) {
             if (last < 0i64) { pass 13i32; }
             b.low = is (c == 43u8) : 1i64 : 0i64;
@@ -216,6 +243,7 @@ func:compile = int32(Program->:p, int64:pattern, wild Frame->:frames, Heap->:h) 
             }
             if (!(raw repeat_atom(p,@b,last,h))) { pass 12i32; }
             last = -1i64;
+            repeated = true;
         } else if (!esc && c == 94u8 && (ere || p.count == f.branch+1i64)) {
             drop emit(p,BOL,0i64);
             last = -1i64;
@@ -232,7 +260,7 @@ func:compile = int32(Program->:p, int64:pattern, wild Frame->:frames, Heap->:h) 
             } else if (esc && c >= 49u8 && c <= 57u8) {
                 int64:k = (c-48u8) => int64;
                 if ((closed & (1i64 << k)) == 0i64) { pass 6i32; }
-                p.flags = p.flags | 32i64;
+                p.flags = p.flags | 32i64 | (256i64 << k);
                 drop emit(p,REF,k*2i64);
             } else {
                 int64:v = c => int64;
@@ -250,8 +278,57 @@ func:compile = int32(Program->:p, int64:pattern, wild Frame->:frames, Heap->:h) 
     }
     if (depth != 0i64) { pass 8i32; }
     drop finish(p,(@frames[0i64]) =>! wild Frame->);
-    if (!(raw room(p,@b,p.count+1i64,h))) { pass 12i32; }
+    if (!(raw room(p,@b,p.count+2i64,h))) { pass 12i32; }
     drop emit(p,ACCEPT,0i64);
+    pass raw first_bytes(p,h);
+};
+
+// Collect the bytes that can start a match in an extra instruction. Every
+// branch that an empty path can take leads forward, since a loop is only
+// reached from its own body. A pattern that may match nothing has no set.
+func:first_bytes = int32(Program->:p, Heap->:h) never fails {
+    int32:err = 0i32;
+    int64:space = raw c_calloc(p.count,1i64,h,@err);
+    if (space == 0i64) { pass 12i32; }
+    wild uint8->:reached = raw octets(space);
+    wild Op->:ops = #wild_ptr<Op>(p.code);
+    bool:utf = (p.flags & 16i64) != 0i64;
+    bool:icase = (p.flags & 2i64) != 0i64;
+    uint64[4]:set = [0u64,0u64,0u64,0u64];
+    bool:usable = true;
+    reached[0i64] = 1u8;
+    for (int64:pc in 0i64...p.count) {
+        if (!usable) { break; }
+        if (reached[pc] == 0u8) { continue; }
+        int64:k = ops[pc].kind;
+        int64:a = ops[pc].arg;
+        if (k == JUMP || k == SPLIT) { reached[pc+a] = 1u8; }
+        if (k == SPLIT || k == LOOP || k == SAVE || k == BOL) { reached[pc+1i64] = 1u8; }
+        else if (k == EOL || k == ACCEPT || k == REF) { usable = false; }
+        else if (k >= 0i64) {
+            int64:v = k;
+            if (utf && k >= 128i64) {
+                v = is (k < 2048i64) : 192i64+(k >> 6i64) :
+                    (is (k < 65536i64) : 224i64+(k >> 12i64) : 240i64+(k >> 18i64));
+            }
+            set[v >> 6i64] = set[v >> 6i64] | (1u64 << ((v & 63i64) =>! uint64));
+            if (icase && v >= 97i64 && v <= 122i64) { set[1i64] = set[1i64] | (1u64 << ((v-96i64) =>! uint64)); }
+        } else if (k == DOT || k == CLASS) {
+            for (int64:i in 0i64...4i64) {
+                uint64:m = ops[pc].mask[i];
+                // The mask holds folded letters. Add the capitals.
+                if (i == 1i64 && icase) { m = m | ((m & 576460743713488896u64) >> 32u64); }
+                if (k == DOT || a != 0i64) { m = ~m; }
+                if (utf && i >= 2i64 && (k == DOT || a != 0i64)) { m = ~0u64; }
+                set[i] = set[i] | m;
+            }
+        }
+    }
+    drop dispose(h,space);
+    if (usable) {
+        ops[p.count] = Op{kind:ACCEPT,arg:0i64,mask:set};
+        p.flags = p.flags | 64i64;
+    }
     pass 0i32;
 };
 
@@ -298,7 +375,8 @@ pub func:c_regerror = int64(int32:rc, int64:program, int64:buf, uint64:n, int64:
 // Keep the earliest start first and prefer the first branch on ties.
 struct:Run = {
     int64:begin; int64:endpos; int64:input; int64:flags;
-    int64:width; int64:max_depth; int64:visits; int64:best;
+    int64:width; int64:max_depth; int64:visits; int64:spent; int64:best;
+    int64:memo; int64:entries;
     int64:front; int64:rear; int64:pending; int64:seen;
     int64:used; int64:next; int64:step;
 };
@@ -334,7 +412,50 @@ func:reference = int64(Run->:r, int64:at, int64:first, int64:last, int64:flags) 
     pass last-first;
 };
 
-func:advance = int32(Program->:p, Run->:r, int64:pos, int64:ch, int64:seed) never fails {
+// Remember exact states of a costly back-reference search: instruction,
+// offset and the spans of the referenced groups. What follows depends on
+// nothing else, and the search ends with the first start that matches, so
+// a state seen before cannot add a match. Later entries replace earlier.
+func:repeated_state = bool(Program->:p, Run->:r, int64:pos, wild int64->:state, Heap->:h) never fails {
+    // Fewer steps than this may all be different.
+    int64:rest = r.endpos-pos+1i64;
+    if (rest > 1048576i64) { rest = 1048576i64; }
+    if (r.entries < 0i64 || r.visits < 4096i64+8i64*p.count*rest) { pass false; }
+    int64:words = 2i64;
+    for (int64:k in 1i64...10i64) { if ((p.flags & (256i64 << k)) != 0i64) { words = words+2i64; } }
+    if (r.memo == 0i64) {
+        int64:n = 262144i64;
+        while (n*words > 2097152i64) decreases n { n = n/2i64; }
+        int32:err = 0i32;
+        r.memo = raw c_calloc(n,words*8i64,h,@err);
+        r.entries = is (r.memo == 0i64) : -1i64 : n;
+        if (r.memo == 0i64) { pass false; }
+    }
+    int64[20]:key = [0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,
+                     0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64];
+    key[0i64] = state[0i64]+1i64;
+    key[1i64] = state[1i64];
+    int64:used = 2i64;
+    for (int64:k in 1i64...10i64) {
+        if ((p.flags & (256i64 << k)) == 0i64) { continue; }
+        key[used] = state[2i64*k+3i64];
+        key[used+1i64] = state[2i64*k+4i64];
+        used = used+2i64;
+    }
+    uint64:hash = 0u64;
+    for (int64:i in 0i64...words) {
+        hash = (hash ^ (key[i] =>! uint64)) *% 5871781006564002453u64;
+        hash = hash ^ (hash >> 29u64);
+    }
+    wild int64->:row = #wild_ptr<int64>(r.memo+((hash & ((r.entries-1i64) =>! uint64)) =>! int64)*words*8i64);
+    bool:same = true;
+    for (int64:i in 0i64...words) {
+        if (row[i] != key[i]) { same = false; row[i] = key[i]; }
+    }
+    pass same;
+};
+
+func:advance = int32(Program->:p, Run->:r, int64:pos, int64:ch, int64:seed, Heap->:h) never fails {
     wild uint8->:s = raw octets(r.input);
     wild int64->:seen = #wild_ptr<int64>(r.seen);
     wild int64->:best = #wild_ptr<int64>(r.best);
@@ -350,8 +471,8 @@ func:advance = int32(Program->:p, Run->:r, int64:pos, int64:ch, int64:seed) neve
         int64:at = state[1i64];
         if (refs) {
             r.visits = r.visits+1i64;
-            if (r.visits > 16777216i64) { pass 12i32; }
-            if (state[2i64] > p.count) { top = top-1i64; continue; }
+            if (r.visits > 16777216i64 || r.spent+r.visits > 1073741824i64) { pass 12i32; }
+            if (state[2i64] > 16i64*p.count) { top = top-1i64; continue; }
             state[2i64] = state[2i64]+1i64;
         } else {
             if (seen[pc] == pos+1i64) { top = top-1i64; continue; }
@@ -363,15 +484,22 @@ func:advance = int32(Program->:p, Run->:r, int64:pos, int64:ch, int64:seed) neve
         state[0i64] = pc+1i64;
         if (k == JUMP) { state[0i64] = pc+a; continue; }
         if (k == SPLIT || k == LOOP) {
+            if (r.visits > 4096i64 && (raw repeated_state(p,r,pos,state,h))) { top = top-1i64; continue; }
             if (top+1i64 >= r.max_depth) { pass 12i32; }
             drop copy8(base+size,base,size);
             if (k == SPLIT) { state[0i64] = pc+a; }
             else { state[r.width] = pc+a; }
+            // The entering copy may not finish this iteration empty.
+            int64:group = op.mask[0i64] =>! int64;
+            if (group != 0i64 && group+4i64 < r.width) { state[r.width+group+4i64] = OPTIONAL; }
             top = top+1i64;
             continue;
         }
         if (k == SAVE) {
-            if (a+3i64 < r.width) { state[a+3i64] = at; }
+            if (a+3i64 < r.width) {
+                if (state[a+3i64] == OPTIONAL && state[a+2i64] == at) { top = top-1i64; continue; }
+                state[a+3i64] = at;
+            }
             continue;
         }
         if (k == BOL) {
@@ -386,12 +514,16 @@ func:advance = int32(Program->:p, Run->:r, int64:pos, int64:ch, int64:seed) neve
                 state[4i64] = at;
                 drop copy8(r.best,base+24i64,size-24i64);
             }
-            if ((p.flags & 8i64) != 0i64) { pass 1i32; }
+            // Nothing from this start can be longer than the whole rest.
+            if ((p.flags & 8i64) != 0i64 || (refs && at == r.endpos)) { pass 1i32; }
         } else if (k == REF) {
             int64:n = raw reference(r,at,state[a+3i64],state[a+4i64],p.flags);
             if (n >= 0i64) {
                 state[1i64] = at+n;
-                if (n != 0i64) { state[2i64] = 0i64; }
+                if (n != 0i64) { state[2i64] = 0i64; continue; }
+                // Repeating an empty reference only returns here.
+                wild Op->:follow = #wild_ptr<Op>(p.code+(pc+1i64)*#size_of<Op>());
+                if (follow.kind == LOOP && follow.arg == -1i64) { state[0i64] = pc+2i64; }
                 continue;
             }
         } else {
@@ -409,7 +541,7 @@ func:advance = int32(Program->:p, Run->:r, int64:pos, int64:ch, int64:seed) neve
     pass 0i32;
 };
 
-func:search = int32(Program->:p, Run->:r) never fails {
+func:search = int32(Program->:p, Run->:r, Heap->:h) never fails {
     wild int64->:best = #wild_ptr<int64>(r.best);
     best[0i64] = -1i64;
     int64:size = r.width*8i64;
@@ -417,7 +549,19 @@ func:search = int32(Program->:p, Run->:r) never fails {
     // The initial jump is a split when another top-level branch exists.
     bool:anchored = ops[0i64].kind == JUMP && ops[1i64].kind == BOL && (p.flags & 4i64) == 0i64;
     int64:pos = r.begin;
+    wild uint8->:s = raw octets(r.input);
+    bool:filter = (p.flags & 64i64) != 0i64 && !anchored;
+    uint64[4]:first = ops[is (filter) : p.count : 0i64].mask;
     while (pos <= r.endpos) unbounded {
+        if (filter && r.used == 0i64 && best[0i64] < 0i64) {
+            while (pos < r.endpos && ((first[s[pos] >> 6u8] >> ((s[pos] & 63u8) => uint64)) & 1u64) == 0u64) unbounded {
+                pos = pos+1i64;
+            }
+            if (pos == r.endpos) { break; }
+        }
+        // Count starts that stay cheap as part of reading the text.
+        if (r.visits > 4096i64) { r.spent = r.spent+r.visits; }
+        r.visits = 0i64;
         int64:v = raw character(r,pos,p.flags);
         int64:stride = r.step;
         if (best[0i64] < 0i64 && (!anchored || pos == r.begin)) {
@@ -432,7 +576,7 @@ func:search = int32(Program->:p, Run->:r) never fails {
         }
         r.next = 0i64;
         for (int64:i in 0i64...r.used) {
-            int32:rc = raw advance(p,r,pos,v,r.front+i*size);
+            int32:rc = raw advance(p,r,pos,v,r.front+i*size,h);
             if (rc == 1i32) { pass 0i32; }
             if (rc != 0i32) { pass rc; }
         }
@@ -466,8 +610,8 @@ pub func:c_regexec = int32(Program->:p, int64:input, uint64:n, wild int64->:out,
     if ((p.flags & 32i64) != 0i64) {
         max_depth = 1048576i64/width;
         // Bound the pending branches by empty transitions per byte too.
-        if (endpos-begin+1i64 <= max_depth/(slots+1i64)) {
-            max_depth = (endpos-begin+1i64)*(slots+1i64);
+        if (endpos-begin+4i64 <= max_depth/(slots+1i64)) {
+            max_depth = (endpos-begin+4i64)*(slots+1i64);
         }
     }
     int64:bytes = ((slots*2i64+max_depth+1i64)*width+slots)*8i64;
@@ -480,9 +624,10 @@ pub func:c_regexec = int32(Program->:p, int64:input, uint64:n, wild int64->:out,
     int64:front = best+width*8i64;
     int64:rear = front+slots*width*8i64;
     Run:r = Run{begin:begin,endpos:endpos,input:input,flags:flags => int64,
-                width:width,max_depth:max_depth,visits:0i64,best:best,front:front,rear:rear,
+                width:width,max_depth:max_depth,visits:0i64,spent:0i64,best:best,memo:0i64,entries:0i64,front:front,rear:rear,
                 pending:rear+slots*width*8i64,seen:space,used:0i64,next:0i64,step:0i64};
-    int32:rc = raw search(p,@r);
+    int32:rc = raw search(p,@r,h);
+    drop dispose(h,r.memo);
     if (rc == 0i32 && n != 0u64) {
         wild int64->:pairs_out = #wild_ptr<int64>(best);
         for (int64:i in 0i64...(2i64*(n =>! int64))) {

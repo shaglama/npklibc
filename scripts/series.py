@@ -1,9 +1,8 @@
 """Binary64 Taylor tables. All grids use exact multiples of 1/16."""
 from decimal import Decimal as D, localcontext
 from math import comb, factorial
-import struct
 
-from trans_abi import table
+from trans_abi import atan_ratio, doubles
 
 
 def gamma(x, g, n):
@@ -85,4 +84,29 @@ def emit(g):
                 f = rows(op,D(i)/16,g,20)
                 h = float(f[0])
                 out.extend([h, f[0]-D(h), *f[1:]])
-    table("ordinary",64,[struct.unpack("<Q",struct.pack("<d",float(v)))[0] for v in out])
+    doubles("ordinary",out)
+
+
+def tails():
+    # exp(x*x)*erfc(x) about the middle of each eighth of an octave from 1
+    # to 32, as f' = 2x f - 2/sqrt(pi). The recurrence loses over 40 digits.
+    out = []
+    with localcontext() as ctx:
+        ctx.prec = 140
+        s = 1 << 460
+        flat = 2/(D(16*atan_ratio(1,5,s)-4*atan_ratio(1,239,s))/s).sqrt()
+        for cell in range(40):
+            x = D(2*(cell%8)+17)/16*2**(cell//8)
+            if x<3:
+                v = sum(x*(-x*x)**k/((2*k+1)*factorial(k)) for k in range(200))
+                f = [(x*x).exp()*(1-flat*v)]
+            else:
+                v = x
+                for i in range(1200,0,-1):
+                    v = x+D(i)/2/v
+                f = [flat/2/v]
+            f.append(2*x*f[0]-flat)
+            for k in range(1,14):
+                f.append(2*(x*f[k]+f[k-1])/(k+1))
+            out.extend([f[0], f[0]-D(float(f[0])), *f[1:]])
+    doubles("tails",out)

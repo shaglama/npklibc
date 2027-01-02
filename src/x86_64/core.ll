@@ -152,6 +152,68 @@ define i32 @getopt_long_only(i32 %argc, ptr %argv, ptr %spec, ptr %longopts, ptr
   ret i32 %rc
 }
 
+; Each launch is prepared and finished in Nitpick. __npk_vfork runs the child
+; in between and returns once it has left the shared memory.
+declare i64 @__npk_vfork(ptr)
+
+define internal i32 @run_spawn(ptr %pid, ptr %path, ptr %actions, ptr %attr, ptr %argv, ptr %env, i32 %find) "split-stack" {
+entry:
+  %code = alloca i32, align 4
+  store i32 0, ptr %code
+  %request = call ptr @__npk_spawn_begin(ptr %path, ptr %actions, ptr %attr, ptr %argv, ptr %env, i32 %find, ptr %code)
+  %failed = icmp eq ptr %request, null
+  br i1 %failed, label %early, label %run
+early:
+  %why = load i32, ptr %code
+  ret i32 %why
+run:
+  %child = call i64 @__npk_vfork(ptr %request)
+  %rc = call i32 @__npk_spawn_end(ptr %request, i64 %child, ptr %pid)
+  ret i32 %rc
+}
+
+define i32 @posix_spawn(ptr %pid, ptr %path, ptr %actions, ptr %attr, ptr %argv, ptr %env) "split-stack" {
+  %rc = tail call i32 @run_spawn(ptr %pid, ptr %path, ptr %actions, ptr %attr, ptr %argv, ptr %env, i32 0)
+  ret i32 %rc
+}
+
+define i32 @posix_spawnp(ptr %pid, ptr %file, ptr %actions, ptr %attr, ptr %argv, ptr %env) "split-stack" {
+  %rc = tail call i32 @run_spawn(ptr %pid, ptr %file, ptr %actions, ptr %attr, ptr %argv, ptr %env, i32 1)
+  ret i32 %rc
+}
+
+define ptr @popen(ptr %command, ptr %mode) "split-stack" {
+entry:
+  %request = call ptr @__npk_popen_begin(ptr %command, ptr %mode)
+  %failed = icmp eq ptr %request, null
+  br i1 %failed, label %early, label %run
+early:
+  ret ptr null
+run:
+  %child = call i64 @__npk_vfork(ptr %request)
+  %file = call ptr @__npk_popen_end(ptr %request, i64 %child)
+  ret ptr %file
+}
+
+; A cancellation point on entry and after the shell has been collected.
+define i32 @system(ptr %command) "split-stack" {
+entry:
+  %code = alloca i32, align 4
+  store i32 0, ptr %code
+  call void @pthread_testcancel()
+  %request = call ptr @__npk_system_begin(ptr %command, ptr %code)
+  %failed = icmp eq ptr %request, null
+  br i1 %failed, label %early, label %run
+early:
+  %probe = load i32, ptr %code
+  ret i32 %probe
+run:
+  %child = call i64 @__npk_vfork(ptr %request)
+  %rc = call i32 @__npk_system_end(ptr %request, i64 %child)
+  call void @pthread_testcancel()
+  ret i32 %rc
+}
+
 ; C23 7.24.1.3 floating-point to string conversions reuse the checked formatter.
 define i32 @strfromf(ptr %s, i64 %n, ptr %fmt, float %fp) "split-stack" {
   %slot = alloca double, align 8
@@ -196,6 +258,26 @@ define i32 @strfroml(ptr %s, i64 %n, ptr %fmt, x86_fp80 %fp) "split-stack" {
 @fstatvfs64 = alias i32 (i32, ptr), ptr @fstatvfs
 @posix_spawn_file_actions_addchdir_np = alias i32 (ptr, ptr), ptr @posix_spawn_file_actions_addchdir
 @posix_spawn_file_actions_addfchdir_np = alias i32 (ptr, i32), ptr @posix_spawn_file_actions_addfchdir
+
+; The time zone data has the same lock as the log state, so the header's
+; time comes first. Waiting for the daemon comes last, without the lock.
+declare hidden void @__npk_log_time(ptr)
+define void @vsyslog(i32 %pri, ptr %fmt, ptr %ap) "split-stack" null_pointer_is_valid {
+  %stamp = alloca [17 x i8]
+  %on = call i32 @__npk_log_enabled(i32 %pri)
+  %masked = icmp eq i32 %on, 0
+  br i1 %masked, label %done, label %log
+log:
+  call void @__npk_log_time(ptr %stamp)
+  %pending = call ptr @__npk_vsyslog_at(i32 %pri, ptr %fmt, ptr %ap, ptr %stamp)
+  %sent = icmp eq ptr %pending, null
+  br i1 %sent, label %done, label %wait
+wait:
+  call void @__npk_log_finish(ptr %pending)
+  br label %done
+done:
+  ret void
+}
 
 ; Variadic syslog bridge (void return).
 define void @syslog(i32 %pri, ptr %fmt, ...) null_pointer_is_valid {
@@ -319,4 +401,90 @@ release:
   br label %step
 done:
   ret void
+}
+
+declare i32 @setgroups(i64, ptr)
+define i32 @initgroups(ptr %user, i32 %group) "split-stack" {
+  %count = alloca i64
+  %list = call ptr @__npk_initial_groups(ptr %user, i32 %group, ptr %count)
+  %failed = icmp eq ptr %list, null
+  br i1 %failed, label %error, label %apply
+error:
+  ret i32 -1
+apply:
+  %n = load i64, ptr %count
+  %rc = call i32 @setgroups(i64 %n, ptr %list)
+  call void @free(ptr %list)
+  ret i32 %rc
+}
+
+define void @psiginfo(ptr %info, ptr %message) "split-stack" {
+  %signal = load i32, ptr %info
+  call void @psignal(i32 %signal, ptr %message)
+  ret void
+}
+; Message lookups. The language unit names the catalog locale of the
+; category and the codeset before the process-data lock is taken.
+declare hidden ptr @__npk_locale_name(i32, ptr, ptr)
+define internal ptr @message(ptr %domain, ptr %m1, ptr %m2, i64 %n, i32 %category, ptr %locale) "split-stack" {
+  %utf8 = alloca i64
+  store i64 0, ptr %utf8
+  %name = call ptr @__npk_locale_name(i32 %category, ptr %locale, ptr %utf8)
+  %wide = load i64, ptr %utf8
+  %text = call ptr @__npk_message(ptr %domain, ptr %m1, ptr %m2, i64 %n, i32 %category, ptr %name, i64 %wide)
+  ret ptr %text
+}
+define ptr @gettext(ptr %a) "split-stack" {
+  %text = call ptr @message(ptr null, ptr %a, ptr null, i64 1, i32 5, ptr null)
+  ret ptr %text
+}
+define ptr @gettext_l(ptr %a, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr null, ptr %a, ptr null, i64 1, i32 5, ptr %l)
+  ret ptr %text
+}
+define ptr @dgettext(ptr %d, ptr %a) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr null, i64 1, i32 5, ptr null)
+  ret ptr %text
+}
+define ptr @dgettext_l(ptr %d, ptr %a, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr null, i64 1, i32 5, ptr %l)
+  ret ptr %text
+}
+define ptr @dcgettext(ptr %d, ptr %a, i32 %c) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr null, i64 1, i32 %c, ptr null)
+  ret ptr %text
+}
+define ptr @dcgettext_l(ptr %d, ptr %a, i32 %c, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr null, i64 1, i32 %c, ptr %l)
+  ret ptr %text
+}
+define ptr @ngettext(ptr %a, ptr %b, i64 %n) "split-stack" {
+  %text = call ptr @message(ptr null, ptr %a, ptr %b, i64 %n, i32 5, ptr null)
+  ret ptr %text
+}
+define ptr @ngettext_l(ptr %a, ptr %b, i64 %n, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr null, ptr %a, ptr %b, i64 %n, i32 5, ptr %l)
+  ret ptr %text
+}
+define ptr @dngettext(ptr %d, ptr %a, ptr %b, i64 %n) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr %b, i64 %n, i32 5, ptr null)
+  ret ptr %text
+}
+define ptr @dngettext_l(ptr %d, ptr %a, ptr %b, i64 %n, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr %b, i64 %n, i32 5, ptr %l)
+  ret ptr %text
+}
+define ptr @dcngettext(ptr %d, ptr %a, ptr %b, i64 %n, i32 %c) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr %b, i64 %n, i32 %c, ptr null)
+  ret ptr %text
+}
+define ptr @dcngettext_l(ptr %d, ptr %a, ptr %b, i64 %n, i32 %c, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr %b, i64 %n, i32 %c, ptr %l)
+  ret ptr %text
+}
+define ptr @catopen(ptr %name, i32 %flag) "split-stack" {
+  %utf8 = alloca i64
+  %locale = call ptr @__npk_locale_name(i32 5, ptr null, ptr %utf8)
+  %catalog = call ptr @__npk_catopen_at(ptr %name, i32 %flag, ptr %locale)
+  ret ptr %catalog
 }

@@ -1,6 +1,8 @@
 #ifndef NPKLIBC_WORDEXP_H
 #define NPKLIBC_WORDEXP_H
 #include <bits/size_t.h>
+#include <bits/features.h>
+__NPK_BEGIN
 typedef struct {
     size_t we_wordc;
     char **we_wordv;
@@ -17,6 +19,7 @@ typedef struct {
 #define WRDE_BADVAL 3
 #define WRDE_CMDSUB 4
 #define WRDE_SYNTAX 5
-int wordexp(const char *restrict, wordexp_t *restrict, int);
+int wordexp(const char *__restrict, wordexp_t *__restrict, int);
 void wordfree(wordexp_t *);
+__NPK_END
 #endif

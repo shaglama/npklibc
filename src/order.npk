@@ -30,65 +30,228 @@ pub func:c_find_step = int32(Order->:s, int64:key, int64:base, int64:n,
 };
 
 func:exchange = NIL(int64:a, int64:b, int64:width) never fails {
-    uint8[]:x = #wild_slice<uint8>(#wild_ptr<uint8>(a), width);
-    uint8[]:y = #wild_slice<uint8>(#wild_ptr<uint8>(b), width);
-    for (int64:i in 0i64...width) {
-        uint8:v = x[i];
-        x[i] = y[i];
-        y[i] = v;
+    int64:i = 0i64;
+    while (width - i >= 8i64) unbounded {
+        wild int64->:x = #wild_ptr<int64>(a + i);
+        wild int64->:y = #wild_ptr<int64>(b + i);
+        int64:v = x[0i64];
+        x[0i64] = y[0i64];
+        y[0i64] = v;
+        i = i + 8i64;
+    }
+    if (width - i >= 4i64) {
+        wild int32->:x = #wild_ptr<int32>(a + i);
+        wild int32->:y = #wild_ptr<int32>(b + i);
+        int32:v = x[0i64];
+        x[0i64] = y[0i64];
+        y[0i64] = v;
+        i = i + 4i64;
+    }
+    while (i < width) unbounded {
+        wild uint8->:x = #wild_ptr<uint8>(a + i);
+        wild uint8->:y = #wild_ptr<uint8>(b + i);
+        uint8:v = x[0i64];
+        x[0i64] = y[0i64];
+        y[0i64] = v;
+        i = i + 1i64;
     }
     pass NIL;
 };
 
-// In-place heapsort. First sift every parent from the bottom up, then
-// move the maximum to the final unsorted slot and restore the heap.
-fixed int64:START = 1i64;
-fixed int64:SIFT = 2i64;
-fixed int64:CHOOSE = 3i64;
-fixed int64:COMPARE = 4i64;
+// Quicksort over element addresses with a median-of-three pivot. Short
+// ranges finish by insertion. A range that keeps splitting badly is
+// heapsorted, which bounds the work by O(n log n). The larger half waits in
+// ranges, so 64 entries cover every possible array.
+pub struct:Sort = {
+    int64:left;
+    int64:right;
+    int64:phase;
+    int64:lo;
+    int64:hi;
+    int64:i;
+    int64:j;
+    int64:depth;
+    int64:used;
+    int64:root;
+    int64:child;
+    int64[192]:ranges;
+};
 
-pub func:c_sort_step = int32(Order->:s, int64:base, int64:n, int64:width, int32:comparison) never fails {
-    if (s.phase == 0i64) {
-        s.lo = n / 2i64;
-        s.hi = n;
-        s.phase = START;
-    }
+fixed int64:ORDERED = 1i64;
+fixed int64:UP = 2i64;
+fixed int64:DOWN = 3i64;
+fixed int64:INSERT = 4i64;
+fixed int64:UPPER_PAIR = 5i64;
+fixed int64:LOWER_PAIR = 6i64;
+fixed int64:OUTER_PAIR = 7i64;
+fixed int64:CHOOSE = 8i64;
+fixed int64:SINK = 9i64;
+fixed int64:SHORT = 8i64;
+
+func:ask = int32(Sort->:s, int64:phase, int64:left, int64:right) never fails {
+    s.phase = phase;
+    s.left = left;
+    s.right = right;
+    pass 1i32;
+};
+
+// Heapsort lo..hi. i counts the parents still to sift, j the unsorted
+// elements. Returns false once the range is sorted.
+func:sink = bool(Sort->:s, int64:width, bool:placed) never fails {
+    bool:next = placed;
     while (true) unbounded {
-        if (s.phase == START) {
-            if (s.lo > 0i64) {
-                s.lo = s.lo - 1i64;
-                s.root = s.lo;
+        if (next) {
+            if (s.i > 0i64) {
+                s.i = s.i - 1i64;
+                s.root = s.i;
             } else {
-                if (s.hi <= 1i64) { pass 0i32; }
-                s.hi = s.hi - 1i64;
-                drop exchange(base, base + s.hi * width, width);
+                if (s.j <= 1i64) { pass false; }
+                s.j = s.j - 1i64;
+                drop exchange(s.lo, s.lo + s.j * width, width);
                 s.root = 0i64;
             }
-            s.phase = SIFT;
+            next = false;
         }
-        if (s.phase == SIFT) {
-            if (s.root >= s.hi / 2i64) { s.phase = START; continue; }
-            s.child = 2i64 * s.root + 1i64;
-            if (s.child + 1i64 < s.hi) {
-                s.left = base + s.child * width;
-                s.right = s.left + width;
-                s.phase = CHOOSE;
-                pass 1i32;
-            }
-        }
-        if (s.phase == COMPARE) {
-            if (comparison >= 0i32) { s.phase = START; }
-            else {
-                drop exchange(s.left, s.right, width);
-                s.root = s.child;
-                s.phase = SIFT;
-            }
-        } else {
-            if (s.phase == CHOOSE && comparison < 0i32) { s.child = s.child + 1i64; }
-            s.left = base + s.root * width;
-            s.right = base + s.child * width;
-            s.phase = COMPARE;
-            pass 1i32;
-        }
+        if (s.root >= s.j / 2i64) { next = true; continue; }
+        s.child = 2i64 * s.root + 1i64;
+        int64:at = s.lo + s.child * width;
+        if (s.child + 1i64 < s.j) { discard(raw ask(s, CHOOSE, at, at + width)); }
+        else { discard(raw ask(s, SINK, s.lo + s.root * width, at)); }
+        pass true;
     }
+};
+
+// Start on the current range, or on a waiting one when it is finished.
+// Returns zero when none is left.
+func:begin = int32(Sort->:s, int64:width) never fails {
+    while (true) unbounded {
+        int64:size = s.hi - s.lo;
+        if (size <= width) {
+            if (s.used == 0i64) { pass 0i32; }
+            s.used = s.used - 3i64;
+            s.lo = s.ranges[s.used];
+            s.hi = s.ranges[s.used + 1i64];
+            s.depth = s.ranges[s.used + 2i64];
+            continue;
+        }
+        int64:count = size / width;
+        if (count <= SHORT) {
+            s.i = s.lo + width;
+            s.j = s.i;
+            pass raw ask(s, INSERT, s.lo, s.j);
+        }
+        if (s.depth == 0i64) {
+            s.i = count / 2i64;
+            s.j = count;
+            if (raw sink(s, width, true)) { pass 1i32; }
+            s.lo = s.hi;
+            continue;
+        }
+        s.i = s.lo + (count / 2i64) * width;
+        pass raw ask(s, UPPER_PAIR, s.i, s.hi - width);
+    }
+};
+
+// The pivot is the first element. Everything through j compares at most
+// equal to it and everything after j at least equal.
+func:divide = int32(Sort->:s, int64:width) never fails {
+    int64:middle = s.j;
+    if (middle != s.lo) { drop exchange(s.lo, middle, width); }
+    s.depth = s.depth - 1i64;
+    int64:k = s.used;
+    if (middle - s.lo > s.hi - middle - width) {
+        s.ranges[k] = s.lo;
+        s.ranges[k + 1i64] = middle;
+        s.lo = middle + width;
+    } else {
+        s.ranges[k] = middle + width;
+        s.ranges[k + 1i64] = s.hi;
+        s.hi = middle;
+    }
+    s.ranges[k + 2i64] = s.depth;
+    s.used = k + 3i64;
+    pass raw begin(s, width);
+};
+
+func:scan = int32(Sort->:s, int64:width) never fails {
+    s.i = s.lo + width;
+    s.j = s.hi - width;
+    pass raw ask(s, UP, s.i, s.lo);
+};
+
+pub func:c_sort_step = int32(Sort->:s, int64:base, int64:n, int64:width, int32:comparison) never fails {
+    if (s.phase == UP) {
+        if (comparison >= 0i32) { s.phase = DOWN; s.left = s.j; pass 1i32; }
+        s.i = s.i + width;
+        s.left = s.i;
+        pass is (s.i <= s.j) : 1i32 : raw divide(s, width);
+    }
+    if (s.phase == DOWN) {
+        if (comparison > 0i32) {
+            s.j = s.j - width;
+            s.left = s.j;
+            pass is (s.i <= s.j) : 1i32 : raw divide(s, width);
+        }
+        if (s.i < s.j) {
+            drop exchange(s.i, s.j, width);
+            s.i = s.i + width;
+            s.j = s.j - width;
+            if (s.i <= s.j) { pass raw ask(s, UP, s.i, s.lo); }
+        }
+        pass raw divide(s, width);
+    }
+    if (s.phase == INSERT) {
+        if (comparison > 0i32) {
+            drop exchange(s.left, s.right, width);
+            s.j = s.j - width;
+            if (s.j > s.lo) { pass raw ask(s, INSERT, s.j - width, s.j); }
+        }
+        s.i = s.i + width;
+        s.j = s.i;
+        if (s.i < s.hi) { pass raw ask(s, INSERT, s.j - width, s.j); }
+        s.lo = s.hi;
+        pass raw begin(s, width);
+    }
+    if (s.phase == UPPER_PAIR) {
+        if (comparison > 0i32) { drop exchange(s.left, s.right, width); }
+        pass raw ask(s, LOWER_PAIR, s.lo, s.i);
+    }
+    if (s.phase == LOWER_PAIR) {
+        if (comparison > 0i32) { pass raw ask(s, OUTER_PAIR, s.lo, s.hi - width); }
+        drop exchange(s.lo, s.i, width);
+        pass raw scan(s, width);
+    }
+    if (s.phase == OUTER_PAIR) {
+        if (comparison > 0i32) { drop exchange(s.left, s.right, width); }
+        pass raw scan(s, width);
+    }
+    if (s.phase == CHOOSE) {
+        if (comparison < 0i32) { s.child = s.child + 1i64; }
+        pass raw ask(s, SINK, s.lo + s.root * width, s.lo + s.child * width);
+    }
+    if (s.phase == SINK) {
+        if (comparison < 0i32) {
+            drop exchange(s.left, s.right, width);
+            s.root = s.child;
+        }
+        if (raw sink(s, width, comparison >= 0i32)) { pass 1i32; }
+        s.lo = s.hi;
+        pass raw begin(s, width);
+    }
+    if (s.phase == ORDERED) {
+        if (comparison <= 0i32) {
+            if (s.right + width >= s.hi) { pass 0i32; }
+            pass raw ask(s, ORDERED, s.right, s.right + width);
+        }
+        pass raw begin(s, width);
+    }
+    if (n <= 1i64 || width <= 0i64) { pass 0i32; }
+    s.lo = base;
+    s.hi = base + n * width;
+    s.used = 0i64;
+    s.depth = 0i64;
+    int64:m = n;
+    while (m > 1i64) decreases m { m = m / 2i64; s.depth = s.depth + 2i64; }
+    // Sorted input costs one pass.
+    pass raw ask(s, ORDERED, base, base + width);
 };

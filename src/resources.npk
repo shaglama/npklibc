@@ -35,63 +35,78 @@ pub func:c_cfsetispeed = int32(wild int32->:t, int32:speed, Errors->:err) never 
     if (speed == 0i32) { pass 0i32; }
     pass raw c_cfsetospeed(t, speed, err);
 };
-pub func:c_sysconf = int64(int32:key, Errors->:err) never fails {
-    if (key == 30i32) { pass 4096i64; }
-    if (key == 2i32) { pass 100i64; }
-    if (key == 3i32) { pass 65536i64; }
-    if (key == 5i32) { pass 16i64; }
-    // Supported POSIX.1-2024 boolean options (JOB_CONTROL, SAVED_IDS, REGEXP, SHELL, 2_C_BIND)
-    if (key == 7i32 || key == 8i32 || key == 155i32 || key == 157i32) { pass 1i64; }
-    // Supported POSIX.1-2024 versioned option groups (202405L)
-    if (key == 9i32 || key == 10i32 || key == 12i32 || key == 15i32 ||
-        (key >= 16i32 && key <= 22i32) || key == 29i32 || key == 46i32 || key == 47i32 ||
-        key == 67i32 || key == 68i32 || key == 77i32 || key == 78i32 || key == 79i32 ||
-        key == 132i32 || key == 133i32 || key == 137i32 || key == 149i32 ||
-        key == 153i32 || key == 154i32 || key == 159i32 || key == 164i32 ||
-        key == 235i32 || key == 236i32) { pass 202405i64; }
-    // XSI option group values
-    if (key == 89i32) { pass 800i64; }
-    if (key == 91i32) { pass 1i64; }
-    // Explicitly unsupported POSIX / XSI option groups and unbounded limits (return -1, leave errno alone)
-    if (key == 11i32 || key == 13i32 || key == 27i32 ||
-        key == 80i32 || key == 81i32 || key == 82i32 ||
-        key == 92i32 || key == 165i32) { pass -1i64; }
-    if (key == 23i32 || key == 24i32) { pass 256i64; }
-    if (key == 25i32) { pass 0i64; }
-    if (key == 28i32) { pass 32768i64; }
-    if (key == 0i32 || key == 1i32 || key == 4i32) {
+func:mask_count = int64(Errors->:err) never fails {
+    uint64[16]:bits = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    Result<int64>:a = sys(204i64, 0i64, 128i64, @bits[0i64]);
+    if (a.is_error) { discard(raw failed(err)); pass -1i64; }
+    int64:count = 0i64;
+    for (int64:i in 0i64...16i64) {
+        uint64:v = bits[i];
+        while (v != 0u64) unbounded { v = v & (v - 1u64); count = count + 1i64; }
+    }
+    pass count;
+};
+// The possible processors, listed as in "0-7,16". Zero means unknown.
+func:possible_count = int64() never fails {
+    uint8[16]:text = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    int64:file = sys(257i64, -100i64, "/sys/devices/system/cpu/possible\0".ptr, 524288i64) ?| -1i64;
+    if (file < 0i64) { pass 0i64; }
+    int64:count = 0i64;
+    int64:first = -1i64;
+    int64:number = -1i64;
+    while (true) unbounded {
+        int64:n = sys(0i64, file, @text[0i64], 16i64) ?| 0i64;
+        if (n <= 0i64) { break; }
+        for (int64:i in 0i64...n) {
+            int64:c = text[i] => int64;
+            if (c >= 48i64 && c <= 57i64) {
+                number = is (number < 0i64) : c - 48i64 : (number * 10i64 + c - 48i64) & 1048575i64;
+            } else {
+                if (c == 45i64) { first = number; }
+                else if (number >= 0i64) {
+                    count = count + 1i64;
+                    if (first >= 0i64 && number >= first) { count = count + number - first; }
+                    first = -1i64;
+                }
+                number = -1i64;
+            }
+        }
+    }
+    discard(sys(3i64, file) ?| 0i64);
+    pass count;
+};
+// The table in the adapter holds every fixed answer. -2 asks for a
+// measurement and -3 marks an unassigned number.
+pub func:c_sysconf = int64(int32:key, int64:table, int64->:least_frame, Errors->:err) never fails {
+    wild int64->:fixed_values = #wild_ptr<int64>(table);
+    int64:known = is (key >= 0i32 && key <= 306i32) : fixed_values[key => int64] : -3i64;
+    if (known > -2i64) { pass known; }
+    // Arguments, processes, descriptors and queued signals follow the resource limits.
+    if (key == 0i32 || key == 1i32 || key == 4i32 || key == 34i32) {
         int64[2]:limits = [0i64, 0i64];
-        int64:which = is (key == 0i32) : 3i64 : (is (key == 1i32) : 6i64 : 7i64);
+        int64:which = is (key == 0i32) : 3i64 : (is (key == 1i32) : 6i64 : (is (key == 4i32) : 7i64 : 11i64));
         Result<int64>:r = sys(302i64, 0i64, which, 0i64, @limits[0i64]);
         if (r.is_error) { discard(raw failed(err)); pass -1i64; }
         if (key != 0i32) { pass limits[0i64]; }
         if (limits[0i64] < 0i64 || limits[0i64] > 25165824i64) { pass 6291456i64; }
         pass is (limits[0i64] < 524288i64) : 131072i64 : limits[0i64] / 4i64;
     }
-    if (key == 33i32) { pass 2147483647i64; }
-    if (key == 60i32) { pass 1024i64; }
-    if (key == 69i32 || key == 70i32) { pass 4096i64; }
-    if (key == 73i32) { pass 4i64; }
-    if (key == 74i32) { pass 1024i64; }
-    if (key == 75i32) { pass 16384i64; }
-    if (key == 76i32) { pass -1i64; } // no fixed ceiling, leave errno alone
-    if (key == 84i32) {
-        uint64[16]:bits = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
-        Result<int64>:a = sys(204i64, 0i64, 128i64, @bits[0i64]);
-        if (a.is_error) { discard(raw failed(err)); pass -1i64; }
-        int64:count = 0i64;
-        for (int64:i in 0i64...16i64) {
-            uint64:v = bits[i];
-            while (v != 0u64) unbounded { v = v & (v - 1u64); count = count + 1i64; }
-        }
-        pass count;
+    if (key == 83i32) {
+        int64:count = raw possible_count();
+        pass is (count > 0i64) : count : raw mask_count(err);
     }
+    if (key == 84i32) { pass raw mask_count(err); }
     if (key == 85i32 || key == 86i32) {
         int64[14]:info = [0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
         Result<int64>:s = sys(99i64, @info[0i64]);
         if (s.is_error) { discard(raw failed(err)); pass -1i64; }
         int64:ram = is (key == 85i32) : info[4i64] : info[5i64];
         pass (ram * (info[13i64] & 4294967295i64)) / 4096i64;
+    }
+    // The kernel's signal frame, and the room the library asks for beyond it.
+    if (key == 249i32 || key == 250i32) {
+        int64:least = is ((<-least_frame) > 2048i64) : (<-least_frame) : 2048i64;
+        pass is (key == 249i32) : least : least + 30720i64;
     }
     err.code = 22i32;
     pass -1i64;

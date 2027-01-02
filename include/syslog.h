@@ -1,6 +1,7 @@
 #ifndef NPKLIBC_SYSLOG_H
 #define NPKLIBC_SYSLOG_H
 #include <bits/features.h>
+__NPK_BEGIN
 #define LOG_EMERG 0
 #define LOG_ALERT 1
 #define LOG_CRIT 2
@@ -14,7 +15,7 @@
 #define LOG_ODELAY 0x04
 #define LOG_NDELAY 0x08
 #define LOG_NOWAIT 0x10
-#if __NPK_BSD
+#if __NPK_DEFAULT
 #define LOG_PERROR 0x20
 #endif
 #define LOG_KERN (0 << 3)
@@ -43,8 +44,9 @@ void openlog(const char *, int, int);
 void syslog(int, const char *, ...);
 void closelog(void);
 int setlogmask(int);
-#if __NPK_BSD
+#if __NPK_DEFAULT
 #include <bits/va_list.h>
 void vsyslog(int, const char *, va_list);
 #endif
+__NPK_END
 #endif

@@ -4,6 +4,8 @@
 #include <bits/timeval.h>
 #include <bits/sigset.h>
 #include <signal.h>
+#include <bits/features.h>
+__NPK_BEGIN
 
 #define FD_SETSIZE 1024
 typedef struct { unsigned long __words[FD_SETSIZE/64]; } fd_set;
@@ -28,7 +30,8 @@ static inline int __npk_fd_isset(int fd, const fd_set *set)
 #define FD_CLR(fd,set) __npk_fd_clear((fd),(set))
 #define FD_ISSET(fd,set) __npk_fd_isset((fd),(set))
 
-int select(int, fd_set *restrict, fd_set *restrict, fd_set *restrict, struct timeval *restrict);
-int pselect(int, fd_set *restrict, fd_set *restrict, fd_set *restrict,
-            const struct timespec *restrict, const sigset_t *restrict);
+int select(int, fd_set *__restrict, fd_set *__restrict, fd_set *__restrict, struct timeval *__restrict);
+int pselect(int, fd_set *__restrict, fd_set *__restrict, fd_set *__restrict,
+            const struct timespec *__restrict, const sigset_t *__restrict);
+__NPK_END
 #endif

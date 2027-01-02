@@ -2,6 +2,10 @@
 #define NPKLIBC_SYS_MMAN_H
 #include <bits/features.h>
 #include <sys/types.h>
+__NPK_BEGIN
+#if __NPK_GNU || __NPK_POSIX(202405L)
+#include <bits/open_flags.h>
+#endif
 
 #define PROT_NONE 0
 #define PROT_READ 1
@@ -55,4 +59,5 @@ int mlockall(int);
 int munlockall(void);
 int posix_madvise(void *, size_t, int);
 
+__NPK_END
 #endif

@@ -27,6 +27,30 @@ for name in COMPLEX:
         getattr(mpc,"mpc_"+(name if name=="conj" else name[1:])).argtypes = [ptr]*(3 if name=="cpow" else 2)+[integer]
 
 
+def zeros(p,bias):
+    size = {24:4,53:8,64:10}[p]
+    x,r,sign = Float(),Float(),integer()
+    for v in (x,r): lib.mpfr_init2(v,p)
+    def below(k):
+        lib.mpfr_set_str(x,literal(-k,p,bias).encode(),0,0)
+        lib.mpfr_lgamma(r,c.byref(sign),x,0)
+        return encoded(r,p,bias,size)[-1]>=128
+    def place(n):
+        e = n.bit_length()-1
+        return (bias+e-1)*(1<<(p-1)) + (n<<(p-1-e))
+    for n in range(2,34):
+        mid = (place(n)+place(n+1))//2
+        for side in (place(n)+1,place(n+1)-1):
+            if below(side): continue
+            inner,outer = mid,side
+            while abs(inner-outer)>1:
+                k = (inner+outer)//2
+                if below(k): inner = k
+                else: outer = k
+            yield min(inner,outer)
+    for v in (x,r): lib.mpfr_clear(v)
+
+
 def points(p,bias,count):
     # Signed ordinals except for "-0", kept distinct on the cuts.
     unit = 1 << (p-1)
@@ -65,9 +89,19 @@ def points(p,bias,count):
         for x in (0.125,0.375,0.875,1.25,1.5,2,2.5,3,4,6,8,10,12,16,20,27,
                   32,64,88,100,106,171,172,709,710,711,1755,1756,11356,11357):
             values.update(num(x)+i for i in (-1,0,1))
-        if p==53 and name=="lgamma":
-            # A two-step error in the last cell before the zero at 1.
-            values.add(num(float.fromhex("0x1ff2b6590d7db3p-53")))
+        if p==53:
+            # Two-step errors where a table kernel cancels: the last cells
+            # of lgamma before the zero at 1, the first of erf and atanh.
+            values.update(num(float.fromhex(v)) for v in {
+                "lgamma":("0x1ff2b6590d7db3p-53","0x1.ef52c04fcb71p-1","0x1.e9ca1a9a8da55p-1"),
+                "atanh":("0x1.816865269e202p-4","0x1.800d18ce6b2a1p-4"),
+                "erf":("0x1.7ea7fcebb6ab1p-4","0x1.7d5cf3bb6958dp-4")}.get(name,()))
+            # Limits of the paired kernels, and points between them.
+            for x in (2.0**-54,2.0**-8,0.25,0.90625,24,40,300,700,2.0**52,2.0**100):
+                values.update(num(x)+i for i in (-1,0,1))
+            for _ in range(count):
+                values.add(num(rng.uniform(0,10)))
+                values.add(num(2**rng.uniform(-12,9)))
         if p==53:
             # Endpoints and adjacent doubles on either side of each
             # 1/16 table cell, including interval guards.
@@ -78,6 +112,10 @@ def points(p,bias,count):
                 for _ in range(count):
                     values.add(rng.randint(num(1.25),num(2)) if name=="acosh"
                                else rng.randint(num(0.0625),num(1)))
+        if name=="lgamma":
+            # Both arguments around every negative zero of log|Gamma| that
+            # the format separates from the neighboring integer.
+            values.update(k+i for k in zeros(p,bias) for i in range(-2,4))
         for j in range(count):
             values.add(rng.randint(1,end) if j%3==0 else rng.randint(one-8*unit,one+6*unit))
         for k in sorted(values):
@@ -105,6 +143,12 @@ def points(p,bias,count):
                             name=="catan" and abs(a)==one and xy[1]==a):
                             continue
                         yield name,(*xy,0,0)
+            if p==53 and name in ("csqrt","clog"):
+                # Ordinary points for the short kernels, then a modulus near 1.
+                for _ in range(count):
+                    yield name,tuple(num(rng.uniform(-9,9)) for _ in range(4))
+                    t = rng.uniform(0.1,0.9)
+                    yield name,(num(t),num((1-t*t)**0.5*(1+rng.uniform(-1,1)*2**-rng.randrange(10,40))),0,0)
             if name in ("csqrt","clog","cabs","carg","casinh","cacosh","casin","cacos"):
                 for a,b in [(end,end),(1,1),(-end,1),(one,1),(1,-one)]:
                     yield name,(a,b,0,0)

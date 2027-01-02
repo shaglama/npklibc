@@ -1,6 +1,8 @@
 #ifndef NPKLIBC_FTW_H
 #define NPKLIBC_FTW_H
 #include <sys/stat.h>
+#include <bits/features.h>
+__NPK_BEGIN
 #define FTW_F 0
 #define FTW_D 1
 #define FTW_DNR 2
@@ -12,10 +14,12 @@
 #define FTW_MOUNT 2
 #define FTW_CHDIR 4
 #define FTW_DEPTH 8
+#define FTW_XDEV FTW_MOUNT
 struct FTW {
     int base;
     int level;
 };
 int ftw(const char *, int (*)(const char *, const struct stat *, int), int);
 int nftw(const char *, int (*)(const char *, const struct stat *, int, struct FTW *), int, int);
+__NPK_END
 #endif

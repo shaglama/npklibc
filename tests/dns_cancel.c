@@ -9,7 +9,7 @@
 #include <stdlib.h>
 #include <errno.h>
 #define CHECK(c) do { if (!(c)) _Exit(__LINE__); } while (0)
-static int cleaned;
+static int cleaned,family;
 static void cleanup(void *unused)
 {
     (void)unused;
@@ -18,7 +18,7 @@ static void cleanup(void *unused)
 
 static void *lookup(void *arg)
 {
-    struct addrinfo hints={.ai_family=AF_INET},*list=NULL;
+    struct addrinfo hints={.ai_family=family},*list=NULL;
     pthread_cleanup_push(cleanup,NULL);
     if (arg) CHECK(!pthread_cancel(pthread_self()));
     if (!getaddrinfo("blocked.test","80",&hints,&list)) freeaddrinfo(list);
@@ -37,18 +37,21 @@ int main(void)
                        (unsigned)ntohs(a.sin_port))>0 && !fclose(f));
     int slot=dup(sock);
     CHECK(slot>=0 && !close(slot));
-    for (int i=0;i<6;i++) {
+    /* Odd rounds wait for an A reply, even ones for A and AAAA together. */
+    for (int i=0;i<7;i++) {
         pthread_t t;
         void *result=NULL;
+        family=i&1?AF_INET:AF_UNSPEC;
         CHECK(!pthread_create(&t,NULL,lookup,i?NULL:&a));
         if (i) {
             struct pollfd p={.fd=sock,.events=POLLIN};
             char buf[512];
-            CHECK(poll(&p,1,2000)==1 && recv(sock,buf,sizeof buf,0)>12);
+            for (int n=i&1;n<2;n++) CHECK(poll(&p,1,2000)==1 && recv(sock,buf,sizeof buf,0)>12);
             CHECK(!pthread_cancel(t));
         }
         CHECK(!pthread_join(t,&result) && result==PTHREAD_CANCELED && cleaned==i+1);
         CHECK(fcntl(slot,F_GETFD)==-1 && errno==EBADF);
+        CHECK(fcntl(slot+1,F_GETFD)==-1 && errno==EBADF);
     }
     CHECK(!close(sock));
     return 0;

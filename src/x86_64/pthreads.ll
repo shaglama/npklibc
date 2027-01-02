@@ -4,6 +4,7 @@ declare i64 @__npk_launch(ptr, ptr, ptr, i32)
 declare void @__npk_end(i32) noreturn
 declare void @exit(i32) noreturn
 declare void @__npk_tcache_flush()
+@__npk_account_hook = external hidden global ptr
 
 @thrd_current = alias i64 (), ptr @pthread_self
 @thrd_equal = alias i32 (i64, i64), ptr @pthread_equal
@@ -140,6 +141,13 @@ invoke:
   call void %fn(ptr %arg)
   br label %next
 retire:
+  %release = load atomic ptr, ptr @__npk_account_hook acquire, align 8
+  %unused = icmp eq ptr %release, null
+  br i1 %unused, label %flush, label %accounts
+accounts:
+  call void %release()
+  br label %flush
+flush:
   call void @__npk_tcache_flush()
   %action = call i32 @__npk_retire(ptr %value)
   %last = icmp eq i32 %action, 2
@@ -187,5 +195,58 @@ define i32 @fork() "split-stack" {
   %phase = select i1 %child, i32 2, i32 1
   call void @run_hooks(i64 %n, i32 %phase)
   store i32 %error, ptr %slot
+  ret i32 %rc
+}
+
+; One process has one identity. -1 leaves an ID unchanged.
+define i32 @setuid(i32 %a) "split-stack" {
+  %w0 = zext i32 %a to i64
+  %rc = tail call i32 @__npk_identity(i32 105, i64 %w0, i64 0, i64 0)
+  ret i32 %rc
+}
+define i32 @setreuid(i32 %a, i32 %b) "split-stack" {
+  %w0 = zext i32 %a to i64
+  %w1 = zext i32 %b to i64
+  %rc = tail call i32 @__npk_identity(i32 113, i64 %w0, i64 %w1, i64 0)
+  ret i32 %rc
+}
+define i32 @setresuid(i32 %a, i32 %b, i32 %c) "split-stack" {
+  %w0 = zext i32 %a to i64
+  %w1 = zext i32 %b to i64
+  %w2 = zext i32 %c to i64
+  %rc = tail call i32 @__npk_identity(i32 117, i64 %w0, i64 %w1, i64 %w2)
+  ret i32 %rc
+}
+define i32 @seteuid(i32 %b) "split-stack" {
+  %w1 = zext i32 %b to i64
+  %rc = tail call i32 @__npk_identity(i32 117, i64 -1, i64 %w1, i64 -1)
+  ret i32 %rc
+}
+define i32 @setgid(i32 %a) "split-stack" {
+  %w0 = zext i32 %a to i64
+  %rc = tail call i32 @__npk_identity(i32 106, i64 %w0, i64 0, i64 0)
+  ret i32 %rc
+}
+define i32 @setregid(i32 %a, i32 %b) "split-stack" {
+  %w0 = zext i32 %a to i64
+  %w1 = zext i32 %b to i64
+  %rc = tail call i32 @__npk_identity(i32 114, i64 %w0, i64 %w1, i64 0)
+  ret i32 %rc
+}
+define i32 @setresgid(i32 %a, i32 %b, i32 %c) "split-stack" {
+  %w0 = zext i32 %a to i64
+  %w1 = zext i32 %b to i64
+  %w2 = zext i32 %c to i64
+  %rc = tail call i32 @__npk_identity(i32 119, i64 %w0, i64 %w1, i64 %w2)
+  ret i32 %rc
+}
+define i32 @setegid(i32 %b) "split-stack" {
+  %w1 = zext i32 %b to i64
+  %rc = tail call i32 @__npk_identity(i32 119, i64 -1, i64 %w1, i64 -1)
+  ret i32 %rc
+}
+define i32 @setgroups(i64 %n, ptr %list) "split-stack" {
+  %p = ptrtoint ptr %list to i64
+  %rc = tail call i32 @__npk_identity(i32 116, i64 %n, i64 %p, i64 0)
   ret i32 %rc
 }

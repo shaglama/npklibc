@@ -54,19 +54,8 @@ if [[ -d "$stage/share/npklibc" ]]; then
     while IFS= read -r v; do
         [[ "$v" == "$version" ]] && continue
         [[ -f "$stage/share/npklibc/$v/MANIFEST.files" ]] && other_versions+=("$v")
-    done < <(ls -1 "$stage/share/npklibc" | sort)
+    done < <(ls -1 "$stage/share/npklibc" | sort -V)
 fi
-
-shared_path() {
-    case "$1" in
-        bin/npk-cc|bin/npk-c++|bin/npk-ld|bin/npk-pkg-config|\
-        lib/pkgconfig/npklibc.pc|lib/pkgconfig/npklibc-pie.pc|lib/pkgconfig/npklibc-shared.pc|\
-        sysroot/"$target"/current)
-            return 0
-            ;;
-        *) return 1 ;;
-    esac
-}
 
 # Validate every manifest path stays strictly inside $stage before deleting anything.
 paths_to_remove=()
@@ -100,18 +89,20 @@ done
 rm -f "$meta_dir/MANIFEST.files" "$meta_dir/MANIFEST.sha256"
 
 # If other versions remain and current pointed at the removed version, repoint current
-# and update unversioned pkg-config Version fields to match the remaining active version.
+# and update the unversioned pkg-config files that describe the removed version.
 if [[ ${#other_versions[@]} -gt 0 ]]; then
     latest="${other_versions[${#other_versions[@]}-1]}"
     cur="$stage/sysroot/$target/current"
     if [[ -L "$cur" && "$(readlink "$cur")" == "$version" ]]; then
         ln -sfn "$latest" "$cur"
-        for pc in npklibc.pc npklibc-pie.pc npklibc-shared.pc; do
-            if [[ -f "$stage/lib/pkgconfig/$pc" ]]; then
-                sed -i "s/^Version: .*/Version: $latest/" "$stage/lib/pkgconfig/$pc"
-            fi
-        done
     fi
+    active=$(readlink "$cur" || echo "$latest")
+    for pc in npklibc.pc npklibc-pie.pc npklibc-shared.pc; do
+        if [[ -f "$stage/lib/pkgconfig/$pc" ]]; then
+            sed -i "s|^Version: $version\$|Version: $active|; s|^\(sysroot=.*/\)$version\$|\1$active|" \
+                "$stage/lib/pkgconfig/$pc"
+        fi
+    done
 fi
 
 # Prune empty directories strictly inside $stage (never deleting $stage or unrelated files).

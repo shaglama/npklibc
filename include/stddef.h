@@ -13,5 +13,8 @@ typedef struct { long long __integer; long double __floating; } max_align_t;
 typedef typeof(nullptr) nullptr_t;
 #define unreachable() (__builtin_unreachable())
 #endif
+#if defined(__cplusplus) && __cplusplus >= 201103L
+typedef decltype(nullptr) nullptr_t;
+#endif
 
 #endif

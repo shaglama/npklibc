@@ -7,7 +7,123 @@
 #include <sys/time.h>
 #include <time.h>
 #include <unistd.h>
+#include <wchar.h>
 #define CHECK(x) do { if (!(x)) return __LINE__; } while (0)
+
+static int shows(const struct tm *t, const char *fmt, const char *want) {
+    char out[128];
+    wchar_t wide[128], spec[32];
+    size_t n=strlen(want);
+    if (strftime(out,sizeof out,fmt,t)!=n || strcmp(out,want) || strftime(out,n,fmt,t)) return 0;
+    for (size_t i=0; i==0 || fmt[i-1]; i++) spec[i]=(unsigned char)fmt[i];
+    if (wcsftime(wide,n+1,spec,t)!=n || wide[n]) return 0;
+    for (size_t i=0; i<n; i++) if (wide[i]!=(unsigned char)want[i]) return 0;
+    return !wcsftime(wide,n,spec,t);
+}
+static int formats(void) {
+    char buf[32];
+    struct tm t={.tm_year=125,.tm_mon=6,.tm_mday=8,.tm_hour=14,.tm_min=5,.tm_sec=3,.tm_wday=2,.tm_yday=188};
+    CHECK(!setenv("TZ","UTC0",1));
+    tzset();
+    CHECK(shows(&t,"%G-W%V-%u %g","2025-W28-2 25") && shows(&t,"%s","1751983503") && t.tm_hour==14);
+    CHECK(shows(&t,"%010Y","0000002025"));
+#ifdef NPK                              /* glibc lacks the + flag, and musl's wcsftime pads with 0 */
+    CHECK(shows(&t,"%+5Y|%+4Y|%+10F|%+11F|%+3C","+2025|2025|2025-07-08|+2025-07-08|+20"));
+#endif
+#if defined NPK || defined __GLIBC__
+    CHECK(shows(&t,"%_d|%-d|%-m"," 8|8|7") && shows(&t,"%_H%_5Y","14 2025"));
+    CHECK(shows(&t,"%05d|%10a|%^a|%^B|%#p","00008|       Tue|TUE|JULY|pm"));
+    CHECK(shows(&t,"%k|%l|%P|%12D|%^c","14| 2|pm|    07/08/25|TUE JUL  8 14:05:03 2025"));
+#endif
+    /* ISO weeks at both ends of a year. */
+    static const struct { time_t at; const char *want; } weeks[]={
+        {1104537600,"2004-W53-6 04"},{1230768000,"2009-W01-4 09"},{1262304000,"2009-W53-5 09"},
+        {1293840000,"2010-W52-6 10"},{1325376000,"2011-W52-7 11"},{1735516800,"2025-W01-1 25"},{1767225600,"2026-W01-4 26"}};
+    for (size_t i=0; i<sizeof weeks/sizeof *weeks; i++) {
+        struct tm w;
+        CHECK(gmtime_r(&weeks[i].at,&w) && shows(&w,"%G-W%V-%u %g",weeks[i].want));
+    }
+    /* Missing and impossible fields do not empty the rest of the text. */
+    struct tm none={.tm_year=120,.tm_mday=1};
+#ifndef __GLIBC__
+    CHECK(shows(&none,"%Y [%Z]","2020 []"));
+#endif
+    none.tm_isdst=-1;
+    CHECK(shows(&none,"%Y [%z]","2020 []"));
+    none.tm_mon=12;
+    none.tm_wday=7;
+    CHECK(strftime(buf,sizeof buf,"%a %b %d",&none)==6);
+    volatile size_t whole=-1;
+    CHECK(strftime(buf,whole,"%Y",&t)==4 && !strcmp(buf,"2025"));
+    return 0;
+}
+/* Fields outside the input stay as they were. */
+static int reads(const char *s, const char *fmt, int year, int mon, int day, int hour) {
+    struct tm t={.tm_hour=-1};
+    char *tail=strptime(s,fmt,&t);
+    return tail && !*tail && t.tm_year==year && t.tm_mon==mon && t.tm_mday==day && t.tm_hour==hour;
+}
+static int inputs(void) {
+    struct tm t={0};
+    CHECK(reads("13:00 PM","%H:%M %p",0,0,0,13) && reads("11:00 PM","%I:%M %p",0,0,0,23));
+    CHECK(reads("2025 7 8","%Y %m %d",125,6,8,-1) && strptime("27","%U",&t) && !strptime("54","%U",&t));
+#if defined NPK || defined __GLIBC__
+    CHECK(reads("PM 11:00","%p %I:%M",0,0,0,23) && reads("\t8","%d",0,0,8,-1) && strptime("27","%W",&t));
+    CHECK(reads("2025 27 2","%Y %U %w",125,6,8,-1) && reads("2025 27 2","%Y %W %u",125,6,8,-1));
+    CHECK(reads("2025 01 0","%Y %U %w",125,0,5,-1) && reads("2024 53 1","%Y %W %u",124,11,30,-1));
+    CHECK(reads("1752000123","%s",125,6,8,18) && reads("2025-W28-2 25","%G-W%V-%u %g",0,0,0,-1));
+    CHECK(reads(" 5","%k",0,0,0,5) && reads("GMT 8","%Z %d",0,0,8,-1));
+    static const struct { const char *s; long offset; } zones[]={
+        {"Z",0},{"+0200",7200},{"-05:30",-19800},{"+09",32400}};
+    for (size_t i=0; i<sizeof zones/sizeof *zones; i++)
+        CHECK(strptime(zones[i].s,"%z",&t) && t.tm_gmtoff==zones[i].offset);
+    CHECK(!strptime("0200","%z",&t) && !strptime("+2","%z",&t) && !strptime("+0260","%z",&t));
+#endif
+    return 0;
+}
+/* Each row gives the UTC offset and name for 2025-01-01 and 2025-07-08. */
+static int rules(void) {
+    static const struct { const char *zone; long off[2]; const char *name[2]; } row[]={
+        {"",{0,0},{"UTC","UTC"}},
+        {":EST5EDT,M3.2.0,M11.1.0",{-18000,-14400},{"EST","EDT"}},
+        {"EST5EDT,M3.2.0",{-18000,-14400},{"EST","EDT"}},
+        {"AAA5BBB,J60,J300",{-18000,-14400},{"AAA","BBB"}},
+        {"<+03>-3",{10800,10800},{"+03","+03"}}};
+    const time_t at[]={1735689600,1752000000};
+    for (size_t i=0; i<sizeof row/sizeof *row; i++) for (int j=0; j<2; j++) {
+        struct tm t;
+#if !defined NPK && !defined __GLIBC__
+        if (i==1 || i==2) continue;     /* musl reads a file name, and needs both dates */
+#endif
+        CHECK(!setenv("TZ",row[i].zone,1));
+        tzset();
+        CHECK(localtime_r(&at[j],&t));
+        CHECK(t.tm_gmtoff==row[i].off[j] && !strcmp(t.tm_zone,row[i].name[j]));
+    }
+    /* A failed conversion leaves the caller's fields alone. */
+    struct tm t={.tm_year=INT_MAX,.tm_mon=11,.tm_mday=32,.tm_hour=5}, keep=t;
+    errno=0;
+    CHECK(timegm(&t)==-1 && errno==EOVERFLOW && !memcmp(&t,&keep,sizeof t));
+    CHECK(mktime(&t)==-1 && !memcmp(&t,&keep,sizeof t));
+    return 0;
+}
+/* time and gettimeofday follow clock_gettime instead of the last tick. */
+static int clocks(void) {
+    struct timespec before, after;
+    struct timeval v;
+    int zone[2]={1,1};
+    for (int i=0; i<20000; i++) {
+        CHECK(!clock_gettime(CLOCK_REALTIME,&before) && !gettimeofday(&v,NULL) && !clock_gettime(CLOCK_REALTIME,&after));
+        long low=before.tv_sec*1000000L+before.tv_nsec/1000, now=v.tv_sec*1000000L+v.tv_usec;
+        CHECK(low<=now && now<=after.tv_sec*1000000L+after.tv_nsec/1000);
+#ifndef __GLIBC__
+        time_t out=-1, s=time(&out);
+        CHECK(s==out && s>=after.tv_sec);
+#endif
+    }
+    CHECK(!gettimeofday(&v,(void *)zone) && v.tv_sec>=before.tv_sec);
+    return 0;
+}
 
 int main(void) {
     struct timespec a,b,r;
@@ -100,5 +216,7 @@ int main(void) {
         CHECK(localtime_r(&stamp,&t) && t.tm_hour==dst && t.tm_isdst==dst);
     }
     CHECK(!unlink("fixture.tz"));
-    return 0;
+    int line;
+    (void)((line=formats()) || (line=inputs()) || (line=rules()) || (line=clocks()));
+    return line;
 }

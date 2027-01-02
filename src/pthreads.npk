@@ -14,14 +14,17 @@ use "./thread_barrier.npk".*;
 use "./thread_sem.npk".*;
 use "./ipc.npk".*;
 use "./async_io.npk".*;
+use "./identity.npk".*;
+use "./timers.npk".*;
 use "./thread_c.npk".*;
 use "./thread_atomic.npk".*;
 
 // A handle names a registry entry, never an address or a recycled Linux
 // TID. Only the owner of a join claim can remove an exited joinable entry.
 pub struct:Registry = {
-    int32:gate; int32:live; int64:serial; int64:head;
+    int32:gate; int32:live; int64:serial;
     int64:spare_stack; int64:spare_tls;
+    int64[256]:chains; // live records by the low bits of their handle
 };
 
 fixed int32:JOINABLE = 0i32;
@@ -43,14 +46,27 @@ func:enter = NIL(wild Registry->:r, wild Thread->:self) never fails {
     if (r.serial == 0i64) {
         r.serial = 1i64;
         r.live = 1i32;
-        r.head = self.address;
+        r.chains[1i64] = self.address;
         self.kernel_id = (sys(218i64, @self.kernel_id) ?| 0i64) =>! int32;
     }
     pass NIL;
 };
 
+// A handler may call pthread_kill, _Fork or setuid. Hold the registry
+// only with signals blocked so that it never interrupts its own owner.
+func:open_registry = int64(wild Registry->:r, wild Thread->:self) never fails {
+    int64:mask = raw block_signals();
+    drop enter(r, self);
+    pass mask;
+};
+func:close_registry = NIL(wild Registry->:r, int64:mask) never fails {
+    drop unlock(@r.gate);
+    drop restore_signals(mask);
+    pass NIL;
+};
+
 func:lookup = int64(wild Registry->:r, int64:id) never fails {
-    int64:p = r.head;
+    int64:p = r.chains[id & 255i64];
     while (p != 0i64) unbounded {
         wild Thread->:t = #wild_ptr<Thread>(p);
         if (t.id == id) { pass p; }
@@ -60,30 +76,46 @@ func:lookup = int64(wild Registry->:r, int64:id) never fails {
 };
 
 // Linux TIDs are valid for delivery only while the registry pins the
-// target. Send to the calling thread after unlocking so the handler can
-// itself use the registry.
+// target. A signal for the calling thread arrives as the mask returns.
 pub func:c_pthread_kill = int32(int64:id, int32:sig, wild Registry->:r, wild Thread->:self) never fails {
-    if (sig < 0i32 || sig > 64i32 || sig == 32i32) { pass 22i32; }
+    if (sig < 0i32 || sig > 64i32 || sig == 32i32 || sig == 33i32) { pass 22i32; }
     int64:process_id = sys(39i64) ?| 0i64;
-    drop enter(r, self);
+    int64:mask = raw open_registry(r, self);
     int64:p = raw lookup(r, id);
-    if (p == 0i64) { drop unlock(@r.gate); pass 3i32; }
-    wild Thread->:t = #wild_ptr<Thread>(p);
-    int32:thread_id = atomic_from_ptr::<int32>(@t.kernel_id).load();
-    if (id == self.id) { drop unlock(@r.gate); }
     int32:rc = 0i32;
-    if (thread_id > 0i32 && atomic_from_ptr::<int32>(@t.exiting).load() == 0i32) {
-        if ((sys(234i64, process_id, thread_id, sig) ?| -1i64) < 0i64) { rc = self.kernel; }
+    if (p == 0i64) { rc = 3i32; }
+    else {
+        wild Thread->:t = #wild_ptr<Thread>(p);
+        int32:thread_id = atomic_from_ptr::<int32>(@t.kernel_id).load();
+        // A thread still takes signals in its cleanup handlers.
+        if (thread_id > 0i32 && atomic_from_ptr::<int32>(@t.exiting).load() != 2i32) {
+            if ((sys(234i64, process_id, thread_id, sig) ?| -1i64) < 0i64) { rc = self.kernel; }
+        }
     }
-    if (id != self.id) { drop unlock(@r.gate); }
+    drop close_registry(r, mask);
     pass rc;
+};
+
+// A per-thread CPU clock holds the complemented Linux TID.
+pub func:c_pthread_getcpuclockid = int32(int64:id, wild int32->:out, wild Registry->:r, wild Thread->:self) never fails {
+    int64:mask = raw open_registry(r, self);
+    int64:p = raw lookup(r, id);
+    int32:thread_id = 0i32;
+    if (p != 0i64) {
+        wild Thread->:t = #wild_ptr<Thread>(p);
+        thread_id = atomic_from_ptr::<int32>(@t.kernel_id).load();
+    }
+    drop close_registry(r, mask);
+    if (thread_id <= 0i32) { pass 3i32; }
+    (<-out) = ((~thread_id) * 8i32) | 6i32;
+    pass 0i32;
 };
 
 pub func:c_pthread_cancel = int32(int64:id, int64:handler, int64:restore,
                                   wild Registry->:r, wild Thread->:self) never fails {
     // pthread_cancel is itself async-cancel-safe. Never abandon the gate.
     int32:prior = atomic_from_ptr::<int32>(@self.disabled).swap(1i32);
-    drop enter(r, self);
+    int64:mask = raw open_registry(r, self);
     int64:p = raw lookup(r, id);
     int32:rc = 0i32;
     if (p == 0i64) { rc = 3i32; }
@@ -104,15 +136,16 @@ pub func:c_pthread_cancel = int32(int64:id, int64:handler, int64:restore,
             }
         }
     }
-    drop unlock(@r.gate);
+    drop close_registry(r, mask);
     atomic_from_ptr::<int32>(@self.disabled).store(prior);
     if ((raw async_check(self)) == CANCEL) { pass CANCEL; }
     pass rc;
 };
 
 func:unlink_record = NIL(wild Registry->:r, wild Thread->:t) never fails {
-    if (r.head == t.address) { r.head = t.next; pass NIL; }
-    wild Thread->:prev = #wild_ptr<Thread>(r.head);
+    int64:chain = t.id & 255i64;
+    if (r.chains[chain] == t.address) { r.chains[chain] = t.next; pass NIL; }
+    wild Thread->:prev = #wild_ptr<Thread>(r.chains[chain]);
     while (prev.next != t.address) unbounded {
         prev = #wild_ptr<Thread>(prev.next);
     }
@@ -165,15 +198,20 @@ func:recycle = NIL(wild Registry->:r, wild Thread->:t, wild Thread->:self) never
     pass NIL;
 };
 
+// Signal 33 stays open so a thread waiting for the registry can still
+// answer a change of identity. See identity.npk.
 func:block_signals = int64() never fails {
-    int64:all_bits = -1i64;
+    int64:all_bits = ~4294967296i64;
     int64:previous = 0i64;
     discard(sys(14i64, 2i64, @all_bits, @previous, 8i64) ?| 0i64);
     pass previous;
 };
 
+// Restore the exact mask. Signal 32 stays blocked in a timer helper, and in
+// a handler whose thread has a cancellation request waiting below it.
 func:restore_signals = NIL(int64:mask) never fails {
-    discard(sys(14i64, 2i64, @mask, 0i64, 8i64) ?| 0i64);
+    int64:open = mask;
+    discard(sys(14i64, 2i64, @open, 0i64, 8i64) ?| 0i64);
     pass NIL;
 };
 
@@ -190,6 +228,7 @@ pub func:c_prepare = int64(wild Attr->:a, Image->:image, wild Registry->:r, wild
         g = a.guard;
         mode = a.detached;
     }
+    int64:mask = raw block_signals();
     int64:spare = 0i64;
     if (lo == 0i64 && g == 4096i64 && n == 8388608i64) {
         drop lock(@r.gate);
@@ -203,9 +242,10 @@ pub func:c_prepare = int64(wild Attr->:a, Image->:image, wild Registry->:r, wild
         g = (g + 4095i64) & -4096i64;
         n = (n + 4095i64) & -4096i64;
         int64:p = sys(9i64, 0i64, g + n, 3i64, 131106i64, -1i64, 0i64) ?| 0i64;
-        if (p == 0i64) { pass 0i64; }
+        if (p == 0i64) { drop restore_signals(mask); pass 0i64; }
         if (g != 0i64 && (sys(10i64, p, g, 0i64) ?| -1i64) != 0i64) {
             discard(sys(11i64, p, g + n) ?| 0i64);
+            drop restore_signals(mask);
             pass 0i64;
         }
         lo = p + g;
@@ -215,6 +255,7 @@ pub func:c_prepare = int64(wild Attr->:a, Image->:image, wild Registry->:r, wild
     int64:tp = raw make_record(lo + 4096i64, image, spare);
     if (tp == 0i64) {
         if (g >= 0i64) { discard(sys(11i64, lo - g, n + g) ?| 0i64); }
+        drop restore_signals(mask);
         pass 0i64;
     }
     wild Thread->:t = #wild_ptr<Thread>(tp);
@@ -222,7 +263,7 @@ pub func:c_prepare = int64(wild Attr->:a, Image->:image, wild Registry->:r, wild
     t.size = n;
     t.guard = g;
     t.state = mode;
-    t.mask = raw block_signals();
+    t.mask = mask;
     drop enter(r, self);
     pass tp;
 };
@@ -243,8 +284,9 @@ pub func:c_publish = int32(wild Thread->:t, int64:child, wild Attr->:a, int64->:
     } else {
         r.serial = r.serial + 1i64;
         t.id = r.serial;
-        t.next = r.head;
-        r.head = t.address;
+        int64:chain = r.serial & 255i64;
+        t.next = r.chains[chain];
+        r.chains[chain] = t.address;
         r.live = r.live + 1i32;
         (<-out) = t.id;
         drop unlock(@r.gate);
@@ -259,36 +301,37 @@ pub func:c_begin = int32(wild Registry->:r, wild Thread->:t) never fails {
     int32:state = t.state;
     drop unlock(@r.gate);
     if (state == ABORTED) { pass 1i32; }
-    drop restore_signals(t.mask);
+    // The creator's own reasons to block signals 32 and 33 do not pass on.
+    drop restore_signals(t.mask & ~6442450944i64);
     pass 0i32;
 };
 
 func:collect = int32(int64:id, wild int64->:out, bool:detach, wild Registry->:r,
                      wild Thread->:self) never fails {
     if (!detach && id == self.id) { pass 35i32; }
-    drop enter(r, self);
+    int64:mask = raw open_registry(r, self);
     int64:p = raw lookup(r, id);
-    if (p == 0i64) { drop unlock(@r.gate); pass 3i32; }
+    if (p == 0i64) { drop close_registry(r, mask); pass 3i32; }
     wild Thread->:t = #wild_ptr<Thread>(p);
-    if (t.state == CLAIMED || t.state == DETACHED) { drop unlock(@r.gate); pass 22i32; }
+    if (t.state == CLAIMED || t.state == DETACHED) { drop close_registry(r, mask); pass 22i32; }
     if (detach && t.state == JOINABLE) {
         t.state = DETACHED;
-        drop unlock(@r.gate);
+        drop close_registry(r, mask);
         pass 0i32;
     }
-    if (!detach && t.joining == self.id) { drop unlock(@r.gate); pass 35i32; }
+    if (!detach && t.joining == self.id) { drop close_registry(r, mask); pass 35i32; }
     // A late detach reaps an already retired worker like a join.
     t.state = CLAIMED;
     self.joining = id;
-    drop unlock(@r.gate);
+    drop close_registry(r, mask);
     if (detach) { drop await_exit(t); }
     else {
         while (true) unbounded {
             if (raw pending(self)) {
-                drop lock(@r.gate);
+                mask = raw open_registry(r, self);
                 self.joining = 0i64;
                 t.state = is (atomic_from_ptr::<int32>(@t.exiting).load() == 2i32) : ENDED : JOINABLE;
-                drop unlock(@r.gate);
+                drop close_registry(r, mask);
                 pass CANCEL;
             }
             int32:thread_id = atomic_from_ptr::<int32>(@t.kernel_id).load();
@@ -296,12 +339,14 @@ func:collect = int32(int64:id, wild int64->:out, bool:detach, wild Registry->:r,
             discard(sys(4096i64 + 202i64, @t.kernel_id, 0i64, thread_id, 0i64) ?| 0i64);
         }
     }
-    drop lock(@r.gate);
+    mask = raw open_registry(r, self);
     self.joining = 0i64;
     drop unlink_record(r, t);
     drop unlock(@r.gate);
-    if (out != NULL) { (<-out) = t.outcome; }
+    int64:outcome = t.outcome;
     drop recycle(r, t, self);
+    drop restore_signals(mask);
+    if (out != NULL) { (<-out) = outcome; }
     pass 0i32;
 };
 
@@ -332,14 +377,16 @@ pub func:c_retire = int32(int64:value, wild Registry->:r, wild Thread->:t) never
     int64:previous = raw block_signals();
     drop abandon_mutexes(t);
     drop enter(r, t);
-    atomic_from_ptr::<int32>(@t.exiting).store(2i32);
-    t.outcome = value;
-    r.live = r.live - 1i32;
-    if (r.live == 0i32) {
+    // The last thread stays alive to run exit, whose handlers may create
+    // and join further threads.
+    if (r.live == 1i32) {
         drop unlock(@r.gate);
         drop restore_signals(previous);
         pass 2i32;
     }
+    atomic_from_ptr::<int32>(@t.exiting).store(2i32);
+    t.outcome = value;
+    r.live = r.live - 1i32;
     drop release_modules(t);
     if (t.state == DETACHED) {
         drop unlink_record(r, t);
@@ -353,12 +400,12 @@ pub func:c_retire = int32(int64:value, wild Registry->:r, wild Thread->:t) never
 };
 
 pub func:c_pthread_getattr_np = int32(int64:id, wild Attr->:a, wild Registry->:r, wild Thread->:self) never fails {
-    drop enter(r, self);
+    int64:mask = raw open_registry(r, self);
     int64:p = raw lookup(r, id);
-    if (p == 0i64) { drop unlock(@r.gate); pass 3i32; }
+    if (p == 0i64) { drop close_registry(r, mask); pass 3i32; }
     wild Thread->:t = #wild_ptr<Thread>(p);
     int32:k = atomic_from_ptr::<int32>(@t.kernel_id).load();
-    if (k == 0i32 || k < 0i32) { drop unlock(@r.gate); pass 3i32; }
+    if (k == 0i32 || k < 0i32) { drop close_registry(r, mask); pass 3i32; }
     discard(raw c_pthread_attr_init(a));
     a.stack_addr = t.stack_addr;
     a.size = t.size;
@@ -367,7 +414,7 @@ pub func:c_pthread_getattr_np = int32(int64:id, wild Attr->:a, wild Registry->:r
     a.policy = (sys(145i64, k) ?| -1i64) =>! int32;
     int32:rc = 0i32;
     if (a.policy < 0i32 || (sys(143i64, k, @a.priority) ?| -1i64) != 0i64) { rc = self.kernel; }
-    drop unlock(@r.gate);
+    drop close_registry(r, mask);
     pass rc;
 };
 
@@ -376,14 +423,15 @@ pub func:c_pthread_getattr_np = int32(int64:id, wild Attr->:a, wild Registry->:r
 struct:Hooks = { int64:count; int64[384]:items; };
 pub func:c_pthread_atfork = int32(int64:prepare, int64:parent, int64:child,
                                   wild Hooks->:hooks, wild Registry->:r) never fails {
+    int64:mask = raw block_signals();
     drop lock(@r.gate);
     int64:n = atomic_from_ptr::<int64>(@hooks.count).load();
-    if (n == 128i64) { drop unlock(@r.gate); pass 12i32; }
+    if (n == 128i64) { drop close_registry(r, mask); pass 12i32; }
     hooks.items[3i64*n] = prepare;
     hooks.items[3i64*n+1i64] = parent;
     hooks.items[3i64*n+2i64] = child;
     atomic_from_ptr::<int64>(@hooks.count).store(n+1i64);
-    drop unlock(@r.gate);
+    drop close_registry(r, mask);
     pass 0i32;
 };
 
@@ -411,27 +459,34 @@ pub func:c_fork_enter = int64(wild Registry->:r, wild KeyTable->:keys,
     pass saved;
 };
 
+func:survive = NIL(wild Registry->:r, wild Engine->:engine, wild Thread->:t) never fails {
+    // Only the calling task survives. Preserve its pthread identity
+    // and TLS bindings, but never target a copied Linux TID.
+    t.kernel_id = (sys(218i64, @t.kernel_id) ?| 0i64) =>! int32;
+    t.next = 0i64;
+    t.joining = 0i64;
+    if (t.state == CLAIMED) { t.state = JOINABLE; }
+    t.requested = 0i32;
+    if (r.serial == 0i64) { r.serial = 1i64; }
+    for (int64:i in 0i64...256i64) { r.chains[i] = 0i64; }
+    r.chains[t.id & 255i64] = t.address;
+    r.live = 1i32;
+    // Workers are absent in the child. Its first submission must
+    // never join a copied queue or touch a parent's control block.
+    engine.count = 0i32;
+    for (int64:i in 0i64...64i64) {
+        engine.head[i] = 0i64;
+        engine.tail[i] = 0i64;
+        engine.state[i] = 0i32;
+    }
+    pass NIL;
+};
+
 pub func:c_fork_leave = int32(int32:rc, int64:saved, wild Registry->:r, wild KeyTable->:keys,
                                wild Shared->:shared, wild Thread->:t, Image->:image, wild Names->:db,
                                wild Engine->:engine) never fails {
     if (rc == 0i32) {
-        // Only the calling task survives. Preserve its pthread identity
-        // and TLS bindings, but never target a copied Linux TID.
-        t.kernel_id = (sys(218i64, @t.kernel_id) ?| 0i64) =>! int32;
-        t.next = 0i64;
-        t.joining = 0i64;
-        if (t.state == CLAIMED) { t.state = JOINABLE; }
-        t.requested = 0i32;
-        r.head = t.address;
-        r.live = 1i32;
-        // Workers are absent in the child. Its first submission must
-        // never join a copied queue or touch a parent's control block.
-        engine.count = 0i32;
-        for (int64:i in 0i64...64i64) {
-            engine.head[i] = 0i64;
-            engine.tail[i] = 0i64;
-            engine.state[i] = 0i32;
-        }
+        drop survive(r, engine, t);
     }
     drop unlock(@engine.gate);
     drop unlock(@db.gate);
@@ -445,17 +500,54 @@ pub func:c_fork_leave = int32(int32:rc, int64:saved, wild Registry->:r, wild Key
     pass 0i32;
 };
 
+// _Fork is async-signal-safe, so it waits for no lock. A child of a
+// threaded process may only call async-signal-safe functions, and those
+// need nothing but a registry that holds the surviving thread.
+pub func:c__Fork = int32(wild Registry->:r, wild Engine->:engine, wild Thread->:t) never fails {
+    int64:saved = raw block_signals();
+    int64:id = sys(57i64) ?| -1i64;
+    int32:why = t.kernel;
+    if (id == 0i64) {
+        r.gate = 0i32;
+        drop survive(r, engine, t);
+    }
+    drop restore_signals(saved);
+    if (id < 0i64) { t.code = why; }
+    pass id =>! int32;
+};
+
+pub func:c_identity = int32(int32:number, int64:first, int64:second, int64:third, int64:handler, int64:restore,
+                            wild Change->:change, wild Registry->:r, wild Shared->:shared, wild Thread->:self) never fails {
+    if (atomic_from_ptr::<int32>(@shared.threaded).load() == 0i32) {
+        if ((sys(number => int64, first, second, third) ?| -1i64) < 0i64) { self.code = self.kernel; pass -1i32; }
+        pass 0i32;
+    }
+    int64:mask = raw open_registry(r, self);
+    int32:why = 0i32;
+    if ((sys(number => int64, first, second, third) ?| -1i64) < 0i64) { why = self.kernel; }
+    else {
+        change.number = number => int64;
+        change.first = first;
+        change.second = second;
+        change.third = third;
+        drop spread(change, @r.chains[0i64], handler, restore, self);
+    }
+    drop close_registry(r, mask);
+    if (why != 0i32) { self.code = why; pass -1i32; }
+    pass 0i32;
+};
+
 // Keep the registry locked through the syscall so retirement and TID
 // reuse cannot redirect a scheduling change to an unrelated thread.
 func:schedule_thread = int32(int64:id, int64:op, int64:n, wild uint8->:buf, wild int32->:policy,
                              wild Registry->:r, wild Thread->:self) never fails {
-    drop enter(r,self);
+    int64:mask = raw open_registry(r, self);
     int64:p = raw lookup(r,id);
-    if (p == 0i64) { drop unlock(@r.gate); pass 3i32; }
+    if (p == 0i64) { drop close_registry(r, mask); pass 3i32; }
     wild Thread->:t = #wild_ptr<Thread>(p);
     int32:thread_id = atomic_from_ptr::<int32>(@t.kernel_id).load();
     int32:rc = 0i32;
-    if (thread_id <= 0i32 || atomic_from_ptr::<int32>(@t.exiting).load() != 0i32) { rc = 3i32; }
+    if (thread_id <= 0i32 || atomic_from_ptr::<int32>(@t.exiting).load() == 2i32) { rc = 3i32; }
     else if (op == 143i64) {
         int64:v = sys(145i64,thread_id) ?| -1i64;
         if (v < 0i64 || (sys(143i64,thread_id,buf) ?| -1i64) < 0i64) { rc = self.kernel; }
@@ -472,7 +564,7 @@ func:schedule_thread = int32(int64:id, int64:op, int64:n, wild uint8->:buf, wild
             for (int64:i in len...n) { buf[i] = 0u8; }
         }
     }
-    drop unlock(@r.gate);
+    drop close_registry(r, mask);
     pass rc;
 };
 pub func:c_pthread_getschedparam = int32(int64:id, wild int32->:policy, wild uint8->:param,
@@ -497,10 +589,11 @@ pub func:c_pthread_setaffinity_np = int32(int64:id, int64:n, wild uint8->:buf,
 
 // A private worker must not take a signal intended for application code.
 // Keep the runtime cancellation signal available to callback threads.
+// Add to the mask. A timer helper relies on signal 32 staying blocked.
 pub func:c_worker_mask = int64() never fails {
-    int64:all_bits = ~2147483648i64;
+    int64:all_bits = ~6442450944i64;
     int64:previous = 0i64;
-    discard(sys(14i64,2i64,@all_bits,@previous,8i64) ?| 0i64);
+    discard(sys(14i64,0i64,@all_bits,@previous,8i64) ?| 0i64);
     pass previous;
 };
 pub func:c_worker_restore = int32(int64:mask) never fails {

@@ -1,34 +1,77 @@
 mod:finish;
 use "./strings.npk".*;
 
-pub struct:Handlers = { int64:count; int64[64]:items; };
+// A list starts in static storage and continues in private pages of the same
+// shape. Its first word names the newest page, and a page names the one before.
+// Every entry pairs a handler with its argument.
+pub struct:Handlers = { int64:page; int64:count; int64[510]:items; };
 
-func:add = int32(int64:fn, Handlers->:list) never fails {
-    if (list.count == 64i64 || fn == 0i64) { pass 1i32; }
-    list.items[list.count] = fn;
-    list.count = list.count + 1i64;
+func:add = int32(int64:fn, int64:obj, wild Handlers->:list) never fails {
+    if (fn == 0i64) { pass -1i32; }
+    wild Handlers->:top = list;
+    if (list.page != 0i64) { top = #wild_ptr<Handlers>(list.page); }
+    if (top.count == 255i64) {
+        int64:p = sys(9i64, 0i64, #size_of<Handlers>(), 3i64, 34i64, -1i64, 0i64) ?| 0i64;
+        if (p == 0i64) { pass -1i32; }
+        top = #wild_ptr<Handlers>(p);
+        top.page = list.page;
+        list.page = p;
+    }
+    top.items[2i64 * top.count] = fn;
+    top.items[2i64 * top.count + 1i64] = obj;
+    top.count = top.count + 1i64;
     pass 0i32;
 };
 
-pub func:c_atexit = int32(int64:fn, Handlers->:list) never fails {
-    pass raw add(fn, list);
+pub func:c_atexit = int32(int64:fn, wild Handlers->:list) never fails {
+    pass raw add(fn, 0i64, list);
 };
-pub func:c_at_quick_exit = int32(int64:fn, Handlers->:list) never fails {
-    pass raw add(fn, list);
+pub func:c_at_quick_exit = int32(int64:fn, wild Handlers->:list) never fails {
+    pass raw add(fn, 0i64, list);
+};
+// C++ registers the destructor of each static object. The adapter keeps its
+// image mapped until exit, so the image token is not needed.
+pub func:c_cxa_atexit = int32(int64:fn, int64:obj, int64:dso, wild Handlers->:list) never fails {
+    pass raw add(fn, obj, list);
 };
 
 // Pop before invoking. A handler can register another one or call exit.
-pub func:c_pop = int64(Handlers->:list) never fails {
-    if (list.count == 0i64) { pass 0i64; }
-    list.count = list.count - 1i64;
-    pass list.items[list.count];
+pub func:c_pop = int64(int64->:arg, wild Handlers->:list) never fails {
+    wild Handlers->:top = list;
+    int64:p = list.page;
+    if (p != 0i64) { top = #wild_ptr<Handlers>(p); }
+    if (top.count == 0i64) { pass 0i64; }
+    top.count = top.count - 1i64;
+    int64:fn = top.items[2i64 * top.count];
+    (<-arg) = top.items[2i64 * top.count + 1i64];
+    if (p != 0i64 && top.count == 0i64) {
+        list.page = top.page;
+        discard(sys(11i64, p, #size_of<Handlers>()) ?| 0i64);
+    }
+    pass fn;
+};
+
+// One thread runs the exit handlers, and it may call exit again from one of
+// them. Any other thread waits here for the process to end. The word holds the
+// process and thread ID, so a child forked meanwhile can still exit.
+pub func:c_exit_begin = int32(wild int64->:word) never fails {
+    int64:process_id = sys(39i64) ?| 0i64;
+    int64:me = process_id * 4294967296i64 + (sys(186i64) ?| 0i64);
+    while (true) unbounded {
+        int64:holder = atomic_from_ptr::<int64>(word).compare_exchange(0i64, me);
+        if (holder == 0i64 || holder == me) { pass 0i32; }
+        if (holder / 4294967296i64 == process_id) { discard(sys(34i64) ?| 0i64); }
+        else if (atomic_from_ptr::<int64>(word).compare_exchange(holder, me) == holder) { pass 0i32; }
+    }
 };
 
 func:send_abort = NIL() never fails {
     int64:mask = 32i64; // SIGABRT = 6
     discard(sys(14i64, 1i64, @mask, 0i64, 8i64) ?| 0i64);
+    // Like raise, so a handler runs on this thread before the call returns.
     int64:process_id = sys(39i64) ?| 0i64;
-    if (process_id > 0i64) { discard(sys(62i64, process_id, 6i64) ?| 0i64); }
+    int64:thread_id = sys(186i64) ?| 0i64;
+    if (process_id > 0i64 && thread_id > 0i64) { discard(sys(234i64, process_id, thread_id, 6i64) ?| 0i64); }
     pass NIL;
 };
 

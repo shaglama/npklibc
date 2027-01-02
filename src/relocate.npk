@@ -1,5 +1,5 @@
 // One zero-origin ELF64 image, before static TLS exists. The interpreter
-// also uses the segment, RELR, callback and protection checks.
+// also uses the segment, RELR and protection checks.
 // All offsets stay in link-time coordinates until a checked access.
 mod:relocate;
 
@@ -244,7 +244,7 @@ pub func:walk = bool(Image->:im, Tables->:t, bool:apply) never fails {
     pass true;
 };
 
-pub func:callbacks = bool(Image->:im, wild int64->:bounds) never fails {
+func:callbacks = bool(Image->:im, wild int64->:bounds) never fails {
     for (int64:i in 0i64...3i64) {
         int64:address = bounds[2i64*i];
         int64:n = bounds[2i64*i+1i64] - address;

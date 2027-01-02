@@ -96,6 +96,7 @@ static void check_option_groups(void)
     CHECK(_POSIX_READER_WRITER_LOCKS == 202405L && sysconf(_SC_READER_WRITER_LOCKS) == 202405L);
     CHECK(_POSIX_SPAWN == 202405L && sysconf(_SC_SPAWN) == 202405L);
     CHECK(_POSIX_SPIN_LOCKS == 202405L && sysconf(_SC_SPIN_LOCKS) == 202405L);
+    CHECK(_POSIX_TIMERS == 202405L && sysconf(_SC_TIMERS) == 202405L);
     CHECK(_POSIX_TIMEOUTS == 202405L && sysconf(_SC_TIMEOUTS) == 202405L);
     CHECK(_POSIX_ADVISORY_INFO == 202405L && sysconf(_SC_ADVISORY_INFO) == 202405L);
     CHECK(_POSIX_IPV6 == 202405L && sysconf(_SC_IPV6) == 202405L);
@@ -105,11 +106,11 @@ static void check_option_groups(void)
 
     /* Explicitly unsupported optional groups return -1 without changing errno */
     int unsup[] = {
-        _SC_TIMERS, _SC_PRIORITIZED_IO, _SC_TYPED_MEMORY_OBJECTS,
+        _SC_PRIORITIZED_IO, _SC_TYPED_MEMORY_OBJECTS,
         _SC_THREAD_PRIO_INHERIT, _SC_THREAD_PRIO_PROTECT, _SC_THREAD_PROCESS_SHARED,
         _SC_XOPEN_CRYPT,
     };
-    CHECK(_POSIX_TIMERS == -1 && _POSIX_PRIORITIZED_IO == -1 && _POSIX_TYPED_MEMORY_OBJECTS == -1);
+    CHECK(_POSIX_PRIORITIZED_IO == -1 && _POSIX_TYPED_MEMORY_OBJECTS == -1);
     CHECK(_POSIX_THREAD_PRIO_INHERIT == -1 && _POSIX_THREAD_PRIO_PROTECT == -1);
     CHECK(_POSIX_THREAD_PROCESS_SHARED == -1 && _XOPEN_CRYPT == -1);
     for (size_t i = 0; i < sizeof unsup / sizeof unsup[0]; i++) {
@@ -891,7 +892,7 @@ static void check_syslog_fmtmsg_monetary_intl_utmpx(const char *dir)
     CHECK(strcmp(bindtextdomain("npkdemo", NULL), locroot) == 0);
     CHECK(strcmp(bind_textdomain_codeset("npkdemo", "UTF-8"), "UTF-8") == 0);
     CHECK(strcmp(textdomain("npkdemo"), "npkdemo") == 0);
-    CHECK(unsetenv("LC_ALL") == 0 && setenv("LC_MESSAGES", "fr_FR.UTF-8", 1) == 0);
+    CHECK(setlocale(LC_MESSAGES, "fr_FR.UTF-8") != NULL);
     CHECK(strcmp(gettext("hello"), "bonjour") == 0);
     CHECK(strcmp(dgettext("npkdemo", "hello"), "bonjour") == 0);
     CHECK(strcmp(dcgettext("npkdemo", "hello", LC_MESSAGES), "bonjour") == 0);
@@ -899,7 +900,7 @@ static void check_syslog_fmtmsg_monetary_intl_utmpx(const char *dir)
     CHECK(strcmp(dngettext("npkdemo", "cat", "cats", 3), "chats") == 0);
     CHECK(strcmp(dcngettext("npkdemo", "cat", "cats", 0, LC_MESSAGES), "chats") == 0);
     CHECK(strcmp(gettext("untranslated"), "untranslated") == 0);
-    CHECK(setenv("LC_MESSAGES", "C", 1) == 0);
+    CHECK(setlocale(LC_MESSAGES, "C") != NULL);
     CHECK(strcmp(gettext("hello"), "hello") == 0);
     CHECK(strcmp(ngettext("cat", "cats", 2), "cats") == 0);
     CHECK(strcmp(textdomain(""), "messages") == 0);

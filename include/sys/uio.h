@@ -2,12 +2,14 @@
 #define NPKLIBC_SYS_UIO_H
 #include <sys/types.h>
 #include <bits/iovec.h>
+#include <bits/features.h>
+__NPK_BEGIN
 
 #define UIO_MAXIOV 1024
 ssize_t readv(int, const struct iovec *, int);
 ssize_t writev(int, const struct iovec *, int);
 
-#if __NPK_BSD
+#if __NPK_DEFAULT
 ssize_t preadv(int, const struct iovec *, int, off_t);
 ssize_t pwritev(int, const struct iovec *, int, off_t);
 #endif
@@ -30,4 +32,5 @@ ssize_t pwritev64(int, const struct iovec *, int, off64_t);
 ssize_t preadv64v2(int, const struct iovec *, int, off64_t, int);
 ssize_t pwritev64v2(int, const struct iovec *, int, off64_t, int);
 #endif
+__NPK_END
 #endif

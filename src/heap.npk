@@ -1,5 +1,6 @@
 // Shared heap with O(1) segregated-bin bitmask, single-threaded lock elision,
-// bounded lock-free per-thread tcache in multi-threaded mode, and in-place realloc.
+// a bounded lock-free cache per thread and in-place realloc. A program with one
+// thread caches only blocks up to 256 bytes, so larger ones merge at once.
 // All addresses are LP64 user addresses. The only source of new storage is mmap.
 mod:heap;
 use "./thread_lock.npk".*;
@@ -12,12 +13,16 @@ pub struct:Heap = {
     int32:gate;
     uint32:nonempty;
     int64:threaded_ptr;
+    int64[4]:kept;
+    int64:kept_next;
+    int64[24]:chains;
+    int32[24]:chained;
 };
 
 // A negative span denotes a free block. prev is the size of the left
 // neighbor, zero at the start of an arena, -1 for a dedicated mapping.
-// used is -1 while a block sits in a per-thread tcache (catches double free
-// and C23 free_sized / free_aligned_sized misuse).
+// used is -1 from the moment a block is freed until it is handed out again
+// (catches double free and C23 free_sized / free_aligned_sized misuse).
 struct:Block = {
     int64:span;
     int64:prev;
@@ -26,8 +31,8 @@ struct:Block = {
 };
 struct:Links = { int64:left; int64:right; };
 
-// Bounded per-thread freelist cache (288 bytes), allocated lazily on first
-// multi-threaded free and drained on thread exit or before fork().
+// Bounded per-thread freelist cache (288 bytes), allocated by the thread's
+// first small request and drained on thread exit or before fork().
 struct:TCache = {
     int64[24]:heads;
     int32[24]:counts;
@@ -37,6 +42,10 @@ fixed int64:HEADER = 32i64;
 fixed int64:MINIMUM = 48i64;
 fixed int64:ARENA = 262144i64;
 fixed int64:SMALL = 65536i64;
+fixed int64:EXACT = 16i64; // cache classes in steps of 16 bytes
+fixed int64:MOST_EXACT = 288i64;
+fixed int64:PAGE = 4096i64;
+fixed int64:KEEP = 1048576i64; // largest freed mapping kept for reuse
 fixed int64:LIMIT = 140737488355328i64; // checked slice ceiling
 fixed int32:NO_MEMORY = 12i32;
 fixed int32:INVALID = 22i32;
@@ -55,10 +64,11 @@ func:map_bytes = int64(int64:n) never fails {
     pass r.value;
 };
 
-func:unmap_bytes = NIL(int64:p, int64:n) never fails {
+// Splitting a merged kernel mapping can fail at vm.max_map_count. The
+// caller then keeps the storage.
+func:unmap_bytes = bool(int64:p, int64:n) never fails {
     Result<int64>:r = sys(11i64, p, n);
-    if (r.is_error) { !!! HeapBadRequest; }
-    pass NIL;
+    pass !r.is_error;
 };
 
 // Exact 16-byte bins for 48..288 (bins 0..15), then half-octave classes
@@ -134,7 +144,12 @@ func:tc_exact = int64(int64:span) pure never fails {
 };
 
 func:tc_cap = int32(int64:k) pure never fails {
-    pass is (k < 16i64) : 16i32 : 4i32;
+    pass is (k < 16i64) : 64i32 : (is (k < 20i64) : 16i32 : 8i32);
+};
+
+// Blocks moved per acquisition of the shared gate on a miss.
+func:tc_batch = int64(int64:k) pure never fails {
+    pass is (k < 16i64) : 16i64 : 4i64;
 };
 
 func:unlink = NIL(Heap->:h, int64:p) never fails {
@@ -180,7 +195,7 @@ func:take = int64(Heap->:h, int64:need) never fails {
                     pass p;
                 }
                 uint32:larger = avail & (~bit0);
-                int64:budget = is (larger != 0u32) : 8i64 : 1000000i64;
+                int64:budget = is (larger != 0u32) : 8i64 : 128i64;
                 int64:p = h.heads[k0];
                 int64:steps = 0i64;
                 while (p != 0i64 && steps < budget) unbounded {
@@ -216,11 +231,9 @@ func:take = int64(Heap->:h, int64:need) never fails {
     pass p;
 };
 
-func:small_block = int64(Heap->:h, int64:size, int64:need) never fails {
-    int64:p = raw take(h, need);
-    if (p == 0i64) { pass 0i64; }
+// Hand out the front of a detached free span and keep a usable remainder.
+func:carve = int64(Heap->:h, int64:p, int64:total, int64:size, int64:need) never fails {
     wild Block->:b = raw block(p);
-    int64:total = 0i64 - b.span;
     if (total - need >= MINIMUM) {
         wild Block->:tail = raw block(p + need);
         tail.prev = need;
@@ -232,8 +245,98 @@ func:small_block = int64(Heap->:h, int64:size, int64:need) never fails {
     pass p + HEADER;
 };
 
-func:allocate_mmap = int64(int64:size, int64:n, int64:alignment) never fails {
-    int64:len = (n + HEADER + alignment - 1i64 + 4095i64) & (~4095i64);
+func:small_block = int64(Heap->:h, int64:size, int64:need) never fails {
+    int64:p = raw take(h, need);
+    if (p == 0i64) { pass 0i64; }
+    pass raw carve(h, p, 0i64 - (raw block(p)).span, size, need);
+};
+
+// Cut an aligned block from an arena. The space in front of it becomes a
+// free span of its own, so it must be empty or hold a whole free block.
+func:aligned_block = int64(Heap->:h, int64:size, int64:need, int64:alignment) never fails {
+    int64:p = raw take(h, need + alignment + MINIMUM);
+    if (p == 0i64) { pass 0i64; }
+    int64:total = 0i64 - (raw block(p)).span;
+    int64:data = (p + HEADER + alignment - 1i64) & (~(alignment - 1i64));
+    int64:front = data - HEADER - p;
+    if (front != 0i64 && front < MINIMUM) { front = front + alignment; }
+    if (front != 0i64) {
+        wild Block->:b = raw block(p + front);
+        b.base = (raw block(p)).base;
+        drop put(h, p, front);
+        // The right neighbor still records the span before the cut.
+        p = p + front;
+        total = total - front;
+        if (p + total < b.base + ARENA) { wild Block->:right = raw block(p + total); right.prev = total; }
+    }
+    pass raw carve(h, p, total, size, need);
+};
+
+func:aligned_block_locked = int64(Heap->:h, int64:size, int64:need, int64:alignment) never fails {
+    bool:mt = raw is_threaded(h);
+    if (mt) { drop lock((@h.gate) =>! wild int32->); }
+    int64:answer = raw aligned_block(h, size, need, alignment);
+    if (mt) { drop unlock((@h.gate) =>! wild int32->); }
+    pass answer;
+};
+
+// Reuse a recently freed mapping unless more than half would be wasted.
+func:kept_mapping = int64(Heap->:h, int64:len) never fails {
+    bool:mt = raw is_threaded(h);
+    if (mt) { drop lock((@h.gate) =>! wild int32->); }
+    int64:p = 0i64;
+    for (int64:i in 0i64...4i64) {
+        int64:at = h.kept[i];
+        if (at != 0i64) {
+            int64:span = (raw block(at)).span;
+            if (span >= len && span / 2i64 <= len) {
+                h.kept[i] = 0i64;
+                p = at;
+                break;
+            }
+        }
+    }
+    if (mt) { drop unlock((@h.gate) =>! wild int32->); }
+    pass p;
+};
+
+// Give a dedicated mapping back, keeping a few moderate ones mapped. The
+// system calls run without the gate.
+func:release_mapping = NIL(Heap->:h, int64:p) never fails {
+    wild Block->:b = raw block(p);
+    b.used = 0i64 - 1i64;
+    int64:victim = p;
+    if (b.base == p && b.span <= KEEP) {
+        bool:mt = raw is_threaded(h);
+        if (mt) { drop lock((@h.gate) =>! wild int32->); }
+        int64:slot = h.kept_next;
+        for (int64:i in 0i64...4i64) { if (h.kept[i] == 0i64) { slot = i; } }
+        victim = h.kept[slot];
+        h.kept[slot] = p;
+        h.kept_next = (slot + 1i64) & 3i64;
+        if (mt) { drop unlock((@h.gate) =>! wild int32->); }
+        if (victim == 0i64) { pass NIL; }
+    }
+    wild Block->:old_block = raw block(victim);
+    // On failure the span stays mapped and marked free.
+    discard(raw unmap_bytes(old_block.base, old_block.span));
+    pass NIL;
+};
+
+func:allocate_mmap = int64(Heap->:h, int64:size, int64:n, int64:alignment) never fails {
+    int64:len = (n + HEADER + alignment - 1i64 + PAGE - 1i64) & (~(PAGE - 1i64));
+    if (alignment == 16i64 && len <= KEEP) {
+        int64:p = raw kept_mapping(h, len);
+        if (p != 0i64) {
+            wild Block->:old_block = raw block(p);
+            old_block.used = size;
+            pass p + HEADER;
+        }
+    }
+    pass raw fresh_mapping(size, len, alignment);
+};
+
+func:fresh_mapping = int64(int64:size, int64:len, int64:alignment) never fails {
     int64:base = raw map_bytes(len);
     if (base == 0i64) { pass 0i64; }
     int64:data = (base + HEADER + alignment - 1i64) & (~(alignment - 1i64));
@@ -245,13 +348,11 @@ func:allocate_mmap = int64(int64:size, int64:n, int64:alignment) never fails {
     pass data;
 };
 
-func:allocate = int64(Heap->:h, int64:size, int64:alignment) never fails {
+func:allocate = int64(Heap->:h, int64:size) never fails {
     // A size_t with the top bit set arrives as a negative int64.
-    if (size < 0i64 || size > LIMIT || alignment > LIMIT) { pass 0i64; }
+    if (size < 0i64 || size > LIMIT) { pass 0i64; }
     int64:n = is (size == 0i64) : 1i64 : size;
-    if (n > SMALL || alignment > 16i64) {
-        pass raw allocate_mmap(size, n, alignment);
-    }
+    if (n > SMALL) { pass raw allocate_mmap(h, size, n, 16i64); }
     int64:need = (n + HEADER + 15i64) & (~15i64);
     if (!(raw is_threaded(h))) {
         pass raw small_block(h, size, need);
@@ -269,17 +370,58 @@ func:small_block_locked = int64(Heap->:h, int64:size, int64:need) never fails {
     pass answer;
 };
 
-func:allocate_tc = int64(Heap->:h, int64:size, int64:alignment, int64->:tc_slot) never fails {
-    if (size < 0i64 || size > LIMIT || alignment > LIMIT) { pass 0i64; }
-    int64:n = is (size == 0i64) : 1i64 : size;
-    if (n > SMALL || alignment > 16i64) {
-        pass raw allocate_mmap(size, n, alignment);
+// Take one block for the caller and fill part of its cache bin, so a run
+// of allocations does not take the gate once per block.
+//
+// Another thread's surplus arrives as a whole chain. The second word of its
+// first block links to the next chain.
+func:refill = int64(Heap->:h, int64:size, int64:k, int64->:tc_slot) never fails {
+    int64:need = raw tc_span(k);
+    int64:tc_addr = <-tc_slot;
+    if (tc_addr == 0i64) { tc_addr = raw tcache_alloc(h, tc_slot); }
+    drop lock((@h.gate) =>! wild int32->);
+    int64:chain = h.chains[k];
+    if (chain != 0i64 && tc_addr != 0i64) {
+        wild int64->:first = #wild_ptr<int64>(chain);
+        h.chains[k] = first[1i64];
+        h.chained[k] = h.chained[k] - 1i32;
+        drop unlock((@h.gate) =>! wild int32->);
+        wild TCache->:tc = #wild_ptr<TCache>(tc_addr);
+        tc.heads[k] = first[0i64];
+        tc.counts[k] = (raw tc_cap(k)) / 2i32 - 1i32;
+        wild Block->:b = raw block(chain - HEADER);
+        b.used = size;
+        pass chain;
     }
+    int64:answer = raw small_block(h, size, need);
+    if (answer != 0i64 && tc_addr != 0i64) {
+        wild TCache->:tc = #wild_ptr<TCache>(tc_addr);
+        int64:more = (raw tc_batch(k)) - 1i64;
+        // Spare blocks come from mapped arenas only.
+        while (more > 0i64 && h.nonempty != 0u32) decreases more {
+            more = more - 1i64;
+            int64:data = raw small_block(h, 0i64 - 1i64, need);
+            if (data == 0i64) { break; }
+            // An unsplit remainder can exceed the class by up to 32 bytes.
+            wild int64->:slot = #wild_ptr<int64>(data);
+            slot[0i64] = tc.heads[k];
+            tc.heads[k] = data;
+            tc.counts[k] = tc.counts[k] + 1i32;
+        }
+    }
+    drop unlock((@h.gate) =>! wild int32->);
+    pass answer;
+};
+
+func:allocate_tc = int64(Heap->:h, int64:size, int64->:tc_slot) never fails {
+    if (size < 0i64 || size > LIMIT) { pass 0i64; }
+    int64:n = is (size == 0i64) : 1i64 : size;
+    if (n > SMALL) { pass raw allocate_mmap(h, size, n, 16i64); }
     int64:need = (n + HEADER + 15i64) & (~15i64);
-    if (!(raw is_threaded(h))) {
+    int64:k = raw tc_class(need);
+    if ((k < 0i64 || k >= EXACT) && !(raw is_threaded(h))) {
         pass raw small_block(h, size, need);
     }
-    int64:k = raw tc_class(need);
     if (k >= 0i64) {
         int64:tc_addr = <-tc_slot;
         if (tc_addr != 0i64) {
@@ -293,17 +435,27 @@ func:allocate_tc = int64(Heap->:h, int64:size, int64:alignment, int64->:tc_slot)
                 pass hit;
             }
         }
-        need = raw tc_span(k);
+        pass raw refill(h, size, k, tc_slot);
     }
     pass raw small_block_locked(h, size, need);
 };
 
+func:allocate_aligned = int64(Heap->:h, int64:size, int64:alignment, int64->:tc_slot) never fails {
+    if (alignment <= 16i64) { pass raw allocate_tc(h, size, tc_slot); }
+    if (size < 0i64 || size > LIMIT || alignment > LIMIT) { pass 0i64; }
+    int64:n = is (size == 0i64) : 1i64 : size;
+    if (n > SMALL || alignment > PAGE) { pass raw allocate_mmap(h, size, n, alignment); }
+    pass raw aligned_block_locked(h, size, (n + HEADER + 15i64) & (~15i64), alignment);
+};
+
+// Return an arena block. The caller holds the gate when threaded.
 func:release_block = NIL(Heap->:h, int64:data) never fails {
     int64:p = data - HEADER;
     wild Block->:b = raw block(p);
     int64:n = b.span;
     if (n <= 0i64) { !!! HeapBadRequest; }
-    if (b.prev < 0i64) { drop unmap_bytes(b.base, n); pass NIL; }
+    // A later free of this address is caught even after merging leftward.
+    b.used = 0i64 - 1i64;
     int64:next = p + n;
     if (next < b.base + ARENA && (raw block(next)).span < 0i64) {
         drop unlink(h, next);
@@ -316,11 +468,13 @@ func:release_block = NIL(Heap->:h, int64:data) never fails {
     }
     // Keep one hot empty arena. A second empty arena goes back to Linux.
     if (n == ARENA) {
-        if (h.spare != 0i64) { drop unmap_bytes(p, n); pass NIL; }
         wild Block->:empty = raw block(p);
-        empty.span = 0i64 - ARENA;
-        h.spare = p;
-        pass NIL;
+        if (h.spare == 0i64) {
+            empty.span = 0i64 - ARENA;
+            h.spare = p;
+            pass NIL;
+        }
+        if (raw unmap_bytes(p, n)) { pass NIL; }
     }
     drop put(h, p, n);
     pass NIL;
@@ -328,15 +482,14 @@ func:release_block = NIL(Heap->:h, int64:data) never fails {
 
 pub func:dispose = NIL(Heap->:h, int64:data) never fails {
     if (data == 0i64) { pass NIL; }
+    wild Block->:b = raw block(data - HEADER);
+    if (b.span <= 0i64 || b.used < 0i64) { !!! HeapBadRequest; }
+    if (b.prev < 0i64) { drop release_mapping(h, data - HEADER); pass NIL; }
     if (!(raw is_threaded(h))) {
-        wild Block->:b = raw block(data - HEADER);
-        if (b.span <= 0i64 || b.used < 0i64) { !!! HeapBadRequest; }
         drop release_block(h, data);
         pass NIL;
     }
     drop lock((@h.gate) =>! wild int32->);
-    wild Block->:b = raw block(data - HEADER);
-    if (b.span <= 0i64 || b.used < 0i64) { !!! HeapBadRequest; }
     drop release_block(h, data);
     drop unlock((@h.gate) =>! wild int32->);
     pass NIL;
@@ -360,25 +513,51 @@ func:release_block_locked = NIL(Heap->:h, int64:data) never fails {
     pass NIL;
 };
 
+// Hand the colder half of a full bin to other threads, or back to the
+// arenas once enough chains of its class are waiting.
+func:flush_half = NIL(Heap->:h, wild TCache->:tc, int64:k) never fails {
+    int32:keep = (raw tc_cap(k)) / 2i32;
+    int64:at = tc.heads[k];
+    for (int32:i in 1i32...keep) { at = <-(#wild_ptr<int64>(at)); }
+    wild int64->:last = #wild_ptr<int64>(at);
+    int64:cur = last[0i64];
+    last[0i64] = 0i64;
+    tc.counts[k] = keep;
+    wild int64->:first = #wild_ptr<int64>(cur);
+    drop lock((@h.gate) =>! wild int32->);
+    if (h.chained[k] < (is (k < 16i64) : 8i32 : 2i32)) {
+        first[1i64] = h.chains[k];
+        h.chains[k] = cur;
+        h.chained[k] = h.chained[k] + 1i32;
+        drop unlock((@h.gate) =>! wild int32->);
+        pass NIL;
+    }
+    while (cur != 0i64) unbounded {
+        int64:nxt = <-(#wild_ptr<int64>(cur));
+        drop release_block(h, cur);
+        cur = nxt;
+    }
+    drop unlock((@h.gate) =>! wild int32->);
+    pass NIL;
+};
+
 func:cache_or_release = NIL(Heap->:h, int64:data, int64->:tc_slot) never fails {
     wild Block->:b = raw block(data - HEADER);
     if (b.span <= 0i64 || b.used < 0i64) { !!! HeapBadRequest; }
-    if (b.prev >= 0i64) {
-        int64:k = raw tc_exact(b.span);
-        if (k >= 0i64) {
-            int64:tc_addr = <-tc_slot;
-            if (tc_addr == 0i64) { tc_addr = raw tcache_alloc(h, tc_slot); }
-            if (tc_addr != 0i64) {
-                wild TCache->:tc = #wild_ptr<TCache>(tc_addr);
-                if (tc.counts[k] < (raw tc_cap(k))) {
-                    b.used = -1i64;
-                    wild int64->:slot = #wild_ptr<int64>(data);
-                    slot[0i64] = tc.heads[k];
-                    tc.heads[k] = data;
-                    tc.counts[k] = tc.counts[k] + 1i32;
-                    pass NIL;
-                }
-            }
+    if (b.prev < 0i64) { drop release_mapping(h, data - HEADER); pass NIL; }
+    int64:k = raw tc_exact(b.span);
+    if (k >= 0i64) {
+        int64:tc_addr = <-tc_slot;
+        if (tc_addr == 0i64) { tc_addr = raw tcache_alloc(h, tc_slot); }
+        if (tc_addr != 0i64) {
+            wild TCache->:tc = #wild_ptr<TCache>(tc_addr);
+            if (tc.counts[k] >= (raw tc_cap(k))) { drop flush_half(h, tc, k); }
+            b.used = -1i64;
+            wild int64->:slot = #wild_ptr<int64>(data);
+            slot[0i64] = tc.heads[k];
+            tc.heads[k] = data;
+            tc.counts[k] = tc.counts[k] + 1i32;
+            pass NIL;
         }
     }
     drop release_block_locked(h, data);
@@ -387,10 +566,11 @@ func:cache_or_release = NIL(Heap->:h, int64:data, int64->:tc_slot) never fails {
 
 func:dispose_tc = NIL(Heap->:h, int64:data, int64->:tc_slot) never fails {
     if (data == 0i64) { pass NIL; }
-    if (!(raw is_threaded(h))) {
-        wild Block->:b = raw block(data - HEADER);
-        if (b.span <= 0i64 || b.used < 0i64) { !!! HeapBadRequest; }
-        drop release_block(h, data);
+    wild Block->:b = raw block(data - HEADER);
+    if (b.span > MOST_EXACT && !(raw is_threaded(h))) {
+        if (b.used < 0i64) { !!! HeapBadRequest; }
+        if (b.prev < 0i64) { drop release_mapping(h, data - HEADER); }
+        else { drop release_block(h, data); }
         pass NIL;
     }
     drop cache_or_release(h, data, tc_slot);
@@ -451,9 +631,42 @@ func:expand_in_place = bool(Heap->:h, int64:p, int64:size, int64:need) never fai
     pass false;
 };
 
+// Return the tail of a block that shrank to less than half of its span.
+func:trim_block = NIL(Heap->:h, int64:p, int64:need) never fails {
+    wild Block->:b = raw block(p);
+    int64:rest = b.span - need;
+    bool:mt = raw is_threaded(h);
+    if (mt) { drop lock((@h.gate) =>! wild int32->); }
+    wild Block->:tail = raw block(p + need);
+    tail.span = rest;
+    tail.prev = need;
+    tail.base = b.base;
+    b.span = need;
+    int64:after = p + need + rest;
+    if (after < b.base + ARENA) { wild Block->:right = raw block(after); right.prev = rest; }
+    drop release_block(h, p + need + HEADER);
+    if (mt) { drop unlock((@h.gate) =>! wild int32->); }
+    pass NIL;
+};
+
+// Resize a dedicated mapping by moving its pages. Zero means unchanged.
+func:resize_mapping = int64(int64:data, int64:size) never fails {
+    wild Block->:b = raw block(data - HEADER);
+    int64:offset = data - b.base;
+    int64:len = (offset + size + PAGE - 1i64) & (~(PAGE - 1i64));
+    Result<int64>:r = sys(25i64, b.base, b.span, len, 1i64, 0i64);
+    if (r.is_error) { pass 0i64; }
+    int64:moved = r.value + offset;
+    wild Block->:m = raw block(moved - HEADER);
+    m.base = r.value;
+    m.span = len;
+    m.used = size;
+    pass moved;
+};
+
 func:realloc_core = int64(int64:data, int64:size, Heap->:h, int64->:tc_slot, bool:use_tc, int32->:err) never fails {
     if (data == 0i64) {
-        int64:p = is (use_tc) : raw allocate_tc(h, size, 16i64, tc_slot) : raw allocate(h, size, 16i64);
+        int64:p = is (use_tc) : raw allocate_tc(h, size, tc_slot) : raw allocate(h, size);
         if (p == 0i64) { (<-err) = NO_MEMORY; }
         pass p;
     }
@@ -469,13 +682,23 @@ func:realloc_core = int64(int64:data, int64:size, Heap->:h, int64->:tc_slot, boo
     int64:p = data - HEADER;
     wild Block->:b = raw block(p);
     if (b.span <= 0i64 || b.used < 0i64) { !!! HeapBadRequest; }
-    int64:avail = is (b.prev < 0i64) : (b.base + b.span - data) : (b.span - HEADER);
+    bool:mapped = b.prev < 0i64;
+    int64:avail = is (mapped) : (b.base + b.span - data) : (b.span - HEADER);
+    int64:need = (size + HEADER + 15i64) & (~15i64);
     if (size <= avail) {
+        if (mapped) {
+            if (avail - size > SMALL && size < avail / 2i64) {
+                int64:moved = raw resize_mapping(data, size);
+                if (moved != 0i64) { pass moved; }
+            }
+        } else if (b.span > 1024i64 && need < b.span / 2i64) { drop trim_block(h, p, need); }
         b.used = size;
         pass data;
     }
-    if (b.prev >= 0i64 && size <= SMALL) {
-        int64:need = (size + HEADER + 15i64) & (~15i64);
+    if (mapped) {
+        int64:moved = raw resize_mapping(data, size);
+        if (moved != 0i64) { pass moved; }
+    } else if (size <= SMALL) {
         bool:mt = raw is_threaded(h);
         if (mt) { drop lock((@h.gate) =>! wild int32->); }
         bool:grew = raw expand_in_place(h, p, size, need);
@@ -483,7 +706,7 @@ func:realloc_core = int64(int64:data, int64:size, Heap->:h, int64->:tc_slot, boo
         if (grew) { pass data; }
     }
     int64:old_used = b.used;
-    int64:fresh = is (use_tc) : raw allocate_tc(h, size, 16i64, tc_slot) : raw allocate(h, size, 16i64);
+    int64:fresh = is (use_tc) : raw allocate_tc(h, size, tc_slot) : raw allocate(h, size);
     if (fresh == 0i64) { (<-err) = NO_MEMORY; pass 0i64; }
     if (old_used > 0i64) {
         discard(raw c_memcpy(#wild_ptr<uint8>(fresh), #wild_ptr<uint8>(data), old_used));
@@ -497,7 +720,7 @@ func:power_two = bool(int64:n) never fails { pass n > 0i64 && (n & (n - 1i64)) =
 
 // Internal libc entry points (keep existing signatures for core modules).
 pub func:c_malloc = int64(int64:size, Heap->:h, int32->:err) never fails {
-    int64:p = raw allocate(h, size, 16i64);
+    int64:p = raw allocate(h, size);
     if (p == 0i64) { (<-err) = NO_MEMORY; }
     pass p;
 };
@@ -507,6 +730,12 @@ pub func:c_free = int32(int64:data, Heap->:h) never fails {
     pass 0i32;
 };
 
+// A new anonymous mapping is zero-filled. A kept one would not be.
+func:zero_mapping = int64(int64:n) never fails {
+    if (n > LIMIT) { pass 0i64; }
+    pass raw fresh_mapping(n, (n + HEADER + PAGE - 1i64) & (~(PAGE - 1i64)), 16i64);
+};
+
 pub func:c_calloc = int64(int64:count, int64:width, Heap->:h, int32->:err) never fails {
     if (count == 0i64 || width == 0i64) { pass raw c_malloc(0i64, h, err); }
     if (count < 0i64 || width < 0i64 || count > LIMIT / width) {
@@ -514,11 +743,9 @@ pub func:c_calloc = int64(int64:count, int64:width, Heap->:h, int32->:err) never
         pass 0i64;
     }
     int64:n = count * width;
-    int64:p = raw c_malloc(n, h, err);
-    // Dedicated anonymous mappings are already zero-filled.
-    if (p != 0i64 && n <= SMALL) {
-        discard(raw c_memset(#wild_ptr<uint8>(p), 0i32, n));
-    }
+    int64:p = is (n > SMALL) : raw zero_mapping(n) : raw allocate(h, n);
+    if (p == 0i64) { (<-err) = NO_MEMORY; pass 0i64; }
+    if (n <= SMALL) { discard(raw c_memset(#wild_ptr<uint8>(p), 0i32, n)); }
     pass p;
 };
 
@@ -529,7 +756,7 @@ pub func:c_realloc = int64(int64:data, int64:size, Heap->:h, int32->:err) never 
 
 // Public C entry points with per-thread tcache slot (FS+432).
 pub func:c_malloc_tc = int64(int64:size, Heap->:h, int64->:tc_slot, int32->:err) never fails {
-    int64:p = raw allocate_tc(h, size, 16i64, tc_slot);
+    int64:p = raw allocate_tc(h, size, tc_slot);
     if (p == 0i64) { (<-err) = NO_MEMORY; }
     pass p;
 };
@@ -544,11 +771,7 @@ pub func:c_free_sized_tc = int32(int64:data, int64:size, Heap->:h, int64->:tc_sl
     if (data < HEADER || (data & 15i64) != 0i64 || size < 0i64) { !!! HeapBadRequest; }
     wild Block->:b = raw block(data - HEADER);
     if (b.span <= 0i64 || b.used != size) { !!! HeapBadRequest; }
-    if (!(raw is_threaded(h))) {
-        drop release_block(h, data);
-        pass 0i32;
-    }
-    drop cache_or_release(h, data, tc_slot);
+    drop dispose_tc(h, data, tc_slot);
     pass 0i32;
 };
 
@@ -560,11 +783,7 @@ pub func:c_free_aligned_sized_tc = int32(int64:data, int64:alignment, int64:size
     }
     wild Block->:b = raw block(data - HEADER);
     if (b.span <= 0i64 || b.used != size) { !!! HeapBadRequest; }
-    if (!(raw is_threaded(h))) {
-        drop release_block(h, data);
-        pass 0i32;
-    }
-    drop cache_or_release(h, data, tc_slot);
+    drop dispose_tc(h, data, tc_slot);
     pass 0i32;
 };
 
@@ -580,10 +799,9 @@ pub func:c_calloc_tc = int64(int64:count, int64:width, Heap->:h, int64->:tc_slot
         pass 0i64;
     }
     int64:n = count * width;
-    int64:p = raw c_malloc_tc(n, h, tc_slot, err);
-    if (p != 0i64 && n <= SMALL) {
-        discard(raw c_memset(#wild_ptr<uint8>(p), 0i32, n));
-    }
+    int64:p = is (n > SMALL) : raw zero_mapping(n) : raw allocate_tc(h, n, tc_slot);
+    if (p == 0i64) { (<-err) = NO_MEMORY; pass 0i64; }
+    if (n <= SMALL) { discard(raw c_memset(#wild_ptr<uint8>(p), 0i32, n)); }
     pass p;
 };
 
@@ -597,15 +815,23 @@ pub func:c_aligned_alloc_tc = int64(int64:alignment, int64:n, Heap->:h, int64->:
         (<-err) = INVALID;
         pass 0i64;
     }
-    int64:p = raw allocate_tc(h, n, alignment, tc_slot);
+    int64:p = raw allocate_aligned(h, n, alignment, tc_slot);
     if (p == 0i64) { (<-err) = NO_MEMORY; }
     pass p;
 };
 
 pub func:c_posix_memalign_tc = int32(int64->:out, int64:alignment, int64:n, Heap->:h, int64->:tc_slot) never fails {
     if (alignment < 8i64 || !(raw power_two(alignment))) { pass INVALID; }
-    int64:p = raw allocate_tc(h, n, alignment, tc_slot);
+    int64:p = raw allocate_aligned(h, n, alignment, tc_slot);
     if (p == 0i64) { pass NO_MEMORY; }
     (<-out) = p;
     pass 0i32;
+};
+
+pub func:c_reallocarray_tc = int64(int64:data, int64:count, int64:width, Heap->:h, int64->:tc_slot, int32->:err) never fails {
+    if (count != 0i64 && width != 0i64 && (count < 0i64 || width < 0i64 || count > LIMIT / width)) {
+        (<-err) = NO_MEMORY;
+        pass 0i64;
+    }
+    pass raw realloc_core(data, count * width, h, tc_slot, true, err);
 };

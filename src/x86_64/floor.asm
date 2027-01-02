@@ -14,12 +14,16 @@ global __stack_chk_fail:function, __stack_chk_fail_local:function
 %define DISABLED 164
 %define ASYNC 168
 %define SAVED_RIP 168           ; Linux x86-64 ucontext, gregs[REG_RIP]
+%define SIGNAL_MASK 296         ; and its uc_sigmask
 
 section .bss
 global npk_handlers:data
 npk_handlers: resq 65
 global __npk_cpu_caps:data
 __npk_cpu_caps: resd 1
+global __npk_identity_change:data hidden
+alignb 8
+__npk_identity_change: resq 5   ; identity.Change
 
 section .text
 __errno_location:
@@ -85,13 +89,28 @@ __npk_cancel_signal:
     mov rax, [rdx + SAVED_RIP]
     lea rcx, [npk_sys6.check]
     cmp rax, rcx
-    jb .done
+    jb .again
     lea rcx, [npk_sys6.return]
     cmp rax, rcx
-    jae .done
+    jae .again
     lea rcx, [npk_sys6.cancel]
     mov [rdx + SAVED_RIP], rcx
 .done:
+    ret
+.again:
+    ; Another handler may be running above a blocked call, which Linux
+    ; will restart. Hold signal 32 back in the interrupted frame and
+    ; queue it again, so that it arrives as soon as that frame returns.
+    or dword [rdx + SIGNAL_MASK], 0x80000000
+    mov eax, 39                 ; getpid
+    syscall
+    mov edi, eax
+    mov eax, 186                ; gettid
+    syscall
+    mov esi, eax
+    mov edx, 32
+    mov eax, 234                ; tgkill
+    syscall
     ret
 .async:
     lea rcx, [async_exit]
@@ -104,6 +123,30 @@ async_exit:
     mov rdi, -1
     call pthread_exit
     ud2
+
+; Repeat one identity system call in this task, then report to the
+; requester. Nothing here depends on the thread's record or stack limit.
+global __npk_identity_signal:function hidden
+__npk_identity_signal:
+    lea r8, [__npk_identity_change]
+    mov eax, [r8]
+    mov rdi, [r8 + 8]
+    mov rsi, [r8 + 16]
+    mov rdx, [r8 + 24]
+    syscall
+    lea rdi, [__npk_identity_change + 32]
+    test rax, rax
+    jns .report
+    mov dword [rdi + 4], 1
+.report:
+    lock dec dword [rdi]
+    jnz .done
+    mov esi, 129                ; FUTEX_WAKE_PRIVATE
+    mov edx, 1
+    mov eax, 202
+    syscall
+.done:
+    ret
 
 npk_chain_reset:
     mov [fs:LAST_SITE], edi

@@ -1,0 +1,217 @@
+// Short kernels for the special functions, nearest binary64 only. Each
+// result is a leading part, known exactly or with its rounding error,
+// plus corrections at most 1/16 as large. Only the last addition rounds
+// at full size.
+mod:paired;
+use "./quick.npk".*;
+
+func:joined = flt64(Part:a) never fails { pass a.hi+a.lo; };
+// k-a for a below k.
+func:rest = flt64(flt64:k, Part:a) never fails {
+    flt64:q = k-a.hi;
+    pass q + (((k-q)-a.hi)-a.lo);
+};
+
+// Combine e^x = 2a*(1+r+s) and e^-x = 2b*(1-r+t). r joins sinh at full
+// size, since there the leading part a-b may be just as small.
+func:hyper = flt64(int64:p, int64:fast, flt64:x, int32:op) never fails {
+    Growth:g = raw growth(p,fast,x,0.0f64);
+    Growth:o = Growth{b: 0.0f64,r: 0.0f64,s: 0.0f64};
+    if (x < 40.0f64) { o = raw growth(p,fast,-x,0.0f64); }
+    flt64:a = 0.5f64*g.b;
+    flt64:b = 0.5f64*o.b;
+    flt64:d = a-b;
+    flt64:w = d-a;
+    flt64:h = a+b;
+    flt64:k = (a-h)+b;
+    flt64:q = d+g.r;
+    Part:s = Part{hi: q,lo: ((d-q)+g.r) + (((a-(d-w))-(b+w)) + (((h-1.0f64)+k)*g.r + (a*g.s-b*o.s)))};
+    Part:c = Part{hi: h,lo: k + (d*g.r + (a*g.s+b*o.s))};
+    if (op == 2i32) { pass raw divide(s,c); }
+    pass raw joined(is (op == 0i32) : s : c);
+};
+
+// log(x+sqrt(x*x+one)). The caller supplies an approximate root q. Its
+// error and that of x+q go into the logarithm to first order.
+func:inverse_hyper = flt64(int64:p, int64:fast, flt64:x, flt64:q, flt64:one) never fails {
+    wild uint64->:bits = #wild_ptr<uint64>(p);
+    wild flt64->:v = #wild_ptr<flt64>(p);
+    Part:z = raw times(x,x);
+    Part:t = raw times(q,q);
+    flt64:s = z.hi+one;
+    flt64:c = (((s-t.hi)-t.lo) + (((z.hi-s)+one)+z.lo))/(2.0f64*q);
+    flt64:y = x+q;
+    flt64:f = is (one > 0.0f64) : (q-y)+x : (x-y)+q;
+    v[0i64] = y;
+    Log:g = raw pieces(p,fast,bits[0i64]);
+    g.s = g.s+(f+c)/y;
+    pass raw joined(raw total(g));
+};
+
+// Half of log(1+x)-log(1-x) for 0 < x < 1. The large and the middle
+// pieces cancel separately, without error.
+func:inverse_tanh = flt64(int64:p, int64:fast, flt64:x) never fails {
+    wild uint64->:bits = #wild_ptr<uint64>(p);
+    wild flt64->:v = #wild_ptr<flt64>(p);
+    flt64:y = 1.0f64+x;
+    flt64:z = 1.0f64-x;
+    v[0i64] = y;
+    Log:g = raw pieces(p,fast,bits[0i64]);
+    v[0i64] = z;
+    Log:o = raw pieces(p,fast,bits[0i64]);
+    flt64:s = (g.s-o.s) + ((x-(y-1.0f64))/y - ((1.0f64-z)-x)/z);
+    flt64:d = g.h-o.h;
+    flt64:r = g.r-o.r;
+    flt64:w = r-g.r;
+    flt64:e = (g.r-(r-w))-(o.r+w);
+    flt64:q = d+r;
+    pass 0.5f64*(q + (((d-q)+r) + (e+s)));
+};
+
+// erfc(x) for x in [1,24). Each octave has eight rows with exp(x*x)*erfc(x)
+// expanded about the middle of a cell, so x-c is at most c/16.
+func:tail = Part(int64:p, int64:fast, int64:rows, uint64:m) never fails {
+    wild uint64->:bits = #wild_ptr<uint64>(p);
+    wild flt64->:v = #wild_ptr<flt64>(p);
+    wild flt64->:tab = #wild_ptr<flt64>(rows);
+    bits[0i64] = m;
+    flt64:x = v[0i64];
+    uint64:cell = m >> 49u64;
+    bits[0i64] = (cell << 49u64) | (1u64 << 48u64);
+    flt64:r = x-v[0i64];
+    flt64:t = r*r;
+    int64:i = 16i64*((cell =>! int64)-8184i64);
+    flt64:a = tab[i+2i64]+t*(tab[i+4i64]+t*(tab[i+6i64]+t*(tab[i+8i64]+t*(tab[i+10i64]+t*(tab[i+12i64]+t*tab[i+14i64])))));
+    flt64:d = tab[i+3i64]+t*(tab[i+5i64]+t*(tab[i+7i64]+t*(tab[i+9i64]+t*(tab[i+11i64]+t*(tab[i+13i64]+t*tab[i+15i64])))));
+    flt64:l = tab[i+1i64]+r*(a+r*d);
+    Part:z = raw times(x,x);
+    Growth:g = raw growth(p,fast,-z.hi,-z.lo);
+    Part:q = raw times(g.b,tab[i]);
+    flt64:w = g.r+g.s;
+    pass Part{hi: q.hi,lo: q.lo + g.b*(tab[i]*w + l*(1.0f64+w))};
+};
+// erf(x) for |x| < 1/4 from 2/sqrt(pi) in two pieces.
+func:head = Part(flt64:x) never fails {
+    flt64:z = x*x;
+    flt64:s = z*(-1.0f64/3.0f64 + z*(0.1f64 + z*(-1.0f64/42.0f64 + z*(1.0f64/216.0f64 + z*(-1.0f64/1320.0f64 +
+        z*(1.0f64/9360.0f64 + z*(-1.0f64/75600.0f64 + z*(1.0f64/685440.0f64 - z*(1.0f64/6894720.0f64)))))))));
+    Part:p = raw times(x,1.1283791670955126f64);
+    pass Part{hi: p.hi,lo: p.lo + (x*1.533545961316588e-17f64 + p.hi*s)};
+};
+
+// Stirling's expansion for x in [8,2^52), through B18. Both products
+// with log(x) keep their rounding errors.
+func:stirling = flt64(int64:p, int64:fast, flt64:x, uint64:m) never fails {
+    Part:g = raw total(raw pieces(p,fast,m));
+    flt64:k = x-0.5f64;
+    Part:q = raw times(k,g.hi);
+    flt64:u = q.hi-x;
+    flt64:v = u+0.9189385332046728f64;
+    flt64:i = 1.0f64/x;
+    flt64:z = i*i;
+    flt64:s = i*(1.0f64/12.0f64 + z*(-1.0f64/360.0f64 + z*(1.0f64/1260.0f64 + z*(-1.0f64/1680.0f64 + z*(1.0f64/1188.0f64 +
+        z*(-691.0f64/360360.0f64 + z*(1.0f64/156.0f64 + z*(-3617.0f64/122400.0f64 + z*(43867.0f64/244188.0f64)))))))));
+    pass v + (((u-v)+0.9189385332046728f64) + (((q.hi-u)-x) + (q.lo + k*g.lo) + (s - 3.8782941580672414e-17f64)));
+};
+
+// Only the inverse functions read b.
+pub func:c_paired = int32(int64:p, int64:b, int32:op, int64:fast, int64:rows) never fails {
+    wild uint64->:bits = #wild_ptr<uint64>(p);
+    wild flt64->:v = #wild_ptr<flt64>(p);
+    uint64:full = bits[0i64];
+    uint64:m = full & 9223372036854775807u64;
+    bool:neg = full != m;
+    if (m < (969u64 << 52u64) || m >= (1075u64 << 52u64)) { pass 0i32; }
+    flt64:x = is (neg) : -v[0i64] : v[0i64];
+    flt64:y = 0.0f64;
+    if (op < 3i32) {
+        if (m >= 4649368480934526976u64 || (op == 2i32 && m >= 4630826316843712512u64)) { pass 0i32; }
+        y = raw hyper(p,fast,x,op);
+        neg = neg && op != 1i32;
+    } else if (op == 3i32 || op == 4i32) {
+        if (m < (1023u64 << 52u64) || (op == 4i32 && (neg || m < (1024u64 << 52u64)))) { pass 0i32; }
+        wild flt64->:root = #wild_ptr<flt64>(b);
+        y = raw inverse_hyper(p,fast,x,root[0i64],is (op == 3i32) : 1.0f64 : -1.0f64);
+    } else if (op == 5i32) {
+        if (m >= (1023u64 << 52u64)) { pass 0i32; }
+        y = raw inverse_tanh(p,fast,x);
+    } else if (op == 6i32 || op == 7i32) {
+        if (m < (1021u64 << 52u64)) {
+            if (op == 6i32) { y = raw joined(raw head(x)); }
+            else { y = raw rest(1.0f64,raw head(v[0i64])); neg = false; }
+        } else {
+            if (m < (1023u64 << 52u64) || m >= 4627448617123184640u64) { pass 0i32; }
+            Part:t = raw tail(p,fast,rows,m);
+            if (op == 6i32) { y = raw rest(1.0f64,t); }
+            else { y = is (neg) : raw rest(2.0f64,t) : raw joined(t); neg = false; }
+        }
+    } else if (op == 9i32) {
+        if (neg || m < (1026u64 << 52u64)) { pass 0i32; }
+        y = raw stirling(p,fast,x,m);
+    } else { pass 0i32; }
+    v[0i64] = is (neg) : -y : y;
+    pass 1i32;
+};
+
+// csqrt and the real part of clog start from x*x+y*y in two pieces. The
+// adapter takes the roots between steps. r[0] and r[1] hold a value in
+// two pieces and r[2] its approximate root.
+func:square_sum = Part(flt64:x, flt64:y) never fails {
+    Part:a = raw times(x,x);
+    Part:b = raw times(y,y);
+    flt64:s = a.hi+b.hi;
+    flt64:w = s-a.hi;
+    pass Part{hi: s,lo: ((a.hi-(s-w))+(b.hi-w)) + (a.lo+b.lo)};
+};
+// What the approximate root q of a leaves out.
+func:excess = flt64(Part:a, flt64:q) never fails {
+    Part:t = raw times(q,q);
+    pass (((a.hi-t.hi)-t.lo)+a.lo)/(2.0f64*q);
+};
+pub func:c_halves = int32(int64:p, int64:r, int32:step, int64:fast) never fails {
+    wild uint64->:bits = #wild_ptr<uint64>(p);
+    wild flt64->:v = #wild_ptr<flt64>(p);
+    wild flt64->:t = #wild_ptr<flt64>(r);
+    Part:a = Part{hi: t[0i64],lo: t[1i64]};
+    if (step == 0i32) {
+        for (int64:i in 0i64...2i64) {
+            uint64:m = bits[i] & 9223372036854775807u64;
+            if (m < (823u64 << 52u64) || m >= (1223u64 << 52u64)) { pass 0i32; }
+        }
+        a = raw square_sum(v[0i64],v[1i64]);
+        t[0i64] = a.hi;
+        t[1i64] = a.lo;
+    } else if (step == 1i32) {
+        // Half of |x|+|z|, which never cancels.
+        flt64:q = t[2i64];
+        flt64:x = is (v[0i64] < 0.0f64) : -v[0i64] : v[0i64];
+        flt64:s = q+x;
+        t[0i64] = 0.5f64*s;
+        t[1i64] = 0.5f64*(((q-s)+x) + (raw excess(a,q)));
+    } else if (step == 2i32) {
+        flt64:q = t[2i64];
+        flt64:c = raw excess(a,q);
+        // If nothing is left after rounding, the root may be exact. Let
+        // the full path decide the flags.
+        flt64:left = (q-(q+c))+c;
+        flt64:tiny = q*8.077935669463161e-28f64;
+        if (left < tiny && left > -tiny) { pass 0i32; }
+        flt64:y = is (v[1i64] < 0.0f64) : -v[1i64] : v[1i64];
+        flt64:o = raw divide(Part{hi: y,lo: 0.0f64},Part{hi: 2.0f64*q,lo: 2.0f64*c});
+        q = q+c;
+        bool:swap = v[0i64] < 0.0f64;
+        v[0i64] = is (swap) : o : q;
+        o = is (swap) : q : o;
+        v[1i64] = is (v[1i64] < 0.0f64) : -o : o;
+    } else {
+        // Near |z| = 1 the sum minus 1 has lost its leading bits.
+        wild uint64->:slot = #wild_ptr<uint64>(r);
+        Log:g = raw pieces(r,fast,slot[0i64]);
+        g.s = g.s+a.lo/a.hi;
+        Part:w = raw total(g);
+        flt64:y = w.hi+w.lo;
+        if (y < 9.313225746154785e-10f64 && y > -9.313225746154785e-10f64) { pass 0i32; }
+        v[0i64] = 0.5f64*y;
+    }
+    pass 1i32;
+};

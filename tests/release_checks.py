@@ -5,9 +5,10 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import tarfile
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ("crt1.o", "libc.a", "rcrt1.o", "libc-pie.a", "dcrt1.o", "ld-npk.so.1", "libnpkc.so.1")
@@ -15,6 +16,7 @@ STUBS = ("libm.a", "libpthread.a", "libdl.a", "librt.a")
 TARGET = "x86_64-linux-npk"
 ABI = "1"
 FIXED_EPOCH = "1704067200"
+LIMIT = 64 << 20
 
 
 def check(cond, msg):
@@ -22,15 +24,22 @@ def check(cond, msg):
         raise SystemExit(f"release_checks FAIL: {msg}")
 
 
-def run_cmd(cmd, *, cwd=None, env=None, input_bytes=None, expect_rc=0):
-    p = subprocess.run(
-        [str(c) for c in cmd],
-        cwd=cwd,
-        env=env,
-        input=input_bytes,
-        capture_output=True,
-        timeout=60,
-    )
+def run_cmd(cmd, *, cwd=None, env=None, input_bytes=b"", expect_rc=0):
+    """Run a command with limited time and output: a broken wrapper can print gigabytes."""
+    cmd = ["prlimit", f"--fsize={LIMIT}", *(str(c) for c in cmd)]
+    with TemporaryFile() as data, TemporaryFile() as out, TemporaryFile() as err:
+        data.write(input_bytes)
+        data.seek(0)
+        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=data, stdout=out, stderr=err, start_new_session=True)
+        try:
+            p.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+            raise SystemExit(f"release_checks FAIL: command {cmd!r} timed out")
+        for stream in (out, err):
+            stream.seek(0)
+        p = subprocess.CompletedProcess(cmd, p.returncode, out.read(1 << 20), err.read(1 << 20))
     if expect_rc is not None and p.returncode != expect_rc:
         raise SystemExit(
             f"release_checks FAIL: command {cmd!r} exited {p.returncode} (expected {expect_rc})\n"
@@ -181,6 +190,14 @@ def build_and_run_samples(prefix, version, executable_fn, suite, level):
             check(run_cmd([pcount, sample_txt], cwd=work).stdout == f"2 4 23 {sample_txt}\n".encode(),
                   f"{pcount} mismatch")
 
+            # Operations that call the compiler's own support library.
+            for mode in () if suite else ("static", "pie", "shared"):
+                helpers = work / f"helpers-{cc}-{mode}"
+                run_cmd([npk_cc, f"--cc={cc}", f"--ld={ld}", f"--mode={mode}", "-std=c17", opt,
+                         ROOT / "tests/helpers.c", "-o", helpers], cwd=work)
+                check(run_cmd([helpers], cwd=work).stdout == b"10c6f45449cb59c68de59 253116 5 5 0.1 0.7 3 16 0 7.59375 1.26765e+30 1 2\n",
+                      f"{helpers} compiler support library")
+
             manifest_bin = work / f"manifest-{cc}"
             run_cmd([npk_cc, f"--cc={cc}", f"--ld={ld}", "-std=c17", opt,
                      ROOT / "examples/manifest.c", "-o", manifest_bin], cwd=work)
@@ -224,7 +241,7 @@ def build_and_run_samples(prefix, version, executable_fn, suite, level):
             check(run_cmd([exe, mode], cwd=work).stdout == f"{mode.upper()}\n".encode(),
                   f"npk-ld {mode} mismatch")
 
-        # 4. Freestanding C++ via npk-c++ (GCC and Clang, static + PIE)
+        # 4. Freestanding C++ via npk-c++ (GCC and Clang)
         if not suite:
             for cxx in ("g++", "clang++"):
                 for mode in ("static", "pie"):
@@ -232,6 +249,11 @@ def build_and_run_samples(prefix, version, executable_fn, suite, level):
                     run_cmd([npk_cxx, f"--cxx={cxx}", f"--mode={mode}", "-std=c++17", opt,
                              ROOT / "examples/tls.cpp", "-o", exe], cwd=work)
                     check(run_cmd([exe], cwd=work).stdout == b"OK\n", f"{exe} C++ tls mismatch")
+                for mode in ("static", "pie", "shared"):
+                    exe = work / f"cxx-{cxx}-{mode}"
+                    run_cmd([npk_cxx, f"--cxx={cxx}", f"--mode={mode}", "-std=c++17", opt,
+                             ROOT / "tests/cxx.cpp", "-o", exe], cwd=work)
+                    check(run_cmd([exe], cwd=work).stdout == b"C++ ok\n", f"{exe} C++ mismatch")
 
         # 5. C23 sample + --cc-includes SIMD intrinsic reconciliation + direct --sysroot pre-include
         c23_src = work / "c23_sample.c"

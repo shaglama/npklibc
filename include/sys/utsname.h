@@ -1,6 +1,7 @@
 #ifndef NPKLIBC_SYS_UTSNAME_H
 #define NPKLIBC_SYS_UTSNAME_H
 #include <bits/features.h>
+__NPK_BEGIN
 struct utsname {
     char sysname[65];
     char nodename[65];
@@ -14,4 +15,5 @@ struct utsname {
 #endif
 };
 int uname(struct utsname *);
+__NPK_END
 #endif

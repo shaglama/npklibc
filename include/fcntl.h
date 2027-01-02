@@ -3,24 +3,37 @@
 #include <sys/types.h>
 #include <bits/seek.h>
 
-#define O_ACCMODE 3
-#define O_RDONLY 0
-#define O_WRONLY 1
-#define O_RDWR 2
-#define O_CREAT 0100
-#define O_EXCL 0200
-#define O_NOCTTY 0400
-#define O_TRUNC 01000
-#define O_APPEND 02000
-#define O_NONBLOCK 04000
-#define O_DSYNC 010000
+#include <bits/open_flags.h>
+#include <bits/features.h>
+__NPK_BEGIN
+#define O_ACCMODE (03 | O_SEARCH)
 #define O_DIRECTORY 0200000
 #define O_NOFOLLOW 0400000
-#define O_CLOEXEC 02000000
-#define O_SYNC 04010000
+#define O_TTY_INIT 0
+/* Linux has one descriptor kind for both; it is not open for reading. */
+#define O_SEARCH 010000000
+#define O_EXEC 010000000
+#if __NPK_DEFAULT
+#define O_ASYNC 020000
+#endif
 #if __NPK_GNU
 #define O_PATH 010000000
 #define O_TMPFILE (020000000 | O_DIRECTORY)
+#define O_DIRECT 040000
+#define O_LARGEFILE 0
+#define O_NOATIME 01000000
+#define F_SETSIG 10
+#define F_GETSIG 11
+#define F_SETLEASE 1024
+#define F_GETLEASE 1025
+#define F_NOTIFY 1026
+#define F_ADD_SEALS 1033
+#define F_GET_SEALS 1034
+#define F_SEAL_SEAL 1
+#define F_SEAL_SHRINK 2
+#define F_SEAL_GROW 4
+#define F_SEAL_WRITE 8
+#define F_OWNER_TID 0
 #define F_GETPIPE_SZ 1032
 #define F_SETPIPE_SZ 1031
 #endif
@@ -36,6 +49,15 @@
 #define F_GETLK 5
 #define F_SETLK 6
 #define F_SETLKW 7
+#define F_SETOWN 8
+#define F_GETOWN 9
+#if __NPK_GNU || __NPK_POSIX(202405L)
+#define F_SETOWN_EX 15
+#define F_GETOWN_EX 16
+#define F_OWNER_PID 1
+#define F_OWNER_PGRP 2
+struct f_owner_ex { int type; pid_t pid; };
+#endif
 #if __NPK_GNU || __NPK_POSIX(202405L) || __NPK_XOPEN(800)
 #define F_OFD_GETLK 36
 #define F_OFD_SETLK 37
@@ -76,4 +98,5 @@ int posix_fallocate64(int, off64_t, off64_t);
 #if __NPK_GNU
 #define AT_EMPTY_PATH 0x1000
 #endif
+__NPK_END
 #endif

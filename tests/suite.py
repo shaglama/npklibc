@@ -6,18 +6,21 @@ import file_programs
 import floating
 import trans_oracle
 import advanced
+import bessel
 import locale_checks
 import wide_checks
 import lua_checks
 import tls_checks
 import pie_checks
 import loader_checks
+import loader_edges
 import binding_checks
 import module_checks
 import unix_checks
 import ipc_checks
 import shell_checks
 import profile_checks
+import install_checks
 import release_checks
 import abi_feasibility
 import thread_checks
@@ -32,6 +35,7 @@ from run import executable, file_case, require, run, variadic, check_diagnostics
 root = Path("build/suite")
 require(run(root / "perf_guards") == b"perf_guards ok\n", "npkcee perf_guards failed")
 release_checks.exercise(root, executable, suite=True)
+install_checks.exercise(root, suite=True)
 abi_feasibility.exercise(root, suite=True)
 profile_checks.exercise(root, suite=True)
 shell_checks.exercise(root, executable, suite=True)
@@ -40,6 +44,7 @@ unix_checks.exercise(root, suite=True)
 module_checks.exercise(root, suite=True)
 binding_checks.exercise(root, suite=True)
 loader_checks.exercise(root, suite=True)
+loader_edges.exercise(root, suite=True)
 pie_checks.exercise(root, suite=True)
 sqlite_checks.exercise(root, executable, suite=True)
 resolver_checks.exercise(root, executable, run, suite=True)
@@ -56,6 +61,7 @@ wide_checks.exercise(root, suite=True)
 floating.exercise(root, suite=True)
 trans_oracle.exercise(root, suite=True)
 advanced.exercise(root, suite=True)
+bessel.exercise(root, suite=True)
 variadic(Path("build/O2"), ["npkcee"], root, newer="c23")
 check_diagnostics(root / "diagnostics")
 for name in ("compare", "numbers", "render", "pixels"):

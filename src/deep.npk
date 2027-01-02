@@ -1,0 +1,105 @@
+// Signed fixed point with 224 fractional bits. Next to a zero of the
+// result, an absolute error of 2^-108 can already be several ulps.
+// The constant table is generated in scripts/deep_abi.py.
+mod:deep;
+use "./binary.npk".*;
+use "./fixed_point.npk".*;
+use "./scaled.npk".*;
+use "./angles.npk".*;
+pub fixed int64:FACTORIAL = 8i64;
+pub fixed int64:INVERSE = 48i64;
+pub fixed int64:STIRLING = 176i64;
+pub struct:Two = { int256:a; int256:b; };
+
+pub func:done = int256() never fails { pass 1i256 << 224i256; };
+pub func:dmul = int256(int256:x, int256:y) never fails {
+    // Unsigned, then corrected for negative factors. See mul.
+    uint256:a = x =>! uint256;
+    uint256:b = y =>! uint256;
+    uint512:p = (a => uint512) *% (b => uint512);
+    uint256:high = (is (x < 0i256) : b : 0u256) +% (is (y < 0i256) : a : 0u256);
+    pass (((p >> 224u512) =>! uint256) -% (high << 32u256)) =>! int256;
+};
+pub func:dmag = int256(int256:x) never fails { pass is (x < 0i256) : 0i256-x : x; };
+pub func:deepen = int256(int128:x) never fails { pass (x => int256) << 116i256; };
+
+// Keep the leading 108 bits or more, however small the value is.
+pub func:narrow = W(int256:x) never fails {
+    int256:a = raw dmag(x);
+    int64:e = -116i64;
+    if (a >= (1i256 << 190i256)) { a = a >> 80i256; e = e+80i64; }
+    if (a >= (1i256 << 150i256)) { a = a >> 40i256; e = e+40i64; }
+    while (a >= (1i256 << 126i256)) unbounded { a = a >> 16i256; e = e+16i64; }
+    pass raw wide(a =>! int128,e,x < 0i256);
+};
+
+// 1/x for x in [3/4,2]. One Newton step doubles the Q108 estimate.
+pub func:dinverse = int256(int256:x) never fails {
+    int256:y = raw deepen(raw reciprocal((x >> 116i256) =>! int128));
+    pass y + (raw dmul(y,(raw done()) - (raw dmul(x,y))));
+};
+
+// log(m * 2^e) for m in [1,2), by the odd series in (d-1)/(d+1).
+pub func:dlog = int256(int256:m, int64:e, wild int256->:t) never fails {
+    int256:u = raw done();
+    int256:d = m;
+    int64:k = e;
+    if ((d >> 192i256) > 6074000999i256) { d = d >> 1i256; k = k+1i64; }
+    int256:z = raw dmul((d-u) >> 1i256,raw dinverse((d+u) >> 1i256));
+    int256:s = raw dmul(z,z);
+    int64:i = 83i64;
+    int256:v = t[INVERSE+i];
+    while (i > 1i64) decreases i {
+        i = i-2i64;
+        v = t[INVERSE+i] + (raw dmul(s,v));
+    }
+    pass (k => int256)*t[0i64] + 2i256*(raw dmul(z,v));
+};
+
+// a = sin(x) and b = cos(x) for x >= 1/2.
+pub func:dwave = Two(Real->:x, int64:digits, wild int256->:t) never fails {
+    int32:q = 0i32;
+    bool:neg = false;
+    uint256:f = raw quarters(x,digits,@q,@neg);
+    int256:r = ((((f =>! int256) => int512) *% (t[2i64] => int512)) >> 244i512) =>! int256;
+    int256:z = raw dmul(r,r);
+    int256:s = t[FACTORIAL+39i64];
+    int256:c = t[FACTORIAL+38i64];
+    int64:i = 38i64;
+    while (i > 0i64) decreases i {
+        i = i-2i64;
+        s = t[FACTORIAL+i+1i64] - (raw dmul(z,s));
+        c = t[FACTORIAL+i] - (raw dmul(z,c));
+    }
+    s = raw dmul(r,s);
+    if (neg) { s = 0i256-s; }
+    if (q >= 2i32) { s = 0i256-s; c = 0i256-c; }
+    if ((q & 1i32) != 0i32) { pass Two{a: c,b: 0i256-s}; }
+    pass Two{a: s,b: c};
+};
+
+// log|Gamma(-x)| for 2 < x < 32, when it is close to zero. Translate
+// past 32 and subtract the log of the product at full precision.
+pub func:dgamma = W(W:x, wild int256->:t) never fails {
+    int256:u = raw done();
+    int256:y = 0i256 - ((raw deepen(x.m)) << (x.e =>! int256));
+    int256:p = u;
+    int64:e = 0i64;
+    while (y < 32i256*u) unbounded {
+        p = raw dmag(raw dmul(p,y));
+        while (p >= 2i256*u) decreases p { p = p >> 1i256; e = e+1i64; }
+        while (p < u) unbounded { p = p << 1i256; e = e-1i64; }
+        y = y+u;
+    }
+    int256:m = y >> 5i256;
+    int256:r = (raw dmul(y-(u >> 1i256),raw dlog(m,5i64,t))) - y + t[3i64];
+    int256:z = (raw dinverse(m)) >> 5i256;
+    int256:s = raw dmul(z,z);
+    int64:i = 19i64;
+    int256:v = t[STIRLING+i];
+    while (i > 0i64) decreases i {
+        i = i-1i64;
+        v = t[STIRLING+i] + (raw dmul(s,v));
+    }
+    pass raw narrow(r + (raw dmul(z,v)) - (raw dlog(p,e,t)));
+};

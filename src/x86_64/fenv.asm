@@ -66,22 +66,41 @@ fesetexceptflag:
     jmp setflags
 feclearexcept:
     xor ecx, ecx
-    jmp setflags
-fesetexcept:
-feraiseexcept:
-    mov ecx, edi
+; Set the flags in ecx and clear the others in edi. Reloading the x87
+; environment is slow, so do it only to clear a flag held there.
 setflags:
     and edi, 61
     and ecx, edi
-    not edi
+    mov edx, ecx
+    not edx
+    and edx, edi
+    fnstsw ax
+    test eax, edx
+    jz .vector
+    not edx
     fnstenv [rsp-40]
-    stmxcsr [rsp-8]
-    and [rsp-36], di
-    and [rsp-8], edi
-    or [rsp-36], cx
-    or [rsp-8], ecx
+    and [rsp-36], dx
     fldenv [rsp-40]
-    ldmxcsr [rsp-8]
+.vector:
+    not edi
+    stmxcsr [rsp-4]
+    mov eax, [rsp-4]
+    and edi, eax
+    or edi, ecx
+    jmp publish
+; Either unit can hold a raised flag. Use the cheaper one.
+fesetexcept:
+feraiseexcept:
+    and edi, 61
+    stmxcsr [rsp-4]
+    mov eax, [rsp-4]
+    or edi, eax
+publish:
+    cmp edi, eax
+    je .same
+    mov [rsp-4], edi
+    ldmxcsr [rsp-4]
+.same:
     xor eax, eax
     ret
 
@@ -130,8 +149,84 @@ section .note.GNU-split-stack noalloc noexec nowrite progbits
 section .note.GNU-no-split-stack noalloc noexec nowrite progbits
 section .note.GNU-stack noalloc noexec nowrite progbits
 
+; Conversions in the current rounding mode. Out of range gives the most
+; negative integer and raises invalid.
+global rint:function, rintf:function, rintl:function
+global lrint:function, lrintf:function, lrintl:function
+global llrint:function, llrintf:function, llrintl:function
+section .text
+lrint:
+llrint:
+    cvtsd2si rax, xmm0
+    ret
+lrintf:
+llrintf:
+    cvtss2si rax, xmm0
+    ret
+lrintl:
+llrintl:
+    fld tword [rsp+8]
+    fistp qword [rsp-8]
+    mov rax, [rsp-8]
+    ret
+; Adding 2^52 leaves no fraction bits. Restore the sign for zeros.
+rint:
+    movq rax, xmm0
+    mov rcx, rax
+    btr rax, 63
+    mov rdx, 0x4330000000000000
+    cmp rax, rdx
+    jae .whole
+    shr rcx, 63
+    shl rcx, 63
+    or rdx, rcx
+    movq xmm1, rdx
+    addsd xmm0, xmm1
+    subsd xmm0, xmm1
+    movq rax, xmm0
+    btr rax, 63
+    or rax, rcx
+    movq xmm0, rax
+    ret
+.whole:
+    ucomisd xmm0, xmm0
+    jnp .done
+    addsd xmm0, xmm0
+.done:
+    ret
+rintf:
+    movd eax, xmm0
+    mov ecx, eax
+    btr eax, 31
+    mov edx, 0x4b000000
+    cmp eax, edx
+    jae .whole
+    and ecx, 0x80000000
+    or edx, ecx
+    movd xmm1, edx
+    addss xmm0, xmm1
+    subss xmm0, xmm1
+    movd eax, xmm0
+    btr eax, 31
+    or eax, ecx
+    movd xmm0, eax
+    ret
+.whole:
+    ucomiss xmm0, xmm0
+    jnp .done
+    addss xmm0, xmm0
+.done:
+    ret
+rintl:
+    fld tword [rsp+8]
+    frndint
+    ret
+
 ; Exact x87 partial remainders. C2 means the exponents were too far apart
 ; to reduce in one instruction. Leave ST0 live only for long double.
+; A NaN from operands that were both numbers is a domain error.
+%define ERROR_NUMBER 8          ; tls.Thread
+%define EDOM 33
 section .text
 global fmod:function, fmodf:function, fmodl:function
 global remainder:function, remainderf:function, remainderl:function
@@ -180,6 +275,9 @@ reduce:
     test ah, 4
     jnz reduce
     fstp st1
+    fucomi st0, st0
+    jp .nan
+.store:
     cmp esi, 16
     je .done
     cmp esi, 4
@@ -192,15 +290,59 @@ reduce:
     movss xmm0, [rsp-8]
 .done:
     ret
+.nan:
+    cmp esi, 8
+    je .nan64
+    jb .nan32
+    fld tword [rsp+24]
+    fld tword [rsp+8]
+    fucomip st0, st1
+    fstp st0
+    jmp .operands
+.nan64:
+    ucomisd xmm0, xmm1
+    jmp .operands
+.nan32:
+    ucomiss xmm0, xmm1
+.operands:
+    jp .store
+    mov rax, [fs:0]
+    mov dword [rax+ERROR_NUMBER], EDOM
+    jmp .store
 
 global sqrt:function, sqrtf:function, sqrtl:function
 sqrt:
+    movapd xmm1, xmm0
     sqrtsd xmm0, xmm0
+    ucomisd xmm0, xmm0
+    jp .nan
+    ret
+.nan:
+    ucomisd xmm1, xmm1
+    jnp domain
     ret
 sqrtf:
+    movaps xmm1, xmm0
     sqrtss xmm0, xmm0
+    ucomiss xmm0, xmm0
+    jp .nan
+    ret
+.nan:
+    ucomiss xmm1, xmm1
+    jnp domain
     ret
 sqrtl:
     fld tword [rsp+8]
     fsqrt
+    fucomi st0, st0
+    jp .nan
+    ret
+.nan:
+    fld tword [rsp+8]
+    fucomip st0, st0
+    jnp domain
+    ret
+domain:
+    mov rax, [fs:0]
+    mov dword [rax+ERROR_NUMBER], EDOM
     ret

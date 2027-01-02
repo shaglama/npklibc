@@ -4,6 +4,7 @@
 #include <bits/pthread.h>
 #include <sched.h>
 #include <time.h>
+__NPK_BEGIN
 
 #define PTHREAD_CANCEL_ENABLE 0
 #define PTHREAD_CANCEL_DISABLE 1
@@ -28,6 +29,9 @@ void __npk_cleanup_pop(int);
     __npk_cleanup_push(&__frame,(fn),(arg)); do {
 #define pthread_cleanup_pop(run) } while (0); __npk_cleanup_pop((run)); } while (0)
 
+#if __NPK_GNU || __NPK_POSIX(202405L)
+#define PTHREAD_NULL ((pthread_t)0)
+#endif
 #define PTHREAD_CREATE_JOINABLE 0
 #define PTHREAD_CREATE_DETACHED 1
 #define PTHREAD_INHERIT_SCHED 0
@@ -49,7 +53,11 @@ void __npk_cleanup_pop(int);
 #define PTHREAD_RWLOCK_INITIALIZER {0,0}
 #define PTHREAD_BARRIER_SERIAL_THREAD (-1)
 #define PTHREAD_ONCE_INIT 0
+#ifdef __cplusplus
+#define PTHREAD_MUTEX_INITIALIZER {}
+#else
 #define PTHREAD_MUTEX_INITIALIZER {0}
+#endif
 #define PTHREAD_COND_INITIALIZER {{0}}
 #if __NPK_GNU
 #define PTHREAD_RECURSIVE_MUTEX_INITIALIZER_NP {0,1,0,0,0,0}
@@ -127,9 +135,12 @@ int pthread_spin_unlock(pthread_spinlock_t *);
 int pthread_create(pthread_t *, const pthread_attr_t *, void *(*)(void *), void *);
 pthread_t pthread_self(void);
 int pthread_equal(pthread_t, pthread_t);
-_Noreturn void pthread_exit(void *);
+__NPK_NORETURN void pthread_exit(void *);
 int pthread_join(pthread_t, void **);
 int pthread_detach(pthread_t);
+#if __NPK_POSIX_ANY
+int pthread_getcpuclockid(pthread_t, clockid_t *);
+#endif
 
 int pthread_attr_init(pthread_attr_t *);
 int pthread_attr_destroy(pthread_attr_t *);
@@ -143,7 +154,7 @@ int pthread_attr_getguardsize(const pthread_attr_t *, size_t *);
 int pthread_attr_setguardsize(pthread_attr_t *, size_t);
 int pthread_attr_getscope(const pthread_attr_t *, int *);
 int pthread_attr_setscope(pthread_attr_t *, int);
-int pthread_getschedparam(pthread_t, int *restrict, struct sched_param *restrict);
+int pthread_getschedparam(pthread_t, int *__restrict, struct sched_param *__restrict);
 int pthread_setschedparam(pthread_t, int, const struct sched_param *);
 int pthread_setschedprio(pthread_t, int);
 int pthread_attr_getinheritsched(const pthread_attr_t *, int *);
@@ -162,4 +173,5 @@ int pthread_key_create(pthread_key_t *, void (*)(void *));
 int pthread_key_delete(pthread_key_t);
 int pthread_setspecific(pthread_key_t, const void *);
 void *pthread_getspecific(pthread_key_t);
+__NPK_END
 #endif

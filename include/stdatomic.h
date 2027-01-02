@@ -1,6 +1,9 @@
 #ifndef NPKLIBC_STDATOMIC_H
 #define NPKLIBC_STDATOMIC_H
 #include <bits/features.h>
+#ifdef __cplusplus
+#error <stdatomic.h> needs C. C++ programs use <atomic> or the __atomic built-ins
+#endif
 #if __NPK_C23
 #define __STDC_VERSION_STDATOMIC_H__ 202311L
 #define ATOMIC_CHAR8_T_LOCK_FREE 2

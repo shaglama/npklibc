@@ -1595,3 +1595,65 @@ Package 807 closes the 75-package roadmap with an empirical multi-target and bin
 2. **Ecosystem target asymmetry (`i386` vs `aarch64`).** Live sister-tool probes confirmed `npkcee -m32` (`target triple = "i386-unknown-linux-gnu"`), `npkasm -f elf32` (`ELF32 EM_386`) and `npkar` already support `i386`, whereas pinned `npkc` (`2ab8d2c4`, no `--target`, hardcoded `x86_64-unknown-linux-gnu`), `npkld` (`NPKLD-CLI-003`/`NPKLD-ELF-002`) and `npkdebug` are strictly `ELF64` x86-64. Meanwhile `aarch64` is LP64 (avoiding ILP32 pointer/header breakage) but lacks support in `npkc`, `npkcee`, `npkasm`, `npkld` and `npkdebug`, shifts `long double` from 80-bit x87 to 113-bit IEEE `binary128`, switches TLS from Variant II to Variant I, and removes 26 legacy x86-64-only syscalls (61 `sys(...)` call sites in `src/*.npk`) absent from Linux's `asm-generic` table.
 3. **32-bit `time64` and `include/` LP64 coupling.** Compiling current `include/` under `clang --target=i386-unknown-linux-gnu` collapses `sizeof(int64_t)` and `sizeof(time_t)` to 4 bytes (Y2038 overflow), `sizeof(struct stat)` to 80 bytes and `sizeof(jmp_buf)` to 44 bytes. Auditing `src/*.npk` identified 551 raw `sys(...)` sites across 47 files (184 distinct x86-64 syscall numbers, including 24 `time64`-affected syscalls across 74 sites). Any future 32-bit port must be `time64`-only (Linux ≥5.1 `*_time64` + `statx`).
 4. **Empirical binary-compatibility gap (`glibc` and `musl`).** Running [tests/bincompat_probe.c](../tests/bincompat_probe.c) across `npklibc`, `glibc 2.43` and `musl 1.2.5` showed **12 of 30** core public types differ in size/alignment from both native libraries (`pthread_cond_t`, `pthread_rwlock_t`, `pthread_barrier_t`, `pthread_attr_t`, `sem_t`, `jmp_buf`, `sigjmp_buf`, `sigset_t`, `struct sigaction`, `struct termios`, `regex_t`, `struct aiocb`), alongside incompatible internal `FILE`/`pthread_mutex_t`/`FS` layouts and glibc's 3,123 versioned exports across 42 `GLIBC_*` tags, 65 `IFUNC`s and 779 `__*`/`_IO_*`/`*_chk` symbols. Drop-in binary compatibility is explicitly rejected in favor of source-level rebuilds via [Package 806's relocatable sysroot](../docs/abi.md#versioned-sysroot-pkg-config-and-release-packaging).
+
+## N47 — Short paths for the remaining math calls
+
+After N18 and N19 only ordinary binary64 inputs of some functions had a short path. Every other call took the 128-bit one and cost 200 to 850 ns, and the error functions cost 6.7 µs over a wide range. Most of `float` is now served by the binary64 kernels, and the kernels cover wider ranges. See [the implementation notes](../docs/abi.md#real-functions).
+
+Local run on 2027-01-02, CPU 13, Xeon Gold 6146, Linux 7.0.0-56-generic, GCC 15.2, `-O2`. [math_paths.c](math_paths.c) times 256 random operands per range and keeps the best of five batches. Each figure is the median CPU time in ns per call of five interleaved rounds ([raw data](2027-01-02-math-paths.csv)). Other work was running on the machine. Before is commit `a6f966d`.
+
+| Call | Range | Before | After | musl | glibc |
+| --- | --- | ---: | ---: | ---: | ---: |
+| `sinf` | -0.7 to 0.7 | 198.8 | 11.8 | 7.2 | 5.6 |
+| `asinf` | -0.7 to 0.7 | 499.9 | 27.6 | 7.6 | 12.1 |
+| `atanf` | -0.7 to 0.7 | 350.7 | 22.0 | 7.9 | 10.3 |
+| `sin` | -0.7 to 0.7 | 8.7 | 9.2 | 7.1 | 10.4 |
+| `erf` | -0.7 to 0.7 | 93.1 | 15.1 | 8.0 | 36.2 |
+| `fma` | -0.7 to 0.7 | 120.2 | 68.3 | 18.7 | 5.6 |
+| `fmaf` | -0.7 to 0.7 | 123.7 | 7.0 | 6.3 | 5.6 |
+| `sin` | 0.8 to 100 | 207.5 | 20.7 | 15.3 | 13.4 |
+| `cos` | 0.8 to 100 | 206.3 | 20.5 | 15.6 | 13.2 |
+| `tan` | 0.8 to 100 | 369.2 | 35.8 | 23.3 | 17.1 |
+| `sinf` | 0.8 to 100 | 204.6 | 24.8 | 12.4 | 8.0 |
+| `logf` | 0.8 to 100 | 356.2 | 18.8 | 7.9 | 6.9 |
+| `powf` | 0.8 to 100 | 518.9 | 44.3 | 13.4 | 11.1 |
+| `cbrtf` | 0.8 to 100 | 842.9 | 20.1 | 9.3 | 9.8 |
+| `log2` | 0.8 to 100 | 356.5 | 19.5 | 10.3 | 8.0 |
+| `log10` | 0.8 to 100 | 359.0 | 21.6 | 14.1 | 11.9 |
+| `log1p` | 0.8 to 100 | 362.1 | 18.2 | 13.1 | 13.3 |
+| `pow` | 0.8 to 100 | 36.9 | 40.2 | 23.5 | 18.6 |
+| `pow y+20` | 0.8 to 100 | 521.6 | 41.4 | 23.7 | 18.7 |
+| `lgamma` | 0.8 to 100 | 686.9 | 108.2 | 16.8 | 37.2 |
+| `tgamma` | 0.8 to 100 | 832.3 | 712.1 | 86.2 | 69.4 |
+| `csqrt` | 0.8 to 100 | 591.1 | 76.2 | 23.3 | 22.0 |
+| `rint` | 0.8 to 100 | 162.8 | 5.7 | 5.7 | 5.6 |
+| `lrint` | 0.8 to 100 | 163.0 | 5.7 | 5.7 | 5.6 |
+| `nearbyint` | 0.8 to 100 | 105.1 | 13.1 | 11.7 | 5.6 |
+| `modf` | 0.8 to 100 | 112.0 | 8.9 | 5.7 | 5.9 |
+| `fmod` | 0.8 to 100 | 10.4 | 11.4 | 11.8 | 15.1 |
+| `remquo` | 0.8 to 100 | 49.3 | 52.2 | 13.6 | 19.5 |
+| `feraiseexcept` |  | 63.7 | 5.7 | 6.8 | 61.5 |
+| `expf` | -10 to 10 | 249.8 | 28.5 | 7.5 | 6.6 |
+| `expm1` | -10 to 10 | 251.9 | 17.6 | 16.6 | 14.2 |
+| `sinh` | -10 to 10 | 342.5 | 28.6 | 22.3 | 21.2 |
+| `tanh` | -10 to 10 | 417.4 | 42.9 | 21.6 | 18.4 |
+| `asinh` | -10 to 10 | 622.3 | 38.9 | 20.1 | 22.9 |
+| `erf` | -10 to 10 | 6,691.5 | 32.0 | 17.9 | 27.1 |
+| `erfc` | -10 to 10 | 6,684.1 | 31.9 | 27.0 | 58.4 |
+| `cexp` | -10 to 10 | 514.5 | 423.1 | 27.9 | 24.7 |
+| `clog` | -10 to 10 | 722.3 | 60.1 | 34.2 | 43.3 |
+| `casinh` | -10 to 10 | 1,677.8 | 1,522.4 | 73.5 | 82.7 |
+| `sin` | 1e300 to 9e307 | 206.6 | 143.6 | 119.4 | 58.9 |
+| `j0` | 0 to 60 | – | 2,046.1 | 66.0 | 50.7 |
+| `y0` | 0 to 60 | – | 4,941.4 | 65.3 | 51.3 |
+| `jn(5)` | 0 to 60 | – | 2,417.2 | 145.7 | 119.0 |
+| `j0` | 64 to 1000 | – | 2,211.6 | 69.0 | 51.8 |
+| `y1` | 64 to 1000 | – | 2,215.2 | 68.9 | 51.9 |
+| `yn(20)` | 64 to 1000 | – | 2,416.0 | 177.5 | 151.6 |
+
+- **Slower.** `sin` on small arguments, `pow`, `fmod` and `remquo` cost about 0.5 to 3.5 ns more than before. `pow` and `sin` check a wider range, and `fmod` tests for a domain error.
+- **Still far behind.** Bessel functions have no short path and take 14 to 76 times as long as musl. `casinh` and the other complex inverses, complex power, gamma above 1, log gamma between 0.91 and 8, `long double`, directed rounding modes and `float` complex calls use the wide path. The branch cuts of the complex inverses and the unit circle need their own error bound before they can have a kernel.
+- **Size.** Text grew from 56,830 to 73,164 bytes in `trans.o`, from 118,093 to 191,758 in `advanced.o`, which includes the Bessel functions, and from 11,073 to 11,953 in `math.o`.
+- **Rounding a `float` from a `double`.** Rounding twice is wrong only when the first result lands on a midpoint of the second format. The margin of 2^10 binary64 units around midpoints and representable values is far above the error of any kernel, so the value and the inexact flag are both certain. The first version of `powf` checked its range on the high part of the logarithm alone. 96 of 8 million results were wrong, all with a base next to one and a large exponent. A random corpus missed them. Compare the short and wide paths directly, on millions of inputs, before trusting a guard.
+- **The flags of a refused attempt.** A kernel raises inexact before it knows whether it will finish. The MXCSR value read to find the rounding mode also holds the flags from before, and only calls that fall back pay to write it back.
+- **Raising a flag.** `feraiseexcept` reloaded the whole x87 environment, which takes about 60 ns on this processor. An `ldmxcsr` is enough to raise a flag, and a `stmxcsr` to read one.

@@ -276,7 +276,13 @@ static int check_iso646_and_stdalign(void) {
     CHECK(isnan(r2) && !fetestexcept(FE_INVALID)); \
 } while (0)
 
+/* Strict ISO C leaves this name to the program. lgamma must not touch it. */
+int signgam = 5;
+
 static int check_annex_f_math(void) {
+    volatile double below = -1.5, past = -2.5;
+    CHECK(lgamma(below) < 1 && signgam == 5 && lgamma(past) < 0 && signgam == 5);
+
     /* Quiet NaN must not raise FE_INVALID in fmin/fmax or real math families */
     CHECK(feclearexcept(FE_ALL_EXCEPT) == 0);
     CHECK(fminf((float)NAN, 2.0f) == 2.0f && !fetestexcept(FE_INVALID));

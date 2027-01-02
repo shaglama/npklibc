@@ -2,6 +2,7 @@
 #define NPKLIBC_SYS_SEM_H
 #include <bits/features.h>
 #include <sys/ipc.h>
+__NPK_BEGIN
 struct semid_ds {
     struct ipc_perm sem_perm;
     time_t sem_otime;
@@ -32,4 +33,5 @@ int semctl(int, int, int, ...);
 #include <bits/timespec.h>
 int semtimedop(int, struct sembuf *, size_t, const struct timespec *);
 #endif
+__NPK_END
 #endif

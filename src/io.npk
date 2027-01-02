@@ -116,6 +116,12 @@ pub func:c_creat = int32(wild uint8->:path, int32:mode) {
 };
 
 pub func:c_fcntl = int32(int32:file, int32:cmd, int64:arg) {
+    if (cmd == 9i32) { // a process group is negative, so F_GETOWN cannot tell it from an error
+        int32[2]:owner = [0i32, 0i32];
+        Result<int64>:o = sys(72i64, file, 16i64, @owner[0i64]);
+        if (o.is_error) { fail o.err; }
+        pass is (owner[0i64] == 2i32) : 0i32 - owner[1i64] : owner[1i64];
+    }
     int64:call = is (cmd == 7i32) : 4096i64 + 72i64 : 72i64;
     Result<int64>:r = sys(call, file, cmd, arg);
     if (r.is_error) { fail r.err; }
@@ -397,12 +403,6 @@ pub func:c_fchmodat = int32(int32:dir, wild uint8->:path, int32:mode, int32:flag
     pass 0i32;
 };
 
-pub func:c_time = int64(wild uint8->:a0) {
-    Result<int64>:r = sys(201i64, a0);
-    if (r.is_error) { fail r.err; }
-    pass r.value;
-};
-
 pub func:c_clock_syscall = int32(int32:a0, wild uint8->:a1) {
     Result<int64>:r = sys(228i64, a0, a1);
     if (r.is_error) { fail r.err; }
@@ -445,13 +445,32 @@ pub func:c_alarm = int32(int32:a0) {
     pass r.value =>! int32;
 };
 
+// Withdrawn in 2008 but common. The argument may exceed one second.
+pub func:c_usleep = int32(uint32:micro) {
+    int64:total = micro => int64;
+    int64[2]:time = [total / 1000000i64, total % 1000000i64 * 1000i64];
+    Result<int64>:r = sys(4096i64 + 35i64, @time[0], 0i64);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+// Returns the microseconds that were left on the previous alarm.
+pub func:c_ualarm = uint32(uint32:first, uint32:repeat) {
+    int64:f = first => int64; int64:n = repeat => int64;
+    int64[4]:next = [n / 1000000i64, n % 1000000i64, f / 1000000i64, f % 1000000i64];
+    int64[4]:last = [0i64, 0i64, 0i64, 0i64];
+    Result<int64>:r = sys(38i64, 0i64, @next[0], @last[0]);
+    if (r.is_error) { fail r.err; }
+    pass (last[2] * 1000000i64 + last[3]) =>! uint32;
+};
+
 pub func:c_sigprocmask = int32(int32:a0, wild int64->:a1, wild int64->:a2) {
     if (a1 == NULL) {
         Result<int64>:query = sys(14i64, a0, 0i64, a2, 8i64);
         if (query.is_error) { fail query.err; }
         pass 0i32;
     }
-    int64:mask = (<-a1) & (~2147483648i64);
+    int64:mask = (<-a1) & (~6442450944i64); // runtime signals 32 and 33
     Result<int64>:r = sys(14i64, a0, @mask, a2, 8i64);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
@@ -536,38 +555,8 @@ pub func:c_getegid = int32() {
     pass r.value =>! int32;
 };
 
-pub func:c_setgroups = int32(int64:n, wild uint8->:ids) {
-    Result<int64>:r = sys(116i64, n, ids);
-    if (r.is_error) { fail r.err; }
-    pass r.value =>! int32;
-};
-
 pub func:c_getgroups = int32(int32:a0, wild uint8->:a1) {
     Result<int64>:r = sys(115i64, a0, a1);
-    if (r.is_error) { fail r.err; }
-    pass r.value =>! int32;
-};
-
-pub func:c_setuid = int32(int32:a0) {
-    Result<int64>:r = sys(105i64, a0);
-    if (r.is_error) { fail r.err; }
-    pass r.value =>! int32;
-};
-
-pub func:c_setgid = int32(int32:a0) {
-    Result<int64>:r = sys(106i64, a0);
-    if (r.is_error) { fail r.err; }
-    pass r.value =>! int32;
-};
-
-pub func:c_seteuid = int32(int32:a0) {
-    Result<int64>:r = sys(117i64, -1i64, a0, -1i64);
-    if (r.is_error) { fail r.err; }
-    pass r.value =>! int32;
-};
-
-pub func:c_setegid = int32(int32:a0) {
-    Result<int64>:r = sys(119i64, -1i64, a0, -1i64);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
@@ -586,6 +575,12 @@ pub func:c_getpgid = int32(int32:a0) {
 
 pub func:c_setpgid = int32(int32:a0, int32:a1) {
     Result<int64>:r = sys(109i64, a0, a1);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_setpgrp = int32() {
+    Result<int64>:r = sys(109i64, 0i64, 0i64);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };
@@ -925,6 +920,43 @@ pub func:c_shmdt = int32(int64:addr) {
 
 pub func:c_shmctl = int32(int32:id, int32:cmd, wild uint8->:buf) {
     Result<int64>:r = sys(31i64, id, cmd, buf);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_getresuid = int32(wild uint8->:a0, wild uint8->:a1, wild uint8->:a2) {
+    Result<int64>:r = sys(118i64, a0, a1, a2);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_getresgid = int32(wild uint8->:a0, wild uint8->:a1, wild uint8->:a2) {
+    Result<int64>:r = sys(120i64, a0, a1, a2);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_clock_settime = int32(int32:a0, wild uint8->:a1) {
+    Result<int64>:r = sys(227i64, a0, a1);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+// execveat with AT_EMPTY_PATH runs the descriptor itself.
+pub func:c_fexecve = int32(int32:file, wild uint8->:argv, wild uint8->:env) {
+    Result<int64>:r = sys(322i64, file, "\0".ptr, argv, env, 4096i64);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_tcgetwinsize = int32(int32:file, wild uint8->:size) {
+    Result<int64>:r = sys(16i64, file, 21523i64, size);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_tcsetwinsize = int32(int32:file, wild uint8->:size) {
+    Result<int64>:r = sys(16i64, file, 21524i64, size);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };

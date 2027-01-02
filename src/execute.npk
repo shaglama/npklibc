@@ -2,20 +2,29 @@ mod:execute;
 use "./thread_lock.npk".*;
 use "./args.npk".*;
 use "./files.npk".*;
-use "./heap.npk".*;
 use "./strings.npk".*;
 use "./bytes.npk".*;
 use "./env.npk".*;
+use "./launch.npk".*;
 
-// Constants at shell + {0,8,11,16} are /bin/sh, -c, PATH, /bin:/usr/bin.
-func:attempt = int32(int64:program, int64:argv, int64:env, int64:shell, Heap->:h, Errors->:err) never fails {
+// Constants at shell + {0,8,11,16,30} are /bin/sh, -c, PATH, /bin:/usr/bin, --.
+// execl and execle are async-signal-safe and _Fork children may use the rest,
+// so nothing here uses the heap. Large vectors get a mapping of their own.
+func:pages = int64(int64:n, Errors->:err) never fails {
+    int64:p = sys(9i64, 0i64, n, 3i64, 34i64, -1i64, 0i64) ?| 0i64;
+    if (p == 0i64) { discard(raw failed(err)); }
+    pass p;
+};
+
+func:attempt = int32(int64:program, int64:argv, int64:env, int64:shell, Errors->:err) never fails {
     discard(sys(59i64, program, argv, env) ?| -1i64);
     if (err.kernel != 8i32 || shell == 0i64) { pass raw failed(err); }
     // execvp's ENOEXEC fallback preserves the original arguments after argv[0].
     wild int64->:v = #wild_ptr<int64>(argv);
     int64:n = 0i64;
     while (v[n] != 0i64) unbounded { n = n + 1i64; }
-    int64:p = raw c_malloc((n + 3i64) * 8i64, h, @err.code);
+    int64:size = (n + 3i64) * 8i64;
+    int64:p = raw pages(size, err);
     if (p == 0i64) { pass -1i32; }
     wild int64->:a = #wild_ptr<int64>(p);
     a[0i64] = shell;
@@ -24,24 +33,20 @@ func:attempt = int32(int64:program, int64:argv, int64:env, int64:shell, Heap->:h
     a[is (n > 0i64) : n + 1i64 : 2i64] = 0i64;
     discard(sys(59i64, shell, p, env) ?| -1i64);
     discard(raw failed(err));
-    drop dispose(h, p);
+    discard(sys(11i64, p, size) ?| 0i64);
     pass -1i32;
 };
 
-pub func:execute = int32(int64:program, int64:argv, int64:env, bool:search, bool:fallback,
-                         int64->:envp, int64:shell, Heap->:h, Errors->:err) never fails {
+// Names are joined in a 4096-byte buffer. path is the PATH value.
+pub func:search = int32(int64:program, int64:argv, int64:env, int64:path, int64:space,
+                        int64:shell, Errors->:err) never fails {
     wild uint8->:name = #wild_ptr<uint8>(program);
-    int64:sh = is (search && fallback) : shell : 0i64;
-    if (!search || (raw c_strchr(name, 47i32)) != NULL) { pass raw attempt(program, argv, env, sh, h, err); }
+    if ((raw c_strchr(name, 47i32)) != NULL) { pass raw attempt(program, argv, env, shell, err); }
     int64:n = raw c_strlen(name);
     if (n == 0i64) { err.code = 2i32; pass -1i32; }
     if (n > 255i64) { err.code = 36i32; pass -1i32; }
-    int64:path = raw c_getenv(shell + 11i64, envp);
-    if (path == 0i64) { path = shell + 16i64; }
     wild uint8->:s = #wild_ptr<uint8>(path);
-    int64:p = raw c_malloc(4096i64, h, @err.code);
-    if (p == 0i64) { pass -1i32; }
-    wild uint8->:buf = #wild_ptr<uint8>(p);
+    wild uint8->:buf = #wild_ptr<uint8>(space);
     int64:i = 0i64;
     int32:why = 2i32;
     while (true) unbounded {
@@ -55,15 +60,26 @@ pub func:execute = int32(int64:program, int64:argv, int64:env, bool:search, bool
                 m = m + 1i64;
             }
             discard(raw c_memcpy((@buf[m]) =>! wild uint8->, name, n + 1i64));
-            discard(raw attempt(p, argv, env, sh, h, err));
+            discard(raw attempt(space, argv, env, shell, err));
             if (err.code == 13i32) { why = 13i32; }
             else if (err.code != 2i32 && err.code != 20i32) { why = err.code; break; }
         }
         if (s[i] == 0u8) { break; }
         i = i + 1i64;
     }
-    drop dispose(h, p);
     err.code = why;
+    pass -1i32;
+};
+pub func:search_path = int64(int64->:envp, int64:shell) never fails {
+    int64:path = raw c_getenv(shell + 11i64, envp);
+    pass is (path != 0i64) : path : shell + 16i64;
+};
+
+func:find_exec = int32(int64:program, int64:argv, int64:env, int64->:envp, int64:shell, Errors->:err) never fails {
+    int64:space = raw pages(4096i64, err);
+    if (space == 0i64) { pass -1i32; }
+    discard(raw search(program, argv, env, raw search_path(envp, shell), space, shell, err));
+    discard(sys(11i64, space, 4096i64) ?| 0i64);
     pass -1i32;
 };
 
@@ -71,38 +87,44 @@ pub func:c_execv = int32(int64:program, int64:argv, int64->:envp, Errors->:err) 
     discard(sys(59i64, program, argv, <-envp) ?| -1i64);
     pass raw failed(err);
 };
-pub func:c_execvp = int32(int64:program, int64:argv, int64->:envp, int64:shell, Heap->:h, Errors->:err) never fails {
-    pass raw execute(program, argv, <-envp, true, true, envp, shell, h, err);
+pub func:c_execvp = int32(int64:program, int64:argv, int64->:envp, int64:shell, Errors->:err) never fails {
+    pass raw find_exec(program, argv, <-envp, envp, shell, err);
 };
-pub func:c_execvpe = int32(int64:program, int64:argv, int64:env, int64->:envp, int64:shell, Heap->:h, Errors->:err) never fails {
-    pass raw execute(program, argv, env, true, true, envp, shell, h, err);
+pub func:c_execvpe = int32(int64:program, int64:argv, int64:env, int64->:envp, int64:shell, Errors->:err) never fails {
+    pass raw find_exec(program, argv, env, envp, shell, err);
 };
 
-func:list_exec = int32(int64:program, int64:first, Args->:ap, bool:search, bool:custom,
-                        int64->:envp, int64:shell, Heap->:h, Errors->:err) never fails {
+// The wrapper's work area holds 128 arguments.
+func:list_exec = int32(int64:program, int64:first, Args->:ap, bool:find, bool:custom,
+                        int64->:envp, int64:shell, int64:work, Errors->:err) never fails {
     Args:copy = <-ap;
     int64:n = 1i64;
     int64:item = first;
     while (item != 0i64) unbounded { item = raw next_arg(@copy); n = n + 1i64; }
-    int64:p = raw c_malloc(n * 8i64, h, @err.code);
+    int64:p = work;
+    if (n > 128i64) { p = raw pages(n * 8i64, err); }
     if (p == 0i64) { pass -1i32; }
     wild int64->:v = #wild_ptr<int64>(p);
     v[0i64] = first;
     for (int64:i in 1i64...n) { v[i] = raw next_arg(ap); }
     int64:env = <-envp;
     if (custom) { env = raw next_arg(ap); }
-    discard(raw execute(program, p, env, search, true, envp, shell, h, err));
-    drop dispose(h, p);
+    if (find) { discard(raw find_exec(program, p, env, envp, shell, err)); }
+    else {
+        discard(sys(59i64, program, p, env) ?| -1i64);
+        discard(raw failed(err));
+    }
+    if (n > 128i64) { discard(sys(11i64, p, n * 8i64) ?| 0i64); }
     pass -1i32;
 };
-pub func:c_vexecl = int32(int64:p, int64:a, Args->:ap, int64->:envp, int64:shell, Heap->:h, Errors->:err) never fails {
-    pass raw list_exec(p, a, ap, false, false, envp, shell, h, err);
+pub func:c_vexecl = int32(int64:p, int64:a, Args->:ap, int64->:envp, int64:work, Errors->:err) never fails {
+    pass raw list_exec(p, a, ap, false, false, envp, 0i64, work, err);
 };
-pub func:c_vexeclp = int32(int64:p, int64:a, Args->:ap, int64->:envp, int64:shell, Heap->:h, Errors->:err) never fails {
-    pass raw list_exec(p, a, ap, true, false, envp, shell, h, err);
+pub func:c_vexeclp = int32(int64:p, int64:a, Args->:ap, int64->:envp, int64:shell, int64:work, Errors->:err) never fails {
+    pass raw list_exec(p, a, ap, true, false, envp, shell, work, err);
 };
-pub func:c_vexecle = int32(int64:p, int64:a, Args->:ap, int64->:envp, int64:shell, Heap->:h, Errors->:err) never fails {
-    pass raw list_exec(p, a, ap, false, true, envp, shell, h, err);
+pub func:c_vexecle = int32(int64:p, int64:a, Args->:ap, int64->:envp, int64:work, Errors->:err) never fails {
+    pass raw list_exec(p, a, ap, false, true, envp, 0i64, work, err);
 };
 
 pub func:reap = int32(int64:child, Errors->:err) never fails {
@@ -114,20 +136,28 @@ pub func:reap = int32(int64:child, Errors->:err) never fails {
     }
     pass -1i32;
 };
-pub func:run_shell = NIL(int64:cmd, int64:shell, int64->:envp) never fails {
-    int64[4]:args = [shell, shell + 8i64, cmd, 0i64];
-    discard(sys(59i64, shell, @args[0i64], <-envp) ?| -1i64);
-    discard(sys(231i64, 127i64) ?| 0i64);
-    !!! Unreachable;
+// Collect a child that never ran the program. The public errno stays.
+pub func:abandon = NIL(int64:child, Errors->:err) never fails {
+    while ((sys(61i64, child, 0i64, 0i64, 0i64) ?| -1i64) < 0i64 && err.kernel == 4i32) unbounded {}
+    pass NIL;
 };
 
 // Overlapping system calls share one saved pair of dispositions.
 // No signal or environment gate is held while waiting on the child.
-pub struct:ShellState = { int64:users; int64[4]:intr; int64[4]:quit; };
+// serial counts the saves, so that a launch can notice one it overlapped.
+pub struct:ShellState = { int64:users; int64:serial; int64[4]:intr; int64[4]:quit; };
 
 pub func:restore_actions = NIL(wild ShellState->:a) never fails {
     discard(sys(13i64, 2i64, @a.intr[0i64], 0i64, 8i64) ?| 0i64);
     discard(sys(13i64, 3i64, @a.quit[0i64], 0i64, 8i64) ?| 0i64);
+    pass NIL;
+};
+
+// The child reads this state later, so record whether a system call was
+// already under way. Read serial first: system raises it before users.
+pub func:note_shells = NIL(wild Launch->:q, wild ShellState->:a) never fails {
+    q.serial = atomic_from_ptr::<int64>(@a.serial).load();
+    if (atomic_from_ptr::<int64>(@a.users).load() != 0i64) { q.serial = -1i64; }
     pass NIL;
 };
 
@@ -148,43 +178,53 @@ func:wait_shell = int32(int64:child, Errors->:err) never fails {
     pass -1i32;
 };
 
-pub func:c_system = int32(int64:cmd, int64:shell, int64->:envp, wild ShellState->:a,
-                          wild Shared->:shared, Errors->:err) never fails {
+// Returns 0 with the final result in code, or a launch for __npk_vfork.
+pub func:c_system_begin = int64(int64:cmd, int32->:code, int64:shell, int64->:envp, wild ShellState->:a,
+                                wild Shared->:shared, Errors->:err) never fails {
     if (cmd == 0i64) {
         Result<int64>:probe = sys(21i64, shell, 1i64);
-        pass is (probe.is_error) : 0i32 : 1i32;
+        (<-code) = is (probe.is_error) : 0i32 : 1i32;
+        pass 0i64;
     }
+    int64:p = raw open_launch(true, err);
+    if (p == 0i64) { (<-code) = raw failed(err); pass 0i64; }
     int64[4]:ignore = [1i64, 0i64, 0i64, 0i64];
-    int64:all_bits = -1i64;
-    int64:saved = 0i64;
-    discard(sys(14i64, 2i64, @all_bits, @saved, 8i64) ?| 0i64);
     drop lock(@shared.signals);
-    if (a.users == 0i64) {
-        discard(sys(13i64, 2i64, @ignore[0i64], @a.intr[0i64], 8i64) ?| 0i64);
-        discard(sys(13i64, 3i64, @ignore[0i64], @a.quit[0i64], 8i64) ?| 0i64);
+    int64:users = atomic_from_ptr::<int64>(@a.users).load();
+    if (users == 0i64) {
+        discard(sys(13i64, 2i64, 0i64, @a.intr[0i64], 8i64) ?| 0i64);
+        discard(sys(13i64, 3i64, 0i64, @a.quit[0i64], 8i64) ?| 0i64);
+        discard(atomic_from_ptr::<int64>(@a.serial).fetch_add(1i64));
     }
-    a.users = a.users + 1i64;
-    drop lock(@shared.env);
-    Result<int64>:r = sys(57i64);
-    int32:rc = -1i32;
-    if (r.is_error) { rc = raw failed(err); }
-    else if (r.value == 0i64) {
-        drop restore_actions(a);
-        discard(sys(14i64, 2i64, @saved, 0i64, 8i64) ?| 0i64);
-        drop run_shell(cmd, shell, envp);
+    // A concurrent launch must see the user before the ignored signals.
+    atomic_from_ptr::<int64>(@a.users).store(users + 1i64);
+    if (users == 0i64) {
+        discard(sys(13i64, 2i64, @ignore[0i64], 0i64, 8i64) ?| 0i64);
+        discard(sys(13i64, 3i64, @ignore[0i64], 0i64, 8i64) ?| 0i64);
     }
-    drop unlock(@shared.env);
     drop unlock(@shared.signals);
-    if (!r.is_error) {
+    drop shell_command(raw launch_at(p), cmd, shell, envp, shared);
+    pass p;
+};
+
+pub func:c_system_end = int32(int64:p, int64:child, wild ShellState->:a, wild Shared->:shared, Errors->:err) never fails {
+    wild Launch->:q = raw launch_at(p);
+    int64:saved = q.mask;
+    int64:all_bits = -1i64;
+    int32:code = raw close_launch(q, child, shared);
+    int32:rc = -1i32;
+    if (child < 0i64) { err.code = code; }
+    else {
         int64:mask = saved | 65536i64;
         discard(sys(14i64, 2i64, @mask, 0i64, 8i64) ?| 0i64);
-        rc = raw wait_shell(r.value, err);
+        rc = raw wait_shell(child, err);
         discard(sys(14i64, 2i64, @all_bits, 0i64, 8i64) ?| 0i64);
     }
     drop lock(@shared.signals);
-    a.users = a.users - 1i64;
-    if (a.users == 0i64) { drop restore_actions(a); }
+    int64:left = atomic_from_ptr::<int64>(@a.users).load() - 1i64;
+    if (left == 0i64) { drop restore_actions(a); }
+    atomic_from_ptr::<int64>(@a.users).store(left);
     drop unlock(@shared.signals);
-    discard(sys(14i64, 2i64, @saved, 0i64, 8i64) ?| 0i64);
+    drop restore_mask(saved);
     pass rc;
 };

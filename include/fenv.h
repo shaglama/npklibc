@@ -1,6 +1,7 @@
 #ifndef NPKLIBC_FENV_H
 #define NPKLIBC_FENV_H
 #include <bits/features.h>
+__NPK_BEGIN
 #if __NPK_C23
 #define __STDC_VERSION_FENV_H__ 202311L
 #endif
@@ -35,4 +36,5 @@ int fegetenv(fenv_t *);
 int feholdexcept(fenv_t *);
 int fesetenv(const fenv_t *);
 int feupdateenv(const fenv_t *);
+__NPK_END
 #endif

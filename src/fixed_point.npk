@@ -5,8 +5,14 @@ use "./binary.npk".*;
 
 pub func:qone = int128() never fails { pass 1i128 << 108i128; };
 pub func:mul = int128(int128:x, int128:y) never fails {
-    int256:p = (x => int256) * (y => int256);
-    pass ((p + (1i256 << 107i256)) >> 108i256) =>! int128;
+    // An unsigned product takes half the work of a sign-extended one.
+    // Correct its high half afterwards for negative factors.
+    uint128:a = x =>! uint128;
+    uint128:b = y =>! uint128;
+    uint256:p = (a => uint256) *% (b => uint256);
+    uint128:high = (is (x < 0i128) : b : 0u128) +% (is (y < 0i128) : a : 0u128);
+    p = p -% ((high => uint256) << 128u256);
+    pass ((p +% (1u256 << 107u256)) >> 108u256) =>! int128;
 };
 pub func:mag = int128(int128:x) never fails { pass is (x < 0i128) : 0i128 - x : x; };
 pub func:mant = int128(Real->:x) never fails { pass (x.m => int128) << 45i128; };
