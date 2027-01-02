@@ -43,13 +43,13 @@ The run of 2026-12-31 had 36,092 regular results and found no error above one st
 | Function | Where | Worst error, units in the last place |
 | --- | --- | ---: |
 | `acos` | below 2^-34, where it returned π/2 and dropped the argument | about 2^18 |
-| `acosl` | the same, and next to one | about 2^29, and 3 |
+| `acosl` | the same, and next to one | about 2^29, and 127 |
 | `asin` | near 2^-7 | 1.92 |
 | `atan` | near 2^-7 | 1.73 |
 | `atan2` | small ratios | 1.58 |
 | `tan` | near π/4 | 1.53 |
 
-On the wide path `hypot` also raised inexact for exact lengths.
+On the wide path `hypot` was also one step off for some exact lengths in directed modes, and raised inexact for them.
 
 An error below 1.5 units stays within one step. The sweeps of the short kernels now peak at 1.18 units for `hypot`, 1.03 for `tan`, at most 0.82 for the other trig functions and at most 0.55 for exponentials, logarithms, powers and cube roots. For binary32, 3 to 8 million inputs per function gave the same value, flags and `errno` on the short and the wide path.
 
