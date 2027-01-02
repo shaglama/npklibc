@@ -7,14 +7,45 @@ use "./match.npk".*;
 use "./ctype.npk".*;
 use "./files.npk".*;
 use "./bytes.npk".*;
+use "./thread_lock.npk".*;
 
 // Neither built-in LC_TIME has alternative eras or digits. E and O
 // therefore select the ordinary form of the following directive.
-func:conversion = uint8(wild uint8->:f, int64->:index) never fails {
-    int64:i = <-index;
-    if (f[i] == 69u8 || f[i] == 79u8) { i = i + 1i64; }
-    (<-index) = i + 1i64;
-    pass f[i];
+// POSIX has the 0 and + flags and a minimum width, GNU adds _ - ^ and #.
+struct:Spec = { int64:after; int64:width; uint8:letter; uint8:pad; bool:plus; bool:upper; bool:swap; };
+
+func:fetch = int32(int64:p, int64:i, bool:wide) never fails {
+    if (wide) { wild int32->:w = #wild_ptr<int32>(p); pass w[i]; }
+    wild uint8->:b = #wild_ptr<uint8>(p);
+    pass b[i] => int32;
+};
+func:conversion = NIL(int64:f, int64:index, bool:wide, Spec->:s) never fails {
+    int64:i = index;
+    s.width = -1i64;
+    s.pad = 0u8;
+    s.plus = false;
+    s.upper = false;
+    s.swap = false;
+    int32:c = raw fetch(f, i, wide);
+    while (true) unbounded {
+        if (c == 48i32 || c == 95i32 || c == 45i32) { s.pad = c =>! uint8; s.plus = false; }
+        else if (c == 43i32) { s.pad = 48u8; s.plus = true; }
+        else if (c == 94i32) { s.upper = true; }
+        else if (c == 35i32) { s.swap = true; }
+        else { break; }
+        i = i + 1i64;
+        c = raw fetch(f, i, wide);
+    }
+    while (c >= 48i32 && c <= 57i32) unbounded {
+        if (s.width < 0i64) { s.width = 0i64; }
+        if (s.width < 1000000000i64) { s.width = s.width * 10i64 + (c => int64) - 48i64; }
+        i = i + 1i64;
+        c = raw fetch(f, i, wide);
+    }
+    if (c == 69i32 || c == 79i32) { i = i + 1i64; c = raw fetch(f, i, wide); }
+    s.letter = is (c > 0i32 && c < 128i32) : c =>! uint8 : 0u8;
+    s.after = i + 1i64;
+    pass NIL;
 };
 
 func:composite = int64(uint8:c) never fails {
@@ -26,6 +57,17 @@ func:composite = int64(uint8:c) never fails {
     if (c == 114u8) { pass 5i64; }
     pass -1i64;
 };
+func:year_length = int64(int64:y) never fails { pass (raw jan(y + 1i64)) - (raw jan(y)); };
+// An ISO 8601 week belongs to the year that holds its Thursday.
+func:iso_week = int64(wild TM->:t, int64->:year) never fails {
+    int64:y = (t.year => int64) + 1900i64;
+    int64:day = (t.yday => int64) + 3i64 - (((t.wday => int64) + 6i64) % 7i64 + 7i64) % 7i64;
+    if (day < 0i64) { y = y - 1i64; day = day + (raw year_length(y)); }
+    else if (day >= (raw year_length(y))) { day = day - (raw year_length(y)); y = y + 1i64; }
+    (<-year) = y;
+    pass day / 7i64 + 1i64;
+};
+fixed int64:NONE = -9223372036854775807i64;
 func:numeric = int64(uint8:c, wild TM->:t) never fails {
     int64:y = (t.year => int64) + 1900i64;
     if (c == 89u8) { pass y; }
@@ -33,8 +75,8 @@ func:numeric = int64(uint8:c, wild TM->:t) never fails {
     if (c == 67u8) { pass y / 100i64; }
     if (c == 109u8) { pass (t.month => int64) + 1i64; }
     if (c == 100u8 || c == 101u8) { pass t.mday => int64; }
-    if (c == 72u8) { pass t.hour => int64; }
-    if (c == 73u8) { pass ((t.hour => int64) + 11i64) % 12i64 + 1i64; }
+    if (c == 72u8 || c == 107u8) { pass t.hour => int64; }
+    if (c == 73u8 || c == 108u8) { pass ((t.hour => int64) + 11i64) % 12i64 + 1i64; }
     if (c == 77u8) { pass t.minute => int64; }
     if (c == 83u8) { pass t.sec => int64; }
     if (c == 106u8) { pass (t.yday => int64) + 1i64; }
@@ -42,96 +84,242 @@ func:numeric = int64(uint8:c, wild TM->:t) never fails {
     if (c == 117u8) { pass is (t.wday == 0i32) : 7i64 : t.wday => int64; }
     if (c == 85u8) { pass ((t.yday => int64) + 7i64 - (t.wday => int64)) / 7i64; }
     if (c == 87u8) { pass ((t.yday => int64) + 7i64 - ((t.wday => int64) + 6i64) % 7i64) / 7i64; }
-    pass -9223372036854775807i64;
+    if (c == 86u8 || c == 71u8 || c == 103u8) {
+        int64:week = raw iso_week(t, @y);
+        if (c == 86u8) { pass week; }
+        pass is (c == 71u8) : y : (y % 100i64 + 100i64) % 100i64;
+    }
+    pass NONE;
 };
 func:width = int64(uint8:c) never fails {
-    if (c == 89u8 || c == 122u8) { pass 4i64; }
+    if (c == 89u8 || c == 71u8) { pass 4i64; }
     if (c == 106u8) { pass 3i64; }
     if (c == 119u8 || c == 117u8) { pass 1i64; }
     pass 2i64;
 };
-func:word = int64(uint8:c, wild TM->:t, int64:data) never fails {
-    if (c == 90u8) { pass t.zone; }
-    if (c == 112u8) { pass data + (is (t.hour < 12i32) : 304i64 : 320i64); }
-    if ((c == 97u8 || c == 65u8) && t.wday >= 0i32 && t.wday < 7i32) { pass data + (t.wday => int64) * 16i64; }
-    if ((c == 98u8 || c == 66u8 || c == 104u8) && t.month >= 0i32 && t.month < 12i32) {
-        pass data + 112i64 + (t.month => int64) * 16i64;
+func:name_of = wild uint8->(uint8:c, wild TM->:t, int64:data) never fails {
+    if (c == 112u8 || c == 80u8) { pass #wild_ptr<uint8>(data + (is (t.hour < 12i32) : 304i64 : 320i64)); }
+    if (c == 97u8 || c == 65u8) {
+        if (t.wday < 0i32 || t.wday > 6i32) { pass "?\0".ptr =>! wild uint8->; }
+        pass #wild_ptr<uint8>(data + (t.wday => int64) * 16i64);
     }
-    pass 0i64;
+    if (c == 98u8 || c == 66u8 || c == 104u8) {
+        if (t.month < 0i32 || t.month > 11i32) { pass "?\0".ptr =>! wild uint8->; }
+        pass #wild_ptr<uint8>(data + 112i64 + (t.month => int64) * 16i64);
+    }
+    pass NULL;
 };
-pub func:c_strftime = int64(wild uint8->:dest, int64:cap, wild uint8->:fmt, wild TM->:t, int64:data) never fails {
-    int64:n = 0i64;
+
+// Output for strftime and wcsftime. Every write leaves room for the null.
+struct:Sink = { wild uint8->:dest; uint64:cap; uint64:used; bool:wide; bool:upper; };
+func:put = bool(Sink->:o, uint8:c) never fails {
+    if (o.cap - o.used <= 1u64) { pass false; }
+    int64:n = o.used =>! int64;
+    uint8:b = is (o.upper && c >= 97u8 && c <= 122u8) : c - 32u8 : c;
+    if (o.wide) { wild int32->:w = o.dest =>! wild int32->; w[n] = b => int32; }
+    else { o.dest[n] = b; }
+    o.used = o.used + 1u64;
+    pass true;
+};
+func:fill = bool(Sink->:o, uint8:c, int64:count) never fails {
+    int64:n = count;
+    while (n > 0i64) decreases n {
+        if (!(raw put(o, c))) { pass false; }
+        n = n - 1i64;
+    }
+    pass true;
+};
+// A sign counts toward the width, before zeros but after spaces.
+func:number = bool(Sink->:o, int64:value, uint8:sign, int64:width, uint8:pad) never fails {
+    int64:v = value;
+    int64:scale = 1i64;
+    int64:n = width - (is (sign != 0u8) : 2i64 : 1i64);
+    while (v / scale >= 10i64) unbounded { scale = scale * 10i64; n = n - 1i64; }
+    if (pad == 32u8 && !(raw fill(o, 32u8, n))) { pass false; }
+    if (sign != 0u8 && !(raw put(o, sign))) { pass false; }
+    if (pad == 48u8 && !(raw fill(o, 48u8, n))) { pass false; }
+    while (scale > 0i64) decreases scale {
+        if (!(raw put(o, 48u8 + ((v / scale) =>! uint8)))) { pass false; }
+        v = v % scale;
+        scale = scale / 10i64;
+    }
+    pass true;
+};
+// A year, or a century with base 2. + asks for a sign beyond the base width.
+func:year = bool(Sink->:o, int64:v, int64:base, int64:width, uint8:pad, bool:plus) never fails {
+    if (v < 0i64) { pass raw number(o, 0i64 - v, 45u8, width, pad); }
+    bool:sign = plus && (width > base || v >= (is (base == 2i64) : 100i64 : 10000i64));
+    pass raw number(o, v, is (sign) : 43u8 : 0u8, width, pad);
+};
+func:text = bool(Sink->:o, wild uint8->:b, int64:length, Spec->:s, bool:lower) never fails {
+    if (s.pad != 45u8 && !(raw fill(o, is (s.pad == 48u8) : 48u8 : 32u8, s.width - length))) { pass false; }
+    for (int64:i in 0i64...length) {
+        uint8:c = b[i];
+        if (lower && c >= 65u8 && c <= 90u8) { c = c + 32u8; }
+        else if (!lower && (s.upper || s.swap) && c >= 97u8 && c <= 122u8) { c = c - 32u8; }
+        if (!(raw put(o, c))) { pass false; }
+    }
+    pass true;
+};
+
+// One primitive. stamp is NONE until %s has asked for it.
+func:convert = bool(Sink->:o, Spec->:s, wild TM->:t, int64:data, int64->:stamp, bool->:ask) never fails {
+    uint8:c = s.letter;
+    uint8:pad = s.pad;
+    if (c == 37u8) { pass raw text(o, "%\0".ptr =>! wild uint8->, 1i64, s, false); }
+    if (c == 110u8) { pass raw text(o, "\n\0".ptr =>! wild uint8->, 1i64, s, false); }
+    if (c == 116u8) { pass raw text(o, "\t\0".ptr =>! wild uint8->, 1i64, s, false); }
+    if (c == 90u8) {
+        wild uint8->:zone = #wild_ptr<uint8>(t.zone);
+        pass raw text(o, zone, is (zone == NULL) : 0i64 : raw c_strlen(zone), s, s.swap);
+    }
+    wild uint8->:p = raw name_of(c, t, data);
+    if (p != NULL) {
+        int64:n = raw c_strlen(p);
+        if (n > 3i64 && (c == 97u8 || c == 98u8 || c == 104u8)) { n = 3i64; }
+        pass raw text(o, p, n, s, c == 80u8 || (c == 112u8 && s.swap));
+    }
+    if (pad == 95u8) { pad = 32u8; }
+    if (pad == 0u8) { pad = is (c == 101u8 || c == 107u8 || c == 108u8) : 32u8 : 48u8; }
+    if (c == 122u8) {
+        if (t.dst < 0i32) { pass true; }
+        int64:mins = t.offset / 60i64;
+        if (mins < 0i64) { mins = 0i64 - mins; }
+        pass raw number(o, mins / 60i64 * 100i64 + mins % 60i64, is (t.offset < 0i64) : 45u8 : 43u8,
+                        is (s.width > 5i64) : s.width : 5i64, pad);
+    }
+    if (c == 115u8) {
+        int64:v = <-stamp;
+        if (v == NONE) { (<-ask) = true; pass false; }
+        pass raw number(o, is (v < 0i64) : 0i64 - v : v, is (v < 0i64) : 45u8 : 0u8, s.width, pad);
+    }
+    int64:least = raw width(c);
+    if (c == 70u8) {
+        // Without a flag or width, %F stands for %+4Y-%m-%d.
+        int64:y = (t.year => int64) + 1900i64;
+        bool:plain = s.width < 0i64 && s.pad == 0u8;
+        pass (raw year(o, y, 4i64, is (s.width < 0i64) : 4i64 : s.width - 6i64, pad, s.plus || plain)) &&
+             (raw put(o, 45u8)) && (raw signed(o, (t.month => int64) + 1i64, 2i64, 48u8)) &&
+             (raw put(o, 45u8)) && (raw signed(o, t.mday => int64, 2i64, 48u8));
+    }
+    int64:v = raw numeric(c, t);
+    if (v == NONE) { pass false; }
+    if (c == 89u8 || c == 71u8 || c == 67u8) {
+        pass raw year(o, v, least, is (s.width < 0i64) : least : s.width, pad, s.plus);
+    }
+    pass raw signed(o, v, is (s.width > least) : s.width : least, pad);
+};
+func:signed = bool(Sink->:o, int64:v, int64:width, uint8:pad) never fails {
+    if (v >= 0i64 && v < 100i64 && width == 2i64 && pad == 48u8) {
+        pass (raw put(o, 48u8 + ((v / 10i64) =>! uint8))) && (raw put(o, 48u8 + ((v % 10i64) =>! uint8)));
+    }
+    pass raw number(o, is (v < 0i64) : 0i64 - v : v, is (v < 0i64) : 45u8 : 0u8, width, pad);
+};
+
+// Move the text written since start to the right of its padding.
+func:indent = bool(Sink->:o, uint64:start, int64:width, uint8:pad) never fails {
+    int64:n = (o.used - start) =>! int64;
+    int64:gap = width - n;
+    if (gap <= 0i64 || pad == 45u8) { pass true; }
+    if (!(raw fill(o, 32u8, gap))) { pass false; }
+    int64:size = is (o.wide) : 4i64 : 1i64;
+    int64:at = (start =>! int64) * size;
+    discard(raw c_memmove((@o.dest[at + gap * size]) =>! wild uint8->, (@o.dest[at]) =>! wild uint8->, n * size, true));
+    uint64:finish = o.used;
+    o.used = start;
+    discard(raw fill(o, is (pad == 48u8) : 48u8 : 32u8, gap));
+    o.used = finish;
+    pass true;
+};
+
+func:format = uint64(Sink->:o, int64:fmt, wild TM->:t, int64:data, int64->:stamp, bool->:ask) never fails {
+    int64:f = fmt;
+    bool:wide = o.wide;
     int64:i = 0i64;
     int64:back = -1i64;
-    wild uint8->:f = fmt;
-    while (n < cap) unbounded {
-        uint8:c = f[i];
+    uint64:start = 0u64;
+    Spec:s = Spec{after: 0i64, width: 0i64, letter: 0u8, pad: 0u8, plus: false, upper: false, swap: false};
+    Spec:outer = s;
+    if (o.cap == 0u64) { pass 0u64; }
+    while (true) unbounded {
+        int32:c = raw fetch(f, i, wide);
         i = i + 1i64;
-        if (c == 0u8) {
-            if (back < 0i64) { dest[n] = 0u8; pass n; }
+        if (c == 0i32) {
+            if (back < 0i64) { break; }
+            // A composite directive is complete.
+            if (!(raw indent(o, start, outer.width, outer.pad))) { pass 0u64; }
             i = back;
             back = -1i64;
             f = fmt;
+            wide = o.wide;
+            o.upper = false;
             continue;
         }
-        if (c != 37u8) { dest[n] = c; n = n + 1i64; continue; }
-        c = raw conversion(f,@i);
-        int64:sub = raw composite(c);
-        if (sub >= 0i64) {
+        if (c != 37i32) {
+            if (o.wide) {
+                if (o.cap - o.used <= 1u64) { pass 0u64; }
+                wild int32->:w = o.dest =>! wild int32->;
+                w[o.used =>! int64] = c;
+                o.used = o.used + 1u64;
+            } else if (!(raw put(o, c =>! uint8))) { pass 0u64; }
+            continue;
+        }
+        drop conversion(f, i, wide, @s);
+        i = s.after;
+        int64:sub = raw composite(s.letter);
+        if (sub > 0i64) {
+            outer = s;
+            start = o.used;
+            o.upper = s.upper;
             back = i;
             i = 0i64;
-            f = #wild_ptr<uint8>(data + 336i64 + sub * 32i64);
+            f = data + 336i64 + sub * 32i64;
+            wide = false;
             continue;
         }
-        if (c == 37u8 || c == 110u8 || c == 116u8) {
-            dest[n] = is (c == 37u8) : 37u8 : (is (c == 110u8) : 10u8 : 9u8);
-            n = n + 1i64;
-            continue;
-        }
-        int64:p = raw word(c, t, data);
-        if (p != 0i64) {
-            wild uint8->:s = #wild_ptr<uint8>(p);
-            int64:len = raw c_strlen(s);
-            if (c == 97u8 || c == 98u8 || c == 104u8) { len = 3i64; }
-            if (len >= cap - n) { pass 0i64; }
-            discard(raw c_memcpy((@dest[n]) =>! wild uint8->, s, len));
-            n = n + len;
-            continue;
-        }
-        int64:v = raw numeric(c, t);
-        if (c == 122u8) {
-            dest[n] = is (t.offset < 0i64) : 45u8 : 43u8;
-            n = n + 1i64;
-            int64:mins = t.offset / 60i64;
-            if (mins < 0i64) { mins = 0i64 - mins; }
-            v = mins / 60i64 * 100i64 + mins % 60i64;
-        }
-        if (v == -9223372036854775807i64) { pass 0i64; }
-        if (v < 0i64) { dest[n] = 45u8; n = n + 1i64; v = 0i64 - v; }
-        int64:w = raw width(c);
-        int64:divisor = 1i64;
-        while (v / divisor >= 10i64) unbounded { divisor = divisor * 10i64; }
-        int64:pos = n;
-        while (divisor > 0i64) decreases divisor {
-            if (n >= cap) { pass 0i64; }
-            dest[n] = 48u8 + ((v / divisor) =>! uint8);
-            v = v % divisor;
-            divisor = divisor / 10i64;
-            n = n + 1i64;
-        }
-        if (n - pos < w) {
-            if (w >= cap - pos) { pass 0i64; }
-            int64:pad = w - (n - pos);
-            discard(raw c_memmove((@dest[pos + pad]) =>! wild uint8->, (@dest[pos]) =>! wild uint8->, n - pos, true));
-            discard(raw c_memset((@dest[pos]) =>! wild uint8->, is (c == 101u8) : 32i32 : 48i32, pad));
-            n = n + pad;
-        }
+        if (!(raw convert(o, @s, t, data, stamp, ask))) { pass 0u64; }
     }
-    pass 0i64;
+    if (o.wide) { wild int32->:w = o.dest =>! wild int32->; w[o.used =>! int64] = 0i32; }
+    else { o.dest[o.used =>! int64] = 0u8; }
+    pass o.used;
+};
+
+// %s alone needs the time zone, so find the time only when it is used.
+func:formatted = uint64(wild uint8->:dest, uint64:cap, int64:fmt, wild TM->:t, bool:wide, int64:data,
+                        int64:cache, int64:key, int64->:envp, int64:utc, wild int64->:names,
+                        wild int64->:west, wild int32->:daylight, wild Shared->:shared, Errors->:err) never fails {
+    int64:stamp = NONE;
+    bool:ask = false;
+    Sink:o = Sink{dest: dest, cap: cap, used: 0u64, wide: wide, upper: false};
+    uint64:n = raw format(@o, fmt, t, data, @stamp, @ask);
+    if (!ask) { pass n; }
+    TM:copy = <-t;
+    Errors:why = Errors{code: 0i32, kernel: 0i32};
+    drop lock(@shared.env);
+    stamp = raw c_mktime((@copy) =>! wild TM->, cache, key, envp, utc, names, west, daylight, @why);
+    drop unlock(@shared.env);
+    if (why.code != 0i32) { err.code = why.code; pass 0u64; }
+    o.used = 0u64;
+    o.upper = false;
+    pass raw format(@o, fmt, t, data, @stamp, @ask);
+};
+pub func:c_strftime = uint64(wild uint8->:dest, uint64:cap, int64:fmt, wild TM->:t, int64:data,
+                             int64:cache, int64:key, int64->:envp, int64:utc, wild int64->:names,
+                             wild int64->:west, wild int32->:daylight, wild Shared->:shared, Errors->:err) never fails {
+    pass raw formatted(dest, cap, fmt, t, false, data, cache, key, envp, utc, names, west, daylight, shared, err);
+};
+// Names are ASCII and the zone abbreviation is copied byte by byte.
+pub func:c_wcsftime = uint64(wild uint8->:dest, uint64:cap, int64:fmt, wild TM->:t, int64:data,
+                             int64:cache, int64:key, int64->:envp, int64:utc, wild int64->:names,
+                             wild int64->:west, wild int32->:daylight, wild Shared->:shared, Errors->:err) never fails {
+    pass raw formatted(dest, cap, fmt, t, true, data, cache, key, envp, utc, names, west, daylight, shared, err);
 };
 
 pub func:c_asctime_r = wild uint8->(wild TM->:t, wild uint8->:buf, int64:data, Errors->:err) never fails {
-    if ((raw c_strftime(buf, 26i64, #wild_ptr<uint8>(data + 528i64), t, data)) != 25i64) {
+    int64:stamp = 0i64;
+    bool:ask = false;
+    Sink:o = Sink{dest: buf, cap: 26u64, used: 0u64, wide: false, upper: false};
+    if ((raw format(@o, data + 528i64, t, data, @stamp, @ask)) != 25u64) {
         err.code = 75i32;
         pass NULL;
     }
@@ -155,12 +343,36 @@ pub func:c_ctime = wild uint8->(int64->:stamp, wild uint8->:buf, int64:data, int
     pass raw c_ctime_r(stamp, buf, data, cache, key, envp, utc, names, west, daylight, err);
 };
 
-pub func:c_strptime = wild uint8->(wild uint8->:s, wild uint8->:fmt, wild TM->:t, int64:data) never fails {
+func:digit = bool(uint8:c) never fails { pass c >= 48u8 && c <= 57u8; };
+// Z, +hh, +hhmm or +hh:mm. Returns the characters read, or 0.
+func:read_offset = int64(wild uint8->:s, wild TM->:t) never fails {
+    if (s[0i64] == 90u8) { t.offset = 0i64; pass 1i64; }
+    if (s[0i64] != 43u8 && s[0i64] != 45u8) { pass 0i64; }
+    if (!(raw digit(s[1i64])) || !(raw digit(s[2i64]))) { pass 0i64; }
+    int64:sec = ((s[1i64] => int64) * 10i64 + (s[2i64] => int64) - 528i64) * 3600i64;
+    int64:n = 3i64;
+    int64:k = is (s[3i64] == 58u8) : 4i64 : 3i64;
+    if (raw digit(s[k])) {
+        if (s[k] > 53u8 || !(raw digit(s[k + 1i64]))) { pass 0i64; }
+        sec = sec + ((s[k] => int64) * 10i64 + (s[k + 1i64] => int64) - 528i64) * 60i64;
+        n = k + 2i64;
+    }
+    t.offset = is (s[0i64] == 45u8) : 0i64 - sec : sec;
+    pass n;
+};
+
+pub func:c_strptime = wild uint8->(wild uint8->:s, int64:fmt, wild TM->:t, int64:data,
+                                   int64:cache, int64:key, int64->:envp, int64:utc, wild int64->:names,
+                                   wild int64->:west, wild int32->:daylight, wild Shared->:shared, Errors->:err) never fails {
     int64:i = 0i64;
     int64:j = 0i64;
     int64:back = -1i64;
-    wild uint8->:f = fmt;
-    int32:fields = 0i32;
+    int64:from_text = fmt;
+    wild uint8->:f = #wild_ptr<uint8>(fmt);
+    Spec:form = Spec{after: 0i64, width: 0i64, letter: 0u8, pad: 0u8, plus: false, upper: false, swap: false};
+    int32:fields = 0i32;                // 1 year, 2 month, 4 day, 8 weekday, 16 %I
+    int32:week = -1i32;
+    bool:monday = false;
     int32:pm = -1i32;
     int32:century = -1i32;
     int32:year_part = -1i32;
@@ -171,11 +383,19 @@ pub func:c_strptime = wild uint8->(wild uint8->:s, wild uint8->:fmt, wild TM->:t
             if (back < 0i64) { break; }
             i = back;
             back = -1i64;
-            f = fmt;
+            from_text = fmt;
+            f = #wild_ptr<uint8>(fmt);
             continue;
         }
         bool:directive = c == 37u8;
-        if (directive) { c = raw conversion(f,@i); }
+        if (directive) {
+            drop conversion(from_text, i, false, @form);
+            c = form.letter;
+            i = form.after;
+            if (c == 80u8) { c = 112u8; }
+            if (c == 107u8) { c = 72u8; }
+            if (c == 108u8) { c = 73u8; }
+        }
         if ((!directive && (raw c_isspace(c => int32)) != 0i32) || (directive && (c == 110u8 || c == 116u8))) {
             while ((raw c_isspace(s[j] => int32)) != 0i32) unbounded { j = j + 1i64; }
             continue;
@@ -189,7 +409,8 @@ pub func:c_strptime = wild uint8->(wild uint8->:s, wild uint8->:fmt, wild TM->:t
         if (sub >= 0i64) {
             back = i;
             i = 0i64;
-            f = #wild_ptr<uint8>(data + 336i64 + sub * 32i64);
+            from_text = data + 336i64 + sub * 32i64;
+            f = #wild_ptr<uint8>(from_text);
             continue;
         }
         if (c == 97u8 || c == 65u8 || c == 98u8 || c == 66u8 || c == 104u8 || c == 112u8) {
@@ -206,7 +427,7 @@ pub func:c_strptime = wild uint8->(wild uint8->:s, wild uint8->:fmt, wild TM->:t
                 }
                 j = j + n;
                 if (start == 19i64) { pm = (k - start) =>! int32; }
-                else if (start == 0i64) { t.wday = k =>! int32; }
+                else if (start == 0i64) { t.wday = k =>! int32; fields = fields | 8i32; }
                 else { t.month = (k - start) =>! int32; fields = fields | 2i32; }
                 found = true;
                 break;
@@ -214,7 +435,32 @@ pub func:c_strptime = wild uint8->(wild uint8->:s, wild uint8->:fmt, wild TM->:t
             if (!found) { pass NULL; }
             continue;
         }
-        while (s[j] == 32u8) unbounded { j = j + 1i64; }
+        while ((raw c_isspace(s[j] => int32)) != 0i32) unbounded { j = j + 1i64; }
+        // A zone name is skipped. The ISO year and week set no field.
+        if (c == 90u8) {
+            while (s[j] != 0u8 && (raw c_isspace(s[j] => int32)) == 0i32) unbounded { j = j + 1i64; }
+            continue;
+        }
+        if (c == 122u8) {
+            int64:n = raw read_offset((@s[j]) =>! wild uint8->, t);
+            if (n == 0i64) { pass NULL; }
+            j = j + n;
+            continue;
+        }
+        if (c == 115u8) {
+            int64:stamp = 0i64;
+            if (!(raw digit(s[j]))) { pass NULL; }
+            while (raw digit(s[j])) unbounded {
+                if (stamp < 100000000000000000i64) { stamp = stamp * 10i64 + (s[j] => int64) - 48i64; }
+                else { pass NULL; }
+                j = j + 1i64;
+            }
+            drop lock(@shared.env);
+            bool:known = (raw c_localtime_r(@stamp, t, cache, key, envp, utc, names, west, daylight, err)) != NULL;
+            drop unlock(@shared.env);
+            if (!known) { pass NULL; }
+            continue;
+        }
         int32:v = 0i32;
         int64:first = j;
         int64:limit_digits = raw width(c);
@@ -238,59 +484,38 @@ pub func:c_strptime = wild uint8->(wild uint8->:s, wild uint8->:fmt, wild TM->:t
         } else if (c == 109u8 && v >= 1i32 && v <= 12i32) { t.month = v - 1i32; fields = fields | 2i32; }
         else if ((c == 100u8 || c == 101u8) && v >= 1i32 && v <= 31i32) { t.mday = v; fields = fields | 4i32; }
         else if (c == 72u8 && v < 24i32) { t.hour = v; }
-        else if (c == 73u8 && v >= 1i32 && v <= 12i32) { t.hour = v % 12i32; }
+        else if (c == 73u8 && v >= 1i32 && v <= 12i32) { t.hour = v % 12i32; fields = fields | 16i32; }
         else if (c == 77u8 && v < 60i32) { t.minute = v; }
         else if (c == 83u8 && v <= 60i32) { t.sec = v; }
-        else if (c == 117u8 && v >= 1i32 && v <= 7i32) { t.wday = v % 7i32; }
-        else if (c == 119u8 && v <= 6i32) { t.wday = v; }
+        else if (c == 117u8 && v >= 1i32 && v <= 7i32) { t.wday = v % 7i32; fields = fields | 8i32; }
+        else if (c == 119u8 && v <= 6i32) { t.wday = v; fields = fields | 8i32; }
+        else if ((c == 85u8 || c == 87u8) && v <= 53i32) { week = v; monday = c == 87u8; }
+        else if (c == 86u8 && v >= 1i32 && v <= 53i32) { continue; }
+        else if (c == 71u8 || c == 103u8) { continue; }
         else if (c == 106u8 && v >= 1i32 && v <= 366i32) { t.yday = v - 1i32; }
         else { pass NULL; }
     }
-    if (pm == 1i32) { t.hour = t.hour + 12i32; }
-    if (fields == 7i32) {
-        int64:y = (t.year => int64) + 1900i64;
+    if (pm == 1i32 && (fields & 16i32) != 0i32) { t.hour = t.hour + 12i32; }
+    int64:y = (t.year => int64) + 1900i64;
+    // A week number and weekday give the date when month and day are absent.
+    if ((fields & 15i32) == 9i32 && week >= 0i32) {
+        int64:lead = is (monday) : 6i64 : 0i64;
+        int64:first = ((raw weekday(raw jan(y))) + lead) % 7i64;
+        int64:d = (week => int64) * 7i64 + ((t.wday => int64) + lead) % 7i64 - first;
+        if (first == 0i64) { d = d - 7i64; }
+        if (d >= 0i64 && d < (raw year_length(y))) {
+            int64:m = 0i64;
+            t.yday = d =>! int32;
+            while (d >= (raw month_days(y, m))) unbounded { d = d - (raw month_days(y, m)); m = m + 1i64; }
+            t.month = m =>! int32;
+            t.mday = (d + 1i64) =>! int32;
+        }
+    }
+    if ((fields & 7i32) == 7i32) {
         int64:d = (t.mday => int64) - 1i64;
         for (int64:m in 0i64...(t.month => int64)) { d = d + (raw month_days(y, m)); }
         t.yday = d =>! int32;
         t.wday = (raw weekday((raw jan(y)) + d)) =>! int32;
     }
     pass @s[j];
-};
-
-// Keep literal wide characters intact. The built-in calendar templates
-// are ASCII and fit in 64 bytes. Zone names are variable length.
-pub func:c_wcsftime = int64(wild int32->:dest, uint64:cap, wild int32->:fmt, wild TM->:t, int64:data) never fails {
-    int64:n = 0i64;
-    int64:i = 0i64;
-    uint64[8]:scratch = [0u64,0u64,0u64,0u64,0u64,0u64,0u64,0u64];
-    uint8[3]:spec = [37u8,0u8,0u8];
-    while ((n =>! uint64) < cap) unbounded {
-        int32:c = fmt[i];
-        i = i + 1i64;
-        if (c != 37i32) {
-            dest[n] = c;
-            if (c == 0i32) { pass n; }
-            n = n + 1i64;
-            continue;
-        }
-        if (fmt[i] == 69i32 || fmt[i] == 79i32) { i = i + 1i64; }
-        c = fmt[i];
-        i = i + 1i64;
-        if (c <= 0i32 || c > 127i32) { pass 0i64; }
-        wild uint8->:s = (@scratch[0i64]) =>! wild uint8->;
-        int64:len = 0i64;
-        if (c == 90i32) {
-            if (t.zone == 0i64) { continue; }
-            s = #wild_ptr<uint8>(t.zone);
-            len = raw c_strlen(s);
-        } else {
-            spec[1i64] = c =>! uint8;
-            len = raw c_strftime(s,64i64,(@spec[0i64]) =>! wild uint8->,t,data);
-            if (len == 0i64) { pass 0i64; }
-        }
-        if (((n + len) =>! uint64) >= cap) { pass 0i64; }
-        for (int64:j in 0i64...len) { dest[n+j] = s[j] => int32; }
-        n = n + len;
-    }
-    pass 0i64;
 };

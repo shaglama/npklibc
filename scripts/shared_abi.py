@@ -43,9 +43,11 @@ def slot(arg):
         print("  store i64 %global_locale, ptr %lc_state")
 
 
-# A launch takes the process gate itself, across the clone. exec must work in
-# a signal handler that interrupted the gate's owner, so it takes none.
-UNGATED = {"__npk_spawn_begin", "__npk_popen_begin", "__npk_system_begin",
+# A launch takes the process gate itself, across the clone, and strftime
+# and strptime only for %s. exec must work in a signal handler that
+# interrupted the gate's owner, so it takes none.
+UNGATED = {"strftime", "wcsftime", "strptime",
+           "__npk_spawn_begin", "__npk_popen_begin", "__npk_system_begin",
            "execv", "execvp", "execvpe", "vexecl", "vexeclp", "vexecle"}
 
 

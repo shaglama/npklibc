@@ -57,9 +57,10 @@ func:split = bool(int64:stamp, wild TM->:t, Errors->:err) never fails {
     // March through July and August through December each take 153 days.
     int64:m = (5i64 * day + 2i64) / 153i64;
     int64:y = cycle * 400i64 + yr;
+    if (m >= 10i64) { y = y + 1i64; }
+    if (y - 1900i64 < -2147483648i64 || y - 1900i64 > 2147483647i64) { err.code = 75i32; pass false; }
     t.mday = (day - (153i64 * m + 2i64) / 5i64 + 1i64) =>! int32;
     if (m >= 10i64) {
-        y = y + 1i64;
         t.month = (m - 10i64) =>! int32;
         t.yday = (day - 306i64) =>! int32;
     } else {
@@ -67,7 +68,6 @@ func:split = bool(int64:stamp, wild TM->:t, Errors->:err) never fails {
         t.month = (m + 2i64) =>! int32;
         t.yday = (day + (is (leap) : 60i64 : 59i64)) =>! int32;
     }
-    if (y - 1900i64 < -2147483648i64 || y - 1900i64 > 2147483647i64) { err.code = 75i32; pass false; }
     t.year = (y - 1900i64) =>! int32;
     t.wday = (raw weekday(days)) =>! int32;
     t.sec = (sec % 60i64) =>! int32;
@@ -205,10 +205,16 @@ func:posix_zone = bool(wild uint8->:p, int64:cache, int64:stamp, wild Window->:w
     if (r.summer == 0i64) { pass true; }
     wild uint8->:dates = p;
     int64:i = r.starts;
-    if (p[i] != 44u8) { dates = ",M3.2.0,M11.1.0\0".ptr =>! wild uint8->; i = 0i64; }
     int64:y = raw year_of(raw floor_div(stamp + r.std, 86400i64));
     int64:a = raw transition(dates, @i, y);
     int64:b = raw transition(dates, @i, y);
+    // Without both dates, use the rule other libraries fall back on.
+    if (b == BAD && (p[i] == 0u8 || p[i] == 10u8)) {
+        dates = ",M3.2.0,M11.1.0\0".ptr =>! wild uint8->;
+        i = 0i64;
+        a = raw transition(dates, @i, y);
+        b = raw transition(dates, @i, y);
+    }
     if (a == BAD || b == BAD) { pass false; }
     a = a - r.std;
     b = b - r.dst;
@@ -305,6 +311,12 @@ func:tzfile = bool(int64:cache, int64:size, int64:stamp, wild Window->:w) never 
     pass true;
 };
 
+// The value of TZ without the optional leading colon.
+func:rule_text = wild uint8->(int64:cache) never fails {
+    wild uint8->:p = #wild_ptr<uint8>(cache + 8i64);
+    pass is (p[0i64] == 58u8) : #wild_ptr<uint8>(cache + 9i64) : p;
+};
+
 struct:Zone = { int64:seconds; int64:name; int32:dst; };
 func:zone_at = NIL(int64:cache, int64:utc, int64:stamp, Zone->:z) never fails {
     wild int64->:header = #wild_ptr<int64>(cache);
@@ -313,7 +325,7 @@ func:zone_at = NIL(int64:cache, int64:utc, int64:stamp, Zone->:z) never fails {
         w.first = BAD;
         w.last = 9223372036854775807i64;
         bool:known = is (header[0i64] > 0i64) : raw tzfile(cache, header[0i64], stamp, w)
-                   : raw posix_zone(#wild_ptr<uint8>(cache + 8i64), cache, stamp, w);
+                   : raw posix_zone(raw rule_text(cache), cache, stamp, w);
         if (!known) {
             w.first = BAD;
             w.last = 9223372036854775807i64;
@@ -332,7 +344,7 @@ func:zone_at = NIL(int64:cache, int64:utc, int64:stamp, Zone->:z) never fails {
 // each kind, so report the latest standard and daylight types.
 func:describe = NIL(int64:cache, int64:utc, wild int64->:names, wild int64->:west, wild int32->:daylight) never fails {
     wild int64->:header = #wild_ptr<int64>(cache);
-    wild uint8->:p = #wild_ptr<uint8>(cache + 8i64);
+    wild uint8->:p = raw rule_text(cache);
     Rule:r = Rule{std: 0i64, dst: 0i64, summer: 0i64, starts: 0i64};
     Tables:f = Tables{count: 0i64, types: 0i64, chars: 0i64, width: 0i64, times: 0i64,
                       indexes: 0i64, records: 0i64, names: 0i64, footer: 0i64};

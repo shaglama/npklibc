@@ -542,19 +542,19 @@ SIGNATURES = {
         "gmtime": "ptr ptr:tm &utc errno",
         "gmtime_r": "ptr ptr ptr:&utc errno",
         "timegm": "i64 ptr:&utc errno",
-        "tzset": "void:&zone &tzkey environ &utc tzname timezone daylight",
-        "localtime": "ptr ptr:tm &zone &tzkey environ &utc tzname timezone daylight errno",
-        "localtime_r": "ptr ptr ptr:&zone &tzkey environ &utc tzname timezone daylight errno",
-        "mktime": "i64 ptr:&zone &tzkey environ &utc tzname timezone daylight errno",
+        "tzset": "void:&zone &tzkey environ &universal tzname timezone daylight",
+        "localtime": "ptr ptr:tm &zone &tzkey environ &universal tzname timezone daylight errno",
+        "localtime_r": "ptr ptr ptr:&zone &tzkey environ &universal tzname timezone daylight errno",
+        "mktime": "i64 ptr:&zone &tzkey environ &universal tzname timezone daylight errno",
     },
     "dates": {
         "asctime_r": "ptr ptr ptr:&dates errno",
         "asctime": "ptr ptr:datebuf &dates errno",
-        "ctime_r": "ptr ptr ptr:&dates &zone &tzkey environ &utc tzname timezone daylight errno",
-        "ctime": "ptr ptr:datebuf &dates &zone &tzkey environ &utc tzname timezone daylight errno",
-        "wcsftime": "i64 ptr i64 ptr ptr:&dates",
-        "strftime": "i64 ptr i64 ptr ptr:&dates",
-        "strptime": "ptr ptr ptr ptr:&dates",
+        "ctime_r": "ptr ptr ptr:&dates &zone &tzkey environ &universal tzname timezone daylight errno",
+        "ctime": "ptr ptr:datebuf &dates &zone &tzkey environ &universal tzname timezone daylight errno",
+        "wcsftime": "i64 ptr i64 addr ptr:&dates &zone &tzkey environ &universal tzname timezone daylight __npk_shared errno",
+        "strftime": "i64 ptr i64 addr ptr:&dates &zone &tzkey environ &universal tzname timezone daylight __npk_shared errno",
+        "strptime": "ptr ptr addr ptr:&dates &zone &tzkey environ &universal tzname timezone daylight __npk_shared errno",
     },
     "signals": {
         "kill": "i32 i32 i32:errno",
@@ -725,11 +725,10 @@ SIGNATURES = {
         "execve": "i32 ptr ptr ptr",
         "waitpid": "i32 i32 ptr i32",
         "wait": "i32 ptr",
-        "time": "i64 ptr",
         "__npk_clock_syscall": "i32 i32 ptr",
         "clock_getres": "i32 i32 ptr",
         "nanosleep": "i32 ptr ptr",
-        "gettimeofday": "i32 ptr ptr",
+        "__npk_gettimeofday": "i32 ptr ptr",
         "getitimer": "i32 i32 ptr",
         "setitimer": "i32 i32 ptr ptr",
         "alarm": "i32 i32",
@@ -1178,11 +1177,13 @@ def emit(unit, ir):
             sys.exit("unexpected struct tm layout")
         print("@zone = internal global [9216 x i64] zeroinitializer")
         # Weak because strict ISO C leaves these names to the program.
-        print("@tzname = weak global [2 x ptr] [ptr @utc, ptr @utc]")
+        print("@tzname = weak global [2 x ptr] [ptr @universal, ptr @universal]")
         print("@timezone = weak global i64 0")
         print("@daylight = weak global i32 0")
         print(r'@tzkey = internal constant [18 x i8] c"TZ\00/etc/localtime\00"')
+        # gmtime says GMT, a zone that TZ leaves empty or unknown is UTC.
         print(r'@utc = internal constant [4 x i8] c"GMT\00"')
+        print(r'@universal = internal constant [4 x i8] c"UTC\00"')
         words = ("Sunday Monday Tuesday Wednesday Thursday Friday Saturday "
                  "January February March April May June July August September October November December AM PM")
         templates = ["%Y-%m-%d", "%H:%M:%S", "%H:%M", "%m/%d/%y",
