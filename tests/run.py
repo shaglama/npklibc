@@ -136,7 +136,7 @@ wcpcpy wcscpy wcpncpy wcsncpy wcsncat wcscat wcsncmp wcscmp wcscoll wcscoll_l
 wcsxfrm wcsxfrm_l wcschrnul wcschr wcsrchr wcsspn wcscspn wcspbrk wcstok wcsstr wcswcs
 btowc wctob mbsinit mbrlen mbrtowc wcrtomb mbrtoc8 mbrtoc16 mbrtoc32 c8rtomb c16rtomb c32rtomb
 mblen mbtowc wctomb mbstowcs wcstombs mbsrtowcs wcsrtombs mbsnrtowcs wcsnrtombs
-setlocale localeconv __npk_mb_cur_max newlocale duplocale freelocale uselocale
+setlocale localeconv __npk_mb_cur_max newlocale duplocale freelocale uselocale getlocalename_l __npk_locale_name
 nl_langinfo nl_langinfo_l strcoll strxfrm strcoll_l strxfrm_l strerror_l
 strcasecmp_l strncasecmp_l strftime_l strptime_l
 strtol_l strtoul_l strtoll_l strtoull_l strtof_l strtod_l strtold_l
@@ -247,7 +247,7 @@ def artifacts(root):
         if unit in ("core", "io", "net"):
             allowed.add("pthread_testcancel")
         if unit == "core":
-            allowed.update(["__npk_mb_cur_max", "pthread_exit"])
+            allowed.update(["__npk_mb_cur_max", "__npk_locale_name", "pthread_exit"])
         if unit == "advanced":
             allowed.update(name+s for name in ("hypot","atan2") for s in ("f","","l"))
         if unit == "io":

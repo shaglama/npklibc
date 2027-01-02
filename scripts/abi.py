@@ -162,14 +162,16 @@ SIGNATURES = {
         }.items()},
     },
     "locales": {
-        "setlocale": "addr i32 addr:lc_state lc_names lc_keys environ &lc_reply errno",
+        "setlocale": "addr i32 addr:lc_state lc_names lc_keys environ lc_slots &lc_reply errno",
         "localeconv": "addr:lc_state lc_conv",
         "__npk_mb_cur_max": "i64:lc_state",
         "newlocale": "addr i32 addr addr:&lc_slots lc_names lc_keys environ errno",
         "duplocale": "addr addr:lc_state &lc_slots errno",
         "freelocale": "void addr",
         "uselocale": "addr addr:lc_state &lc_slots errno",
-        "nl_langinfo": "addr i32:lc_state lc_names lc_text lc_time",
+        "getlocalename_l": "addr i32 addr:lc_state &lc_slots lc_names lc_keys &lc_reply",
+        "__npk_locale_name": "addr i32 addr ptr:lc_state &lc_slots lc_names",
+        "nl_langinfo": "addr i32:lc_state lc_slots lc_names lc_text lc_time",
         "nl_langinfo_l": "addr i32 addr:&lc_slots lc_names lc_text lc_time",
     },
     "env": {
@@ -836,7 +838,7 @@ def wrapper(unit, module, name, sig, ir, explicit_locale=False, predicate=None, 
                 "__npk_getopt_long", "__npk_step48", "__npk_identity", "__npk_initial_groups", "__npk_resolve_clock", "__npk_clock_syscall", "__npk_strfrom"}
     private_ipc = module in {"async_io", "ipc", "timers"} and name.startswith("__npk_")
     scope = "internal " if name.startswith("vexec") or name in internal or private_ipc or module == "stdbit" else ""
-    if name in ("__npk_dl_pin", "__npk_tcache_flush"):
+    if name in ("__npk_dl_pin", "__npk_tcache_flush", "__npk_locale_name"):
         scope = "hidden "
     # Specialize shared rounding and inline the completed-once check
     # at the C callback boundary, retaining the Nitpick checks.

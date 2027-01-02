@@ -18,11 +18,12 @@ def strings(name, rows):
 
 def tables(words):
     spec = json.loads(Path("data/en_US.json").read_text())
-    # A handle is an aligned address in zero-fill storage. Compose category
-    # names on demand instead of embedding 729 mostly identical strings.
+    # A handle is an address derived from this table, which also holds the
+    # interned catalog selectors. Compose category names on demand instead
+    # of embedding 729 mostly identical strings.
     print("@process_locale = internal global i64 0, align 8")
     print("@lc_slots = internal global [4096 x i64] zeroinitializer")
-    print("@lc_reply = internal thread_local(initialexec) global [192 x i8] zeroinitializer")
+    print("@lc_reply = internal thread_local(initialexec) global [384 x i8] zeroinitializer")
     strings("lc_names", ["C","C.UTF-8",spec["name"]])
     strings("lc_keys",CATEGORIES+["LC_ALL","LANG","POSIX","C.UTF8",spec["name"].replace("-","")])
 
@@ -44,7 +45,7 @@ def tables(words):
         refs += [10,11,7,8,9,0,12] if i&2 else [0]*7
         fields = ", ".join(f"ptr @lc_text_{j}" for j in refs)
         digits = spec["fraction_digits"]
-        values = [digits,digits,1,0,1,0,1,1,1,0,1,0,1,1] if i&2 else [127]*14
+        values = [digits,digits,1,0,1,0,1,1,1,1,1,1,1,1] if i&2 else [127]*14
         data = "".join(f"\\{b:02X}" for b in values)
         print(f'@lc_conv_{i} = internal global {{ [10 x ptr], [14 x i8] }} '
               f'{{ [10 x ptr] [{fields}], [14 x i8] c"{data}" }}')

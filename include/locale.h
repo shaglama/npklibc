@@ -44,4 +44,7 @@ locale_t duplocale(locale_t);
 void freelocale(locale_t);
 locale_t uselocale(locale_t);
 #endif
+#if __NPK_GNU || __NPK_POSIX(202405L) || __NPK_XOPEN(800)
+const char *getlocalename_l(int, locale_t);
+#endif
 #endif
