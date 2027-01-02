@@ -51,6 +51,16 @@ static void long_rows(void)
     }
     CHECK(pages()-before<1024);
 }
+/* The last of 70,000 users, 5 MB into the file. */
+static void long_file(void)
+{
+    FILE *f=fopen("passwd","w");
+    CHECK(f);
+    for (int i=0;i<70000;i++) fprintf(f,"user%05d:x:%d:%d:A user with a longer description:/home/user%05d:/bin/sh\n",i,i+1000,i+1000,i);
+    CHECK(ftell(f)>5000000 && !fclose(f));
+    struct passwd *p=getpwnam("user69999");
+    CHECK(p && p->pw_uid==70999 && (p=getpwuid(70998)) && !strcmp(p->pw_name,"user69998") && !getpwuid(71000));
+}
 static void databases(void)
 {
     CHECK(sysconf(_SC_GETGR_R_SIZE_MAX)>0);
@@ -119,6 +129,7 @@ static void databases(void)
     CHECK(!getgrent() && errno==ENOENT);
     endgrent();
     long_rows();
+    long_file();
 }
 #endif
 

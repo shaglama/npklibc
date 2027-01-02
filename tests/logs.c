@@ -65,6 +65,16 @@ static void delivery(void)
     /* Local time, in the C spelling whatever the locale is. */
     CHECK(!setenv("TZ","XYZ-5:30",1));
     int s=daemon_socket(),spare=next_descriptor();
+    /* The program's own name stands in for a missing tag. */
+    char name[32]="",line[64];
+    FILE *f=fopen("/proc/self/comm","r");
+    CHECK(f && fscanf(f,"%31s",name)==1 && !fclose(f));
+    for (int pid=0;pid<2;pid++) {
+        if (pid) openlog(NULL,LOG_PID,LOG_USER);
+        syslog(LOG_INFO,"early");
+        snprintf(line,sizeof line,pid?"%s[%d]: early":"%s: early",name,getpid());
+        CHECK(receive(s)>0 && !strcmp(got+4+16,line));
+    }
     openlog("app",LOG_PID,LOG_DAEMON);
     errno=ENOENT;
     syslog(LOG_ERR,"hi %d %m 100%%",5);
