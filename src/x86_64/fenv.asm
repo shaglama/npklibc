@@ -4,6 +4,7 @@ bits 64
 section .text
 global fegetround:function, fesetround:function, __npk_rounds:function
 global feclearexcept:function, fetestexcept:function, feraiseexcept:function
+global fesetexcept:function, fetestexceptflag:function
 global fegetexceptflag:function, fesetexceptflag:function
 global fegetenv:function, feholdexcept:function, fesetenv:function, feupdateenv:function
 
@@ -45,6 +46,11 @@ fetestexcept:
     and eax, edi
     and eax, 61
     ret
+fetestexceptflag:
+    movzx eax, word [rdi]
+    and eax, esi
+    and eax, 61
+    ret
 fegetexceptflag:
     mov rdx, rdi
     mov edi, esi
@@ -61,6 +67,7 @@ fesetexceptflag:
 feclearexcept:
     xor ecx, ecx
     jmp setflags
+fesetexcept:
 feraiseexcept:
     mov ecx, edi
 setflags:

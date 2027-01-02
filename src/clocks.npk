@@ -12,9 +12,14 @@ pub func:c_sleep = uint32(uint32:n) never fails {
     pass (rem[0i64] + (is (rem[1i64] >= 500000000i64) : 1i64 : 0i64)) =>! uint32;
 };
 pub func:c_timespec_get = int32(wild uint8->:dest, int32:base) never fails {
-    if (base != 1i32) { pass 0i32; }
-    Result<int64>:r = sys(228i64, 0i64, dest);
-    pass is (r.is_error) : 0i32 : 1i32;
+    if (base < 1i32 || base > 4i32) { pass 0i32; }
+    Result<int64>:r = sys(228i64, (base - 1i32) => int64, dest);
+    pass is (r.is_error) : 0i32 : base;
+};
+pub func:c_timespec_getres = int32(wild uint8->:dest, int32:base) never fails {
+    if (base < 1i32 || base > 4i32) { pass 0i32; }
+    Result<int64>:r = sys(229i64, (base - 1i32) => int64, dest);
+    pass is (r.is_error) : 0i32 : base;
 };
 pub func:c_clock = int64() never fails {
     int64[2]:ts = [0i64, 0i64];

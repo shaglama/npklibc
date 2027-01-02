@@ -3,12 +3,24 @@
 #include <bits/features.h>
 #include <bits/size_t.h>
 #include <bits/null.h>
+#if __NPK_C23
+#define __STDC_VERSION_STRING_H__ 202311L
+#endif
 
 void *memcpy(void *restrict, const void *restrict, size_t);
 void *memmove(void *, const void *, size_t);
 void *memset(void *, int, size_t);
+#if __NPK_C23
+void *memset_explicit(void *, int, size_t);
+#endif
 int memcmp(const void *, const void *, size_t);
 void *memchr(const void *, int, size_t);
+#if __NPK_C23
+#define memchr(s, c, n) \
+    _Generic((1 ? (s) : (void *)(int *)0), \
+        const void *: (const void *)(memchr)((s), (c), (n)), \
+        default: (memchr)((s), (c), (n)))
+#endif
 #if __NPK_C23 || __NPK_DEFAULT || __NPK_POSIX_ANY
 void *memccpy(void *restrict, const void *restrict, int, size_t);
 #endif
@@ -45,6 +57,24 @@ size_t strspn(const char *, const char *);
 size_t strcspn(const char *, const char *);
 char *strpbrk(const char *, const char *);
 char *strstr(const char *, const char *);
+#if __NPK_C23
+#define strchr(s, c) \
+    _Generic((1 ? (s) : (void *)(int *)0), \
+        const void *: (const char *)(strchr)((s), (c)), \
+        default: (strchr)((s), (c)))
+#define strrchr(s, c) \
+    _Generic((1 ? (s) : (void *)(int *)0), \
+        const void *: (const char *)(strrchr)((s), (c)), \
+        default: (strrchr)((s), (c)))
+#define strpbrk(s1, s2) \
+    _Generic((1 ? (s1) : (void *)(int *)0), \
+        const void *: (const char *)(strpbrk)((s1), (s2)), \
+        default: (strpbrk)((s1), (s2)))
+#define strstr(s1, s2) \
+    _Generic((1 ? (s1) : (void *)(int *)0), \
+        const void *: (const char *)(strstr)((s1), (s2)), \
+        default: (strstr)((s1), (s2)))
+#endif
 char *strtok(char *restrict, const char *restrict);
 #if __NPK_POSIX_ANY
 char *strtok_r(char *restrict, const char *restrict, char **restrict);

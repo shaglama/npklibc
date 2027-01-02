@@ -467,6 +467,13 @@ static int check_misc_c17(void) {
     char numbuf[32];
     CHECK(snprintf(numbuf, sizeof numbuf, "%" PRId64 " %" PRIuMAX, INT64_C(-42), UINTMAX_C(99)) > 0);
     CHECK(strcmp(numbuf, "-42 99") == 0);
+    /* C17 %i does not accept C23 0b/0B binary prefixes. */
+    int iv = -1;
+    char tail[16] = "";
+    wchar_t wtail[16] = L"";
+    CHECK(sscanf("0b101", "%i%15s", &iv, tail) == 2 && iv == 0 && strcmp(tail, "b101") == 0);
+    iv = -1;
+    CHECK(swscanf(L"0B101", L"%i%15ls", &iv, wtail) == 2 && iv == 0 && wcscmp(wtail, L"B101") == 0);
 
     /* C17 7.1.4 parenthesized real-function addresses */
     int (*volatile p_getc)(FILE *) = (getc);

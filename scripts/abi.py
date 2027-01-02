@@ -101,7 +101,8 @@ SIGNATURES = {
     "va_probe": {"probe": "i64 ptr i32 ptr"},
     "bytes": {
         "memcpy": "ptr ptr ptr i64", "memmove": "ptr ptr ptr i64",
-        "memset": "ptr ptr i32 i64", "memcmp": "i32 ptr ptr i64",
+        "memset": "ptr ptr i32 i64", "memset_explicit": "ptr ptr i32 i64",
+        "memcmp": "i32 ptr ptr i64",
         "memchr": "ptr ptr i32 i64",
         "mempcpy": "ptr ptr ptr i64", "memccpy": "ptr ptr ptr i32 i64",
         "memrchr": "ptr ptr i32 i64",
@@ -177,6 +178,14 @@ SIGNATURES = {
         "abs": "i32 i32", "labs": "i64 i64", "div": "i64 i32 i32",
         "__npk_quotient": "i64 i64 i64 ptr", "srand": "void i32:seed", "rand": "i32:seed",
         "ffs": "i32 i32",
+    },
+    "stdbit": {
+        **{f"__npk_stdc_{op}": "i32 i64 i32" for op in (
+            "leading_zeros", "leading_ones", "trailing_zeros", "trailing_ones",
+            "first_leading_zero", "first_leading_one", "first_trailing_zero", "first_trailing_one",
+            "count_zeros", "count_ones", "has_single_bit", "bit_width")},
+        "__npk_stdc_bit_floor": "i64 i64 i32",
+        "__npk_stdc_bit_ceil": "i64 i64 i32",
     },
     "order": {
         "__npk_sort_step": "i32 ptr addr i64 i64 i32",
@@ -344,6 +353,8 @@ SIGNATURES = {
     },
     "heap": {
         "malloc": "addr i64:heap errno", "free": "void addr:heap",
+        "free_sized": "void addr i64:heap", "free_aligned_sized": "void addr i64 i64:heap",
+        "memalignment": "i64 addr",
         "calloc": "addr i64 i64:heap errno", "realloc": "addr addr i64:heap errno",
         "aligned_alloc": "addr i64 i64:heap errno",
         "posix_memalign": "i32 ptr i64 i64:heap",
@@ -356,8 +367,10 @@ SIGNATURES = {
     },
     "scan": {
         **{prefix + "scanf": "i32 addr addr ptr:encoding streams work fp errno"
-           for prefix in ("vs", "vf", "vsw", "vfw")},
-        **{name: "i32 addr ptr:stdin encoding streams work fp errno" for name in ("vscanf", "vwscanf")},
+           for prefix in ("vs", "vf", "vsw", "vfw",
+                          "__npk_c23_vs", "__npk_c23_vf", "__npk_c23_vsw", "__npk_c23_vfw")},
+        **{name: "i32 addr ptr:stdin encoding streams work fp errno"
+           for name in ("vscanf", "vwscanf", "__npk_c23_vscanf", "__npk_c23_vwscanf")},
     },
     "render": {
         **{name: "i32 addr i64 addr ptr:encoding heap work fp errno" for name in ("vsnprintf", "vswprintf")},
@@ -365,6 +378,7 @@ SIGNATURES = {
            for name in ("vsprintf", "vasprintf", "vfprintf", "vfwprintf")},
         **{name: "i32 addr ptr:stdout encoding heap work fp errno" for name in ("vprintf", "vwprintf")},
         "vdprintf": "i32 i32 addr ptr:encoding heap work fp errno",
+        "__npk_strfrom": "i32 addr i64 addr addr i64:heap work fp errno",
     },
     "extended": {
         "tmpfile": "addr:streams heap errno",
@@ -434,6 +448,7 @@ SIGNATURES = {
         "clock_nanosleep": "i32 i32 i32 ptr ptr:errno",
         "sleep": "i32 i32",
         "timespec_get": "i32 ptr i32",
+        "timespec_getres": "i32 ptr i32",
         "clock": "i64",
     },
     "calendar": {
@@ -707,14 +722,14 @@ def wrapper(module, name, sig, ir, explicit_locale=False, predicate=None, unlock
                 "__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
                 "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_scandir_step", "__npk_nftw_step",
-                "__npk_getopt_long", "__npk_resolve_clock", "__npk_clock_syscall"}
+                "__npk_getopt_long", "__npk_resolve_clock", "__npk_clock_syscall", "__npk_strfrom"}
     private_ipc = module in {"async_io", "ipc"} and name.startswith("__npk_")
-    scope = "internal " if name.startswith("vexec") or name in internal or private_ipc else ""
+    scope = "internal " if name.startswith("vexec") or name in internal or private_ipc or module == "stdbit" else ""
     if name == "__npk_dl_pin":
         scope = "hidden "
     # Specialize shared rounding and inline the completed-once check
     # at the C callback boundary, retaining the Nitpick checks.
-    inline = " alwaysinline" if name in ("__npk_once_done", "__npk_whole", "__npk_quick", "__npk_ordinary", "__npk_fast_plane") else ""
+    inline = " alwaysinline" if name in ("__npk_once_done", "__npk_whole", "__npk_quick", "__npk_ordinary", "__npk_fast_plane") or module == "stdbit" else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid{inline} {{')
     if name in ("close", "mq_close", "system", "getaddrinfo", "getnameinfo"):
         print("  call void @pthread_testcancel()")
@@ -809,6 +824,8 @@ normal:""")
         print("  ret void")
     else:
         print(f"  %value = extractvalue {result} %r, 0")
+        if name == "memset_explicit":
+            print('  call void asm sideeffect "", "r,~{memory}"(ptr %value)')
         if ret == "addr":
             print("  %p = inttoptr i64 %value to ptr\n  ret ptr %p")
         else:
@@ -849,16 +866,57 @@ def variadic_entries(modules):
         for name, sig in SIGNATURES[module].items():
             if module == "execute" and not name.startswith("vexec"):
                 continue
+            if module == "render" and not name.startswith("v"):
+                continue
             types = sig.split(":")[0].split()
-            assert name.startswith("v") and types[0] == "i32" and types[-1] == "ptr"
+            if name.startswith("__npk_c23_v"):
+                public = "__npk_c23_" + name.removeprefix("__npk_c23_v")
+            else:
+                assert name.startswith("v")
+                public = name[1:]
+            assert types[0] == "i32" and types[-1] == "ptr"
             fixed = params(["ptr" if t == "addr" else t for t in types[1:-1]])
-            print(f'''define i32 @{name[1:]}({fixed}, ...) null_pointer_is_valid {{
+            print(f'''define i32 @{public}({fixed}, ...) null_pointer_is_valid {{
   %ap = alloca {{ i32, i32, ptr, ptr }}, align 16
   call void @llvm.va_start.p0(ptr %ap)
   %rc = call i32 @{name}({fixed}, ptr %ap) noinline
   call void @llvm.va_end.p0(ptr %ap)
   ret i32 %rc
 }}''')
+
+
+def stdbit_entries():
+    count_ops = (
+        "leading_zeros", "leading_ones", "trailing_zeros", "trailing_ones",
+        "first_leading_zero", "first_leading_one", "first_trailing_zero", "first_trailing_one",
+        "count_zeros", "count_ones", "bit_width",
+    )
+    widths = (("uc", "i8", 8, "zeroext "), ("us", "i16", 16, "zeroext "),
+              ("ui", "i32", 32, ""), ("ul", "i64", 64, ""))
+    for op in count_ops:
+        for sfx, ty, bits, ext in widths:
+            conv = f"  %x = zext {ty} %a0 to i64\n" if ty != "i64" else ""
+            arg = "%x" if ty != "i64" else "%a0"
+            print(f'define i32 @stdc_{op}_{sfx}({ty} {ext}%a0) "split-stack" {{\n'
+                  f'{conv}  %r = call i32 @__npk_stdc_{op}(i64 {arg}, i32 {bits})\n'
+                  f'  ret i32 %r\n}}')
+        print(f"@stdc_{op}_ull = alias i32 (i64), ptr @stdc_{op}_ul")
+    for sfx, ty, bits, ext in widths:
+        conv = f"  %x = zext {ty} %a0 to i64\n" if ty != "i64" else ""
+        arg = "%x" if ty != "i64" else "%a0"
+        print(f'define zeroext i1 @stdc_has_single_bit_{sfx}({ty} {ext}%a0) "split-stack" {{\n'
+              f'{conv}  %r = call i32 @__npk_stdc_has_single_bit(i64 {arg}, i32 {bits})\n'
+              f'  %b = icmp ne i32 %r, 0\n  ret i1 %b\n}}')
+    print("@stdc_has_single_bit_ull = alias i1 (i64), ptr @stdc_has_single_bit_ul")
+    for op in ("bit_floor", "bit_ceil"):
+        for sfx, ty, bits, ext in widths:
+            conv = f"  %x = zext {ty} %a0 to i64\n" if ty != "i64" else ""
+            arg = "%x" if ty != "i64" else "%a0"
+            trunc = f"  %out = trunc i64 %r to {ty}\n  ret {ty} %out\n" if ty != "i64" else "  ret i64 %r\n"
+            print(f'define {ext}{ty} @stdc_{op}_{sfx}({ty} {ext}%a0) "split-stack" {{\n'
+                  f'{conv}  %r = call i64 @__npk_stdc_{op}(i64 {arg}, i32 {bits})\n'
+                  f'{trunc}}}')
+        print(f"@stdc_{op}_ull = alias i64 (i64), ptr @stdc_{op}_ul")
 
 
 def error_table():
@@ -1092,7 +1150,7 @@ def emit(unit, ir):
                 sys.exit(f"unexpected heap layout for {struct}")
         print("@heap = internal global { [16 x i64], i64, i64, i32 } zeroinitializer")
     if unit == "util":
-        modules = ["util", "order"]
+        modules = ["util", "order", "stdbit"]
         if '%"npk.order.Order" = type { i64, i64, i64, i64, i64, i64, i64 }' not in ir:
             sys.exit("unexpected comparison state layout")
         print("@seed = internal global i32 1")
@@ -1199,6 +1257,8 @@ def emit(unit, ir):
         print(Path("src/x86_64/modules.ll").read_text())
         print(Path("src/x86_64/tls.ll").read_text())
         print(Path("src/x86_64/atomic.ll").read_text())
+    if unit == "util":
+        stdbit_entries()
     if unit in {"util", "finish", "io", "core", "pthreads"}:
         print(Path(f"src/x86_64/{unit}.ll").read_text())
 

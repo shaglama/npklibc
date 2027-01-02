@@ -1,5 +1,9 @@
 #ifndef NPKLIBC_FLOAT_H
 #define NPKLIBC_FLOAT_H
+#include <bits/features.h>
+#if __NPK_C23
+#define __STDC_VERSION_FLOAT_H__ 202311L
+#endif
 #if __LDBL_MANT_DIG__ != 64
 #error npklibc requires the x86-64 extended precision ABI
 #endif
@@ -46,4 +50,12 @@ int __npk_rounds(void);
 #define LDBL_EPSILON __LDBL_EPSILON__
 #define LDBL_HAS_SUBNORM 1
 #define LDBL_TRUE_MIN __LDBL_DENORM_MIN__
+#if __NPK_C23
+#define FLT_NORM_MAX __FLT_MAX__
+#define DBL_NORM_MAX __DBL_MAX__
+#define LDBL_NORM_MAX __LDBL_MAX__
+#define FLT_SNAN (__builtin_nansf(""))
+#define DBL_SNAN (__builtin_nans(""))
+#define LDBL_SNAN (__builtin_nansl(""))
+#endif
 #endif

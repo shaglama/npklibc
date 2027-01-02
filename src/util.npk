@@ -1,5 +1,6 @@
 mod:util;
 use "./order.npk".*;
+use "./stdbit.npk".*;
 
 pub func:c_abs = int32(int32:n) never fails { pass is (n < 0i32) : 0i32 - n : n; };
 pub func:c_labs = int64(int64:n) never fails { pass is (n < 0i64) : 0i64 - n : n; };

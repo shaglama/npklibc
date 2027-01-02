@@ -1,5 +1,9 @@
 #ifndef NPKLIBC_MATH_H
 #define NPKLIBC_MATH_H
+#include <bits/features.h>
+#if __NPK_C23
+#define __STDC_VERSION_MATH_H__ 202311L
+#endif
 typedef float float_t;
 typedef double double_t;
 #define HUGE_VAL __builtin_huge_val()

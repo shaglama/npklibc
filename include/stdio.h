@@ -24,6 +24,14 @@ extern FILE *stdin, *stdout, *stderr;
 #define stderr stderr
 
 void perror(const char *);
+#if __NPK_C23
+#define scanf __npk_c23_scanf
+#define fscanf __npk_c23_fscanf
+#define sscanf __npk_c23_sscanf
+#define vscanf __npk_c23_vscanf
+#define vfscanf __npk_c23_vfscanf
+#define vsscanf __npk_c23_vsscanf
+#endif
 int scanf(const char *restrict, ...);
 int fscanf(FILE *restrict, const char *restrict, ...);
 int sscanf(const char *restrict, const char *restrict, ...);

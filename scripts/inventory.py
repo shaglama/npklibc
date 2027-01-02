@@ -218,14 +218,15 @@ def render_markdown(data):
 
     lines += [
         "",
-        "## Compiler-header ownership reconciliation (package 802)",
+        "## Compiler-header ownership reconciliation (packages 802-803)",
         "",
-        "npklibc owns all 29 ISO C17 headers plus `<stdc-predef.h>`. Callers using "
-        "`-nostdinc -Iinclude` get npklibc's headers exclusively; callers needing compiler target "
-        "intrinsic headers (such as `<emmintrin.h>` or `<tmmintrin.h>`) place `-isystem include` "
-        "ahead of the compiler resource directory so dynamic `FLT_ROUNDS`, addressable `<stdatomic.h>` "
-        "functions, POSIX `<limits.h>` constants and strict C17 hygiene stay uniform across `npkcee`, "
-        "GCC and Clang. Remaining C23 additions belong to package 803.",
+        "npklibc owns all 29 ISO C17 headers plus `<stdc-predef.h>` and the C23 headers "
+        "`<stdbit.h>` and `<stdckdint.h>`. Callers using `-nostdinc -Iinclude` get npklibc's "
+        "headers exclusively; callers needing compiler target intrinsic headers (such as "
+        "`<emmintrin.h>` or `<tmmintrin.h>`) place `-isystem include` ahead of the compiler "
+        "resource directory so dynamic `FLT_ROUNDS`, addressable `<stdatomic.h>` and `<stdbit.h>` "
+        "functions, POSIX `<limits.h>` constants and strict C17/C23 hygiene stay uniform across "
+        "`npkcee`, GCC and Clang.",
         "",
         "| Header | Standard | Status | Target package | Notes |",
         "| --- | --- | --- | --- | --- |",
