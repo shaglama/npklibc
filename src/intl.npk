@@ -324,7 +324,7 @@ func:read_header = bool(wild Catalog->:c, Heap->:h, Errors->:err) never fails {
         while (s[n] > 32u8 && s[n] != 59u8) unbounded { n = n + 1i64; }
         // An unedited template says CHARSET.
         if (n > 0i64 && !(n == 7i64 && (raw c_strncmp(s, "CHARSET".ptr =>! wild uint8->, 7u64)) == 0i32)) {
-            c.charset = raw c_strndup(s, n =>! uint64, h, @err.code);
+            c.charset = raw save_part(s, n =>! uint64, h, @err.code);
             if (c.charset == 0i64) { pass false; }
             c.codec = raw codec(c.charset);
         }

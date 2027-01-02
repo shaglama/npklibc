@@ -422,6 +422,7 @@ define void @psiginfo(ptr %info, ptr %message) "split-stack" {
   %signal = load i32, ptr %info
   call void @psignal(i32 %signal, ptr %message)
   ret void
+}
 ; Message lookups. The language unit names the catalog locale of the
 ; category and the codeset before the process-data lock is taken.
 declare hidden ptr @__npk_locale_name(i32, ptr, ptr)

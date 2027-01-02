@@ -96,6 +96,7 @@ static void check_option_groups(void)
     CHECK(_POSIX_READER_WRITER_LOCKS == 202405L && sysconf(_SC_READER_WRITER_LOCKS) == 202405L);
     CHECK(_POSIX_SPAWN == 202405L && sysconf(_SC_SPAWN) == 202405L);
     CHECK(_POSIX_SPIN_LOCKS == 202405L && sysconf(_SC_SPIN_LOCKS) == 202405L);
+    CHECK(_POSIX_TIMERS == 202405L && sysconf(_SC_TIMERS) == 202405L);
     CHECK(_POSIX_TIMEOUTS == 202405L && sysconf(_SC_TIMEOUTS) == 202405L);
     CHECK(_POSIX_ADVISORY_INFO == 202405L && sysconf(_SC_ADVISORY_INFO) == 202405L);
     CHECK(_POSIX_IPV6 == 202405L && sysconf(_SC_IPV6) == 202405L);
@@ -105,11 +106,11 @@ static void check_option_groups(void)
 
     /* Explicitly unsupported optional groups return -1 without changing errno */
     int unsup[] = {
-        _SC_TIMERS, _SC_PRIORITIZED_IO, _SC_TYPED_MEMORY_OBJECTS,
+        _SC_PRIORITIZED_IO, _SC_TYPED_MEMORY_OBJECTS,
         _SC_THREAD_PRIO_INHERIT, _SC_THREAD_PRIO_PROTECT, _SC_THREAD_PROCESS_SHARED,
         _SC_XOPEN_CRYPT,
     };
-    CHECK(_POSIX_TIMERS == -1 && _POSIX_PRIORITIZED_IO == -1 && _POSIX_TYPED_MEMORY_OBJECTS == -1);
+    CHECK(_POSIX_PRIORITIZED_IO == -1 && _POSIX_TYPED_MEMORY_OBJECTS == -1);
     CHECK(_POSIX_THREAD_PRIO_INHERIT == -1 && _POSIX_THREAD_PRIO_PROTECT == -1);
     CHECK(_POSIX_THREAD_PROCESS_SHARED == -1 && _XOPEN_CRYPT == -1);
     for (size_t i = 0; i < sizeof unsup / sizeof unsup[0]; i++) {
