@@ -84,9 +84,12 @@ static void *launches(void *arg) {
         if (posix_spawnp(&child, "sh", NULL, NULL, argv, fixed) || !done(child, 3)) return (void *)(i+1);
         int s=system("exit 4");
         if (!WIFEXITED(s) || WEXITSTATUS(s)!=4) return (void *)(i+100);
+#if defined NPK || defined __GLIBC__
+        /* musl's popen can fail with EBADF while another thread is in pclose. */
         FILE *f=popen("echo line", "r");
         char b[16];
         if (!f || !fgets(b, sizeof b, f) || strcmp(b, "line\n") || pclose(f)) return (void *)(i+200);
+#endif
     }
     return arg;
 }
