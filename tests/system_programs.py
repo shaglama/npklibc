@@ -29,7 +29,7 @@ def services(root, suite=False):
     compile_c("tests/clock_fallback.c", fallback, "npklibc", "O2" if suite else root.name,
               "npkcee" if suite else "gcc")
     check(fallback)
-    for name in ("paths", "calendar", "signals", "process", "resources", "literals", "launch"):
+    for name in ("paths", "calendar", "signals", "process", "resources", "literals", "launch", "matching"):
         reference = None
         for lib in (("glibc", "npklibc") if suite else ("glibc", "musl", "npklibc")):
             cc = "npkcee" if suite and lib == "npklibc" else "gcc"

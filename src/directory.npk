@@ -110,12 +110,35 @@ pub func:c_getcwd = int64(int64:buf, int64:n, Heap->:h, Errors->:err) never fail
         if (buf == 0i64) { drop dispose(h, p); }
         pass 0i64;
     }
+    // Linux names a directory outside the root "(unreachable)/...".
+    wild uint8->:name = #wild_ptr<uint8>(p);
+    if (name[0i64] != 47u8) {
+        err.code = 2i32;
+        if (buf == 0i64) { drop dispose(h, p); }
+        pass 0i64;
+    }
     pass p;
+};
+
+// procfs also describes pipes, and appends " (deleted)" to removed names.
+// Accept a name that leads back to the same file. Without permission to
+// check that, accept one that does not end in the marker.
+func:same_file = bool(int64:file, wild uint8->:name, int64:n, Errors->:err) never fails {
+    if (name[0i64] != 47u8) { pass false; }
+    int64[18]:a = [0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64,
+                   0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
+    int64[18]:b = a;
+    if ((sys(5i64, file, @a[0i64]) ?| -1i64) < 0i64) { pass false; }
+    if ((sys(4i64, name, @b[0i64]) ?| -1i64) < 0i64) {
+        pass err.kernel == 13i32 && (n < 10i64 || (raw c_strcmp(@name[n - 10i64], " (deleted)\0".ptr =>! wild uint8->)) != 0i32);
+    }
+    pass a[0i64] == b[0i64] && a[1i64] == b[1i64];
 };
 
 // Resolve the complete path in the kernel, keeping an O_PATH reference
 // across the readlink. Linux procfs supplies the physical name.
 pub func:c_realpath = int64(wild uint8->:path, int64:buf, Heap->:h, Errors->:err) never fails {
+    if (path == NULL) { err.code = 22i32; pass 0i64; }
     Result<int64>:r = sys(257i64, -100i64, path, 2621440i64, 0i64);
     if (r.is_error) { discard(raw failed(err)); pass 0i64; }
     uint8[25]:name = [0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8, 0u8];
@@ -133,16 +156,17 @@ pub func:c_realpath = int64(wild uint8->:path, int64:buf, Heap->:h, Errors->:err
     if (p == 0i64) { p = raw c_malloc(4096i64, h, @err.code); }
     if (p == 0i64) { discard(sys(3i64, r.value) ?| 0i64); pass 0i64; }
     Result<int64>:link = sys(89i64, @name[i], p, 4096i64);
+    bool:known = false;
     if (link.is_error) { discard(raw failed(err)); }
-    discard(sys(3i64, r.value) ?| 0i64);
-    if (!link.is_error) {
-        if (link.value < 4096i64) {
-            wild uint8->:bytes = #wild_ptr<uint8>(p);
-            bytes[link.value] = 0u8;
-            pass p;
-        }
-        err.code = 36i32;
+    else if (link.value >= 4096i64) { err.code = 36i32; }
+    else {
+        wild uint8->:bytes = #wild_ptr<uint8>(p);
+        bytes[link.value] = 0u8;
+        known = raw same_file(r.value, bytes, link.value, err);
+        if (!known) { err.code = 2i32; }
     }
+    discard(sys(3i64, r.value) ?| 0i64);
+    if (known) { pass p; }
     if (buf == 0i64) { drop dispose(h, p); }
     pass 0i64;
 };

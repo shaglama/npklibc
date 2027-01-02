@@ -181,7 +181,7 @@ func:begin = int32(Cursor->:s, wild uint8->:pat, int32:flags, Paths->:out,
 func:build_cand = bool(Cursor->:s, wild uint8->:prefix, wild uint8->:name, Heap->:h, Errors->:err) never fails {
     int64:n = raw c_strlen(prefix);
     int64:m = raw c_strlen(name);
-    int64:p = raw c_malloc(n + m + 2i64, h, @err.code);
+    int64:p = raw c_malloc(n + m + s.slash + 2i64, h, @err.code);
     if (p == 0i64) { pass false; }
     wild uint8->:path = #wild_ptr<uint8>(p);
     discard(raw c_memcpy(path, prefix, n));
@@ -206,8 +206,10 @@ func:finish_stat = int32(Cursor->:s, int32:status, int32:flags, Paths->:out, Hea
     if (is_dir) {
         if (need_dir || (flags & 2i32) != 0i32) {
             wild uint8->:path = #wild_ptr<uint8>(s.cand);
-            path[s.cand_len] = 47u8;
-            path[s.cand_len + 1i64] = 0u8;
+            // Repeated slashes stay as the pattern has them.
+            int64:count = is (s.slash > 0i64) : s.slash : 1i64;
+            discard(raw c_memset((@path[s.cand_len]) =>! wild uint8->, 47i32, count));
+            path[s.cand_len + count] = 0u8;
         }
         pass raw commit_cand(s, out, h, err);
     }
@@ -228,11 +230,11 @@ func:expand = int32(Cursor->:s, int32:flags, Paths->:out, int64:reply, int64:dot
             if (s.j == 0i64) {
                 s.start = s.i;
                 while (pat[s.i] != 0u8 && pat[s.i] != 47u8) unbounded { s.i = s.i + 1i64; }
-                s.slash = is (pat[s.i] == 47u8) : 1i64 : 0i64;
-                if (s.slash != 0i64) {
-                    pat[s.i] = 0u8;
+                s.slash = 0i64;
+                while (pat[s.i] == 47u8) unbounded {
+                    if (s.slash == 0i64) { pat[s.i] = 0u8; }
+                    s.slash = s.slash + 1i64;
                     s.i = s.i + 1i64;
-                    while (pat[s.i] == 47u8) unbounded { s.i = s.i + 1i64; }
                 }
             }
             if (s.j >= s.cur.count) {
@@ -317,7 +319,10 @@ func:expand = int32(Cursor->:s, int32:flags, Paths->:out, int64:reply, int64:dot
             }
             wild uint8->:name = #wild_ptr<uint8>(reply + 19i64);
             wild uint8->:component = #wild_ptr<uint8>(s.pattern + s.start);
-            int32:how = (is ((flags & 64i32) != 0i32) : 2i32 : 0i32) | (is ((flags & 128i32) != 0i32) : 0i32 : 4i32);
+            // GLOB_PERIOD does not extend a walk through . and .. themselves.
+            bool:dots = name[0i64] == 46u8 && (name[1i64] == 0u8 || (name[1i64] == 46u8 && name[2i64] == 0u8));
+            bool:every = (flags & 128i32) != 0i32 && !(dots && (s.meta & 1i64) != 0i64);
+            int32:how = (is ((flags & 64i32) != 0i32) : 2i32 : 0i32) | (is (every) : 0i32 : 4i32);
             if ((raw c_fnmatch(component, name, how)) != 0i32) {
                 s.phase = 2i64;
                 continue;
