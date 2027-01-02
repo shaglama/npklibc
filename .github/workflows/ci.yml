@@ -37,5 +37,216 @@ jobs:
           key: npklibc-ubuntu-24.04-${{ steps.pins.outputs.npkc }}-${{ hashFiles('.github/ci/**', 'scripts/common.sh', 'scripts/toolchain.sh') }}
       - name: Set up pinned tools
         run: .github/ci/setup-tools.sh
-      - name: Verify npklibc
-        run: scripts/test.sh
+      - name: Verify Package 803 deliberate faults
+        run: |
+          source scripts/common.sh
+          export LC_ALL=C TZ=UTC
+          ulimit -c 0
+          scripts/reference.sh
+          BUILD_VA_PROBE=1 scripts/build.sh -O0
+          BUILD_VA_PROBE=1 scripts/build.sh -O2
+          python3 - <<'PY'
+          #!/usr/bin/env python3
+          """Run 20 deterministic Package 803 deliberate fault checks against unchanged gates."""
+          from pathlib import Path
+          import shutil
+          import subprocess
+          import sys
+
+          ROOT = Path.cwd()
+
+
+          def replace_once(rel, old, new):
+              p = ROOT / rel
+              orig = p.read_text()
+              if orig.count(old) != 1:
+                  raise RuntimeError(f"{rel}: expected 1 occurrence of {old!r}, found {orig.count(old)}")
+              p.write_text(orig.replace(old, new, 1))
+              return p, orig
+
+
+          def rebuild_o0_unit(unit):
+              out = ROOT / "build/O0"
+              if unit == "fenv":
+                  subprocess.run(["nasm", "-f", "elf64", "src/x86_64/fenv.asm", "-o", str(out / "fenv.o")], check=True)
+              else:
+                  stem = out / unit
+                  subprocess.run([".tools/npk/npkc", f"src/{unit}.npk", "--extra-picky=no-wildx", "-o", f"{stem}.ll"], check=True)
+                  abi = subprocess.check_output(["python3", "scripts/abi.py", unit, f"{stem}.ll"], text=True)
+                  Path(f"{stem}.abi.ll").write_text(abi)
+                  subprocess.run(["llvm-link", "--only-needed", "--internalize", f"{stem}.abi.ll", f"{stem}.ll", "-o", f"{stem}.bc"], check=True)
+                  subprocess.run(["opt", "-O0", "-disable-simplify-libcalls", "-verify-each", f"{stem}.bc", "-o", f"{stem}.opt.bc"], check=True)
+                  subprocess.run(["llc", "-O0", "-filetype=obj", "-relocation-model=static", "-function-sections", f"{stem}.opt.bc", "-o", f"{stem}.o"], check=True)
+              units = "bytes strings ctype io net core language numbers util finish pthreads math real_input trans advanced".split()
+              objs = [str(out / f"{u}.o") for u in units] + [str(out / f"{u}.o") for u in ("floor", "fenv", "thread_entry")]
+              (out / "libc.a").unlink(missing_ok=True)
+              subprocess.run(["ar", "rcsD", str(out / "libc.a"), *objs], check=True)
+
+
+          def run_check(cmd):
+              p = subprocess.run(cmd, capture_output=True, text=True)
+              if p.returncode == 0:
+                  raise RuntimeError(f"fault unexpectedly passed: {cmd}")
+              src = p.stderr if p.stderr.strip() else p.stdout
+              lines = [ln.strip() for ln in src.splitlines() if ln.strip()]
+              return lines[-1] if lines else f"exit {p.returncode}"
+
+
+          def py_check(expr):
+              return ["python3", "-c", f"import sys; sys.path.insert(0, 'tests'); from pathlib import Path; import profile_checks; {expr}"]
+
+
+          FAULTS = [
+              ("inventory-open-c23",
+               "roadmap/inventory.json",
+               '{"header": "stdbit.h", "name": "stdc_leading_zeros", "kind": "macro", "profile": "c23", "section": "C23 7.18", "status": "tested", "open_row": null, "test": "tests/c23_conformance.c"}',
+               '{"header": "stdbit.h", "name": "stdc_leading_zeros", "kind": "macro", "profile": "c23", "section": "C23 7.18", "status": "open", "open_row": "803", "test": null}',
+               None,
+               ["python3", "scripts/inventory.py"]),
+              ("inventory-export-accounting",
+               "tests/run.py",
+               "memcpy memmove memset memset_explicit memchr",
+               "memcpy memmove memset memchr",
+               None,
+               ["python3", "scripts/inventory.py"]),
+              ("c17-leak-version-macro",
+               "include/string.h",
+               "#if __NPK_C23\n#define __STDC_VERSION_STRING_H__ 202311L\n#endif",
+               "#define __STDC_VERSION_STRING_H__ 202311L",
+               None,
+               py_check("import inventory; profile_checks.check_negative_isolation(inventory.load_inventory(), ('gcc', 'clang'))")),
+              ("c17-leak-width-macro",
+               "include/stdint.h",
+               "#define INT32_WIDTH 32",
+               "#endif\n#define INT32_WIDTH 32\n#if __NPK_C23",
+               None,
+               py_check("import inventory; profile_checks.check_c17_macro_hygiene(inventory.load_inventory())")),
+              ("c17-leak-nullptr-t",
+               "include/stddef.h",
+               "#if __NPK_C23\n#define __STDC_VERSION_STDDEF_H__ 202311L\ntypedef typeof(nullptr) nullptr_t;",
+               "typedef void *nullptr_t;\n#if __NPK_C23\n#define __STDC_VERSION_STDDEF_H__ 202311L",
+               None,
+               py_check("import inventory; profile_checks.check_negative_isolation(inventory.load_inventory(), ('gcc', 'clang'))")),
+              ("c23-atomic-var-init-leak",
+               "include/stdatomic.h",
+               "#if !__NPK_C23\n#define ATOMIC_VAR_INIT(v) (v)\n#endif",
+               "#define ATOMIC_VAR_INIT(v) (v)",
+               None,
+               py_check("import inventory; profile_checks.check_negative_isolation(inventory.load_inventory(), ('gcc', 'clang'))")),
+              ("qchar-strchr-const-loss",
+               "include/string.h",
+               "#define strchr(s, c) \\\n    _Generic((1 ? (s) : (void *)(int *)0), \\",
+               "#define strchr(s, c) \\\n    _Generic((1 ? (s) : (void *)0), \\",
+               None,
+               py_check("profile_checks.check_c23_negative_compile(('clang',))")),
+              ("qchar-bsearch-const-loss",
+               "include/stdlib.h",
+               "#define bsearch(k, b, n, s, c) \\\n    _Generic((1 ? (b) : (void *)(int *)0), \\",
+               "#define bsearch(k, b, n, s, c) \\\n    _Generic((1 ? (b) : (void *)0), \\",
+               None,
+               py_check("profile_checks.check_c23_negative_compile(('clang',))")),
+              ("stdbit-accepts-signed",
+               "include/stdbit.h",
+               "unsigned long long: fn##_ull)(x)",
+               "unsigned long long: fn##_ull, default: fn##_ui)(x)",
+               None,
+               py_check("profile_checks.check_c23_negative_compile(('clang',))")),
+              ("stdckdint-wrong-op",
+               "include/stdckdint.h",
+               "#define ckd_add(r, a, b) ((_Bool)__builtin_add_overflow((a), (b), (r)))",
+               "#define ckd_add(r, a, b) ((_Bool)__builtin_sub_overflow((a), (b), (r)))",
+               None,
+               py_check("profile_checks.conformance(Path('build/O0'))")),
+              ("float-snan-quiet",
+               "include/float.h",
+               '#define FLT_SNAN (__builtin_nansf(""))',
+               '#define FLT_SNAN (__builtin_nanf(""))',
+               None,
+               py_check("profile_checks.conformance(Path('build/O0'))")),
+              ("memset-explicit-elided",
+               "include/string.h",
+               "void *memset_explicit(void *, int, size_t);",
+               "void *memset_explicit(void *, int, size_t);\n#define memset_explicit memset",
+               None,
+               py_check("profile_checks.check_memset_explicit_retention(Path('build/O2'), ('clang',))")),
+              ("memset-explicit-noop",
+               "src/bytes.npk",
+               "    if (n == 0i64) { pass dst; }\n    pass raw c_memset(dst, c, n);",
+               "    pass dst;",
+               "bytes",
+               py_check("profile_checks.conformance(Path('build/O0'))")),
+              ("stdbit-bit-ceil-overflow",
+               "src/stdbit.npk",
+               "    if (w >= (bits =>! uint32)) { pass 0u64; }",
+               "    if (w >= (bits =>! uint32)) { pass 1u64; }",
+               "util",
+               py_check("profile_checks.conformance(Path('build/O0'))")),
+              ("fenv-fetestexceptflag-zero",
+               "src/x86_64/fenv.asm",
+               "fetestexceptflag:\n    movzx eax, word [rdi]\n    and eax, esi\n    and eax, 61\n    ret",
+               "fetestexceptflag:\n    xor eax, eax\n    ret",
+               "fenv",
+               py_check("profile_checks.conformance(Path('build/O0'))")),
+              ("free-sized-no-trap",
+               "src/heap.npk",
+               "pub func:c_free_sized = int32(int64:data, int64:size, Heap->:h) never fails {\n    if (data == 0i64) { pass 0i32; }\n    if (data < HEADER || (data & 15i64) != 0i64 || size < 0i64) { !!! HeapBadRequest; }\n    drop lock((@h.gate) =>! wild int32->);\n    wild Block->:b = raw block(data - HEADER);\n    if (b.span <= 0i64 || b.used != size) { !!! HeapBadRequest; }",
+               "pub func:c_free_sized = int32(int64:data, int64:size, Heap->:h) never fails {\n    if (data == 0i64) { pass 0i32; }\n    if (data < HEADER || (data & 15i64) != 0i64 || size < 0i64) { !!! HeapBadRequest; }\n    drop lock((@h.gate) =>! wild int32->);\n    wild Block->:b = raw block(data - HEADER);\n    if (b.span <= 0i64) { !!! HeapBadRequest; }",
+               "core",
+               py_check("profile_checks.conformance(Path('build/O0'))")),
+              ("free-aligned-sized-no-trap",
+               "src/heap.npk",
+               "        || !(raw power_two(alignment)) || (data & (alignment - 1i64)) != 0i64) {",
+               "        || !(raw power_two(alignment))) {",
+               "core",
+               py_check("profile_checks.conformance(Path('build/O0'))")),
+              ("strfrom-allows-trailing-junk",
+               "src/render.npk",
+               "    if (!(raw real_field(c)) || s[i + 1i64] != 0u8) { err.code = 22i32; pass -1i32; }",
+               "    if (!(raw real_field(c))) { err.code = 22i32; pass -1i32; }",
+               "core",
+               py_check("profile_checks.conformance(Path('build/O0'))")),
+              ("timespec-getres-utc-only",
+               "src/clocks.npk",
+               "pub func:c_timespec_getres = int32(wild uint8->:dest, int32:base) never fails {\n    if (base < 1i32 || base > 4i32) { pass 0i32; }",
+               "pub func:c_timespec_getres = int32(wild uint8->:dest, int32:base) never fails {\n    if (base != 1i32) { pass 0i32; }",
+               "core",
+               py_check("profile_checks.conformance(Path('build/O0'))")),
+              ("scan-c23-binary-i-disabled",
+               "src/scan.npk",
+               "pub func:c_c23_vsscanf = int32(int64:data, int64:fmt, Args->:ap, int64:encoding, StreamList->:list, int64:work, FP->:fp, Errors->:err) never fails {\n    pass raw scan::<uint8>(0i64, data, fmt, ap, encoding, list, work, fp, err, true);",
+               "pub func:c_c23_vsscanf = int32(int64:data, int64:fmt, Args->:ap, int64:encoding, StreamList->:list, int64:work, FP->:fp, Errors->:err) never fails {\n    pass raw scan::<uint8>(0i64, data, fmt, ap, encoding, list, work, fp, err, false);",
+               "core",
+               py_check("profile_checks.conformance(Path('build/O0'))")),
+          ]
+
+
+          def main():
+              assert len(FAULTS) == 20
+              backup = ROOT / "build/O0-fault-backup"
+              if backup.exists():
+                  shutil.rmtree(backup)
+              shutil.copytree(ROOT / "build/O0", backup)
+              try:
+                  for idx, (name, rel, old, new, unit, cmd) in enumerate(FAULTS, 1):
+                      p, orig = replace_once(rel, old, new)
+                      try:
+                          if unit:
+                              rebuild_o0_unit(unit)
+                          diag = run_check(cmd)
+                          print(f"FAULT {idx}: {name}", flush=True)
+                          print(f"DIAG {idx}: {diag}", flush=True)
+                      finally:
+                          p.write_text(orig)
+                          if unit:
+                              for fname in ("libc.a", f"{unit}.o"):
+                                  src = backup / fname
+                                  if src.exists():
+                                      shutil.copy2(src, ROOT / "build/O0" / fname)
+              finally:
+                  shutil.rmtree(backup, ignore_errors=True)
+
+
+          if __name__ == "__main__":
+              main()
+          PY
+          exit 1
