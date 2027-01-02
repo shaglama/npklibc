@@ -3,7 +3,7 @@
 #include <locale.h>
 #include <math.h>
 #include <signal.h>
-#include <stdarg.h>
+#include <stdatomic.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -20,7 +20,8 @@ static mtx_t lock;
 static cnd_t ready;
 static tss_t key;
 static once_flag once = ONCE_FLAG_INIT;
-static int ran, destroyed, state;
+static int ran, state;
+static atomic_int destroyed;  /* the destructors run at the same time */
 static volatile sig_atomic_t caught;
 
 static void first(void) { ran++; }
