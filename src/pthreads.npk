@@ -207,9 +207,10 @@ func:block_signals = int64() never fails {
     pass previous;
 };
 
-// The cancellation handler may have left signal 32 in a saved mask.
+// Restore the exact mask. Signal 32 stays blocked in a timer helper, and in
+// a handler whose thread has a cancellation request waiting below it.
 func:restore_signals = NIL(int64:mask) never fails {
-    int64:open = mask & ~6442450944i64;
+    int64:open = mask;
     discard(sys(14i64, 2i64, @open, 0i64, 8i64) ?| 0i64);
     pass NIL;
 };
@@ -300,7 +301,8 @@ pub func:c_begin = int32(wild Registry->:r, wild Thread->:t) never fails {
     int32:state = t.state;
     drop unlock(@r.gate);
     if (state == ABORTED) { pass 1i32; }
-    drop restore_signals(t.mask);
+    // The creator's own reasons to block signals 32 and 33 do not pass on.
+    drop restore_signals(t.mask & ~6442450944i64);
     pass 0i32;
 };
 
@@ -587,10 +589,11 @@ pub func:c_pthread_setaffinity_np = int32(int64:id, int64:n, wild uint8->:buf,
 
 // A private worker must not take a signal intended for application code.
 // Keep the runtime cancellation signal available to callback threads.
+// Add to the mask. A timer helper relies on signal 32 staying blocked.
 pub func:c_worker_mask = int64() never fails {
     int64:all_bits = ~6442450944i64;
     int64:previous = 0i64;
-    discard(sys(14i64,2i64,@all_bits,@previous,8i64) ?| 0i64);
+    discard(sys(14i64,0i64,@all_bits,@previous,8i64) ?| 0i64);
     pass previous;
 };
 pub func:c_worker_restore = int32(int64:mask) never fails {
