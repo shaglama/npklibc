@@ -3,26 +3,6 @@
 // A refused argument may already be overwritten.
 mod:quick;
 
-// Group alternate powers so the two dependency chains overlap.
-// Coefficients are Taylor terms through x^17 for sine and x^18 for cosine.
-func:angle = flt64(flt64:x, int32:op) never fails {
-    flt64:z = x*x;
-    flt64:t = z*z;
-    if (op == 10i32) {
-        flt64:a = -1.0f64/6.0f64 + t*(-1.0f64/5040.0f64 + t*(-1.0f64/39916800.0f64 - t*(1.0f64/1307674368000.0f64)));
-        flt64:b = 1.0f64/120.0f64 + t*(1.0f64/362880.0f64 + t*(1.0f64/6227020800.0f64 + t*(1.0f64/355687428096000.0f64)));
-        pass x + x*z*(a + z*b);
-    }
-    flt64:a = -1.0f64/720.0f64 + t*(-1.0f64/3628800.0f64 + t*(-1.0f64/87178291200.0f64 - t*(1.0f64/6402373705728000.0f64)));
-    flt64:b = 1.0f64/24.0f64 + t*(1.0f64/40320.0f64 + t*(1.0f64/479001600.0f64 + t*(1.0f64/20922789888000.0f64)));
-    flt64:h = 1.0f64 + z*(-0.5f64 + z*(b + z*a));
-    if (op == 11i32) { pass h; }
-    // tan(x)-x = x^3 * ((sin(x)/x-cos(x))/x^2) / cos(x).
-    flt64:v = 1.0f64/3.0f64 + t*(6.0f64/5040.0f64 + t*(10.0f64/39916800.0f64 + t*(14.0f64/1307674368000.0f64)));
-    flt64:j = -4.0f64/120.0f64 + t*(-8.0f64/362880.0f64 + t*(-12.0f64/6227020800.0f64 - t*(16.0f64/355687428096000.0f64)));
-    pass x + x*z*((v + z*j)/h);
-};
-
 // A value in two pieces. The second is not always below half an ulp.
 pub struct:Part = { flt64:hi; flt64:lo; };
 
@@ -39,6 +19,8 @@ pub func:times = Part(flt64:a, flt64:b) never fails {
 };
 
 // Sine and cosine of h+l for |h| <= pi/4, where l is below half an ulp.
+// Group alternate powers so the two dependency chains overlap.
+// Coefficients are Taylor terms through x^17 for sine and x^18 for cosine.
 func:sine = Part(flt64:h, flt64:l) never fails {
     flt64:z = h*h;
     flt64:t = z*z;
@@ -64,6 +46,21 @@ pub func:divide = flt64(Part:n, Part:d) never fails {
     Part:p = raw times(q,b);
     flt64:r = (a-p.hi)-p.lo;
     pass q + (r + ((n.hi-a)+n.lo) - q*((d.hi-b)+d.lo))/b;
+};
+
+func:angle = flt64(flt64:x, int32:op) never fails {
+    if (op == 12i32) {
+        if (x > 0.5f64 || x < -0.5f64) { pass raw divide(raw sine(x,0.0f64),raw cosine(x,0.0f64)); }
+        // tan(x)-x = x^3 * ((sin(x)/x-cos(x))/x^2) / cos(x).
+        flt64:z = x*x;
+        flt64:t = z*z;
+        flt64:v = 1.0f64/3.0f64 + t*(6.0f64/5040.0f64 + t*(10.0f64/39916800.0f64 + t*(14.0f64/1307674368000.0f64)));
+        flt64:j = -4.0f64/120.0f64 + t*(-8.0f64/362880.0f64 + t*(-12.0f64/6227020800.0f64 - t*(16.0f64/355687428096000.0f64)));
+        Part:c = raw cosine(x,0.0f64);
+        pass x + x*z*((v + z*j)/(c.hi+c.lo));
+    }
+    Part:p = is (op == 10i32) : raw sine(x,0.0f64) : raw cosine(x,0.0f64);
+    pass p.hi+p.lo;
 };
 
 // Subtract n quarter turns from |x| < 2^20. The first two parts of pi/2
@@ -249,13 +246,27 @@ func:arc = flt64(flt64:y, flt64:x, int64:table) never fails {
     bool:swap = v > h;
     flt64:m = is (swap) : h : v;
     flt64:n = is (swap) : v : h;
-    int32:k = ((m/n)*64.0f64 + 0.5f64) =>! int32;
-    flt64:a = (k => flt64)/64.0f64;
-    flt64:split = n*134217729.0f64;
-    flt64:hi = split - (split-n);
-    flt64:r = ((m-a*hi) - a*(n-hi))/(n+a*m);
-    flt64:t = r*r;
-    flt64:d = r + r*t*(-1.0f64/3.0f64 + t*(0.2f64 + t*(-1.0f64/7.0f64 + t*(1.0f64/9.0f64))));
+    flt64:q = m/n;
+    int32:k = 0i32;
+    flt64:d = 0.0f64;
+    if (q < 0.0625f64) {
+        // The angle can be as small as its correction would be below.
+        // Expand about zero and correct the quotient by its remainder.
+        Part:p = raw times(q,n);
+        flt64:t = q*q;
+        flt64:c = ((m-p.hi)-p.lo)/n + q*t*(-1.0f64/3.0f64 + t*(0.2f64 + t*(-1.0f64/7.0f64 + t*(1.0f64/9.0f64 +
+            t*(-1.0f64/11.0f64 + t*(1.0f64/13.0f64 - t*(1.0f64/15.0f64)))))));
+        d = q+c;
+        if (!swap && x > 0.0f64) { pass is (y < 0.0f64) : -d : d; }
+    } else {
+        k = (q*64.0f64 + 0.5f64) =>! int32;
+        flt64:a = (k => flt64)/64.0f64;
+        flt64:split = n*134217729.0f64;
+        flt64:hi = split - (split-n);
+        flt64:r = ((m-a*hi) - a*(n-hi))/(n+a*m);
+        flt64:t = r*r;
+        d = r + r*t*(-1.0f64/3.0f64 + t*(0.2f64 + t*(-1.0f64/7.0f64 + t*(1.0f64/9.0f64))));
+    }
     int64:j = (is (swap) : 65i64 : 0i64) + (is (x < 0.0f64) : 130i64 : 0i64);
     int64:i = 939i64 + 2i64*(j+(k => int64));
     if (swap != (x < 0.0f64)) { d = -d; }
@@ -265,10 +276,16 @@ func:arc = flt64(flt64:y, flt64:x, int64:table) never fails {
 
 // Around the closest multiple of 1/64 the displacement is at most
 // 1/128, at most 1/16 of the distance to either branch point.
-// Use separate base angles for asin and each half of acos.
+// Use separate base angles for asin and each half of acos. The first
+// few angles of asin are too small for that, so expand about zero.
 func:inverse = flt64(flt64:x, bool:cosine, int64:table) never fails {
     wild flt64->:tab = #wild_ptr<flt64>(table);
     flt64:m = is (x < 0.0f64) : -x : x;
+    if (!cosine && m < 0.0625f64) {
+        flt64:z = x*x;
+        pass x + x*z*(1.0f64/6.0f64 + z*(3.0f64/40.0f64 + z*(15.0f64/336.0f64 + z*(105.0f64/3456.0f64 +
+            z*(945.0f64/42240.0f64 + z*(10395.0f64/599040.0f64 + z*(135135.0f64/9676800.0f64)))))));
+    }
     int32:k = (m*64.0f64+0.5f64) =>! int32;
     flt64:r = m - (k => flt64)/64.0f64;
     int64:i = 1459i64 + (k => int64)*20i64;

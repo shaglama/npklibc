@@ -6,6 +6,7 @@ from math import comb
 from math_abi import FORMATS
 from trans_abi import table, tables
 import deep_abi
+import fast_abi
 import series
 
 REAL = "sinh cosh tanh asinh acosh atanh erf erfc tgamma lgamma fma remquo".split()
@@ -34,11 +35,39 @@ def extra_tables(pi):
     g = coefficients(pi)
     table("coeff",128,[round(v*(1<<108)) for v in g])
     series.emit(g)
+    series.tails()
     deep_abi.emit_table()
+
+
+def short(t, name, op):
+    # Near zero a table row is best. Further out, combine exact pieces.
+    body = f"""  %first = call i32 @__npk_ordinary(ptr %xd, i32 {op}) alwaysinline
+  %found = icmp ne i32 %first, 0
+  br i1 %found, label %picked, label %next
+next:"""
+    other = "null"
+    if name in ("asinh", "acosh"):
+        print("  %rootp = alloca double, align 8")
+        sign, other = "fadd" if name=="asinh" else "fsub", "%rootp"
+        v = "%x" if t=="double" else "%xw"
+        body += f"""
+  %square = fmul double {v}, {v}
+  %moved.one = {sign} double %square, 1.0
+  %root = call double @llvm.sqrt.f64(double %moved.one)
+  store double %root, ptr %rootp"""
+    body += f"""
+  %second = call i32 @__npk_paired(ptr %xd, ptr {other}, i32 {op}) alwaysinline
+  br label %picked
+picked:
+  %taken = phi i32 [ 1, %try ], [ %second, %next ]
+  %short = load double, ptr %xd"""
+    sign = "  store atomic i32 1, ptr @gamma_sign monotonic, align 4"
+    fast_abi.attempt(t, "x", body, finish=sign if name=="lgamma" else "")
 
 
 def emit():
     tables(extra_tables)
+    fast_abi.declare()
     # Weak because strict ISO C leaves the name to the program. Then lgamma
     # still writes its own object. Results never depend on it.
     print("@gamma_sign = internal global i32 0, align 4")
@@ -53,20 +82,12 @@ def emit():
             for a in args:
                 print(f"  %{a}p = alloca {t}, align 16")
                 print(f"  store {t} %{a}, ptr %{a}p")
-            if width==8 and op<10:
-                print(f"""  %mode = call i32 @fegetround()
-  %nearest = icmp eq i32 %mode, 0
-  br i1 %nearest, label %try, label %full
-try:
-  %taken = call i32 @__npk_ordinary(ptr %xp, i32 {op}) alwaysinline
-  %ok = icmp ne i32 %taken, 0
-  br i1 %ok, label %finish, label %full
-finish:""")
-                if name == "lgamma":
-                    print("  store atomic i32 1, ptr @gamma_sign monotonic, align 4")
-                print("""  %short = load double, ptr %xp
-  ret double %short
-full:""")
+            if width<16 and op<10:
+                short(t, name, op)
+            if name=="fma" and width==4:
+                fast_abi.attempt(t, args, """  %product = fmul double %xw, %yw
+  %short = fadd double %product, %zw
+  %taken = add i32 0, 1""", final=False)
             b = "%yp" if len(args)>1 else "null"
             z = {"fma":"%zp", "remquo":"%q"}.get(name,"null")
             print(f"  %s = call i32 @__npk_special(ptr %xp, ptr {b}, ptr {z}, i64 {width}, i32 {op})")

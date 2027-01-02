@@ -45,10 +45,6 @@ def tables(extra=None):
                 vals.append(circle/4 - Decimal(atan_ratio(16-i,16+i,s))/s)
         table("constants",128,[round(v*(1<<108)) for v in vals])
 
-        if extra:
-            extra(circle)
-            return
-
         # Split log coefficients into a multiple of 2^-36 and the
         # residual. Index 128 contains ln(2)/128.
         def parts(v):
@@ -62,6 +58,11 @@ def tables(extra=None):
         # Correction for rounding each exponential scale factor.
         fast.extend(v/Decimal(float(v))-1 for v in fast[:128])
         fast.extend(near)
+        assert len(fast)==549
+        if extra:
+            doubles("fast",fast)
+            extra(circle)
+            return
         # (1+r)^(1/3) about the nearest 1/64 grid point, with the
         # exponent mod 3 absorbed into that point.
         for rem in range(3):
@@ -98,7 +99,11 @@ def tables(extra=None):
                 co.append((a*(n+1)*(2*n+1)*co[-1]+n*n*co[-2])/(b*(n+1)*(n+2)))
             fast.extend(co[1:])
         assert len(fast)==1459+20*57
-        table("fast",64,[struct.unpack("<Q",struct.pack("<d",float(v)))[0] for v in fast])
+        doubles("fast",fast)
+
+
+def doubles(name,values):
+    table(name,64,[struct.unpack("<Q",struct.pack("<d",float(v)))[0] for v in values])
 
 
 def table(name,width,values):

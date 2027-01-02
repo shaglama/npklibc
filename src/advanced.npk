@@ -8,6 +8,7 @@ use "./fused.npk".*;
 use "./plane.npk".*;
 use "./plane_limits.npk".*;
 use "./ordinary.npk".*;
+use "./paired.npk".*;
 use "./bessel.npk".*;
 
 func:is_nan = bool(Real:x) never fails { pass x.e == SPECIAL && x.m != ONE; };

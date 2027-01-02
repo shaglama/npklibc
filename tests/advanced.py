@@ -89,9 +89,19 @@ def points(p,bias,count):
         for x in (0.125,0.375,0.875,1.25,1.5,2,2.5,3,4,6,8,10,12,16,20,27,
                   32,64,88,100,106,171,172,709,710,711,1755,1756,11356,11357):
             values.update(num(x)+i for i in (-1,0,1))
-        if p==53 and name=="lgamma":
-            # A two-step error in the last cell before the zero at 1.
-            values.add(num(float.fromhex("0x1ff2b6590d7db3p-53")))
+        if p==53:
+            # Two-step errors where a table kernel cancels: the last cells
+            # of lgamma before the zero at 1, the first of erf and atanh.
+            values.update(num(float.fromhex(v)) for v in {
+                "lgamma":("0x1ff2b6590d7db3p-53","0x1.ef52c04fcb71p-1","0x1.e9ca1a9a8da55p-1"),
+                "atanh":("0x1.816865269e202p-4","0x1.800d18ce6b2a1p-4"),
+                "erf":("0x1.7ea7fcebb6ab1p-4","0x1.7d5cf3bb6958dp-4")}.get(name,()))
+            # Limits of the paired kernels, and points between them.
+            for x in (2.0**-54,2.0**-8,0.25,0.90625,24,40,300,700,2.0**52,2.0**100):
+                values.update(num(x)+i for i in (-1,0,1))
+            for _ in range(count):
+                values.add(num(rng.uniform(0,10)))
+                values.add(num(2**rng.uniform(-12,9)))
         if p==53:
             # Endpoints and adjacent doubles on either side of each
             # 1/16 table cell, including interval guards.

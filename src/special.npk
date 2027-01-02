@@ -47,7 +47,7 @@ pub func:gaussian = W(W:a, bool:tail, wild int128->:c, wild int128->:g) never fa
         W:t = raw square(x);
         int128:z = 2i128*(raw small_q(t));
         int128:v = u.m;
-        int64:i = 72i64;
+        int64:i = 13i64 + (((17i128*(raw small_q(x))) >> 108i128) =>! int64);
         while (i > 0i64) decreases i {
             v = u.m + (raw mul(v,raw mul(z,g[32i64+i])));
             i = i-1i64;
@@ -59,14 +59,21 @@ pub func:gaussian = W(W:a, bool:tail, wild int128->:c, wild int128->:g) never fa
     }
     if (x.e >= 7i64) { r = raw shift(u,-20000i64); }
     else {
-        int128:d = raw small_q(x);
-        int128:v = d;
-        int64:i = 112i64;
+        // Each step v = x + i/2/v swaps a fraction n/d. Divide once at
+        // the end. The step count leaves an error below 2^-104.
+        int128:z = raw small_q(x);
+        int128:n = z;
+        int128:d = u.m;
+        int64:t = (z >> 104i128) =>! int64;
+        int64:i = 13i64 + 960i64/t + 153600i64/(t*t);
         while (i > 0i64) decreases i {
-            v = d + (raw ratio((i => int128)*(u.m >> 1i128),v));
+            int128:k = (raw mul(z,n)) + (((i => int128)*d) >> 1i128);
+            d = n;
+            n = k;
+            if (n >= (1i128 << 116i128)) { n = n >> 8i128; d = d >> 8i128; }
             i = i-1i64;
         }
-        r = raw product(raw number(raw ratio(g[0i64] >> 1i128,v)),raw ex(raw flip(raw square(x)),c));
+        r = raw product(raw number(raw ratio(raw mul(g[0i64] >> 1i128,d),n)),raw ex(raw flip(raw square(x)),c));
     }
     if (tail && !a.neg) { pass r; }
     int64:k = is (tail) : 1i64 : 0i64;

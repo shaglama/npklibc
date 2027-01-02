@@ -71,6 +71,19 @@ int main(void) {
     CHECK(erfc(32)==0 && fetestexcept(FE_UNDERFLOW));
     CHECK(!feclearexcept(FE_ALL_EXCEPT));
     CHECK(fma(DBL_TRUE_MIN,1,0)==DBL_TRUE_MIN && !fetestexcept(FE_INEXACT|FE_UNDERFLOW));
+    /* A short kernel that gives up, or never starts, leaves no flags. */
+    volatile double one=1, zero=0;
+    volatile float onef=1, tinyf=FLT_MIN;
+    CHECK(!feclearexcept(FE_ALL_EXCEPT));
+    CHECK(acosh(one)==0 && lgamma(one)==0 && lgamma(2*one)==0 && tgamma(6*one)==120 && erfc(zero)==1 && sinh(zero)==0);
+    CHECK(fmaf(3*onef,7*onef,-onef)==20 && fmaf(onef,onef,-onef)==0 && tgammaf(5*onef)==24 && coshf(0*onef)==1);
+    CHECK(fmaf(tinyf,0.5f,tinyf)==1.5f*FLT_MIN && !fetestexcept(FE_ALL_EXCEPT));
+    /* Otherwise they report an inexact result and nothing else. */
+    CHECK(erf(30*one)==1 && erf(5*one)<=1 && erfc(-20*one)==2 && erfc(23*one)>0 && lgamma(1e15*one)>1e16);
+    CHECK(sinh(690*one)>1e299 && tanh(39*one)==1 && atanh(0x1p-50*one)>0 && asinh(1e20*one)>46 && acosh(1e20*one)>46);
+    CHECK(erff(5*onef)==1 && sinhf(20*onef)>1e8f && lgammaf(1e5f*onef)>1e6f && fetestexcept(FE_ALL_EXCEPT)==FE_INEXACT);
+    /* Just below halfway. Rounding to binary64 first would lose that. */
+    CHECK(fmaf(0x1.000002p-12f*onef,0x1.fffffcp-13f,0x1.000002p0f)==0x1.000002p0f);
 #endif
     CHECK(!fesetround(FE_DOWNWARD) && signbit(fmal(1,2,-2)));
     unsigned char a[33];

@@ -142,7 +142,11 @@ def cases(bits, bias, count):
                       "log2":[0.75,1.5,2.0**-1022,2.0**1023], "log10":[0.75,1.5,1e22],
                       "log1p":[2.0**-54,2.0**-8,0.5,1,2.0**53,2.0**960],
                       "expm1":[2.0**-54,0.6931471805599453/256,1,37,100,700],
-                      "asin":[0.875], "acos":[0.875], "cbrt":[0.5,2,4,8]}
+                      "asin":[0.0625,0.875], "acos":[0.875], "atan":[0.0625,16,2.0**-100], "cbrt":[0.5,2,4,8]}
+            # Two-step errors of the earlier kernels, next to zero or pi/4.
+            for a,b in {"asin":[("0x1.1c2224f8c7p-7","0")], "atan":[("0x1.0573a0c720d7dp-7","0")],
+                        "tan":[("0x1.8f740f47a004ep-1","0")], "atan2":[("0x1.1a132adcf4fdap-7","0x1.fffd35362b94ep-1")]}.get(name,[]):
+                add(num(float.fromhex(a)),num(float.fromhex(b)))
             for a in bounds.get(name,[]):
                 for j in (-1,0,1):
                     add(num(a)+j)
@@ -156,6 +160,7 @@ def cases(bits, bias, count):
                     add(num(a/64))
                 elif name in ("sin","cos","tan","asin","acos","atan"):
                     add(num(a))
+                    add(num(a/32))
                 elif name in ("pow","atan2","hypot"):
                     add(num(1+a),num(rng.uniform(-8,8)))
                 elif name in ("log","log2","log10","cbrt"):
