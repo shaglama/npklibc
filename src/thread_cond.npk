@@ -81,24 +81,42 @@ func:remove_waiter = NIL(wild Condition->:c, wild Waiter->:w) never fails {
     pass NIL;
 };
 
-func:notify = int32(wild Condition->:c, bool:all) never fails {
+// As on mutex unlock, a futex address is only a kernel wake key. The
+// worker can already be gone. Never dereference its node after release.
+func:notify = int32(wild Condition->:c) never fails {
     drop lock(@c.gate);
-    while (c.head != 0i64) unbounded {
-        int64:wake = c.head + 16i64;
+    int64:wake = 0i64;
+    if (c.head != 0i64) {
+        wake = c.head + 16i64;
         wild Waiter->:w = #wild_ptr<Waiter>(c.head);
         drop remove_waiter(c, w);
         atomic_from_ptr::<int32>(@w.ready).store(1i32);
-        // Release the gate before waking the last worker. As on mutex
-        // unlock, the numeric futex address is only a kernel wake key.
-        // The worker can already be gone. Never dereference w again.
-        if (!all || c.head == 0i64) {
-            drop unlock(@c.gate);
-            discard(sys(202i64, wake, 129i64, 1i64) ?| 0i64);
-            pass 0i32;
-        }
-        discard(sys(202i64, wake, 129i64, 1i64) ?| 0i64);
     }
     drop unlock(@c.gate);
+    if (wake != 0i64) { discard(sys(202i64, wake, 129i64, 1i64) ?| 0i64); }
+    pass 0i32;
+};
+
+// Every woken worker needs the gate. Select all nodes first and wake
+// after releasing it, except when the list outgrows the local batch.
+func:notify_all = int32(wild Condition->:c) never fails {
+    int64[32]:wake = [0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,
+                      0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64];
+    int64:n = 0i64;
+    drop lock(@c.gate);
+    while (c.head != 0i64) unbounded {
+        if (n == 32i64) {
+            for (int64:i in 0i64...n) { discard(sys(202i64, wake[i], 129i64, 1i64) ?| 0i64); }
+            n = 0i64;
+        }
+        wake[n] = c.head + 16i64;
+        n = n + 1i64;
+        wild Waiter->:w = #wild_ptr<Waiter>(c.head);
+        drop remove_waiter(c, w);
+        atomic_from_ptr::<int32>(@w.ready).store(1i32);
+    }
+    drop unlock(@c.gate);
+    for (int64:i in 0i64...n) { discard(sys(202i64, wake[i], 129i64, 1i64) ?| 0i64); }
     pass 0i32;
 };
 
@@ -106,12 +124,12 @@ pub func:c_pthread_cond_signal = int32(wild Condition->:c) never fails {
     // An empty signal linearizes at this load. Recheck under the gate
     // before ever dereferencing a node.
     if (atomic_from_ptr::<int64>(@c.head).load() == 0i64) { pass 0i32; }
-    pass raw notify(c, false);
+    pass raw notify(c);
 };
 
 pub func:c_pthread_cond_broadcast = int32(wild Condition->:c) never fails {
     if (atomic_from_ptr::<int64>(@c.head).load() == 0i64) { pass 0i32; }
-    pass raw notify(c, true);
+    pass raw notify_all(c);
 };
 
 func:suspend_waiter = int32(wild Condition->:c, int64:m, int32:clock, wild Deadline->:d,

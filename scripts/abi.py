@@ -1399,7 +1399,7 @@ def emit(unit, ir):
             "identity.Change": "i64, i64, i64, i64, i32, i32",
             "timers.Timer": "i32, i32, i32, i32, i64, i64, [5 x i64]",
             "thread_lock.Shared": "i32, i32, i32, i32",
-            "pthreads.Registry": "i32, i32, i64, i64, i64, i64",
+            "pthreads.Registry": "i32, i32, i64, i64, i64, [256 x i64]",
             "thread_attr.Attr": "i64, i64, i64, i32, i32, i32, i32",
             "thread_keys.KeyTable": "i32, i32, [1024 x i64], [1024 x i64]",
             "thread_keys.Bindings": "[1024 x i64], [1024 x i64]",
@@ -1418,7 +1418,7 @@ def emit(unit, ir):
         print('@hooks = internal global { i64, [384 x i64] } zeroinitializer, section ".bss.npk.hooks"')
         print("@engine = internal global { i32, i32, i32, [64 x i32], [64 x i64], [64 x i64] } zeroinitializer")
         print("@names = internal global { i32, i32, [1024 x i64] } zeroinitializer")
-        print("@registry = internal global { i32, i32, i64, i64, i64, i64 } zeroinitializer")
+        print("@registry = internal global { i32, i32, i64, i64, i64, [256 x i64] } zeroinitializer")
         print("@keys = internal global { i32, i32, [1024 x i64], [1024 x i64] } zeroinitializer")
         for struct, shape in {
             "Image": "i64, i64, i64, i64, i64, i64",

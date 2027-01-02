@@ -22,8 +22,9 @@ use "./thread_atomic.npk".*;
 // A handle names a registry entry, never an address or a recycled Linux
 // TID. Only the owner of a join claim can remove an exited joinable entry.
 pub struct:Registry = {
-    int32:gate; int32:live; int64:serial; int64:head;
+    int32:gate; int32:live; int64:serial;
     int64:spare_stack; int64:spare_tls;
+    int64[256]:chains; // live records by the low bits of their handle
 };
 
 fixed int32:JOINABLE = 0i32;
@@ -45,7 +46,7 @@ func:enter = NIL(wild Registry->:r, wild Thread->:self) never fails {
     if (r.serial == 0i64) {
         r.serial = 1i64;
         r.live = 1i32;
-        r.head = self.address;
+        r.chains[1i64] = self.address;
         self.kernel_id = (sys(218i64, @self.kernel_id) ?| 0i64) =>! int32;
     }
     pass NIL;
@@ -65,7 +66,7 @@ func:close_registry = NIL(wild Registry->:r, int64:mask) never fails {
 };
 
 func:lookup = int64(wild Registry->:r, int64:id) never fails {
-    int64:p = r.head;
+    int64:p = r.chains[id & 255i64];
     while (p != 0i64) unbounded {
         wild Thread->:t = #wild_ptr<Thread>(p);
         if (t.id == id) { pass p; }
@@ -86,7 +87,8 @@ pub func:c_pthread_kill = int32(int64:id, int32:sig, wild Registry->:r, wild Thr
     else {
         wild Thread->:t = #wild_ptr<Thread>(p);
         int32:thread_id = atomic_from_ptr::<int32>(@t.kernel_id).load();
-        if (thread_id > 0i32 && atomic_from_ptr::<int32>(@t.exiting).load() == 0i32) {
+        // A thread still takes signals in its cleanup handlers.
+        if (thread_id > 0i32 && atomic_from_ptr::<int32>(@t.exiting).load() != 2i32) {
             if ((sys(234i64, process_id, thread_id, sig) ?| -1i64) < 0i64) { rc = self.kernel; }
         }
     }
@@ -141,8 +143,9 @@ pub func:c_pthread_cancel = int32(int64:id, int64:handler, int64:restore,
 };
 
 func:unlink_record = NIL(wild Registry->:r, wild Thread->:t) never fails {
-    if (r.head == t.address) { r.head = t.next; pass NIL; }
-    wild Thread->:prev = #wild_ptr<Thread>(r.head);
+    int64:chain = t.id & 255i64;
+    if (r.chains[chain] == t.address) { r.chains[chain] = t.next; pass NIL; }
+    wild Thread->:prev = #wild_ptr<Thread>(r.chains[chain]);
     while (prev.next != t.address) unbounded {
         prev = #wild_ptr<Thread>(prev.next);
     }
@@ -204,8 +207,10 @@ func:block_signals = int64() never fails {
     pass previous;
 };
 
+// The cancellation handler may have left signal 32 in a saved mask.
 func:restore_signals = NIL(int64:mask) never fails {
-    discard(sys(14i64, 2i64, @mask, 0i64, 8i64) ?| 0i64);
+    int64:open = mask & ~6442450944i64;
+    discard(sys(14i64, 2i64, @open, 0i64, 8i64) ?| 0i64);
     pass NIL;
 };
 
@@ -278,8 +283,9 @@ pub func:c_publish = int32(wild Thread->:t, int64:child, wild Attr->:a, int64->:
     } else {
         r.serial = r.serial + 1i64;
         t.id = r.serial;
-        t.next = r.head;
-        r.head = t.address;
+        int64:chain = r.serial & 255i64;
+        t.next = r.chains[chain];
+        r.chains[chain] = t.address;
         r.live = r.live + 1i32;
         (<-out) = t.id;
         drop unlock(@r.gate);
@@ -369,14 +375,16 @@ pub func:c_retire = int32(int64:value, wild Registry->:r, wild Thread->:t) never
     int64:previous = raw block_signals();
     drop abandon_mutexes(t);
     drop enter(r, t);
-    atomic_from_ptr::<int32>(@t.exiting).store(2i32);
-    t.outcome = value;
-    r.live = r.live - 1i32;
-    if (r.live == 0i32) {
+    // The last thread stays alive to run exit, whose handlers may create
+    // and join further threads.
+    if (r.live == 1i32) {
         drop unlock(@r.gate);
         drop restore_signals(previous);
         pass 2i32;
     }
+    atomic_from_ptr::<int32>(@t.exiting).store(2i32);
+    t.outcome = value;
+    r.live = r.live - 1i32;
     drop release_modules(t);
     if (t.state == DETACHED) {
         drop unlink_record(r, t);
@@ -458,7 +466,8 @@ func:survive = NIL(wild Registry->:r, wild Engine->:engine, wild Thread->:t) nev
     if (t.state == CLAIMED) { t.state = JOINABLE; }
     t.requested = 0i32;
     if (r.serial == 0i64) { r.serial = 1i64; }
-    r.head = t.address;
+    for (int64:i in 0i64...256i64) { r.chains[i] = 0i64; }
+    r.chains[t.id & 255i64] = t.address;
     r.live = 1i32;
     // Workers are absent in the child. Its first submission must
     // never join a copied queue or touch a parent's control block.
@@ -519,7 +528,7 @@ pub func:c_identity = int32(int32:number, int64:first, int64:second, int64:third
         change.first = first;
         change.second = second;
         change.third = third;
-        drop spread(change, r.head, handler, restore, self);
+        drop spread(change, @r.chains[0i64], handler, restore, self);
     }
     drop close_registry(r, mask);
     if (why != 0i32) { self.code = why; pass -1i32; }
@@ -536,7 +545,7 @@ func:schedule_thread = int32(int64:id, int64:op, int64:n, wild uint8->:buf, wild
     wild Thread->:t = #wild_ptr<Thread>(p);
     int32:thread_id = atomic_from_ptr::<int32>(@t.kernel_id).load();
     int32:rc = 0i32;
-    if (thread_id <= 0i32 || atomic_from_ptr::<int32>(@t.exiting).load() != 0i32) { rc = 3i32; }
+    if (thread_id <= 0i32 || atomic_from_ptr::<int32>(@t.exiting).load() == 2i32) { rc = 3i32; }
     else if (op == 143i64) {
         int64:v = sys(145i64,thread_id) ?| -1i64;
         if (v < 0i64 || (sys(143i64,thread_id,buf) ?| -1i64) < 0i64) { rc = self.kernel; }
