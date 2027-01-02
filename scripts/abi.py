@@ -173,7 +173,7 @@ SIGNATURES = {
         "nl_langinfo_l": "addr i32 addr:&lc_slots lc_names lc_text lc_time",
     },
     "env": {
-        "getenv": "addr addr:environ",
+        "getenv": "addr addr:environ", "secure_getenv": "addr addr:environ __npk_secure",
         "setenv": "i32 addr addr i32:environ envstate heap errno",
         "putenv": "i32 addr:environ envstate heap errno",
         "unsetenv": "i32 addr:environ envstate heap errno",
@@ -501,7 +501,7 @@ SIGNATURES = {
         "opendir": "addr ptr:heap errno",
         "fdopendir": "addr i32:heap errno",
         "closedir": "i32 addr:heap errno",
-        "readdir": "addr addr:errno",
+        "readdir": "addr addr:errno", "readdir_r": "i32 addr addr ptr:errno",
         "rewinddir": "void ptr:errno",
         "telldir": "i64 ptr",
         "seekdir": "void ptr i64:errno",
@@ -570,6 +570,7 @@ SIGNATURES = {
         "sigwaitinfo": "i32 ptr ptr:errno",
         "sigwait": "i32 ptr ptr:errno",
         "sigqueue": "i32 i32 i32 i64:errno",
+        "sig2str": "i32 i32 ptr:&signal_names", "str2sig": "i32 ptr ptr:&signal_names",
     },
     "execute": {
         "execv": "i32 addr addr:environ errno",
@@ -600,6 +601,10 @@ SIGNATURES = {
         "posix_spawnattr_setsigmask": "i32 ptr ptr",
         "posix_spawnattr_getsigdefault": "i32 ptr ptr",
         "posix_spawnattr_setsigdefault": "i32 ptr ptr",
+        "posix_spawnattr_getschedpolicy": "i32 ptr ptr",
+        "posix_spawnattr_setschedpolicy": "i32 ptr i32",
+        "posix_spawnattr_getschedparam": "i32 ptr ptr",
+        "posix_spawnattr_setschedparam": "i32 ptr ptr",
     },
     "resources": {
         "isatty": "i32 i32:errno",
@@ -644,6 +649,7 @@ SIGNATURES = {
         "if_freenameindex": "void addr:heap",
         "posix_close": "i32 i32 i32:errno",
         "getentropy": "i32 ptr i64:errno",
+        "gethostid": "i64:work",
         "posix_getdents": "i64 i32 ptr i64 i32:errno",
         "posix_devctl": "i32 i32 i32 addr i64 ptr:errno",
     },
@@ -1199,7 +1205,7 @@ def emit(unit, ir):
             "syslog.LogState": "i64, i32, i32, i32, i32",
             "intl.IntlState": "i64, i64, [96 x i64], i64, [64 x i64]",
             "resolver.Info": "i32, i32, i32, i32, i32, i64, i64, i64",
-            "spawn.Attributes": "i32, i32, i64, i64",
+            "spawn.Attributes": "i32, i32, i64, i64, i32, i32",
             "spawn.Actions": "i64, i64, i64",
             "spawn.Action": "i64, i64, i64, i64, i32, i32",
             "expand.Paths": "i64, i64, i64, i32, i32, i64, i64, i64, i64, i64",
@@ -1229,6 +1235,8 @@ def emit(unit, ir):
                  "Regular expression resource limit", "Invalid repetition", "Unknown error"])
         db_table("home_key", ["HOME"], 8)
         db_table("ifs_key", ["IFS"], 8)
+        db_table("signal_names", ["EXIT"] + "HUP INT QUIT ILL TRAP ABRT BUS FPE KILL USR1 SEGV USR2 PIPE ALRM TERM "
+                 "STKFLT CHLD CONT STOP TSTP TTIN TTOU URG XCPU XFSZ VTALRM PROF WINCH IO PWR SYS POLL".split(), 8)
         db_table("logname_key", ["LOGNAME"], 8)
         db_table("posix_key", ["POSIXLY_CORRECT"], 16)
         db_table("msgverb_key", ["MSGVERB"], 8)
@@ -1294,6 +1302,7 @@ def emit(unit, ir):
         if '%"npk.files.Errors" = type { i32, i32 }' not in ir:
             sys.exit("unexpected errno layout")
         print("@environ = external global ptr")
+        print("@__npk_secure = external global i32")
         for struct in ("Owned", "Environment"):
             if f'%"npk.env.{struct}" = type {{ i64, i64 }}' not in ir:
                 sys.exit(f"unexpected environment layout for {struct}")

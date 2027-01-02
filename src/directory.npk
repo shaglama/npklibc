@@ -59,6 +59,22 @@ pub func:c_opendir = int64(wild uint8->:path, Heap->:h, Errors->:err) never fail
     pass p;
 };
 
+// The caller's record. Linux keeps every name within its 256 bytes.
+pub func:c_readdir_r = int32(int64:dir, int64:entry, int64->:out, Errors->:err) never fails {
+    int32:saved = err.code;
+    err.code = 0i32;
+    int64:p = raw c_readdir(dir, err);
+    int32:why = err.code;
+    err.code = saved;
+    (<-out) = 0i64;
+    if (p == 0i64) { pass why; }
+    wild uint16->:record = #wild_ptr<uint16>(p);
+    int64:n = record[8i64] => int64;
+    discard(raw c_memcpy(#wild_ptr<uint8>(entry), #wild_ptr<uint8>(p), is (n > 280i64) : 280i64 : n));
+    (<-out) = entry;
+    pass 0i32;
+};
+
 pub func:c_closedir = int32(int64:p, Heap->:h, Errors->:err) never fails {
     wild Directory->:d = #wild_ptr<Directory>(p);
     Result<int64>:r = sys(3i64, d.file);

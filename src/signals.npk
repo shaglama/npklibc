@@ -1,5 +1,6 @@
 mod:signals;
 use "./files.npk".*;
+use "./strings.npk".*;
 use "./thread_lock.npk".*;
 
 // Signals 32 (cancellation, timers) and 33 (process identity).
@@ -156,5 +157,60 @@ pub func:c_sigqueue = int32(int32:proc, int32:sig, int64:val, Errors->:err) neve
     info[3i64] = val;
     Result<int64>:r = sys(129i64, proc, sig, @info[0i64]);
     if (r.is_error) { pass raw failed(err); }
+    pass 0i32;
+};
+
+// Names of signals 1 to 31 in eight-byte fields, then the POLL alias.
+func:decimal = int64(wild uint8->:out, int64:n) never fails {
+    int64:i = 0i64;
+    if (n >= 10i64) { out[0i64] = (48i64 + n / 10i64) =>! uint8; i = 1i64; }
+    out[i] = (48i64 + n % 10i64) =>! uint8;
+    out[i + 1i64] = 0u8;
+    pass i + 1i64;
+};
+pub func:c_sig2str = int32(int32:sig, wild uint8->:out, int64:table) never fails {
+    wild uint8->:names = #wild_ptr<uint8>(table);
+    if (sig >= 1i32 && sig <= 31i32) {
+        discard(raw c_strcpy(out, @names[(sig => int64) * 8i64]));
+        pass 0i32;
+    }
+    if (sig < 34i32 || sig > 64i32) { pass -1i32; }
+    bool:high = sig > 49i32;
+    if (high) { discard(raw c_strcpy(out, "RTMAX\0".ptr =>! wild uint8->)); }
+    else { discard(raw c_strcpy(out, "RTMIN\0".ptr =>! wild uint8->)); }
+    int64:n = (is (high) : 64i32 - sig : sig - 34i32) => int64;
+    if (n != 0i64) {
+        out[5i64] = is (high) : 45u8 : 43u8;
+        discard(raw decimal(@out[6i64], n));
+    }
+    pass 0i32;
+};
+func:small_number = int64(wild uint8->:s) never fails {
+    int64:n = 0i64;
+    int64:i = 0i64;
+    while (i < 3i64 && s[i] >= 48u8 && s[i] <= 57u8) decreases 3i64 - i {
+        n = n * 10i64 + (s[i] => int64) - 48i64;
+        i = i + 1i64;
+    }
+    pass is (i == 0i64 || s[i] != 0u8) : -1i64 : n;
+};
+pub func:c_str2sig = int32(wild uint8->:s, int32->:out, int64:table) never fails {
+    wild uint8->:names = #wild_ptr<uint8>(table);
+    int64:n = raw small_number(s);
+    if (n >= 1i64 && n <= 64i64 && n != 32i64 && n != 33i64) { (<-out) = n =>! int32; pass 0i32; }
+    for (int64:i in 1i64...33i64) {
+        if ((raw c_strcmp(s, @names[i * 8i64])) == 0i32) {
+            (<-out) = (is (i == 32i64) : 29i64 : i) =>! int32;
+            pass 0i32;
+        }
+    }
+    bool:low = (raw c_strncmp(s, "RTMIN".ptr =>! wild uint8->, 5u64)) == 0i32;
+    if (!low && (raw c_strncmp(s, "RTMAX".ptr =>! wild uint8->, 5u64)) != 0i32) { pass -1i32; }
+    int64:base = is (low) : 34i64 : 64i64;
+    if (s[5i64] == 0u8) { (<-out) = base =>! int32; pass 0i32; }
+    if (s[5i64] != (is (low) : 43u8 : 45u8)) { pass -1i32; }
+    n = raw small_number(@s[6i64]);
+    if (n < 0i64 || n > 30i64) { pass -1i32; }
+    (<-out) = (is (low) : base + n : base - n) =>! int32;
     pass 0i32;
 };

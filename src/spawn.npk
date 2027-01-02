@@ -5,7 +5,7 @@ use "./files.npk".*;
 use "./heap.npk".*;
 use "./text.npk".*;
 
-pub struct:Attributes = { int32:flags; int32:group; uint64:mask; uint64:reset_mask; };
+pub struct:Attributes = { int32:flags; int32:group; uint64:mask; uint64:reset_mask; int32:policy; int32:priority; };
 pub struct:Actions = { int64:first; int64:last; int64:highest; };
 struct:Action = { int64:next; int64:file; int64:source; int64:path; int32:flags; int32:mode; };
 
@@ -14,13 +14,15 @@ pub func:c_posix_spawnattr_init = int32(wild Attributes->:a) never fails {
     a.group = 0i32;
     a.mask = 0u64;
     a.reset_mask = 0u64;
+    a.policy = 0i32;
+    a.priority = 0i32;
     pass 0i32;
 };
 pub func:c_posix_spawnattr_destroy = int32(wild Attributes->:a) never fails {
     pass raw c_posix_spawnattr_init(a);
 };
 pub func:c_posix_spawnattr_setflags = int32(wild Attributes->:a, int16:v) never fails {
-    if (v < 0i16 || v > 15i16) { pass 22i32; }
+    if ((v & ~191i16) != 0i16) { pass 22i32; }
     a.flags = v => int32;
     pass 0i32;
 };
@@ -50,6 +52,23 @@ pub func:c_posix_spawnattr_setsigdefault = int32(wild Attributes->:a, uint64->:v
 };
 pub func:c_posix_spawnattr_getsigdefault = int32(wild Attributes->:a, uint64->:v) never fails {
     (<-v) = a.reset_mask;
+    pass 0i32;
+};
+
+pub func:c_posix_spawnattr_setschedpolicy = int32(wild Attributes->:a, int32:v) never fails {
+    a.policy = v;
+    pass 0i32;
+};
+pub func:c_posix_spawnattr_getschedpolicy = int32(wild Attributes->:a, int32->:v) never fails {
+    (<-v) = a.policy;
+    pass 0i32;
+};
+pub func:c_posix_spawnattr_setschedparam = int32(wild Attributes->:a, int32->:v) never fails {
+    a.priority = <-v;
+    pass 0i32;
+};
+pub func:c_posix_spawnattr_getschedparam = int32(wild Attributes->:a, int32->:v) never fails {
+    (<-v) = a.priority;
     pass 0i32;
 };
 
@@ -118,6 +137,11 @@ pub func:c_posix_spawn_file_actions_addfchdir = int32(wild Actions->:a, int32:fi
 
 func:attributes = int32(wild Attributes->:a, Errors->:err) never fails {
     if (a == NULL) { pass 0i32; }
+    // Scheduling can need the privileges that RESETIDS gives up.
+    if ((a.flags & 32i32) != 0i32) {
+        if ((sys(144i64, 0i64, a.policy, @a.priority) ?| -1i64) < 0i64) { pass err.kernel; }
+    } else if ((a.flags & 16i32) != 0i32 && (sys(142i64, 0i64, @a.priority) ?| -1i64) < 0i64) { pass err.kernel; }
+    if ((a.flags & 128i32) != 0i32 && (sys(112i64) ?| -1i64) < 0i64) { pass err.kernel; }
     if ((a.flags & 1i32) != 0i32) {
         int64:g = sys(104i64) ?| -1i64;
         int64:u = sys(102i64) ?| -1i64;

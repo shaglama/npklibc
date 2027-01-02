@@ -109,7 +109,7 @@ pub func:c_psignal = int32(int32:sig, wild uint8->:label, int64->:output, wild i
                             Heap->:h, Errors->:err) never fails {
     int32:saved = err.code;
     wild Stream->:f = raw stream(<-output);
-    if (!(raw orient(f, -1i64, err))) { err.code = saved; pass 0i32; }
+    if (!(raw orient(f, -1i64, err))) { pass 0i32; }
     bool:ok = true;
     if (label != NULL && label[0i64] != 0u8) {
         int64:len = raw c_strlen(label);
@@ -123,10 +123,9 @@ pub func:c_psignal = int32(int32:sig, wild uint8->:label, int64->:output, wild i
         wild uint8->:s = raw c_strsignal(sig, signames, (@temp[0i64]) =>! wild uint8->);
         int64:len = raw c_strlen(s);
         uint8:nl = 10u8;
-        if ((raw send(f, s, len, h, err)) == len) {
-            discard(raw send(f, (@nl) =>! wild uint8->, 1i64, h, err));
-        }
+        ok = (raw send(f, s, len, h, err)) == len
+             && (raw send(f, (@nl) =>! wild uint8->, 1i64, h, err)) == 1i64;
     }
-    err.code = saved;
+    if (ok) { err.code = saved; }
     pass 0i32;
 };

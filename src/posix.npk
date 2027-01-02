@@ -634,3 +634,33 @@ pub func:c_posix_getdents = int64(int32:file, wild uint8->:data, uint64:n, int32
     if (r.is_error) { pass raw failed(err) => int64; }
     pass r.value;
 };
+
+// /etc/hostid wins when the administrator set one. Otherwise hash the
+// machine ID, which must not be published itself, or the host name.
+pub func:c_gethostid = int64(int64:work) never fails {
+    wild uint8->:data = #wild_ptr<uint8>(work);
+    int64:n = -1i64;
+    int64:file = sys(257i64, -100i64, "/etc/hostid\0".ptr, 524288i64) ?| -1i64;
+    if (file >= 0i64) {
+        n = sys(0i64, file, @data[0i64], 4i64) ?| -1i64;
+        discard(sys(3i64, file) ?| 0i64);
+        if (n == 4i64) {
+            uint32:id = (data[0i64] => uint32) | ((data[1i64] => uint32) << 8u32)
+                      | ((data[2i64] => uint32) << 16u32) | ((data[3i64] => uint32) << 24u32);
+            pass (id =>! int32) => int64;
+        }
+    }
+    n = 0i64;
+    file = sys(257i64, -100i64, "/etc/machine-id\0".ptr, 524288i64) ?| -1i64;
+    if (file >= 0i64) {
+        n = sys(0i64, file, @data[0i64], 32i64) ?| 0i64;
+        discard(sys(3i64, file) ?| 0i64);
+    }
+    if (n <= 0i64) {
+        n = 0i64;
+        if ((sys(63i64, @data[0i64]) ?| -1i64) == 0i64) { n = 130i64; }
+    }
+    uint32:hash = 2166136261u32;
+    for (int64:i in 0i64...n) { hash = (hash ^ (data[i] => uint32)) *% 16777619u32; }
+    pass (hash =>! int32) => int64;
+};

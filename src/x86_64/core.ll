@@ -335,3 +335,9 @@ apply:
   call void @free(ptr %list)
   ret i32 %rc
 }
+
+define void @psiginfo(ptr %info, ptr %message) "split-stack" {
+  %signal = load i32, ptr %info
+  call void @psignal(i32 %signal, ptr %message)
+  ret void
+}
