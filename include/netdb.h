@@ -76,6 +76,7 @@ struct addrinfo {
 #define NI_NOFQDN 4
 #define NI_NAMEREQD 8
 #define NI_DGRAM 16
+#define NI_NUMERICSCOPE 256
 #define EAI_BADFLAGS (-1)
 #define EAI_NONAME (-2)
 #define EAI_AGAIN (-3)

@@ -1267,7 +1267,7 @@ def emit(unit, ir):
         db_table("host_errors", ["Unknown resolver error", "Unknown host", "Temporary lookup failure",
                  "Non-recoverable lookup failure", "No address for host"])
         print("@dbhost = internal thread_local(initialexec) global [1792 x i8] zeroinitializer, align 8")
-        print("@dbserv = internal thread_local(initialexec) global [1024 x i8] zeroinitializer, align 8")
+        print("@dbserv = internal thread_local(initialexec) global [1088 x i8] zeroinitializer, align 8")
         print("@db_herr = internal thread_local(initialexec) global i32 0")
         print("define ptr @__h_errno_location() { ret ptr @db_herr }")
         print("declare void @pthread_exit(ptr) noreturn")

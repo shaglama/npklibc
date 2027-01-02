@@ -72,6 +72,39 @@ static void defaults(void)
     freeaddrinfo(list);
 }
 
+/* A server often binds only the first wildcard address. */
+static void wildcard(void)
+{
+    struct addrinfo h={.ai_flags=AI_PASSIVE,.ai_socktype=SOCK_STREAM},*list=NULL;
+    CHECK(!getaddrinfo(NULL,"8080",&h,&list));
+    CHECK(list->ai_family==AF_INET && list->ai_next && list->ai_next->ai_family==AF_INET6 && !list->ai_next->ai_next);
+    freeaddrinfo(list);
+}
+
+/* Raw sockets have no service, but any protocol. */
+static void raw(void)
+{
+    for (int i=0;i<4;i++) {
+        struct addrinfo h={.ai_family=i&1?AF_INET6:AF_INET,.ai_socktype=SOCK_RAW,
+                           .ai_protocol=i&2?IPPROTO_ICMP:0},*list=NULL;
+        CHECK(!getaddrinfo(i&1?"::1":"127.0.0.1",NULL,&h,&list));
+        CHECK(list && !list->ai_next && list->ai_family==h.ai_family);
+        CHECK(list->ai_socktype==SOCK_RAW && list->ai_protocol==h.ai_protocol);
+        CHECK(!((struct sockaddr_in *)list->ai_addr)->sin_port);
+        freeaddrinfo(list);
+        CHECK(getaddrinfo("127.0.0.1","80",&h,&list)==EAI_SERVICE);
+    }
+}
+
+/* This address needs no configuration, whatever interfaces exist. */
+static void configured(void)
+{
+    struct addrinfo h={.ai_flags=AI_ADDRCONFIG,.ai_socktype=SOCK_STREAM},*list=NULL;
+    CHECK(!getaddrinfo("127.0.0.1","80",&h,&list));
+    CHECK(list && !list->ai_next && list->ai_family==AF_INET);
+    freeaddrinfo(list);
+}
+
 static void errors(void)
 {
     struct addrinfo h={0},*list=NULL;
@@ -94,6 +127,19 @@ static void errors(void)
     h.ai_socktype=SOCK_STREAM;
     h.ai_protocol=IPPROTO_UDP;
     CHECK(getaddrinfo("192.0.2.1","80",&h,&list)==EAI_SOCKTYPE);
+    // Other protocols take a numeric port. Zero selects their usual type.
+    static const int other[][3]={{0,1,3},{0,132,1},{0,136,2},{0,33,6},{5,132,5},{2,1,2}};
+    for (size_t i=0;i<sizeof other/sizeof *other;i++) {
+        h.ai_socktype=other[i][0];
+        h.ai_protocol=other[i][1];
+        const char *port=other[i][2]==SOCK_RAW?NULL:"80";
+        CHECK(!getaddrinfo("192.0.2.1",port,&h,&list) && !list->ai_next);
+        CHECK(list->ai_socktype==other[i][2] && list->ai_protocol==other[i][1]);
+        CHECK(((struct sockaddr_in *)list->ai_addr)->sin_port==htons(port?80:0));
+        freeaddrinfo(list);
+        list=NULL;
+        CHECK(getaddrinfo("192.0.2.1","http",&h,&list)==EAI_SERVICE && !list);
+    }
     char host[64]="host",port[8]="port";
     struct sockaddr_in a={.sin_family=AF_INET,.sin_port=htons(12345)};
     int f=NI_NUMERICHOST|NI_NUMERICSERV;
@@ -104,17 +150,17 @@ static void errors(void)
     freeaddrinfo(NULL);
     struct addrinfo cfg={.ai_flags=AI_ADDRCONFIG|AI_PASSIVE,.ai_socktype=SOCK_STREAM};
     int rc=getaddrinfo(NULL,"0",&cfg,&list);
-    CHECK(!rc || rc==EAI_NONAME);
-    if (!rc) {
-        CHECK(list && (list->ai_family==AF_INET || list->ai_family==AF_INET6));
-        freeaddrinfo(list);
-    }
+    CHECK(!rc && list && (list->ai_family==AF_INET || list->ai_family==AF_INET6));
+    freeaddrinfo(list);
 #endif
 }
 
 int main(void)
 {
     defaults();
+    wildcard();
+    raw();
+    configured();
     errors();
     numeric("127.0.0.1","0",AF_INET,SOCK_DGRAM);
     numeric("255.255.255.255","65535",AF_INET,SOCK_STREAM);

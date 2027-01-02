@@ -29,27 +29,6 @@ pub func:c_freeaddrinfo = int32(int64:head, Heap->:h) never fails {
     pass 0i32;
 };
 
-// Resolve an interface index or name with a 40-byte Linux ifreq.
-func:interface = int64(int64:work, int64:name, uint32:index) never fails {
-    int64:p = work+2080i64;
-    drop clear8(p,40i64);
-    wild uint32->:id = #wild_ptr<uint32>(p+16i64);
-    int64:op = 35088i64;
-    if (name != 0i64) {
-        int64:n = raw len8(name);
-        if (n == 0i64 || n >= 16i64) { pass -1i64; }
-        drop copy8(p,name,n);
-        op = 35123i64;
-    } else { id[0i64] = index; }
-    int64:file = sys(41i64,2i64,524290i64,0i64) ?| -1i64;
-    if (file < 0i64) { pass -1i64; }
-    int64:rc = sys(16i64,file,op,p) ?| -1i64;
-    discard(sys(3i64,file) ?| -1i64);
-    if (rc < 0i64) { pass -1i64; }
-    if (name == 0i64) { pass p; }
-    pass id[0i64] => int64;
-};
-
 func:literal = int32(int64:key, Addresses->:set, Thread->:self) never fails {
     // The first slot is empty on entry. Parse into it directly. A zone
     // suffix is the only case that needs a temporary terminated prefix.
@@ -69,8 +48,7 @@ func:literal = int32(int64:key, Addresses->:set, Thread->:self) never fails {
         drop copy8(set.base+1792i64,key,i);
         s = raw octets(set.base+1792i64);
         s[i] = 0u8;
-        int64:zone = raw decimal(key+i+1i64,4294967295i64);
-        if (zone == -1i64) { zone = raw interface(set.base,key+i+1i64,0u32); }
+        int64:zone = raw zone_index(set.base+2080i64,key+i+1i64);
         if (zone < 0i64) { pass NONAME; }
         scope = zone =>! uint32;
     }
@@ -141,16 +119,23 @@ func:service = int32(int64:key, int32:kind, int32:flags, int64:paths,
     pass 0i32;
 };
 
+// Raw sockets and protocols besides TCP and UDP pass through unchanged.
+func:other_transport = bool(Info->:hint) never fails {
+    pass hint.kind > 2i32 || (hint.protocol != 0i32 && hint.protocol != 6i32 && hint.protocol != 17i32);
+};
+
 // Each addrinfo owns its sockaddr and optional canonical name in the
 // same allocation. A caller can detach and release any suffix.
-func:publish = int32(Addresses->:set, Info->:hint, Ports->:ports, int64->:output,
+func:publish = int32(Addresses->:set, Info->:hint, Ports->:ports, bool:wildcard, int64->:output,
                       Heap->:h, Thread->:self) never fails {
+    bool:other = raw other_transport(hint);
     int64:head = 0i64;
     int64:tail = 0i64;
     int64:extra = 0i64;
     if ((hint.flags & 2i32) != 0i32) { extra = (raw len8(set.base+1536i64))+1i64; }
     for (int64:round in 0i64...2i64) {
-        int32:family = is (round == 0i64) : 10i32 : 2i32;
+        // A server that binds only the first wildcard expects IPv4.
+        int32:family = is ((round == 0i64) != wildcard) : 10i32 : 2i32;
         bool:mapped = family == 2i32 && hint.family == 10i32;
         if (mapped && head != 0i64 && (hint.flags & 16i32) == 0i32) { break; }
         for (int64:i in 0i64...set.count) {
@@ -171,8 +156,8 @@ func:publish = int32(Addresses->:set, Info->:hint, Ports->:ports, int64->:output
                 wild Info->:a = #wild_ptr<Info>(p);
                 a.flags = hint.flags;
                 a.family = is (mapped) : 10i32 : family;
-                a.kind = kind;
-                a.protocol = is (kind == 1i32) : 6i32 : 17i32;
+                a.kind = is (other) : hint.kind : kind;
+                a.protocol = is (other) : hint.protocol : (is (kind == 1i32) : 6i32 : 17i32);
                 a.size = is (a.family == 2i32) : 16u32 : 28u32;
                 a.address = p+48i64;
                 wild uint16->:sa = #wild_ptr<uint16>(p+48i64);
@@ -209,29 +194,30 @@ func:publish = int32(Addresses->:set, Info->:hint, Ports->:ports, int64->:output
 
 // RTM_GETADDR gives one snapshot of both configured families. Ignore
 // host scope (including loopback), tentative and duplicate addresses.
-func:families = int32(int64:file, int64:buf, Thread->:self) never fails {
+// Return zero if there are no others or the kernel does not say.
+func:families = int32(int64:file, int64:buf) never fails {
     int64[3]:request = [24i64 | (22i64 << 32i64) | (769i64 << 48i64),1i64,0i64];
     int32[3]:peer = [16i32,0i32,0i32];
     int64:n = sys(44i64,file,@request[0i64],24i64,0i64,@peer[0i64],12i64) ?| -1i64;
-    if (n < 0i64) { pass raw system_error(self); }
+    if (n < 0i64) { pass 0i32; }
     int32:mask = 0i32;
     wild uint8->:s = raw octets(buf);
     for (int64:batch in 0i64...256i64) {
         int64:wait = file | 4294967296i64;
         int64:ready = sys(7i64,@wait,1i64,1000i64) ?| -1i64;
-        if (ready < 0i64) { pass raw system_error(self); }
-        if (ready == 0i64) { pass AGAIN; }
+        if (ready < 0i64) { pass 0i32; }
+        if (ready == 0i64) { pass 0i32; }
         uint32:len = 12u32;
         n = sys(45i64,file,buf,32768i64,32i64,@peer[0i64],@len) ?| -1i64;
-        if (n < 0i64) { pass raw system_error(self); }
-        if (n > 32768i64 || peer[1i64] != 0i32) { pass AGAIN; }
+        if (n < 0i64) { pass 0i32; }
+        if (n > 32768i64 || peer[1i64] != 0i32) { pass 0i32; }
         int64:i = 0i64;
         while (i+16i64 <= n) unbounded {
             int64:size = ((#wild_ptr<uint32>(buf+i))[0i64]) => int64;
             int32:t = ((#wild_ptr<uint16>(buf+i))[2i64]) => int32;
-            if (size < 16i64 || size > n-i || (s[i+6i64] & 16u8) != 0u8) { pass AGAIN; }
+            if (size < 16i64 || size > n-i || (s[i+6i64] & 16u8) != 0u8) { pass 0i32; }
             if (t == 3i32) { pass mask; }
-            if (t == 2i32) { pass AGAIN; }
+            if (t == 2i32) { pass 0i32; }
             if (t == 20i32 && size >= 24i64 && s[i+19i64] != 254u8 && (s[i+18i64] & 72u8) == 0u8) {
                 if (s[i+16i64] == 2u8) { mask = mask | 1i32; }
                 if (s[i+16i64] == 10u8) { mask = mask | 2i32; }
@@ -239,7 +225,7 @@ func:families = int32(int64:file, int64:buf, Thread->:self) never fails {
             i = i + ((size+3i64) & -4i64);
         }
     }
-    pass AGAIN;
+    pass 0i32;
 };
 
 func:configured = int32(Heap->:h, Thread->:self) never fails {
@@ -247,9 +233,8 @@ func:configured = int32(Heap->:h, Thread->:self) never fails {
     if (p == 0i64) { pass NO_MEMORY_DB; }
     int64:file = sys(41i64,16i64,526339i64,0i64) ?| -1i64;
     int32:rc = 0i32;
-    if (file < 0i64) { rc = raw system_error(self); }
-    else {
-        rc = raw families(file,p,self);
+    if (file >= 0i64) {
+        rc = raw families(file,p);
         discard(sys(3i64,file) ?| -1i64);
     }
     drop dispose(h,p);
@@ -269,38 +254,67 @@ pub func:c_getaddrinfo = int32(int64:node, int64:service_name, wild Info->:hints
     if (node == 0i64 && service_name == 0i64) { pass NONAME; }
     if ((hint.flags & ~1087i32) != 0i32 || (node == 0i64 && (hint.flags & 2i32) != 0i32)) { pass -1i32; }
     if (hint.family != 0i32 && hint.family != 2i32 && hint.family != 10i32) { pass -6i32; }
-    if (hint.kind < 0i32 || hint.kind > 2i32) { pass -7i32; }
-    if (hint.protocol != 0i32) {
+    if (hint.kind < 0i32 || hint.kind > 6i32) { pass -7i32; }
+    bool:other = raw other_transport(@hint);
+    if (hint.protocol != 0i32 && !other) {
         int32:t = is (hint.protocol == 6i32) : 1i32 : 2i32;
-        if (hint.protocol != 6i32 && hint.protocol != 17i32) { pass -8i32; }
         if (hint.kind != 0i32 && hint.kind != t) { pass -7i32; }
         hint.kind = t;
+    }
+    if (hint.kind == 0i32 && other) {
+        // SCTP, UDP-Lite and DCCP have their own types. The rest need a raw socket.
+        hint.kind = 3i32;
+        if (hint.protocol == 132i32) { hint.kind = 1i32; }
+        if (hint.protocol == 136i32) { hint.kind = 2i32; }
+        if (hint.protocol == 33i32) { hint.kind = 6i32; }
     }
     int32:mask = 3i32;
     if (hint.family == 2i32) { mask = 1i32; }
     if (hint.family == 10i32 && ((hint.flags & 8i32) == 0i32 || node == 0i64)) { mask = 2i32; }
     if ((hint.flags & 32i32) != 0i32) {
+        // The flag only saves queries. Without any outside address, or an
+        // answer from the kernel, loopback and local names still have to work.
         int32:active = raw configured(h,self);
-        if (active < 0i32) { pass active; }
-        mask = mask & active;
+        if (active == NO_MEMORY_DB) { pass active; }
+        if (active != 0i32) { mask = mask & active; }
         if (mask == 0i32) { pass NONAME; }
     }
     Ports:ports = Ports{tcp:-1i32,udp:-1i32};
-    int32:rc = raw service(service_name,hint.kind,hint.flags,paths,@ports,h,self);
+    int32:rc = 0i32;
+    if (other) {
+        // Accept a numeric port. Raw sockets have none.
+        int64:port = 0i64;
+        if (service_name != 0i64) {
+            port = raw decimal(service_name,65535i64);
+            if (hint.kind == 3i32 || port < 0i64) { pass -8i32; }
+        }
+        ports.tcp = port =>! int32;
+    } else { rc = raw service(service_name,hint.kind,hint.flags,paths,@ports,h,self); }
     if (rc != 0i32) { pass rc; }
     Addresses:set = Addresses{base:work,count:0i64,mask:mask};
     int32:lookup_flags = is (hint.family == 10i32) : hint.flags : hint.flags & ~8i32;
     rc = raw forward(node,lookup_flags,paths,@set,h,self);
+    // Callers outside the GNU profile do not know EAI_NODATA.
+    if (rc == NODATA) { pass NONAME; }
     if (rc != 0i32) { pass rc; }
-    pass raw publish(@set,@hint,@ports,out,h,self);
+    pass raw publish(@set,@hint,@ports,node == 0i64 && (hint.flags & 1i32) != 0i32,out,h,self);
 };
 
 pub func:reverse_host = int32(int64:data, int32:family, int64:paths, int64:work,
                               Heap->:h, Thread->:self) never fails {
     Addresses:set = Addresses{base:work,count:0i64,mask:3i32};
-    int32:rc = raw host_file(paths,data,family,@set,h,self);
+    int32:f = family;
+    int64:p = data;
+    if (f == 10i32) {
+        // A mapped address uses the name of its IPv4 address.
+        wild uint8->:b = raw octets(p);
+        bool:mapped = b[10i64] == 255u8 && b[11i64] == 255u8;
+        for (int64:i in 0i64...10i64) { if (b[i] != 0u8) { mapped = false; } }
+        if (mapped) { f = 2i32; p = p+12i64; }
+    }
+    int32:rc = raw host_file(paths,p,f,@set,h,self);
     if (rc != 0i32 || set.count != 0i64) { pass rc; }
-    drop ptr_key(work+1792i64,data,family);
+    drop ptr_key(work+1792i64,p,f);
     pass raw resolve_dns(work+1792i64,true,true,false,paths,@set,h,self);
 };
 
@@ -308,22 +322,12 @@ func:reverse_text = int32(int64:data, int32:family, uint32:scope, int32:flags,
                           int64:paths, int64:work, Heap->:h, Thread->:self) never fails {
     int64:dst = work+1536i64;
     if ((flags & 1i32) == 0i32) {
-        int32:f = family;
-        int64:p = data;
-        if (f == 10i32) {
-            wild uint8->:b = raw octets(p);
-            bool:mapped = b[10i64] == 255u8 && b[11i64] == 255u8;
-            for (int64:i in 0i64...10i64) { if (b[i] != 0u8) { mapped = false; } }
-            if (mapped) { f = 2i32; p = p+12i64; }
-        }
-        int32:rc = raw reverse_host(p,f,paths,work,h,self);
+        int32:rc = raw reverse_host(data,family,paths,work,h,self);
         if (rc == 0i32) {
-            if ((flags & 4i32) != 0i32) {
-                wild uint8->:dot = raw c_strchr(raw octets(dst),46i32);
-                if (dot != NULL) { dot[0i64] = 0u8; }
-            }
+            if ((flags & 4i32) != 0i32) { pass raw shorten(dst,paths,h,self); }
             pass 0i32;
         }
+        if (rc == NODATA) { rc = NONAME; }
         if ((flags & 8i32) != 0i32 || rc == INTERRUPTED_DB || rc == NO_MEMORY_DB || rc == SYSTEM_DB) { pass rc; }
     }
     discard(raw c_inet_ntop(family,raw octets(data),raw octets(dst),64u32,self));
@@ -333,9 +337,10 @@ func:reverse_text = int32(int64:data, int32:family, uint32:scope, int32:flags,
         s[n] = 37u8;
         wild uint8->:a = raw octets(data);
         int64:name = -1i64;
-        if ((a[0i64] == 254u8 && (a[1i64] & 192u8) == 128u8) ||
-            (a[0i64] == 255u8 && (a[1i64] & 15u8) == 2u8)) {
-            name = raw interface(work,0i64,scope);
+        bool:named = (flags & 256i32) == 0i32;
+        if (named && ((a[0i64] == 254u8 && (a[1i64] & 192u8) == 128u8) ||
+            (a[0i64] == 255u8 && (a[1i64] & 15u8) == 2u8))) {
+            name = raw interface(work+2080i64,0i64,scope);
         }
         if (name < 0i64) { discard(raw digits10(dst+n+1i64,scope => int64)); }
         else { discard(raw c_strcpy(raw octets(dst+n+1i64),raw octets(name))); }
@@ -345,7 +350,7 @@ func:reverse_text = int32(int64:data, int32:family, uint32:scope, int32:flags,
 
 pub func:c_getnameinfo = int32(int64:sa, uint32:size, int64:host, uint32:hlen, int64:serv, uint32:slen,
                                 int32:flags, Heap->:h, Thread->:self, int64:paths, int64:work) never fails {
-    if ((flags & ~31i32) != 0i32) { pass -1i32; }
+    if ((flags & ~287i32) != 0i32) { pass -1i32; }
     if (size < 2u32 || sa == 0i64) { pass -6i32; }
     wild uint16->:words = #wild_ptr<uint16>(sa);
     int32:family = words[0i64] => int32;

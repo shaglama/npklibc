@@ -23,7 +23,7 @@ func:matches = bool(int64:p, string:literal) never fails {
 };
 
 // Accept ordinary IPv4 or IPv6 nameservers and an optional explicit
-// port in IPv4:port or [IPv6]:port form.
+// port in IPv4:port or [IPv6]:port form. IPv6 can name its zone.
 func:server = NIL(Config->:c, int64:p, Thread->:self) never fails {
     if (p == 0i64 || c.servers >= 3i64) { pass NIL; }
     wild uint8->:s = raw octets(p);
@@ -49,14 +49,26 @@ func:server = NIL(Config->:c, int64:p, Thread->:self) never fails {
         }
     }
     if (port < 1i64) { pass NIL; }
+    int64:at = 0i64;
+    while (s[start-p+at] != 0u8 && s[start-p+at] != 37u8) unbounded { at = at+1i64; }
+    int64:zone = 0i64;
+    bool:scoped = s[start-p+at] == 37u8;
+    if (scoped) {
+        s[start-p+at] = 0u8;
+        zone = raw zone_index(c.base+1920i64,start+at+1i64);
+        if (zone < 0i64) { pass NIL; }
+    }
     int64:slot = c.base+32i64*c.servers;
     drop clear8(slot,32i64);
     wild uint16->:a = #wild_ptr<uint16>(slot);
     if ((raw c_inet_pton(2i32,raw octets(start),raw octets(slot+4i64),self)) == 1i32) {
+        if (scoped) { pass NIL; }
         a[0i64] = 2u16;
     } else {
         if ((raw c_inet_pton(10i32,raw octets(start),raw octets(slot+8i64),self)) != 1i32) { pass NIL; }
         a[0i64] = 10u16;
+        wild uint32->:words = #wild_ptr<uint32>(slot);
+        words[6i64] = zone =>! uint32;
     }
     a[1i64] = raw c_htons(port =>! uint16);
     c.servers = c.servers+1i64;
@@ -127,40 +139,89 @@ func:configure = int32(Config->:c, int64:path, Heap->:h, Thread->:self) never fa
     pass 0i32;
 };
 
-func:ask = int32(Config->:c, int32:kind, Addresses->:set, Thread->:self) never fails {
-    Question:q = Question{name:c.base+2048i64,kind:kind,query:c.base+2560i64,
-                          size:0i64,reply:c.base+4096i64,scratch:c.base+3072i64};
-    discard(raw c_strcpy(raw octets(q.name),raw octets(c.base+1664i64)));
+func:question = Question(Config->:c, int64:slot, int32:kind) never fails {
+    int64:p = c.base+3072i64+slot*2560i64;
+    discard(raw c_strcpy(raw octets(p),raw octets(c.base+1664i64)));
+    pass Question{name:p,kind:kind,status:FOLLOW,failed:NONAME,query:p+264i64,size:0i64,file:-1i64,
+                  reply:c.base+8192i64,scratch:c.base+2048i64,
+                  set:Addresses{base:p+768i64,count:0i64,mask:3i32}};
+};
+
+// Ask for every record type in the mask at once: AAAA (2) and A (1), or
+// PTR (4). A server that fails, refuses or sends a malformed reply leaves
+// the question to the next one.
+func:ask = int32(Config->:c, int32:mask, Addresses->:set, Thread->:self) never fails {
+    if (mask == 0i32) { pass NONAME; }
+    int32:kind = is (mask == 4i32) : 12i32 : (is (mask == 1i32) : 1i32 : 28i32);
+    Question[2]:pair = [raw question(c,0i64,kind),raw question(c,1i64,1i32)];
+    int64:count = is (mask == 3i32) : 2i64 : 1i64;
+    Question[]:all = pair[0i64...count];
     for (int64:depth in 0i64...9i64) {
-        int32:rc = raw encode(@q);
-        if (rc != 0i32) { pass rc; }
-        for (int64:i in 0i64...(c.servers*c.attempts)) {
-            int64:addr = c.base+32i64*(i%c.servers);
-            rc = raw request(addr,c.timeout,c.tcp,@q,set,self);
-            if (rc != AGAIN) { break; }
+        int64:waiting = 0i64;
+        for (int64:i in 0i64...count) {
+            Question->:q = @all[i];
+            if (q.status != FOLLOW) { continue; }
+            q.status = WAITING;
+            q.failed = NONAME;
+            waiting = waiting+1i64;
+            if ((raw encode(q,depth == 0i64)) != 0i32) {
+                q.status = is (depth == 0i64) : NONAME : BAD_REPLY;
+                waiting = waiting-1i64;
+            }
         }
-        if (rc != FOLLOW) { pass rc; }
+        if (waiting == 0i64) { break; }
+        for (int64:i in 0i64...(c.servers*c.attempts)) {
+            int64:server = c.base+32i64*(i%c.servers);
+            int32:rc = raw request(all,server,c.timeout,c.tcp,self);
+            if (rc != 0i32) { pass rc; }
+            waiting = 0i64;
+            for (int64:j in 0i64...count) {
+                Question->:q = @all[j];
+                if (q.status == AGAIN || q.status == BAD_REPLY) {
+                    q.failed = raw graver(q.failed,q.status);
+                    q.status = WAITING;
+                    waiting = waiting+1i64;
+                }
+            }
+            if (waiting == 0i64) { break; }
+        }
+        for (int64:i in 0i64...count) {
+            Question->:q = @all[i];
+            if (q.status == WAITING) { q.status = q.failed; }
+        }
     }
-    pass BAD_REPLY;
+    // One usable answer is enough. IPv6 supplies the canonical name.
+    int32:failed = NONAME;
+    bool:found = false;
+    for (int64:i in 0i64...count) {
+        Question->:q = @all[i];
+        if (q.status != 0i32) {
+            failed = raw graver(failed,is (q.status == FOLLOW) : BAD_REPLY : q.status);
+            continue;
+        }
+        if (!found) { discard(raw c_strcpy(raw octets(set.base+1536i64),raw octets(q.set.base+1536i64))); }
+        found = true;
+        for (int64:j in 0i64...q.set.count) {
+            int64:p = q.set.base+j*32i64;
+            discard(raw add_address(set,(#wild_ptr<int32>(p))[0i64],p+8i64,0u32));
+        }
+    }
+    pass is (found) : 0i32 : failed;
 };
 
+// A mapped IPv4 address is only a fallback, so ask for it second.
 func:candidate = int32(Config->:c, bool:reverse, bool:mapped, Addresses->:set, Thread->:self) never fails {
-    if (reverse) { pass raw ask(c,12i32,set,self); }
-    int32:rc = NONAME;
-    if ((set.mask & 2i32) != 0i32) {
-        rc = raw ask(c,28i32,set,self);
-        if (rc == SYSTEM_DB || rc == INTERRUPTED_DB || rc == BAD_REPLY) { pass rc; }
-        if (mapped && rc == 0i32) { pass 0i32; }
-    }
-    if ((set.mask & 1i32) != 0i32) {
-        int32:v4 = raw ask(c,1i32,set,self);
-        if (v4 == INTERRUPTED_DB || v4 == SYSTEM_DB || v4 == BAD_REPLY) { pass v4; }
-        if (v4 == 0i32 || rc == 0i32) { pass 0i32; }
-        if (v4 != NONAME) { pass v4; }
-    }
-    pass rc;
+    if (reverse) { pass raw ask(c,4i32,set,self); }
+    if (!mapped) { pass raw ask(c,set.mask,set,self); }
+    int32:rc = raw ask(c,set.mask & 2i32,set,self);
+    if (rc == 0i32 || rc == SYSTEM_DB || rc == INTERRUPTED_DB || (set.mask & 1i32) == 0i32) { pass rc; }
+    int32:v4 = raw ask(c,1i32,set,self);
+    if (v4 == 0i32 || v4 == SYSTEM_DB || v4 == INTERRUPTED_DB) { pass v4; }
+    pass raw graver(rc,v4);
 };
 
+// A refused or malformed suffix does not hide a later candidate. Stop on
+// a temporary failure, which could otherwise select a different host.
 func:search = int32(Config->:c, int64:key, bool:absolute, bool:reverse, bool:mapped,
                     Addresses->:set, Thread->:self) never fails {
     int64:n = raw len8(key);
@@ -171,6 +232,7 @@ func:search = int32(Config->:c, int64:key, bool:absolute, bool:reverse, bool:map
     }
     int64:count = is (absolute) : 0i64 : c.suffixes;
     bool:first = dots >= c.ndots;
+    int32:failed = NONAME;
     for (int64:i in 0i64...(count+1i64)) {
         int64:idx = is (first) : i-1i64 : i;
         drop copy8(name,key,n+1i64);
@@ -183,20 +245,50 @@ func:search = int32(Config->:c, int64:key, bool:absolute, bool:reverse, bool:map
             drop copy8(name+n+1i64,suffix,m+1i64);
         }
         int32:rc = raw candidate(c,reverse,mapped,set,self);
-        if (rc != NONAME) { pass rc; }
+        if (rc != NONAME && rc != NODATA && rc != BAD_REPLY) { pass rc; }
+        failed = raw graver(failed,rc);
     }
-    pass NONAME;
+    pass failed;
 };
 
 pub func:resolve_dns = int32(int64:key, bool:absolute, bool:reverse, bool:mapped, int64:paths,
                              Addresses->:set, Heap->:h, Thread->:self) never fails {
     // Keep the largest legal TCP reply off the caller's stack. The first
-    // page holds the configuration, question and name expansion buffers.
-    int64:buf = raw c_malloc(69632i64,h,@self.code);
+    // two pages hold the configuration, both questions with their answers
+    // and the name expansion buffers.
+    int64:buf = raw c_malloc(73728i64,h,@self.code);
     if (buf == 0i64) { pass NO_MEMORY_DB; }
     Config:c = Config{base:buf,servers:0i64,suffixes:0i64,ndots:1i64,timeout:5000i64,attempts:2i64,tcp:false};
     int32:rc = raw configure(@c,paths+64i64,h,self);
     if (rc == 0i32) { rc = raw search(@c,key,absolute,reverse,mapped,set,self); }
+    drop dispose(h,buf);
+    pass rc;
+};
+
+func:cut = bool(int64:name, int64:domain) never fails {
+    int64:n = raw len8(domain);
+    int64:at = (raw len8(name))-n-1i64;
+    wild uint8->:s = raw octets(name);
+    if (n == 0i64 || at <= 0i64 || s[at] != 46u8 || !(raw same_name(name+at+1i64,domain))) { pass false; }
+    s[at] = 0u8;
+    pass true;
+};
+
+// Cut the local domain off a name. That is the first domain or search
+// suffix, or whatever follows the first dot of this host's own name.
+pub func:shorten = int32(int64:name, int64:paths, Heap->:h, Thread->:self) never fails {
+    int64:buf = raw c_malloc(2048i64,h,@self.code);
+    if (buf == 0i64) { pass NO_MEMORY_DB; }
+    Config:c = Config{base:buf,servers:0i64,suffixes:0i64,ndots:1i64,timeout:5000i64,attempts:2i64,tcp:false};
+    int32:rc = raw configure(@c,paths+64i64,h,self);
+    bool:done = rc != 0i32 || (c.suffixes != 0i64 && (raw cut(name,buf+128i64)));
+    if (!done && (sys(63i64,buf+1024i64) ?| -1i64) == 0i64) {
+        wild uint8->:dot = raw c_strchr(raw octets(buf+1089i64),46i32);
+        if (dot != NULL) {
+            dot[0i64] = 0u8;
+            discard(raw cut(name,buf+1090i64+(raw len8(buf+1089i64))));
+        }
+    }
     drop dispose(h,buf);
     pass rc;
 };

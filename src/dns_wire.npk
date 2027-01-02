@@ -10,8 +10,22 @@ pub fixed int32:IGNORE = 1i32;
 pub fixed int32:TRUNCATED = 2i32;
 pub fixed int32:FOLLOW = 3i32;
 
+pub fixed int32:WAITING = 4i32;
+
+// One question and its answer. The address set belongs to the question,
+// so the arrival order of A and AAAA replies cannot change the result.
 pub struct:Question = {
-    int64:name; int32:kind; int64:query; int64:size; int64:reply; int64:scratch;
+    int64:name; int32:kind; int32:status; int32:failed;
+    int64:query; int64:size; int64:file; int64:reply; int64:scratch;
+    Addresses:set;
+};
+
+// Keep the most useful failure of several servers, types or suffixes.
+pub func:graver = int32(int32:a, int32:b) never fails {
+    if (a == AGAIN || b == AGAIN) { pass AGAIN; }
+    if (a == BAD_REPLY || b == BAD_REPLY) { pass BAD_REPLY; }
+    if (a == NODATA || b == NODATA) { pass NODATA; }
+    pass NONAME;
 };
 
 pub func:word16 = int64(int64:p) never fails {
@@ -30,7 +44,20 @@ func:letter = bool(uint8:c) never fails {
          c == 45u8 || c == 95u8;
 };
 
-pub func:encode = int32(Question->:q) never fails {
+// Names given to the caller keep to the host name alphabet.
+func:host_name = bool(int64:p) never fails {
+    wild uint8->:s = raw octets(p);
+    int64:i = 0i64;
+    while (s[i] != 0u8) unbounded {
+        if (s[i] != 46u8 && !(raw letter(s[i]))) { pass false; }
+        i = i+1i64;
+    }
+    pass i != 0i64;
+};
+
+// The caller's own name is checked strictly. An alias target can hold any
+// byte except 1, which decode stores for a byte that text cannot express.
+pub func:encode = int32(Question->:q, bool:strict) never fails {
     wild uint8->:name = raw octets(q.name);
     wild uint8->:packet = raw octets(q.query);
     drop clear8(q.query,12i64);
@@ -46,7 +73,7 @@ pub func:encode = int32(Question->:q) never fails {
             if (c == 0u8) { break; }
             start = i+1i64;
         } else {
-            if (i >= 253i64 || !(raw letter(c))) { pass NONAME; }
+            if (i >= 253i64 || c == 1u8 || (strict && !(raw letter(c)))) { pass NONAME; }
             packet[13i64+i] = c;
         }
         i = i+1i64;
@@ -90,8 +117,7 @@ func:decode = int64(int64:msg, int64:n, int64:start, int64:out) never fails {
         if (used+k > 253i64) { pass -1i64; }
         for (int64:j in 0i64...k) {
             uint8:c = s[i+j];
-            if (!(raw letter(c))) { pass -1i64; }
-            dst[used+j] = c;
+            dst[used+j] = is (c == 0u8 || c == 46u8) : 1u8 : c;
         }
         used = used+k;
         i = i+k;
@@ -117,17 +143,35 @@ func:validate = bool(Question->:q, int64:n, int64:at, int64:count) never fails {
         if ((t == 1i64 && len != 4i64) || (t == 28i64 && len != 16i64)) { pass false; }
         i = i+len;
     }
-    pass i == n;
+    pass true;
+};
+
+// An SOA above the last alias proves that the name has no such record.
+func:denied = bool(Question->:q, int64:n, int64:at, int64:count, int64:name) never fails {
+    int64:i = at;
+    int64:size = raw len8(name);
+    for (int64:r in 0i64...count) {
+        i = raw decode(q.reply,n,i,q.scratch);
+        if (i < 0i64 || i+10i64 > n) { pass false; }
+        int64:k = raw len8(q.scratch);
+        if ((raw word16(q.reply+i)) == 6i64 && (raw word16(q.reply+i+2i64)) == 1i64 && k <= size &&
+            (raw same_name(q.scratch,name+size-k)) &&
+            (k == 0i64 || k == size || (raw octets(name))[size-k-1i64] == 46u8)) { pass true; }
+        i = i+10i64+(raw word16(q.reply+i+8i64));
+    }
+    pass false;
 };
 
 // Follow only names rooted at the exact question. A second pass handles
 // an address that appears before its CNAME, without trusting glue records.
-func:answers = int32(Question->:q, int64:n, int64:at, int64:count, Addresses->:set) never fails {
+// The question keeps its name unless another message has to follow it.
+func:answers = int32(Question->:q, int64:n, int64:at, int64:count, int64:authority) never fails {
     int64:msg = q.reply;
     int64:owner = q.scratch;
     int64:target = owner+256i64;
-    int64:canon = set.base+1536i64;
-    int64:initial = set.count;
+    int64:name = owner+512i64;
+    int64:canon = q.set.base+1536i64;
+    discard(raw c_strcpy(raw octets(name),raw octets(q.name)));
     for (int64:depth in 0i64...9i64) {
         int64:i = at;
         bool:alias = false;
@@ -139,11 +183,13 @@ func:answers = int32(Question->:q, int64:n, int64:at, int64:count, Addresses->:s
             int64:cls = raw word16(msg+i+2i64);
             int64:len = raw word16(msg+i+8i64);
             i = i+10i64;
-            if (cls == 1i64 && (raw same_name(owner,q.name))) {
+            if (cls == 1i64 && (raw same_name(owner,name))) {
                 if (t == 5i64) {
-                    if (alias || found || depth == 8i64) { set.count = initial; pass BAD_REPLY; }
-                    discard(raw decode(msg,n,i,target));
-                    if (raw same_name(target,q.name)) { pass BAD_REPLY; }
+                    if (found || depth == 8i64) { pass BAD_REPLY; }
+                    // Some servers repeat a CNAME. Only a different one conflicts.
+                    int64:to = is (alias) : owner+768i64 : target;
+                    discard(raw decode(msg,n,i,to));
+                    if ((raw same_name(to,name)) || !(raw same_name(to,target))) { pass BAD_REPLY; }
                     alias = true;
                 }
                 if (t == (q.kind => int64)) {
@@ -152,7 +198,7 @@ func:answers = int32(Question->:q, int64:n, int64:at, int64:count, Addresses->:s
                         if (!found) { discard(raw decode(msg,n,i,canon)); }
                     } else {
                         int32:family = is (t == 1i64) : 2i32 : 10i32;
-                        discard(raw add_address(set,family,msg+i,0u32));
+                        discard(raw add_address(@q.set,family,msg+i,0u32));
                     }
                     found = true;
                 }
@@ -160,18 +206,20 @@ func:answers = int32(Question->:q, int64:n, int64:at, int64:count, Addresses->:s
             i = i+len;
         }
         if (found) {
-            if (q.kind != 12i32 && initial == 0i64) {
-                discard(raw c_strcpy(raw octets(canon),raw octets(q.name)));
-            }
-            pass 0i32;
+            if (q.kind != 12i32) { discard(raw c_strcpy(raw octets(canon),raw octets(name))); }
+            pass is (raw host_name(canon)) : 0i32 : BAD_REPLY;
         }
-        if (!alias) { pass is (depth == 0i64) : NONAME : FOLLOW; }
-        discard(raw c_strcpy(raw octets(q.name),raw octets(target)));
+        if (!alias) {
+            if (depth == 0i64 || (raw denied(q,n,i,authority,name))) { pass NODATA; }
+            discard(raw c_strcpy(raw octets(q.name),raw octets(name)));
+            pass FOLLOW;
+        }
+        discard(raw c_strcpy(raw octets(name),raw octets(target)));
     }
     pass BAD_REPLY;
 };
 
-pub func:parse_reply = int32(Question->:q, int64:n, Addresses->:set) never fails {
+pub func:parse_reply = int32(Question->:q, int64:n) never fails {
     int64:msg = q.reply;
     if (n < 12i64 || (raw word16(msg)) != (raw word16(q.query))) { pass IGNORE; }
     int64:flags = raw word16(msg+2i64);
@@ -185,7 +233,9 @@ pub func:parse_reply = int32(Question->:q, int64:n, Addresses->:set) never fails
     if (status == 2i64) { pass AGAIN; }
     if (status != 0i64) { pass BAD_REPLY; }
     int64:count = raw word16(msg+6i64);
-    int64:total = count+(raw word16(msg+8i64))+(raw word16(msg+10i64));
+    int64:authority = raw word16(msg+8i64);
+    int64:total = count+authority+(raw word16(msg+10i64));
     if (!(raw validate(q,n,i+4i64,total))) { pass BAD_REPLY; }
-    pass raw answers(q,n,i+4i64,count,set);
+    q.set.count = 0i64;
+    pass raw answers(q,n,i+4i64,count,authority);
 };

@@ -74,12 +74,13 @@ pub func:c_gethostbyaddr = int64(int64:key, uint32:n, int32:family, Heap->:h, Th
 
 func:lookup = int64(int64:key, int32:port, int64:proto, Heap->:h, Thread->:self,
                      int64:paths, int64:out) never fails {
-    int32:kind = raw protocol(proto);
-    if (kind < 0i32) { pass 0i64; }
+    int64:buf = raw snapshot(paths+32i64,h,self);
+    if (buf <= 0i64) { pass 0i64; }
+    int64:cursor = buf;
     Ports:ports = Ports{tcp:-1i32,udp:-1i32};
-    int32:rc = raw service_file(paths+32i64,key,port,kind,@ports,out,h,self);
-    if (rc != 0i32 || (ports.tcp < 0i32 && ports.udp < 0i32)) { pass 0i64; }
-    pass out;
+    bool:found = raw service_scan(@cursor,key,port,0i32,proto,@ports,out);
+    drop dispose(h,buf);
+    pass is (found) : out : 0i64;
 };
 
 pub func:c_getservbyname = int64(int64:key, int64:proto, Heap->:h, Thread->:self,
@@ -249,6 +250,8 @@ func:fill_net = int64(int64:out, int64:name, uint32:net, int64:rest) never fails
     pass out;
 };
 
+// The number is the value of inet_network, as in BSD: "10" stays 10 and
+// does not become 10.0.0.0.
 func:net_next = int64(int64->:cursor, int64:key, bool:match_addr, uint32:want_net, int64:out) never fails {
     while (true) unbounded {
         int64:row = raw line(cursor);
@@ -287,7 +290,7 @@ pub func:c_getnetbyname = int64(int64:key, Heap->:h, Thread->:self, int64:path, 
 };
 
 pub func:c_getnetbyaddr = int64(uint32:net, int32:type, Heap->:h, Thread->:self, int64:path, int64:out) never fails {
-    if (type != 2i32) { pass 0i64; }
+    if (type != 2i32 && type != 0i32) { pass 0i64; }
     int64:buf = raw snapshot(path, h, self);
     if (buf <= 0i64) { pass 0i64; }
     int64:cur = buf;

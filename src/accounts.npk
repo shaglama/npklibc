@@ -162,7 +162,7 @@ func:find = int32(bool:groups, int64:key, int64:id, int64:out, int64:buf, int64:
                   Heap->:h, Thread->:self, int64:path) never fails {
     (<-answer) = 0i64;
     int32:saved = self.code;
-    int64:data = raw read_snapshot(path,false,h,self);
+    int64:data = raw read_snapshot(path,false,4194304i64,h,self);
     int32:rc = self.code;
     self.code = saved;
     if (data < 0i64) { pass rc; }
@@ -184,7 +184,7 @@ func:advance = int32(bool:groups, int64:out, int64:buf, int64:cap, int64->:answe
     (<-answer) = 0i64;
     if (db.data == 0i64) {
         int32:saved = self.code;
-        int64:data = raw read_snapshot(path,false,h,self);
+        int64:data = raw read_snapshot(path,false,4194304i64,h,self);
         int32:rc = self.code;
         self.code = saved;
         if (data < 0i64) { pass rc; }
@@ -336,7 +336,7 @@ pub func:c_fgetgrent = int64(wild Stream->:f, StreamList->:list, Heap->:h, Error
 // Keep file order in a dense vector and detect duplicate IDs separately.
 func:groups_for = int64(int64:key, uint32:primary, int64->:count, Heap->:h,
                         Thread->:self, int64:path) never fails {
-    int64:data = raw read_snapshot(path,false,h,self);
+    int64:data = raw read_snapshot(path,false,4194304i64,h,self);
     if (data < 0i64) { pass 0i64; }
     int64:slots = 8i64;
     int64:n = raw len8(data);
