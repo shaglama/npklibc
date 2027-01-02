@@ -464,15 +464,16 @@ int main(void) {
     free_guard_buf(ga);
     free_guard_buf(gb);
 
-    /* Single-threaded allocator coalescing + in-place realloc BEFORE any thread starts */
+    /* Single-threaded coalescing above the cached sizes, and in-place realloc,
+       BEFORE any thread starts */
     {
-        unsigned char *a = malloc(48);
-        unsigned char *b = malloc(256);
-        unsigned char *c = malloc(48);
+        unsigned char *a = malloc(300);
+        unsigned char *b = malloc(500);
+        unsigned char *c = malloc(300);
         CHECK(a && b && c, "st allocs", 0, 0);
         for (size_t i = 0; i < 48; ++i) a[i] = (unsigned char)(i + 1);
         free(b);
-        unsigned char *grown = realloc(a, 240);
+        unsigned char *grown = realloc(a, 700);
 #ifdef CHECK_NPK
         CHECK(grown == a, "st in-place realloc right-merge", (uintptr_t)grown, (uintptr_t)a);
 #else
@@ -483,10 +484,10 @@ int main(void) {
         free(c);
 
         /* Single-threaded immediate coalescing check */
-        void *f1 = malloc(42), *f2 = malloc(42), *f3 = malloc(42);
+        void *f1 = malloc(400), *f2 = malloc(400), *f3 = malloc(400);
         free(f1);
         free(f2);
-        void *merged = malloc(120);
+        void *merged = malloc(820);
 #ifdef CHECK_NPK
         CHECK(merged == f1, "st immediate coalesce", (uintptr_t)merged, (uintptr_t)f1);
 #else

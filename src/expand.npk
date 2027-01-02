@@ -94,7 +94,7 @@ func:expand_tilde = int64(wild uint8->:pat, int32:flags, wild int64->:env, int64
                           int64:pwpath, Heap->:h, wild Thread->:self, Errors->:err, int32->:fail_rc) never fails {
     (<-fail_rc) = 0i32;
     if ((flags & 20480i32) == 0i32 || pat[0i64] != 126u8 || env == NULL || self == NULL) {
-        int64:dup = raw c_strdup(pat, h, @err.code);
+        int64:dup = raw save_text(pat, h, @err.code);
         if (dup == 0i64) { (<-fail_rc) = 1i32; }
         pass dup;
     }
@@ -117,7 +117,7 @@ func:expand_tilde = int64(wild uint8->:pat, int32:flags, wild int64->:env, int64
             }
         }
     } else {
-        int64:uname = raw c_strndup(@pat[1i64], (end_user - 1i64) =>! uint64, h, @err.code);
+        int64:uname = raw save_part(@pat[1i64], (end_user - 1i64) =>! uint64, h, @err.code);
         if (uname == 0i64) { (<-fail_rc) = 1i32; pass 0i64; }
         area = raw c_malloc(4144i64, h, @err.code);
         if (area == 0i64) { drop dispose(h, uname); (<-fail_rc) = 1i32; pass 0i64; }
@@ -132,7 +132,7 @@ func:expand_tilde = int64(wild uint8->:pat, int32:flags, wild int64->:env, int64
     if (home == 0i64) {
         if (area != 0i64) { drop dispose(h, area); }
         if ((flags & 16384i32) != 0i32) { (<-fail_rc) = 3i32; pass 0i64; }
-        int64:dup = raw c_strdup(pat, h, @err.code);
+        int64:dup = raw save_text(pat, h, @err.code);
         if (dup == 0i64) { (<-fail_rc) = 1i32; }
         pass dup;
     }
@@ -173,8 +173,8 @@ func:begin = int32(Cursor->:s, wild uint8->:pat, int32:flags, Paths->:out,
     out.flags = eff;
     while (ep[s.i] == 47u8) unbounded { s.i = s.i + 1i64; }
     if (ep[s.i] == 0u8) {
-        if (s.i != 0i64 && !(raw push_path(out, raw c_strdup(ep, h, @err.code), h, err))) { pass 1i32; }
-    } else if (!(raw push_path(@s.cur, raw c_strndup(ep, s.i =>! uint64, h, @err.code), h, err))) { pass 1i32; }
+        if (s.i != 0i64 && !(raw push_path(out, raw save_text(ep, h, @err.code), h, err))) { pass 1i32; }
+    } else if (!(raw push_path(@s.cur, raw save_part(ep, s.i =>! uint64, h, @err.code), h, err))) { pass 1i32; }
     pass 0i32;
 };
 
@@ -465,7 +465,7 @@ pub func:c_glob_step = int32(Cursor->:s, wild uint8->:pat, int32:flags, Paths->:
             if (pat_copy != 0i64) { drop dispose(h, pat_copy); }
             pass 3i32;
         }
-        int64:fallback = raw c_strdup(pat, h, @err.code);
+        int64:fallback = raw save_text(pat, h, @err.code);
         if (pat_copy != 0i64) { drop dispose(h, pat_copy); }
         if (!(raw push_path(out, fallback, h, err))) { pass 1i32; }
     } else if (pat_copy != 0i64) { drop dispose(h, pat_copy); }

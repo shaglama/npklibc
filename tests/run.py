@@ -35,6 +35,7 @@ import message_checks
 import resolver_checks
 import names_checks
 import rule_checks
+import header_checks
 import sqlite_checks
 from cc import compile_c, LOCAL, WARNINGS
 
@@ -612,6 +613,11 @@ def shell(root):
     shell_checks.exercise(root, executable)
 
 
+def headers(root):
+    if root.name == "O0":
+        header_checks.exercise(root)
+
+
 def rules(root):
     rule_checks.exercise(root)
 
@@ -669,6 +675,6 @@ def feasibility(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, rules, perf_guards, release, feasibility, profiles, shell, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, pie, differential, sqlite, resolver, names, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, headers, rules, perf_guards, release, feasibility, profiles, shell, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, pie, differential, sqlite, resolver, names, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

@@ -49,22 +49,30 @@ pub func:parse_integer = uint64(int64:input, int64:dest, int32:radix, bool:signe
         } else if (base == 0u64) { base = 8u64; }
     }
     if (base == 0u64) { base = 10u64; }
-    uint64:limit_value = ~0u64;
-    if (signed_mode) {
-        limit_value = (1u64 << 63u64);
-        if (!minus) { limit_value = limit_value - 1u64; }
-    }
-    uint64:cut = limit_value / base;
-    uint64:last = limit_value % base;
     uint64:value = 0u64;
-    bool:overflow = false;
     int64:first = i;
-    while (true) unbounded {
-        uint64:d = raw digit((raw element(input,i,wide)));
-        if (d >= base) { break; }
-        if (value > cut || (value == cut && d > last)) { overflow = true; }
-        if (!overflow) { value = value * base + d; }
+    uint64:d = raw digit((raw element(input,i,wide)));
+    // Below 2^57 one more digit in any base stays below 2^63.
+    while (d < base && value < 144115188075855872u64) unbounded {
+        value = value * base + d;
         i = i + 1i64;
+        d = raw digit((raw element(input,i,wide)));
+    }
+    bool:overflow = false;
+    uint64:limit_value = ~0u64;
+    if (d < base) {
+        if (signed_mode) {
+            limit_value = (1u64 << 63u64);
+            if (!minus) { limit_value = limit_value - 1u64; }
+        }
+        uint64:cut = limit_value / base;
+        uint64:last = limit_value % base;
+        while (d < base) unbounded {
+            if (value > cut || (value == cut && d > last)) { overflow = true; }
+            if (!overflow) { value = value * base + d; }
+            i = i + 1i64;
+            d = raw digit((raw element(input,i,wide)));
+        }
     }
     drop stop_at(dest, is (first == i) : input : input + i * (is (wide) : 4i64 : 1i64));
     if (overflow) {

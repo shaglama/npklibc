@@ -98,7 +98,7 @@ func:enqueue = int32(wild Actions->:a, int32:file, int32:source, wild uint8->:pa
     wild Action->:node = #wild_ptr<Action>(p);
     node.path = 0i64;
     if (path != NULL) {
-        node.path = raw c_strdup(path, h, @why);
+        node.path = raw save_text(path, h, @why);
         if (node.path == 0i64) { drop dispose(h, p); pass why; }
     }
     node.file = file => int64;

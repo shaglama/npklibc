@@ -187,7 +187,7 @@ SIGNATURES = {
         "clearenv": "i32:environ envstate heap",
     },
     "text": {
-        "strdup": "addr ptr:heap errno", "strndup": "addr ptr i64:heap errno",
+        "strdup": "addr addr:heap tcache errno", "strndup": "addr addr i64:heap tcache errno",
         "strcat": "ptr ptr ptr", "strncat": "ptr ptr ptr i64",
         "strspn": "i64 ptr ptr", "strcspn": "i64 ptr ptr", "strpbrk": "ptr ptr ptr",
         "strtok": "addr addr ptr:token", "strtok_r": "addr addr ptr ptr",

@@ -1,5 +1,6 @@
 // Shared heap with O(1) segregated-bin bitmask, single-threaded lock elision,
-// bounded lock-free per-thread tcache in multi-threaded mode, and in-place realloc.
+// a bounded lock-free cache per thread and in-place realloc. A program with one
+// thread caches only blocks up to 256 bytes, so larger ones merge at once.
 // All addresses are LP64 user addresses. The only source of new storage is mmap.
 mod:heap;
 use "./thread_lock.npk".*;
@@ -31,7 +32,7 @@ struct:Block = {
 struct:Links = { int64:left; int64:right; };
 
 // Bounded per-thread freelist cache (288 bytes), allocated by the thread's
-// first multi-threaded request and drained on thread exit or before fork().
+// first small request and drained on thread exit or before fork().
 struct:TCache = {
     int64[24]:heads;
     int32[24]:counts;
@@ -41,6 +42,8 @@ fixed int64:HEADER = 32i64;
 fixed int64:MINIMUM = 48i64;
 fixed int64:ARENA = 262144i64;
 fixed int64:SMALL = 65536i64;
+fixed int64:EXACT = 16i64; // cache classes in steps of 16 bytes
+fixed int64:MOST_EXACT = 288i64;
 fixed int64:PAGE = 4096i64;
 fixed int64:KEEP = 1048576i64; // largest freed mapping kept for reuse
 fixed int64:LIMIT = 140737488355328i64; // checked slice ceiling
@@ -415,10 +418,10 @@ func:allocate_tc = int64(Heap->:h, int64:size, int64->:tc_slot) never fails {
     int64:n = is (size == 0i64) : 1i64 : size;
     if (n > SMALL) { pass raw allocate_mmap(h, size, n, 16i64); }
     int64:need = (n + HEADER + 15i64) & (~15i64);
-    if (!(raw is_threaded(h))) {
+    int64:k = raw tc_class(need);
+    if ((k < 0i64 || k >= EXACT) && !(raw is_threaded(h))) {
         pass raw small_block(h, size, need);
     }
-    int64:k = raw tc_class(need);
     if (k >= 0i64) {
         int64:tc_addr = <-tc_slot;
         if (tc_addr != 0i64) {
@@ -563,9 +566,9 @@ func:cache_or_release = NIL(Heap->:h, int64:data, int64->:tc_slot) never fails {
 
 func:dispose_tc = NIL(Heap->:h, int64:data, int64->:tc_slot) never fails {
     if (data == 0i64) { pass NIL; }
-    if (!(raw is_threaded(h))) {
-        wild Block->:b = raw block(data - HEADER);
-        if (b.span <= 0i64 || b.used < 0i64) { !!! HeapBadRequest; }
+    wild Block->:b = raw block(data - HEADER);
+    if (b.span > MOST_EXACT && !(raw is_threaded(h))) {
+        if (b.used < 0i64) { !!! HeapBadRequest; }
         if (b.prev < 0i64) { drop release_mapping(h, data - HEADER); }
         else { drop release_block(h, data); }
         pass NIL;
