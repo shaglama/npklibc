@@ -113,7 +113,7 @@ pthread_attr_getstacksize pthread_attr_setstacksize pthread_attr_getguardsize pt
 pthread_attr_getscope pthread_attr_setscope pthread_attr_getdetachstate pthread_attr_setdetachstate
 pthread_attr_getinheritsched pthread_attr_setinheritsched pthread_attr_getschedparam pthread_attr_setschedparam
 pthread_attr_getschedpolicy pthread_attr_setschedpolicy
-__npk_launch __npk_start __npk_end
+__npk_launch __npk_start __npk_end __npk_vfork __npk_vfork_child
 __stack_chk_fail __stack_chk_fail_local __cxa_thread_atexit __cxa_thread_atexit_impl
 dlopen dlsym dlclose dlerror __npk_dl_pin
 __tls_get_addr __npk_lifecycle __npk_tls_init __npk_tls_create __npk_tls_release __npk_tls_dtors
@@ -247,7 +247,7 @@ def artifacts(root):
         if unit in ("core", "io", "net"):
             allowed.add("pthread_testcancel")
         if unit == "core":
-            allowed.update(["__npk_mb_cur_max", "pthread_exit"])
+            allowed.update(["__npk_mb_cur_max", "pthread_exit", "__npk_vfork"])
         if unit == "advanced":
             allowed.update(name+s for name in ("hypot","atan2") for s in ("f","","l"))
         if unit == "io":
@@ -257,7 +257,7 @@ def artifacts(root):
         if unit == "pthreads":
             allowed.update(["environ", "__npk_launch", "__npk_end", "exit", "__npk_fork_snapshot", "__npk_tcache_flush"])
         if unit == "thread_entry":
-            allowed.add("__npk_start")
+            allowed.update(["__npk_start", "__npk_vfork_child"])
         if unit == "finish":
             allowed.update(["__npk_dl_pin", "_Exit", "fflush", "__npk_tls_dtors", "__npk_fini"])
         require(set(refs) <= allowed, f"{unit} unexpected calls {refs}")

@@ -1,8 +1,8 @@
 ; Linux x86-64 clone and the last instructions on a detached stack.
 bits 64
 default rel
-global __npk_launch:function, __npk_end:function
-extern __npk_start
+global __npk_launch:function, __npk_end:function, __npk_vfork:function
+extern __npk_start, __npk_vfork_child
 
 section .text.__npk_launch progbits alloc exec nowrite
 ; (thread pointer, function, argument, returns int). The child inherits the caller's
@@ -34,6 +34,27 @@ __npk_launch:
     ud2
 .parent:
     ret
+
+section .text.__npk_vfork progbits alloc exec nowrite
+; (launch.Launch) returns the child's process ID or a negative error number.
+; The child runs on its own stack and never comes back here.
+__npk_vfork:
+    mov r9, rdi
+    mov rdi, [r9]               ; flags
+    mov rsi, [r9 + 8]           ; stack
+    mov r8, [r9 + 16]           ; CLONE_SETTLS
+    xor edx, edx
+    xor r10d, r10d
+    mov eax, 56
+    syscall
+    test rax, rax
+    jz .child
+    ret
+.child:
+    xor ebp, ebp
+    mov rdi, r9
+    call __npk_vfork_child
+    ud2
 
 section .text.__npk_end progbits alloc exec nowrite
 ; With signals blocked and clear_child_tid disarmed, a detached thread

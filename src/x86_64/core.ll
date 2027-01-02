@@ -152,6 +152,68 @@ define i32 @getopt_long_only(i32 %argc, ptr %argv, ptr %spec, ptr %longopts, ptr
   ret i32 %rc
 }
 
+; Each launch is prepared and finished in Nitpick. __npk_vfork runs the child
+; in between and returns once it has left the shared memory.
+declare i64 @__npk_vfork(ptr)
+
+define internal i32 @run_spawn(ptr %pid, ptr %path, ptr %actions, ptr %attr, ptr %argv, ptr %env, i32 %find) "split-stack" {
+entry:
+  %code = alloca i32, align 4
+  store i32 0, ptr %code
+  %request = call ptr @__npk_spawn_begin(ptr %path, ptr %actions, ptr %attr, ptr %argv, ptr %env, i32 %find, ptr %code)
+  %failed = icmp eq ptr %request, null
+  br i1 %failed, label %early, label %run
+early:
+  %why = load i32, ptr %code
+  ret i32 %why
+run:
+  %child = call i64 @__npk_vfork(ptr %request)
+  %rc = call i32 @__npk_spawn_end(ptr %request, i64 %child, ptr %pid)
+  ret i32 %rc
+}
+
+define i32 @posix_spawn(ptr %pid, ptr %path, ptr %actions, ptr %attr, ptr %argv, ptr %env) "split-stack" {
+  %rc = tail call i32 @run_spawn(ptr %pid, ptr %path, ptr %actions, ptr %attr, ptr %argv, ptr %env, i32 0)
+  ret i32 %rc
+}
+
+define i32 @posix_spawnp(ptr %pid, ptr %file, ptr %actions, ptr %attr, ptr %argv, ptr %env) "split-stack" {
+  %rc = tail call i32 @run_spawn(ptr %pid, ptr %file, ptr %actions, ptr %attr, ptr %argv, ptr %env, i32 1)
+  ret i32 %rc
+}
+
+define ptr @popen(ptr %command, ptr %mode) "split-stack" {
+entry:
+  %request = call ptr @__npk_popen_begin(ptr %command, ptr %mode)
+  %failed = icmp eq ptr %request, null
+  br i1 %failed, label %early, label %run
+early:
+  ret ptr null
+run:
+  %child = call i64 @__npk_vfork(ptr %request)
+  %file = call ptr @__npk_popen_end(ptr %request, i64 %child)
+  ret ptr %file
+}
+
+; A cancellation point on entry and after the shell has been collected.
+define i32 @system(ptr %command) "split-stack" {
+entry:
+  %code = alloca i32, align 4
+  store i32 0, ptr %code
+  call void @pthread_testcancel()
+  %request = call ptr @__npk_system_begin(ptr %command, ptr %code)
+  %failed = icmp eq ptr %request, null
+  br i1 %failed, label %early, label %run
+early:
+  %probe = load i32, ptr %code
+  ret i32 %probe
+run:
+  %child = call i64 @__npk_vfork(ptr %request)
+  %rc = call i32 @__npk_system_end(ptr %request, i64 %child)
+  call void @pthread_testcancel()
+  ret i32 %rc
+}
+
 ; C23 7.24.1.3 floating-point to string conversions reuse the checked formatter.
 define i32 @strfromf(ptr %s, i64 %n, ptr %fmt, float %fp) "split-stack" {
   %slot = alloca double, align 8

@@ -2359,6 +2359,8 @@
     "__npk_rounds": "Active x87/SSE rounding mode query backing FLT_ROUNDS",
     "__npk_shared": "Runtime flag indicating multi-threaded shared library state",
     "__npk_start": "Worker thread entry trampoline",
+    "__npk_vfork": "Child start on a separate stack for posix_spawn, system and popen",
+    "__npk_vfork_child": "Child body that runs the launch actions and execs",
     "__npk_tls_create": "Per-thread TLS block allocator",
     "__npk_tls_dtors": "Per-thread TLS destructor drainer",
     "__npk_tls_init": "Main-thread TLS image initializer",

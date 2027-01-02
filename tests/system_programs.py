@@ -29,12 +29,13 @@ def services(root, suite=False):
     compile_c("tests/clock_fallback.c", fallback, "npklibc", "O2" if suite else root.name,
               "npkcee" if suite else "gcc")
     check(fallback)
-    for name in ("paths", "calendar", "signals", "process", "resources", "literals"):
+    for name in ("paths", "calendar", "signals", "process", "resources", "literals", "launch"):
         reference = None
         for lib in (("glibc", "npklibc") if suite else ("glibc", "musl", "npklibc")):
             cc = "npkcee" if suite and lib == "npklibc" else "gcc"
             path = root / (name + "-" + (cc if suite else lib))
-            compile_c(f"tests/{name}.c", path, lib, "O2" if suite else root.name, cc)
+            compile_c(f"tests/{name}.c", path, lib, "O2" if suite else root.name, cc,
+                      flags=["-DNPK"] if lib == "npklibc" else [])
             with tempfile.TemporaryDirectory(dir=root) as d:
                 if name == "resources":
                     master, slave = pty.openpty()

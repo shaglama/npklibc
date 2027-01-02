@@ -479,7 +479,9 @@ SIGNATURES = {
     },
     "stdio": {
         "flockfile": "void ptr:current __npk_shared", "ftrylockfile": "i32 ptr:current __npk_shared", "funlockfile": "void ptr:current __npk_shared",
-        "popen": "addr addr ptr:streams environ &shell heap errno", "pclose": "i32 addr:streams heap errno current __npk_shared",
+        "__npk_popen_begin": "addr addr ptr:streams environ &shell heap shells __npk_shared errno",
+        "__npk_popen_end": "addr addr i64:streams heap __npk_shared errno",
+        "pclose": "i32 addr:streams heap errno current __npk_shared",
         "fopen": "addr addr ptr:streams heap errno", "fdopen": "addr i32 ptr:streams heap errno",
         "freopen": "addr addr ptr addr:streams heap errno current __npk_shared", "fileno": "i32 ptr:errno",
         "fclose": "i32 addr:streams heap errno current __npk_shared", "fflush": "i32 addr:streams errno current __npk_shared",
@@ -574,16 +576,18 @@ SIGNATURES = {
     },
     "execute": {
         "execv": "i32 addr addr:environ errno",
-        "execvp": "i32 addr addr:environ &shell heap errno",
-        "execvpe": "i32 addr addr addr:environ &shell heap errno",
-        "vexecl": "i32 addr addr ptr:environ &shell heap errno",
-        "vexeclp": "i32 addr addr ptr:environ &shell heap errno",
-        "vexecle": "i32 addr addr ptr:environ &shell heap errno",
-        "system": "i32 addr:&shell environ shells __npk_shared errno",
+        "execvp": "i32 addr addr:environ &shell errno",
+        "execvpe": "i32 addr addr addr:environ &shell errno",
+        "vexecl": "i32 addr addr ptr:environ work errno",
+        "vexeclp": "i32 addr addr ptr:environ &shell work errno",
+        "vexecle": "i32 addr addr ptr:environ work errno",
+        "__npk_system_begin": "addr addr ptr:&shell environ shells __npk_shared errno",
+        "__npk_system_end": "i32 addr i64:shells __npk_shared errno",
     },
     "spawn": {
-        "posix_spawn": "i32 ptr addr ptr ptr addr addr:environ &shell heap errno",
-        "posix_spawnp": "i32 ptr addr ptr ptr addr addr:environ &shell heap errno",
+        "__npk_spawn_begin": "addr addr addr addr addr addr i32 ptr:environ &shell shells __npk_shared errno",
+        "__npk_spawn_end": "i32 addr i64 ptr:__npk_shared errno",
+        "__npk_vfork_child": "i32 addr:shells npk_handlers errno",
         "posix_spawn_file_actions_init": "i32 ptr",
         "posix_spawn_file_actions_destroy": "i32 ptr:heap",
         "posix_spawn_file_actions_addclose": "i32 ptr i32:heap",
@@ -839,16 +843,17 @@ def wrapper(unit, module, name, sig, ir, explicit_locale=False, predicate=None, 
                 "__npk_find_step", "__npk_glob_step", "__npk_scandir_step", "__npk_nftw_step",
                 "__npk_lsearch_step", "__npk_tree_step", "__npk_twalk_step", "__npk_tdestroy_step",
                 "__npk_vstrfmon", "__npk_vstrfmon_l",
-                "__npk_getopt_long", "__npk_step48", "__npk_identity", "__npk_initial_groups", "__npk_resolve_clock", "__npk_clock_syscall", "__npk_strfrom"}
+                "__npk_spawn_begin", "__npk_spawn_end", "__npk_popen_begin", "__npk_popen_end", "__npk_system_begin", "__npk_system_end",
+                "__npk_getopt_long", "__npk_step48", "__npk_identity", "__npk_initial_groups", "__npk_resolve_clock", "__npk_clock_syscall", "__npk_gettimeofday", "__npk_strfrom"}
     private_ipc = module in {"async_io", "ipc", "timers"} and name.startswith("__npk_")
     scope = "internal " if name.startswith("vexec") or name in internal or private_ipc or module == "stdbit" else ""
-    if name in ("__npk_dl_pin", "__npk_tcache_flush"):
+    if name in ("__npk_dl_pin", "__npk_tcache_flush", "__npk_vfork_child"):
         scope = "hidden "
     # Specialize shared rounding and inline the completed-once check
     # at the C callback boundary, retaining the Nitpick checks.
     inline = " alwaysinline" if name in ("__npk_once_done", "__npk_whole", "__npk_quick", "__npk_ordinary", "__npk_fast_plane") or module == "stdbit" else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid{inline} {{')
-    if name in ("close", "posix_close", "mq_close", "system", "getaddrinfo", "getnameinfo"):
+    if name in ("close", "posix_close", "mq_close", "getaddrinfo", "getnameinfo"):
         print("  call void @pthread_testcancel()")
     values = []
     for j, t in enumerate(args):
@@ -884,7 +889,7 @@ pinned{index}:""")
             print("  %encoding = call i64 @__npk_mb_cur_max()")
             values.append("i64 %encoding")
         elif arg == "work":
-            size = {"async_io": 16, "ipc": 544, "render": 18432, "syslog": 18432, "monetary": 18432, "resolver": 3584, "legacy_db": 3584}.get(module, 12288)
+            size = {"async_io": 16, "execute": 1024, "ipc": 544, "render": 18432, "syslog": 18432, "monetary": 18432, "resolver": 3584, "legacy_db": 3584}.get(module, 12288)
             print(f"  %work = alloca [{size} x i8], align 16")
             print("  %addr = ptrtoint ptr %work to i64")
             values.append("i64 %addr")
@@ -1207,7 +1212,8 @@ def emit(unit, ir):
             "resolver.Info": "i32, i32, i32, i32, i32, i64, i64, i64",
             "spawn.Attributes": "i32, i32, i64, i64, i32, i32",
             "spawn.Actions": "i64, i64, i64",
-            "spawn.Action": "i64, i64, i64, i64, i32, i32",
+            "spawn.Action": "i64, i64, i32, i32, i32, i32, i32",
+            "launch.Launch": ", ".join(["i64"] * 17) + ", [5 x i64], i32, i32",
             "expand.Paths": "i64, i64, i64, i32, i32, i64, i64, i64, i64, i64",
             "expand.Cursor": 'i64, ' * 16 + '%"npk.expand.Paths", %"npk.expand.Paths", [18 x i64]',
         }.items():
@@ -1292,10 +1298,10 @@ def emit(unit, ir):
         print("@npk_handlers = external global [65 x ptr]")
         print("declare void @npk_deliver()")
         print("declare void @npk_restore()")
-        if '%"npk.execute.ShellState" = type { i64, [4 x i64], [4 x i64] }' not in ir:
+        if '%"npk.execute.ShellState" = type { i64, i64, [4 x i64], [4 x i64] }' not in ir:
             sys.exit("unexpected system signal layout")
-        print("@shells = internal global [9 x i64] zeroinitializer")
-        print(r'@shell = internal constant [30 x i8] c"/bin/sh\00-c\00PATH\00/bin:/usr/bin\00"')
+        print("@shells = internal global [10 x i64] zeroinitializer")
+        print(r'@shell = internal constant [33 x i8] c"/bin/sh\00-c\00PATH\00/bin:/usr/bin\00--\00"')
         standard_streams(ir)
         error_table()
         signal_table()
