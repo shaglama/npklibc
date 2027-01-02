@@ -364,28 +364,44 @@ if [[ $partial == 1 ]]; then
     exec "${link[@]}" "${user_args[@]}"
 fi
 
+# The compiler calls its own support archive, libgcc, for operations such as
+# 128-bit division or complex multiplication. It belongs to the compiler and
+# needs no system library. The C library comes first and can satisfy it.
+support=()
+if [[ $npkcee == 0 ]]; then
+    libgcc="$("$cc" -print-libgcc-file-name 2>/dev/null)" || libgcc=""
+    [[ ! -f "$libgcc" ]] || support=("$libgcc")
+fi
+with_support() {
+    archives=("${language_reset[@]}" "$1")
+    [[ ${#support[@]} == 0 ]] || archives+=("${support[@]}" "$1")
+}
+
 # A path may contain a comma, which -Wl would split.
 link+=(-L"$LIBDIR")
 if [[ $build_shared == 1 ]]; then
-    libc=()
-    [[ $with_libc == 0 ]] || libc=("${language_reset[@]}" "$LIBDIR/libnpkc.so.$ABI")
-    exec "${link[@]}" -Wl,-z,text,-z,now,-z,relro "${user_args[@]}" "${libc[@]}"
+    archives=("${language_reset[@]}" "${support[@]}")
+    [[ $with_libc == 0 ]] || with_support "$LIBDIR/libnpkc.so.$ABI"
+    exec "${link[@]}" -Wl,-z,text,-z,now,-z,relro "${user_args[@]}" "${archives[@]}"
 fi
 
 case "$mode" in
     static)
+        with_support "$LIBDIR/libc.a"
         exec "${link[@]}" -static -Wl,--gc-sections \
-            "$LIBDIR/crt1.o" "${user_args[@]}" "${language_reset[@]}" "$LIBDIR/libc.a"
+            "$LIBDIR/crt1.o" "${user_args[@]}" "${archives[@]}"
         ;;
     pie)
+        with_support "$LIBDIR/libc-pie.a"
         exec "${link[@]}" \
             -Wl,-static,-pie,--no-dynamic-linker,-z,text,-z,now,-z,relro,-z,pack-relative-relocs,--gc-sections \
-            "$LIBDIR/rcrt1.o" "${user_args[@]}" "${language_reset[@]}" "$LIBDIR/libc-pie.a"
+            "$LIBDIR/rcrt1.o" "${user_args[@]}" "${archives[@]}"
         ;;
     shared)
+        with_support "$LIBDIR/libnpkc.so.$ABI"
         exec "${link[@]}" -pie -Wl,-z,text,-z,now,-z,relro,--allow-shlib-undefined \
             -Xlinker -dynamic-linker -Xlinker "$LIBDIR/ld-npk.so.$ABI" -Xlinker -rpath -Xlinker "$LIBDIR" \
-            "$LIBDIR/dcrt1.o" "${user_args[@]}" "${language_reset[@]}" "$LIBDIR/libnpkc.so.$ABI"
+            "$LIBDIR/dcrt1.o" "${user_args[@]}" "${archives[@]}"
         ;;
 esac
 EOF

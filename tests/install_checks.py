@@ -266,6 +266,7 @@ def wrapper(work, prefix, name, cc):
                  ("--mode=shared", source, "-lm", "-ldl")):
         call(*args, "-Wl,-Map,map.txt", data=probe)
         host = re.findall(r"(?m)(?:^|[\s(])(/(?:usr/)?lib\S*)", (work/"map.txt").read_text())
+        host = [f for f in host if not re.fullmatch(r"\S*/gcc/x86_64-\S+/[\d.]+/libgcc\.a(\(\S*)?", f)]  # part of the compiler
         check(not host, f"{label} {args} linked {host[:3]}")
         runs()
     call("-x", language, "undefined.c", rc=1)
