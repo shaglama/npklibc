@@ -197,6 +197,26 @@ define i32 @strfroml(ptr %s, i64 %n, ptr %fmt, x86_fp80 %fp) "split-stack" {
 @posix_spawn_file_actions_addchdir_np = alias i32 (ptr, ptr), ptr @posix_spawn_file_actions_addchdir
 @posix_spawn_file_actions_addfchdir_np = alias i32 (ptr, i32), ptr @posix_spawn_file_actions_addfchdir
 
+; The time zone data has the same lock as the log state, so the header's
+; time comes first. Waiting for the daemon comes last, without the lock.
+declare hidden void @__npk_log_time(ptr)
+define void @vsyslog(i32 %pri, ptr %fmt, ptr %ap) "split-stack" null_pointer_is_valid {
+  %stamp = alloca [17 x i8]
+  %on = call i32 @__npk_log_enabled(i32 %pri)
+  %masked = icmp eq i32 %on, 0
+  br i1 %masked, label %done, label %log
+log:
+  call void @__npk_log_time(ptr %stamp)
+  %pending = call ptr @__npk_vsyslog_at(i32 %pri, ptr %fmt, ptr %ap, ptr %stamp)
+  %sent = icmp eq ptr %pending, null
+  br i1 %sent, label %done, label %wait
+wait:
+  call void @__npk_log_finish(ptr %pending)
+  br label %done
+done:
+  ret void
+}
+
 ; Variadic syslog bridge (void return).
 define void @syslog(i32 %pri, ptr %fmt, ...) null_pointer_is_valid {
   %ap = alloca { i32, i32, ptr, ptr }, align 16

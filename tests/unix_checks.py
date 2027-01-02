@@ -46,7 +46,7 @@ def binaries(root, name, level, targets):
 def exercise(root, suite=False):
     level = "O2" if suite else root.name
     targets = [("npklibc","npkcee")] if suite else [("npklibc","gcc"),("npklibc","clang")]
-    for name in ("groups","convert","regex","words","catalogs","monetary"):
+    for name in ("groups","convert","regex","words","catalogs","monetary","logs"):
         expected = None
         for out in binaries(root,name,level,targets):
             with TemporaryDirectory(dir=root) as tmp:

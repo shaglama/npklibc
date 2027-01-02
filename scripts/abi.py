@@ -207,13 +207,15 @@ SIGNATURES = {
         "__npk_tdestroy_step": "i32 ptr addr i32:heap",
     },
     "syslog": {
-        "openlog": "void addr i32 i32:log_state",
+        "openlog": "void addr i32 i32:log_state &__npk_log_path",
         "closelog": "void:log_state",
         "setlogmask": "i32 i32:log_state",
-        "vsyslog": "void i32 addr ptr:log_state messages scratch encoding heap work fp errno",
+        "__npk_log_enabled": "i32 i32:log_state",
+        "__npk_vsyslog_at": "addr i32 addr ptr ptr:log_state messages scratch &__npk_log_path encoding heap work fp errno",
+        "__npk_log_finish": "void addr:&__npk_log_path &__npk_console_path heap errno",
     },
     "fmtmsg": {
-        "fmtmsg": "i32 i64 addr i32 addr addr addr:environ &msgverb_key heap errno",
+        "fmtmsg": "i32 i64 addr i32 addr addr addr:environ &msgverb_key &__npk_console_path heap errno",
     },
     "intl": {
         "textdomain": "addr addr:intl_state &intl_defaults heap errno",
@@ -547,6 +549,7 @@ SIGNATURES = {
         "asctime": "ptr ptr:datebuf &dates errno",
         "ctime_r": "ptr ptr ptr:&dates &zone &tzkey environ &utc tzname timezone daylight errno",
         "ctime": "ptr ptr:datebuf &dates &zone &tzkey environ &utc tzname timezone daylight errno",
+        "__npk_log_time": "void ptr:&dates &zone &tzkey environ &utc tzname timezone daylight errno",
         "wcsftime": "i64 ptr i64 ptr ptr:&dates",
         "strftime": "i64 ptr i64 ptr ptr:&dates",
         "strptime": "ptr ptr ptr ptr:&dates",
@@ -830,10 +833,10 @@ def wrapper(unit, module, name, sig, ir, explicit_locale=False, predicate=None, 
                 "__npk_find_step", "__npk_glob_step", "__npk_scandir_step", "__npk_nftw_step",
                 "__npk_lsearch_step", "__npk_tree_step", "__npk_twalk_step", "__npk_tdestroy_step",
                 "__npk_vstrfmon", "__npk_vstrfmon_l",
-                "__npk_message", "__npk_catopen_at", "__npk_getopt_long", "__npk_step48", "__npk_identity", "__npk_initial_groups", "__npk_resolve_clock", "__npk_clock_syscall", "__npk_strfrom"}
+                "__npk_message", "__npk_catopen_at", "__npk_log_enabled", "__npk_vsyslog_at", "__npk_log_finish", "__npk_getopt_long", "__npk_step48", "__npk_identity", "__npk_initial_groups", "__npk_resolve_clock", "__npk_clock_syscall", "__npk_strfrom"}
     private_ipc = module in {"async_io", "ipc", "timers"} and name.startswith("__npk_")
     scope = "internal " if name.startswith("vexec") or name in internal or private_ipc or module == "stdbit" else ""
-    if name in ("__npk_dl_pin", "__npk_tcache_flush", "__npk_locale_name"):
+    if name in ("__npk_dl_pin", "__npk_tcache_flush", "__npk_locale_name", "__npk_log_time"):
         scope = "hidden "
     # Specialize shared rounding and inline the completed-once check
     # at the C callback boundary, retaining the Nitpick checks.
@@ -875,7 +878,7 @@ pinned{index}:""")
             print("  %encoding = call i64 @__npk_mb_cur_max()")
             values.append("i64 %encoding")
         elif arg == "work":
-            size = {"async_io": 16, "ipc": 544, "render": 18432, "syslog": 18432, "monetary": 18432, "resolver": 3584, "legacy_db": 3584}.get(module, 12288)
+            size = {"async_io": 16, "ipc": 544, "render": 18432, "syslog": 18448, "monetary": 18432, "resolver": 3584, "legacy_db": 3584}.get(module, 12288)
             print(f"  %work = alloca [{size} x i8], align 16")
             print("  %addr = ptrtoint ptr %work to i64")
             values.append("i64 %addr")
@@ -1255,6 +1258,8 @@ def emit(unit, ir):
         print("@loginbuf = internal thread_local(initialexec) global [256 x i8] zeroinitializer")
         db_table("__npk_passwd_path", ["/etc/passwd"], 32, "weak hidden")
         db_table("__npk_group_path", ["/etc/group"], 32, "weak hidden")
+        db_table("__npk_log_path", ["/dev/log"], 32, "weak hidden")
+        db_table("__npk_console_path", ["/dev/console"], 32, "weak hidden")
         for name in ("pwdb", "grdb"):
             print(f"@{name} = internal global {{ i64, i64 }} zeroinitializer")
         print("@grentry = internal thread_local(initialexec) global [4128 x i8] zeroinitializer, align 8")
