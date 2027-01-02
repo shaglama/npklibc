@@ -379,6 +379,23 @@ pub func:name_index = int64(wild uint8->:s, uint8:letter, int64:data, int64->:at
     pass -1i64;
 };
 
+// The syslog header's "Mmm dd hh:mm:ss ", cut from the ctime form. Empty
+// if the clock is out of range. errno still belongs to the caller's %m.
+pub func:c_log_time = int32(wild uint8->:out, int64:data, int64:cache, int64:key,
+                            int64->:envp, int64:utc,
+                            wild int64->:names, wild int64->:west, wild int32->:daylight, Errors->:err) never fails {
+    int32:saved = err.code;
+    int64:now = sys(201i64, 0i64) ?| 0i64;
+    uint8[26]:text = [0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+                      0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    bool:ok = (raw c_ctime_r(@now, (@text[0i64]) =>! wild uint8->, data, cache, key, envp, utc,
+                             names, west, daylight, err)) != NULL;
+    for (int64:i in 0i64...16i64) { out[i] = is (ok) : text[i + 4i64] : 0u8; }
+    out[16i64] = 0u8;
+    err.code = saved;
+    pass 0i32;
+};
+
 pub func:c_strptime = wild uint8->(wild uint8->:s, int64:fmt, wild TM->:t, int64:data,
                                    int64:cache, int64:key, int64->:envp, int64:utc, wild int64->:names,
                                    wild int64->:west, wild int32->:daylight, wild Shared->:shared, Errors->:err) never fails {

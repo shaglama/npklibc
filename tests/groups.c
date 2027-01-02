@@ -21,6 +21,36 @@ static void *other(void *unused)
     CHECK(g && !strcmp(g->gr_name,"staff") && !g->gr_mem[0]);
     return unused;
 }
+static long pages(void)
+{
+    long n=0;
+    FILE *f=fopen("/proc/self/statm","r");
+    CHECK(f && fscanf(f,"%ld",&n)==1 && !fclose(f));
+    return n;
+}
+static void *long_lookup(void *unused)
+{
+    struct passwd *p=getpwnam("long");
+    CHECK(p && p->pw_uid==7 && strlen(p->pw_gecos)==1000000 && !strcmp(p->pw_dir,"/l"));
+    CHECK(getpwuid(8) && !strcmp(getpwuid(8)->pw_name,"next"));
+    return unused;
+}
+static void long_rows(void)
+{
+    FILE *f=fopen("passwd","w");
+    CHECK(f && fprintf(f,"long:x:7:7:%01000000d:/l:/s\nnext:x:8:8::/n:\n",0)>1000000 && !fclose(f));
+    setpwent();
+    CHECK(getpwent()->pw_uid==7 && getpwent()->pw_uid==8 && !getpwent());
+    endpwent();
+    /* A finished thread gives its buffer back. */
+    long before=0;
+    for (int i=0;i<24;i++) {
+        pthread_t t;
+        CHECK(!pthread_create(&t,NULL,long_lookup,NULL) && !pthread_join(t,NULL));
+        if (i==3) before=pages();
+    }
+    CHECK(pages()-before<1024);
+}
 static void databases(void)
 {
     CHECK(sysconf(_SC_GETGR_R_SIZE_MAX)>0);
@@ -63,6 +93,13 @@ static void databases(void)
     CHECK(strlen(v.gr_mem[0])==4097 && !v.gr_mem[1]);
     CHECK(getgrent()->gr_gid==11 && !getgrent());
     endgrent();
+    /* Rows longer than the static buffer. */
+    g=getgrnam("large");
+    CHECK(g && g->gr_gid==22 && strlen(g->gr_mem[0])==4097 && !g->gr_mem[1] && getgrgid(22)==g);
+    setgrent();
+    for (int i=0;i<3;i++) CHECK(getgrent());
+    CHECK((g=getgrent())->gr_gid==22 && strlen(g->gr_mem[0])==4097 && getgrent()->gr_gid==11 && !getgrent());
+    endgrent();
     gid_t ids[5]={0,0,0,0,101};
     int count=0;
     CHECK(getgrouplist("ana",31,NULL,&count)==-1 && count==3);
@@ -72,12 +109,16 @@ static void databases(void)
     count=4;
     CHECK(getgrouplist("bob",11,ids,&count)==1 && count==1 && ids[0]==11 && ids[4]==101);
     CHECK(!unlink("group"));
-    CHECK(initgroups("ana",11)==-1 && errno==ENOENT);
+    /* Without a group file there are no supplementary groups. */
+    count=5;
+    CHECK(getgrouplist("ana",31,ids,&count)==1 && count==1 && ids[0]==31);
+    CHECK(!initgroups("ana",11) || errno==EPERM);
     CHECK(setgroups(65537,NULL)==-1 && (errno==EPERM || errno==EINVAL));
     errno=EDOM;
     CHECK(getgrgid_r(11,&v,buf,sizeof buf,&result)==ENOENT && !result && errno==EDOM);
     CHECK(!getgrent() && errno==ENOENT);
     endgrent();
+    long_rows();
 }
 #endif
 

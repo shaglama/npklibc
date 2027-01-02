@@ -1,5 +1,7 @@
 // Bits 0..5 select UTF-8 per category. Bits 6..11 distinguish US data
-// from C.UTF-8. A selection of -1 follows the process setting.
+// from C.UTF-8. Higher bits number a catalog selector: a name accepted for
+// LC_MESSAGES alone, whose built-in strings stay those of C.
+// A selection of -1 follows the process setting.
 mod:locales;
 use "./env.npk".*;
 use "./strings.npk".*;
@@ -11,7 +13,8 @@ func:effective = int64(LocaleState->:state) never fails {
     pass is (state.selection == -1i64) : state.process : state.selection;
 };
 
-func:label = int64(int64:bits, int64:category, wild int64->:names) never fails {
+func:label = int64(int64:bits, int64:category, wild int64->:names, wild int64->:slots) never fails {
+    if (category == 5i64 && bits >= 4096i64) { pass slots[bits >> 12i64]; }
     int64:bit = 1i64 << category;
     if ((bits & (bit << 6i64)) != 0i64) { pass names[2i64]; }
     pass is ((bits & bit) == 0i64) : names[0i64] : names[1i64];
@@ -26,35 +29,62 @@ func:append = int64(int64:dst, int64:src, uint8:sep) never fails {
     pass dst+n+1i64;
 };
 
-func:describe = int64(int64:bits, wild int64->:names, wild int64->:keys, int64:reply) never fails {
-    if (bits == 0i64 || bits == 63i64 || bits == 4095i64) { pass raw label(bits,0i64,names); }
+func:describe = int64(int64:bits, wild int64->:names, wild int64->:keys, wild int64->:slots, int64:reply) never fails {
+    if (bits == 0i64 || bits == 63i64 || bits == 4095i64) { pass raw label(bits,0i64,names,slots); }
     int64:at = reply;
     for (int64:i in 0i64...6i64) {
         at = raw append(at,keys[i],61u8);
-        at = raw append(at,raw label(bits,i,names),is (i == 5i64) : 0u8 : 59u8);
+        at = raw append(at,raw label(bits,i,names,slots),is (i == 5i64) : 0u8 : 59u8);
     }
     pass reply;
 };
 
-// Parse only canonical mixed names, in exactly the order we emit them.
-func:decode = int64(int64:name, bool:mixed, wild int64->:names, wild int64->:keys) never fails {
-    wild uint8->:s = #wild_ptr<uint8>(name);
-    if (s[0i64] == 67u8) {
-        if (s[1i64] == 0u8) { pass 0i64; }
-        if ((raw c_strcasecmp(s,#wild_ptr<uint8>(names[1i64]))) == 0i32 ||
-            (raw c_strcasecmp(s,#wild_ptr<uint8>(keys[9i64]))) == 0i32) { pass 63i64; }
+// Keep one copy of each name for the life of the process. Slot 0 is the
+// next free byte, slot k the kth name. Callers hold the process-data lock.
+func:intern = int64(int64:name, int64:len, wild int64->:slots) never fails {
+    int64:k = 1i64;
+    while (k < 4096i64 && slots[k] != 0i64) decreases 4096i64-k {
+        if ((raw c_strcmp(#wild_ptr<uint8>(slots[k]),#wild_ptr<uint8>(name))) == 0i32) { pass k; }
+        k = k+1i64;
     }
-    if ((raw c_strcmp(s,#wild_ptr<uint8>(keys[8i64]))) == 0i32) { pass 0i64; }
-    if ((raw c_strcasecmp(s,#wild_ptr<uint8>(names[2i64]))) == 0i32 ||
-        (raw c_strcasecmp(s,#wild_ptr<uint8>(keys[10i64]))) == 0i32) { pass 4095i64; }
-    if (!mixed || s[0i64] != 76u8) { pass -1i64; }
+    if (k == 4096i64) { pass -1i64; }
+    int64:at = slots[0i64];
+    if ((at & 4095i64) == 0i64 || (at & 4095i64)+len >= 4096i64) {
+        at = sys(9i64,0i64,4096i64,3i64,34i64,-1i64,0i64) ?| 0i64;
+        if (at == 0i64) { pass -1i64; }
+    }
+    discard(raw c_strcpy(#wild_ptr<uint8>(at),#wild_ptr<uint8>(name)));
+    slots[0i64] = at+len+1i64;
+    slots[k] = at;
+    pass k;
+};
+
+// A selector names one directory: a letter, then letters, digits or _-+.@.
+func:selector = int64(int64:name, wild int64->:slots) never fails {
+    wild uint8->:s = #wild_ptr<uint8>(name);
+    int64:n = 0i64;
+    while (s[n] != 0u8) unbounded {
+        uint8:c = s[n];
+        bool:letter = (c | 32u8) >= 97u8 && (c | 32u8) <= 122u8;
+        bool:other = (c >= 48u8 && c <= 57u8) || c == 95u8 || c == 45u8 || c == 43u8 || c == 46u8 || c == 64u8;
+        if (n == 255i64 || (!letter && (n == 0i64 || !other))) { pass -2i64; }
+        n = n+1i64;
+    }
+    if (n == 0i64) { pass -2i64; }
+    int64:k = raw intern(name,n,slots);
+    pass is (k < 0i64) : -12i64 : k << 12i64;
+};
+
+// Parse only canonical mixed names, in exactly the order we emit them.
+func:decode_mixed = int64(int64:name, wild int64->:names, wild int64->:keys, wild int64->:slots) never fails {
+    wild uint8->:s = #wild_ptr<uint8>(name);
     int64:at = 0i64;
     int64:bits = 0i64;
     for (int64:i in 0i64...6i64) {
         wild uint8->:key = #wild_ptr<uint8>(keys[i]);
         int64:n = raw c_strlen(key);
         if ((raw c_strncmp(#wild_ptr<uint8>(name+at),key,n =>! uint64)) != 0i32 ||
-            s[at+n] != 61u8) { pass -1i64; }
+            s[at+n] != 61u8) { pass -2i64; }
         at = at+n+1i64;
         bool:found = false;
         for (int64:j in 0i64...3i64) {
@@ -69,9 +99,36 @@ func:decode = int64(int64:name, bool:mixed, wild int64->:names, wild int64->:key
                 break;
             }
         }
-        if (!found) { pass -1i64; }
+        if (found) { continue; }
+        if (i != 5i64) { pass -2i64; }
+        int64:chosen = raw selector(name+at,slots);
+        pass is (chosen < 0i64) : chosen : bits | chosen;
     }
     pass bits;
+};
+
+// The result is a mask or a negated error number.
+func:decode = int64(int64:name, bool:mixed, bool:messages, wild int64->:names, wild int64->:keys,
+                    wild int64->:slots) never fails {
+    wild uint8->:s = #wild_ptr<uint8>(name);
+    if (s[0i64] == 67u8) {
+        if (s[1i64] == 0u8) { pass 0i64; }
+        if ((raw c_strcasecmp(s,#wild_ptr<uint8>(names[1i64]))) == 0i32 ||
+            (raw c_strcasecmp(s,#wild_ptr<uint8>(keys[9i64]))) == 0i32) { pass 63i64; }
+    }
+    if ((raw c_strcmp(s,#wild_ptr<uint8>(keys[8i64]))) == 0i32) { pass 0i64; }
+    if ((raw c_strcasecmp(s,#wild_ptr<uint8>(names[2i64]))) == 0i32 ||
+        (raw c_strcasecmp(s,#wild_ptr<uint8>(keys[10i64]))) == 0i32) { pass 4095i64; }
+    if (mixed && s[0i64] == 76u8) {
+        int64:bits = raw decode_mixed(name,names,keys,slots);
+        if (bits != -2i64) { pass bits; }
+    }
+    pass is (messages) : raw selector(name,slots) : -2i64;
+};
+
+// The bits that a category mask controls.
+func:spread = int64(int64:mask) never fails {
+    pass mask | (mask << 6i64) | (is ((mask & 32i64) != 0i64) : ~4095i64 : 0i64);
 };
 
 func:env_value = int64(int64:key, int64->:envp) never fails {
@@ -83,12 +140,13 @@ func:env_value = int64(int64:key, int64->:envp) never fails {
 // Resolve all requested categories before publishing any of them.
 // Only inspect environment settings that affect the selected mask.
 func:resolve = int64(int64:mask, int64:name, wild int64->:names, wild int64->:keys,
-                     int64->:envp) never fails {
+                     int64->:envp, wild int64->:slots) never fails {
+    bool:messages = mask == 32i64;
     if ((#wild_ptr<uint8>(name))[0i64] != 0u8) {
-        pass raw decode(name,mask == 63i64,names,keys);
+        pass raw decode(name,mask == 63i64,messages,names,keys,slots);
     }
     int64:all = raw env_value(keys[6i64],envp);
-    if (all != 0i64) { pass raw decode(all,true,names,keys); }
+    if (all != 0i64) { pass raw decode(all,true,messages,names,keys,slots); }
     int64:lang = raw env_value(keys[7i64],envp);
     int64:bits = 0i64;
     for (int64:i in 0i64...6i64) {
@@ -97,27 +155,27 @@ func:resolve = int64(int64:mask, int64:name, wild int64->:names, wild int64->:ke
         int64:p = raw env_value(keys[i],envp);
         if (p == 0i64) { p = lang; }
         if (p == 0i64) { continue; }
-        int64:value = raw decode(p,false,names,keys);
-        if (value < 0i64) { pass -1i64; }
-        bits = bits | (value & (bit | (bit << 6i64)));
+        int64:value = raw decode(p,false,i == 5i64,names,keys,slots);
+        if (value < 0i64) { pass value; }
+        bits = bits | (value & (raw spread(bit)));
     }
     pass bits;
 };
 
 pub func:c_setlocale = int64(int32:category, int64:name, LocaleState->:state,
                               wild int64->:names, wild int64->:keys, int64->:envp,
-                              int64:reply, int32->:err) never fails {
+                              wild int64->:slots, int64:reply, int32->:err) never fails {
     if (category < 0i32 || category > 6i32) { (<-err) = 22i32; pass 0i64; }
     int64:cat = category => int64;
     if (name != 0i64) {
         int64:mask = is (cat == 6i64) : 63i64 : 1i64 << cat;
-        int64:value = raw resolve(mask,name,names,keys,envp);
-        if (value < 0i64) { (<-err) = 2i32; pass 0i64; }
-        mask = mask | (mask << 6i64);
+        int64:value = raw resolve(mask,name,names,keys,envp,slots);
+        if (value < 0i64) { (<-err) = (0i64-value) =>! int32; pass 0i64; }
+        mask = raw spread(mask);
         state.process = (state.process & ~mask) | (value & mask);
     }
-    if (cat == 6i64) { pass raw describe(state.process,names,keys,reply); }
-    pass raw label(state.process,cat,names);
+    if (cat == 6i64) { pass raw describe(state.process,names,keys,slots,reply); }
+    pass raw label(state.process,cat,names,slots);
 };
 
 pub func:c_localeconv = int64(LocaleState->:state, wild int64->:forms) never fails {
@@ -133,12 +191,14 @@ pub func:c_format_locale = int64(LocaleState->:state) never fails {
     pass (raw c_mb_cur_max(state)) | (((raw effective(state)) & 128i64) << 1i64);
 };
 
-// Each handle is the address of the corresponding slot in the
-// private token table. It has no separately allocated storage.
-func:index_of = int64(int64:handle, int64:table) never fails {
-    if (handle < table || handle >= table+32768i64 || (handle & 7i64) != 0i64) { pass -1i64; }
+// Each handle is the private token table's address plus eight times the
+// mask. It is never dereferenced and has no separately allocated storage.
+pub func:index_of = int64(int64:handle, int64:table) never fails {
+    if (handle < table || handle >= table+134217728i64 || (handle & 7i64) != 0i64) { pass -1i64; }
     int64:v = (handle-table) / 8i64;
-    pass is (((v >> 6i64) & ~v) != 0i64) : -1i64 : v;
+    if (((v >> 6i64) & 63i64 & ~v) != 0i64) { pass -1i64; }
+    if (v >= 4096i64 && ((v & 2080i64) != 0i64 || (#wild_ptr<int64>(table))[v >> 12i64] == 0i64)) { pass -1i64; }
+    pass v;
 };
 pub func:c_newlocale = int64(int32:categories, int64:name, int64:base, int64:table,
                               wild int64->:names, wild int64->:keys, int64->:envp, int32->:err) never fails {
@@ -148,9 +208,9 @@ pub func:c_newlocale = int64(int32:categories, int64:name, int64:base, int64:tab
         pass 0i64;
     }
     int64:mask = categories => int64;
-    int64:value = raw resolve(mask,name,names,keys,envp);
-    if (value < 0i64) { (<-err) = 2i32; pass 0i64; }
-    mask = mask | (mask << 6i64);
+    int64:value = raw resolve(mask,name,names,keys,envp,#wild_ptr<int64>(table));
+    if (value < 0i64) { (<-err) = (0i64-value) =>! int32; pass 0i64; }
+    mask = raw spread(mask);
     bits = (bits & ~mask) | (value & mask);
     pass table+8i64*bits;
 };
@@ -171,8 +231,33 @@ pub func:c_uselocale = int64(int64:loc, LocaleState->:state, int64:table, int32-
     pass is (prior == -1i64) : -1i64 : table+8i64*prior;
 };
 
+// The global locale may be described in thread storage. The names of a
+// locale object last as long as the object, so a mixed one is interned.
+pub func:c_getlocalename_l = int64(int32:category, int64:loc, LocaleState->:state, int64:table,
+                                    wild int64->:names, wild int64->:keys, int64:reply) never fails {
+    int64:bits = is (loc == -1i64) : state.process : raw index_of(loc,table);
+    if (category < 0i32 || category > 6i32 || bits < 0i64) { pass 0i64; }
+    wild int64->:slots = #wild_ptr<int64>(table);
+    if (category != 6i32) { pass raw label(bits,category => int64,names,slots); }
+    int64:text = raw describe(bits,names,keys,slots,reply);
+    if (loc == -1i64 || text != reply) { pass text; }
+    int64:k = raw intern(reply,raw c_strlen(#wild_ptr<uint8>(reply)),slots);
+    pass is (k < 0i64) : 0i64 : slots[k];
+};
+
+// The catalog locale of one category, and whether LC_CTYPE is UTF-8.
+// A null locale is the current one. C and POSIX give a null name.
+pub func:c_locale_name = int64(int32:category, int64:loc, int64->:utf8, LocaleState->:state, int64:table,
+                               wild int64->:names) never fails {
+    int64:bits = is (loc == 0i64) : raw effective(state) : (is (loc == -1i64) : state.process : raw index_of(loc,table));
+    if (category < 0i32 || category > 5i32 || bits < 0i64) { pass 0i64; }
+    (<-utf8) = bits & 1i64;
+    int64:name = raw label(bits,category => int64,names,#wild_ptr<int64>(table));
+    pass is (name == names[0i64]) : 0i64 : name;
+};
+
 // Time names are shared. Other items consult only their own category.
-func:info = int64(int32:item, int64:bits, wild int64->:names,
+func:info = int64(int32:item, int64:bits, wild int64->:slots, wild int64->:names,
                   wild int64->:text, wild int64->:times) never fails {
     if (item == 14i32) { pass text[2i64+(bits & 1i64)]; }
     if (item == 65536i32) { pass is ((bits & 128i64) != 0i64) : text[7i64] : text[1i64]; }
@@ -181,22 +266,25 @@ func:info = int64(int32:item, int64:bits, wild int64->:names,
         pass text[14i64+((item & 1i32) => int64)];
     }
     if (item >= 131072i32 && item < 131116i32) { pass times[(item-131072i32) => int64]; }
+    // No locale here needs a separate nominative form of its month names.
+    if (item >= 131183i32 && item < 131195i32) { pass times[(item-131157i32) => int64]; }
+    if (item >= 131207i32 && item < 131219i32) { pass times[(item-131193i32) => int64]; }
     if (item == 262159i32) { pass is ((bits & 1024i64) != 0i64) : text[13i64] : text[4i64]; }
     if (item == 327680i32 || item == 327681i32) { pass text[5i64+((item & 1i32) => int64)]; }
     if (item >= 0i32 && item < 393216i32 && (item & 65535i32) == 65535i32) {
-        pass raw label(bits,(item >> 16i32) => int64,names);
+        pass raw label(bits,(item >> 16i32) => int64,names,slots);
     }
     pass text[0i64];
 };
-pub func:c_nl_langinfo = int64(int32:item, LocaleState->:state, wild int64->:names,
+pub func:c_nl_langinfo = int64(int32:item, LocaleState->:state, wild int64->:slots, wild int64->:names,
                                 wild int64->:text, wild int64->:times) never fails {
-    pass raw info(item,raw effective(state),names,text,times);
+    pass raw info(item,raw effective(state),slots,names,text,times);
 };
 pub func:c_nl_langinfo_l = int64(int32:item, int64:loc, int64:table, wild int64->:names,
                                   wild int64->:text, wild int64->:times) never fails {
     int64:bits = raw index_of(loc,table);
     if (bits < 0i64) { pass text[0i64]; }
-    pass raw info(item,bits,names,text,times);
+    pass raw info(item,bits,#wild_ptr<int64>(table),names,text,times);
 };
 
 // Wide character operations with an explicit locale bypass the selection.

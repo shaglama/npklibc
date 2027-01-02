@@ -92,7 +92,7 @@ static int environment(void) {
     locale_t x=newlocale(LC_NUMERIC_MASK,"",duplocale(mix));
     CHECK(!object(x,21|LC_NUMERIC_MASK));
     freelocale(x);
-    CHECK(!unsetenv("LC_ALL") && !setenv("LC_MESSAGES","unavailable",1));
+    CHECK(!unsetenv("LC_ALL") && !setenv("LC_COLLATE","unavailable",1));
     errno=0;
     CHECK(!setlocale(LC_ALL,"") && errno==ENOENT && !global(LC_TIME_MASK));
     CHECK(!newlocale(LC_ALL_MASK,"",mix) && !object(mix,21));
@@ -187,6 +187,7 @@ static int profiles(void) {
         CHECK(EQ(c->grouping,which[1]==2?"\3\3":""));
         CHECK(EQ(c->currency_symbol,which[4]==2?"$":""));
         CHECK(EQ(c->int_curr_symbol,which[4]==2?"USD ":"") && c->frac_digits==(which[4]==2?2:CHAR_MAX));
+        CHECK(c->int_p_sep_by_space==(which[4]==2?1:CHAR_MAX) && c->int_n_sep_by_space==c->int_p_sep_by_space);
         CHECK(EQ(nl_langinfo(CRNCYSTR),which[4]==2?"-$":"-"));
         CHECK(EQ(nl_langinfo(YESSTR),which[5]==2?"yes":""));
         CHECK(uselocale(LC_GLOBAL_LOCALE)==loc && !*localeconv()->thousands_sep);
@@ -198,8 +199,64 @@ static int profiles(void) {
     CHECK(setlocale(LC_ALL,"C"));
     return 0;
 }
+/* Any well-formed name selects message catalogs, and nothing else. */
+static int selectors(void) {
+    static const char *const bad[]={"","fr_FR","fr/FR","../fr",".fr","1","_x","a b","a;b","a=b","\303\251"};
+    char saved[400],long_name[258];
+    CHECK(!clearenv() && setlocale(LC_ALL,"C") && setlocale(LC_TIME,"C.UTF-8"));
+    CHECK(EQ(setlocale(LC_MESSAGES,"fr_FR.UTF-8@euro"),"fr_FR.UTF-8@euro"));
+    CHECK(EQ(setlocale(LC_MESSAGES,NULL),"fr_FR.UTF-8@euro") && EQ(nl_langinfo(NL_LOCALE_NAME(LC_MESSAGES)),"fr_FR.UTF-8@euro"));
+    CHECK(EQ(nl_langinfo(YESEXPR),"^[yY]") && !*nl_langinfo(YESSTR) && EQ(setlocale(LC_TIME,NULL),"C.UTF-8"));
+    snprintf(saved,sizeof saved,"%s",setlocale(LC_ALL,NULL));
+    CHECK(strstr(saved,"LC_MESSAGES=fr_FR.UTF-8@euro"));
+    locale_t copy=duplocale(LC_GLOBAL_LOCALE),mixed=newlocale(LC_ALL_MASK,saved,(locale_t)0);
+    CHECK(copy && mixed && setlocale(LC_ALL,"C") && EQ(setlocale(LC_MESSAGES,NULL),"C"));
+    CHECK(EQ(setlocale(LC_ALL,saved),saved) && setlocale(LC_ALL,"C"));
+    CHECK(EQ(getlocalename_l(LC_MESSAGES,copy),"fr_FR.UTF-8@euro") && EQ(getlocalename_l(LC_TIME,mixed),"C.UTF-8"));
+    const char *all=getlocalename_l(LC_ALL,copy);
+    CHECK(all && EQ(all,saved) && EQ(getlocalename_l(LC_ALL,mixed),saved) && EQ(all,saved));
+    CHECK(EQ(getlocalename_l(LC_ALL,LC_GLOBAL_LOCALE),"C") && EQ(getlocalename_l(LC_CTYPE,copy),"C"));
+    CHECK(!getlocalename_l(-1,copy) && !getlocalename_l(LC_ALL+1,LC_GLOBAL_LOCALE));
+    CHECK(uselocale(copy)==LC_GLOBAL_LOCALE && EQ(getlocalename_l(LC_MESSAGES,uselocale((locale_t)0)),"fr_FR.UTF-8@euro"));
+    CHECK(EQ(getlocalename_l(LC_MESSAGES,LC_GLOBAL_LOCALE),"C") && uselocale(LC_GLOBAL_LOCALE)==copy);
+    copy=newlocale(LC_MESSAGES_MASK,"C",copy);
+    CHECK(copy && EQ(getlocalename_l(LC_MESSAGES,copy),"C") && EQ(getlocalename_l(LC_TIME,copy),"C.UTF-8"));
+    freelocale(copy);
+    freelocale(mixed);
+
+    memset(long_name,'a',sizeof long_name);
+    long_name[255]=0;
+    CHECK(EQ(setlocale(LC_MESSAGES,long_name),long_name) && setlocale(LC_MESSAGES,"de"));
+    long_name[255]='a';
+    long_name[256]=0;
+    for (size_t i=0;i<=sizeof bad/sizeof *bad;i++) {
+        const char *s=i<sizeof bad/sizeof *bad?bad[i]:long_name;
+        errno=0;
+        if (i>1) CHECK(!setlocale(LC_MESSAGES,s) && errno==ENOENT);
+        errno=0;
+        if (i>0) CHECK(!setlocale(LC_ALL,s) && errno==ENOENT && !setlocale(LC_CTYPE,s) && !newlocale(LC_ALL_MASK,s,(locale_t)0));
+        if (i>0) CHECK(!newlocale(LC_MESSAGES_MASK|LC_TIME_MASK,s,(locale_t)0));
+        CHECK(EQ(setlocale(LC_MESSAGES,NULL),"de"));
+    }
+    CHECK(!setenv("LC_MESSAGES","it",1) && setlocale(LC_ALL,"") && EQ(setlocale(LC_MESSAGES,NULL),"it"));
+    CHECK(!unsetenv("LC_MESSAGES") && !setenv("LANG","es",1) && !setlocale(LC_ALL,""));
+    CHECK(EQ(setlocale(LC_MESSAGES,""),"es") && EQ(setlocale(LC_CTYPE,NULL),"C") && !clearenv());
+
+    /* Names keep their meaning however many there are. */
+    locale_t many[300];
+    for (int pass=0;pass<2;pass++) for (int i=0;i<300;i++) {
+        char text[32];
+        snprintf(text,sizeof text,"x%d",i);
+        if (!pass) CHECK((many[i]=newlocale(LC_MESSAGES_MASK,text,(locale_t)0)));
+        else CHECK(EQ(getlocalename_l(LC_MESSAGES,many[i]),text));
+    }
+    for (int i=0;i<12;i++) CHECK(EQ(nl_langinfo(ALTMON_1+i),nl_langinfo(MON_1+i)) && EQ(nl_langinfo(ABALTMON_1+i),nl_langinfo(ABMON_1+i)));
+    CHECK(EQ(nl_langinfo(ALTMON_12),"December") && !*nl_langinfo(ALTMON_12+1) && !*nl_langinfo(ABALTMON_1-1));
+    CHECK(setlocale(LC_ALL,"C"));
+    return 0;
+}
 int main(void) {
     CHECK(!global(0) && !current(0));
-    CHECK(!combinations() && !environment() && !bad_names() && !extensions() && !profiles());
+    CHECK(!combinations() && !environment() && !bad_names() && !extensions() && !profiles() && !selectors());
     return 0;
 }

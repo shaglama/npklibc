@@ -4,6 +4,7 @@ declare i64 @__npk_launch(ptr, ptr, ptr, i32)
 declare void @__npk_end(i32) noreturn
 declare void @exit(i32) noreturn
 declare void @__npk_tcache_flush()
+@__npk_account_hook = external hidden global ptr
 
 @thrd_current = alias i64 (), ptr @pthread_self
 @thrd_equal = alias i32 (i64, i64), ptr @pthread_equal
@@ -140,6 +141,13 @@ invoke:
   call void %fn(ptr %arg)
   br label %next
 retire:
+  %release = load atomic ptr, ptr @__npk_account_hook acquire, align 8
+  %unused = icmp eq ptr %release, null
+  br i1 %unused, label %flush, label %accounts
+accounts:
+  call void %release()
+  br label %flush
+flush:
   call void @__npk_tcache_flush()
   %action = call i32 @__npk_retire(ptr %value)
   %last = icmp eq i32 %action, 2

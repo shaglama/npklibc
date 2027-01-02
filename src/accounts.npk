@@ -20,6 +20,9 @@ struct:Row = {
     int64[7]:field; int64:endpos; int64:userid; int64:groupid;
 };
 
+// A buffer argument that stands for the calling thread's own storage.
+fixed int64:OWN = -1i64;
+
 // The last field may include spaces and '#'. Preserve the original bytes
 // on ERANGE so the same record can be retried with a larger buffer.
 func:next_row = bool(int64->:cursor, bool:groups, Row->:r) never fails {
@@ -141,14 +144,45 @@ func:pack = int32(Row->:r, bool:groups, int64:out, int64:buf, int64:cap) never f
     pass 0i32;
 };
 
+// A thread's record has 4096 bytes for its strings and then the address and
+// size of the heap block that replaces them once a row needs more.
+func:pack_own = int32(Row->:r, bool:groups, int64:out, Heap->:h, int32->:err) never fails {
+    int64:buf = out+(is (groups) : 32i64 : 48i64);
+    wild int64->:grown = #wild_ptr<int64>(buf+4096i64);
+    int64:cap = 4096i64;
+    if (grown[0i64] != 0i64) { buf = grown[0i64]; cap = grown[1i64]; }
+    while ((raw pack(r,groups,out,buf,cap)) != 0i32) unbounded {
+        cap = cap*2i64;
+        drop dispose(h,grown[0i64]);
+        buf = raw c_malloc(cap,h,err);
+        grown[0i64] = buf;
+        grown[1i64] = cap;
+        if (buf == 0i64) { pass 12i32; }
+    }
+    pass 0i32;
+};
+
+pub func:c_account_release = int32(Heap->:h, int64:passwd, int64:group) never fails {
+    wild int64->:user = #wild_ptr<int64>(passwd+4144i64);
+    wild int64->:members = #wild_ptr<int64>(group+4128i64);
+    drop dispose(h,user[0i64]);
+    drop dispose(h,members[0i64]);
+    // The last thread may still run exit handlers.
+    user[0i64] = 0i64;
+    members[0i64] = 0i64;
+    pass 0i32;
+};
+
 func:scan = int32(int64->:cursor, bool:groups, int64:key, int64:id, int64:out, int64:buf,
-                  int64:cap, int64->:answer) never fails {
+                  int64:cap, int64->:answer, Heap->:h, int32->:err) never fails {
     Row:r = Row{field:[0i64,0i64,0i64,0i64,0i64,0i64,0i64],endpos:0i64,userid:0i64,groupid:0i64};
     int64:at = <-cursor;
     while (raw next_row(@at,groups,@r)) unbounded {
         if (key != 0i64 && !(raw equals(key,r.field[0i64],r.field[1i64]-1i64))) { continue; }
         if (id >= 0i64 && id != r.userid) { continue; }
-        int32:rc = raw pack(@r,groups,out,buf,cap);
+        int32:rc = 0i32;
+        if (buf == OWN) { rc = raw pack_own(@r,groups,out,h,err); }
+        else { rc = raw pack(@r,groups,out,buf,cap); }
         if (rc != 0i32) { (<-cursor) = r.field[0i64]; pass rc; }
         (<-answer) = out;
         (<-cursor) = at;
@@ -167,7 +201,8 @@ func:find = int32(bool:groups, int64:key, int64:id, int64:out, int64:buf, int64:
     self.code = saved;
     if (data < 0i64) { pass rc; }
     int64:at = data;
-    rc = raw scan(@at,groups,key,id,out,buf,cap,answer);
+    rc = raw scan(@at,groups,key,id,out,buf,cap,answer,h,@self.code);
+    self.code = saved;
     drop dispose(h,data);
     pass is (rc == 2i32) : 0i32 : rc;
 };
@@ -182,8 +217,8 @@ func:reset = int32(Database->:db, Heap->:h) never fails {
 func:advance = int32(bool:groups, int64:out, int64:buf, int64:cap, int64->:answer,
                      Heap->:h, Thread->:self, int64:path, Database->:db) never fails {
     (<-answer) = 0i64;
+    int32:saved = self.code;
     if (db.data == 0i64) {
-        int32:saved = self.code;
         int64:data = raw read_snapshot(path,false,4194304i64,h,self);
         int32:rc = self.code;
         self.code = saved;
@@ -191,7 +226,9 @@ func:advance = int32(bool:groups, int64:out, int64:buf, int64:cap, int64->:answe
         db.data = data;
         db.next = data;
     }
-    pass raw scan(@db.next,groups,0i64,-1i64,out,buf,cap,answer);
+    int32:status = raw scan(@db.next,groups,0i64,-1i64,out,buf,cap,answer,h,@self.code);
+    self.code = saved;
+    pass status;
 };
 
 func:from_file = int32(bool:groups, wild Stream->:f, int64:out, int64:buf, int64:cap, int64->:answer,
@@ -210,9 +247,9 @@ func:from_file = int32(bool:groups, wild Stream->:f, int64:out, int64:buf, int64
         }
         if ((raw len8(p)) != n) { continue; }
         int64:at = p;
-        rc = raw scan(@at,groups,0i64,-1i64,out,buf,cap,answer);
+        rc = raw scan(@at,groups,0i64,-1i64,out,buf,cap,answer,h,@err.code);
         if (rc == 2i32) { continue; }
-        if (rc == 34i32) { discard(raw c_fseek(f,0i64-n,1i32,err)); }
+        if (rc == 34i32 || rc == 12i32) { discard(raw c_fseek(f,0i64-n,1i32,err)); }
         break;
     }
     drop dispose(h,p);
@@ -227,7 +264,7 @@ pub func:c_getpwuid_r = int32(uint32:id, int64:out, int64:buf, int64:cap, int64-
 
 pub func:c_getpwuid = int64(uint32:id, Heap->:h, Thread->:self, int64:path, int64:out) never fails {
     int64:p = 0i64;
-    int32:rc = raw find(false,0i64,id => int64,out,out+48i64,4096i64,@p,h,self,path);
+    int32:rc = raw find(false,0i64,id => int64,out,OWN,0i64,@p,h,self,path);
     if (rc != 0i32) { self.code = rc; }
     pass p;
 };
@@ -239,7 +276,7 @@ pub func:c_getpwnam_r = int32(int64:key, int64:out, int64:buf, int64:cap, int64-
 
 pub func:c_getpwnam = int64(int64:key, Heap->:h, Thread->:self, int64:path, int64:out) never fails {
     int64:p = 0i64;
-    int32:rc = raw find(false,key,-1i64,out,out+48i64,4096i64,@p,h,self,path);
+    int32:rc = raw find(false,key,-1i64,out,OWN,0i64,@p,h,self,path);
     if (rc != 0i32) { self.code = rc; }
     pass p;
 };
@@ -259,7 +296,7 @@ pub func:c_getpwent_r = int32(int64:out, int64:buf, int64:cap, int64->:answer,
 
 pub func:c_getpwent = int64(Heap->:h, Thread->:self, int64:path, Database->:db, int64:out) never fails {
     int64:p = 0i64;
-    int32:rc = raw advance(false,out,out+48i64,4096i64,@p,h,self,path,db);
+    int32:rc = raw advance(false,out,OWN,0i64,@p,h,self,path,db);
     if (rc != 0i32 && (rc != 2i32 || db.data == 0i64)) { self.code = rc; }
     pass p;
 };
@@ -271,7 +308,7 @@ pub func:c_fgetpwent_r = int32(wild Stream->:f, int64:out, int64:buf, int64:cap,
 
 pub func:c_fgetpwent = int64(wild Stream->:f, StreamList->:list, Heap->:h, Errors->:err, int64:out) never fails {
     int64:p = 0i64;
-    int32:rc = raw from_file(false,f,out,out+48i64,4096i64,@p,list,h,err);
+    int32:rc = raw from_file(false,f,out,OWN,0i64,@p,list,h,err);
     if (rc != 0i32 && rc != 2i32) { err.code = rc; }
     pass p;
 };
@@ -283,7 +320,7 @@ pub func:c_getgrgid_r = int32(uint32:id, int64:out, int64:buf, int64:cap, int64-
 
 pub func:c_getgrgid = int64(uint32:id, Heap->:h, Thread->:self, int64:path, int64:out) never fails {
     int64:p = 0i64;
-    int32:rc = raw find(true,0i64,id => int64,out,out+32i64,4096i64,@p,h,self,path);
+    int32:rc = raw find(true,0i64,id => int64,out,OWN,0i64,@p,h,self,path);
     if (rc != 0i32) { self.code = rc; }
     pass p;
 };
@@ -295,7 +332,7 @@ pub func:c_getgrnam_r = int32(int64:key, int64:out, int64:buf, int64:cap, int64-
 
 pub func:c_getgrnam = int64(int64:key, Heap->:h, Thread->:self, int64:path, int64:out) never fails {
     int64:p = 0i64;
-    int32:rc = raw find(true,key,-1i64,out,out+32i64,4096i64,@p,h,self,path);
+    int32:rc = raw find(true,key,-1i64,out,OWN,0i64,@p,h,self,path);
     if (rc != 0i32) { self.code = rc; }
     pass p;
 };
@@ -315,7 +352,7 @@ pub func:c_getgrent_r = int32(int64:out, int64:buf, int64:cap, int64->:answer,
 
 pub func:c_getgrent = int64(Heap->:h, Thread->:self, int64:path, Database->:db, int64:out) never fails {
     int64:p = 0i64;
-    int32:rc = raw advance(true,out,out+32i64,4096i64,@p,h,self,path,db);
+    int32:rc = raw advance(true,out,OWN,0i64,@p,h,self,path,db);
     if (rc != 0i32 && (rc != 2i32 || db.data == 0i64)) { self.code = rc; }
     pass p;
 };
@@ -327,19 +364,25 @@ pub func:c_fgetgrent_r = int32(wild Stream->:f, int64:out, int64:buf, int64:cap,
 
 pub func:c_fgetgrent = int64(wild Stream->:f, StreamList->:list, Heap->:h, Errors->:err, int64:out) never fails {
     int64:p = 0i64;
-    int32:rc = raw from_file(true,f,out,out+32i64,4096i64,@p,list,h,err);
+    int32:rc = raw from_file(true,f,out,OWN,0i64,@p,list,h,err);
     if (rc != 0i32 && rc != 2i32) { err.code = rc; }
     pass p;
 };
 
 // Each valid row consumes at least six bytes apart from the final newline.
 // Keep file order in a dense vector and detect duplicate IDs separately.
+// Without a group file only the primary group is left.
 func:groups_for = int64(int64:key, uint32:primary, int64->:count, Heap->:h,
                         Thread->:self, int64:path) never fails {
+    int32:saved = self.code;
     int64:data = raw read_snapshot(path,false,4194304i64,h,self);
-    if (data < 0i64) { pass 0i64; }
+    if (data < 0i64) {
+        if (self.code != 2i32) { pass 0i64; }
+        self.code = saved;
+        data = 0i64;
+    }
     int64:slots = 8i64;
-    int64:n = raw len8(data);
+    int64:n = is (data == 0i64) : 0i64 : raw len8(data);
     while (slots < n/3i64+4i64) unbounded { slots = slots*2i64; }
     int64:p = raw c_calloc(slots,12i64,h,@self.code);
     if (p == 0i64) { drop dispose(h,data); pass 0i64; }
@@ -349,7 +392,7 @@ func:groups_for = int64(int64:key, uint32:primary, int64->:count, Heap->:h,
     int64:used = 1i64;
     Row:r = Row{field:[0i64,0i64,0i64,0i64,0i64,0i64,0i64],endpos:0i64,userid:0i64,groupid:0i64};
     int64:at = data;
-    while (raw next_row(@at,true,@r)) unbounded {
+    while (n != 0i64 && (raw next_row(@at,true,@r))) unbounded {
         if (r.groupid == (primary => int64) || (raw members(@r,key,0i64,0i64)) == 0i64) { continue; }
         int64:i = ((r.groupid ^ (r.groupid >> 16i64))*1000003i64) & (slots-1i64);
         while (seen[i] != 0i64 && seen[i] != r.groupid+1i64) unbounded {

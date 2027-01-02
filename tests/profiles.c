@@ -197,7 +197,7 @@ int flockfile, ftrylockfile, funlockfile, getc_unlocked, getchar_unlocked, putc_
 int open_wmemstream, wcsftime_l;
 int mbsnrtowcs, wcsnrtombs, wcsdup, wcsnlen, wcpcpy, wcpncpy, wcscasecmp, wcsncasecmp;
 int iswalpha_l, wctype_l, towlower_l, towctrans_l, wcscoll_l, wcsxfrm_l;
-int locale_t, newlocale, duplocale, freelocale, uselocale, nl_langinfo_l;
+int locale_t, newlocale, duplocale, freelocale, uselocale, nl_langinfo_l, getlocalename_l;
 int strcoll_l, strxfrm_l, strcasecmp_l, strncasecmp_l, strerror_l, strftime_l, isalpha_l, toupper_l;
 #if defined(LC_ALL_MASK) || defined(LC_MESSAGES) || defined(LC_GLOBAL_LOCALE)
 #error POSIX locale names leaked

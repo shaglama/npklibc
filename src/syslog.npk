@@ -11,20 +11,21 @@ use "./heap.npk".*;
 
 pub struct:LogState = { int64:ident; int32:option; int32:facility; int32:mask; int32:sock; };
 
-func:open_log_socket = int32() never fails {
-    Result<int64>:r = sys(41i64, 1i64, 526338i64, 0i64); // AF_UNIX, SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC
+// What c_vsyslog_at leaves to do without the lock: a duplicate socket that
+// has to wait, or -1 if delivery failed. The line follows.
+struct:Pending = { int64:sock; int64:option; int64:body; int64:len; };
+
+func:open_log_socket = int32(int64:path) never fails {
+    Result<int64>:r = sys(41i64, 1i64, 524290i64, 0i64); // AF_UNIX, SOCK_DGRAM|SOCK_CLOEXEC
     if (r.is_error) { pass -1i32; }
     int32:sock = r.value =>! int32;
-    uint8[110]:addr = [
-        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
-        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
-        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
-        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
-        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
-        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    uint8[36]:addr = [
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
     addr[0i64] = 1u8; // AF_UNIX
-    discard(raw c_memcpy((@addr[2i64]) =>! wild uint8->, "/dev/log".ptr =>! wild uint8->, 8i64));
-    Result<int64>:c = sys(42i64, sock, @addr[0i64], 11i64);
+    int64:n = raw c_strnlen(#wild_ptr<uint8>(path), 32u64);
+    discard(raw c_memcpy((@addr[2i64]) =>! wild uint8->, #wild_ptr<uint8>(path), n));
+    Result<int64>:c = sys(42i64, sock, @addr[0i64], n + 3i64);
     if (c.is_error) {
         discard(sys(3i64, sock) ?| 0i64);
         pass -1i32;
@@ -32,13 +33,23 @@ func:open_log_socket = int32() never fails {
     pass sock;
 };
 
-pub func:c_openlog = int32(int64:ident, int32:option, int32:facility, LogState->:st) never fails {
+// Zero or the kernel's error. Signals restart the call.
+func:send_line = int32(int64:sock, int64:line, int64:len, int64:flags, Errors->:err) never fails {
+    while (true) unbounded {
+        Result<int64>:r = sys(44i64, sock, line, len, flags, 0i64, 0i64);
+        if (!r.is_error) { pass 0i32; }
+        if (err.kernel != 4i32) { pass err.kernel; }
+    }
+    pass 0i32;
+};
+
+pub func:c_openlog = int32(int64:ident, int32:option, int32:facility, LogState->:st, int64:path) never fails {
     st.ident = ident;
     st.option = option;
     st.facility = is (facility != 0i32) : facility : 8i32; // LOG_USER
     if (st.mask == 0i32) { st.mask = 255i32; }
     if ((option & 8i32) != 0i32 && st.sock <= 0i32) {
-        int32:sock = raw open_log_socket();
+        int32:sock = raw open_log_socket(path);
         st.sock = is (sock >= 0i32) : sock + 1i32 : 0i32;
     }
     pass 0i32;
@@ -136,12 +147,38 @@ func:expand_fmt = int64(wild uint8->:fmt, int32:saved, wild int64->:messages,
     pass out;
 };
 
-pub func:c_vsyslog = int32(int32:pri, int64:fmt, Args->:ap, LogState->:st,
-                           wild int64->:messages, wild uint8->:scratch,
-                           int64:encoding, Heap->:h, int64:work, FP->:fp, Errors->:err) never fails {
-    int32:saved = err.code;
+// A masked message needs no timestamp.
+pub func:c_log_enabled = int32(int32:pri, LogState->:st) never fails {
     int32:mask = is (st.mask != 0i32) : st.mask : 255i32;
-    if ((mask & (1i32 << (pri & 7i32))) == 0i32 || fmt == 0i64) { pass 0i32; }
+    pass mask & (1i32 << (pri & 7i32));
+};
+
+// Hand a line to the daemon without waiting. A daemon that restarted gets
+// one new connection. Returns zero or the kernel's error.
+func:deliver = int32(LogState->:st, int64:path, int64:line, int64:len, Errors->:err) never fails {
+    int32:why = 2i32;
+    for (int64:attempt in 0i64...2i64) {
+        if (st.sock <= 0i32) {
+            int32:sock = raw open_log_socket(path);
+            if (sock < 0i32) { pass 2i32; }
+            st.sock = sock + 1i32;
+        }
+        why = raw send_line((st.sock - 1i32) => int64, line, len, 16448i64, err); // MSG_NOSIGNAL|MSG_DONTWAIT
+        // The program may have closed or reused the descriptor itself.
+        bool:lost = why == 9i32 || why == 88i32;
+        bool:stale = why == 104i32 || why == 107i32 || why == 111i32 || why == 32i32;
+        if (!lost && !stale) { break; }
+        if (stale) { discard(sys(3i64, st.sock - 1i32) ?| 0i64); }
+        st.sock = 0i32;
+    }
+    pass why;
+};
+
+pub func:c_vsyslog_at = int64(int32:pri, int64:fmt, Args->:ap, wild uint8->:stamp, LogState->:st,
+                              wild int64->:messages, wild uint8->:scratch, int64:path,
+                              int64:encoding, Heap->:h, int64:work, FP->:fp, Errors->:err) never fails {
+    int32:saved = err.code;
+    if (fmt == 0i64) { pass 0i64; }
     int32:eff_pri = pri;
     if ((eff_pri & (~7i32)) == 0i32) {
         int32:fac = is (st.facility != 0i32) : st.facility : 8i32;
@@ -149,65 +186,80 @@ pub func:c_vsyslog = int32(int32:pri, int64:fmt, Args->:ap, LogState->:st,
     }
     int64:expanded = raw expand_fmt(#wild_ptr<uint8>(fmt), saved, messages, scratch, h, err);
     int64:use_fmt = is (expanded != 0i64) : expanded : fmt;
-    int64:msg_buf = raw c_malloc(1024i64, h, @err.code);
-    if (msg_buf == 0i64) {
-        if (expanded != 0i64) { drop dispose(h, expanded); }
-        err.code = saved;
-        pass 0i32;
-    }
-    int32:mlen = raw c_vsnprintf(msg_buf, 1024u64, use_fmt, ap, encoding, h, work, fp, err);
-    if (expanded != 0i64) { drop dispose(h, expanded); }
-    if (mlen < 0i32) { drop dispose(h, msg_buf); err.code = saved; pass 0i32; }
-    int64:body_len = is (mlen > 1023i32) : 1023i64 : (mlen => int64);
+    // The cell for the allocated message follows the formatter's workspace.
+    wild int64->:cell = #wild_ptr<int64>(work + 18944i64);
+    int32:mlen = raw c_vasprintf(work + 18944i64, use_fmt, ap, encoding, h, work, fp, err);
+    drop dispose(h, expanded);
+    if (mlen < 0i32) { err.code = saved; pass 0i64; }
+    int64:msg_buf = cell[0i64];
+    int64:body_len = mlen => int64;
     wild uint8->:body = #wild_ptr<uint8>(msg_buf);
     while (body_len > 0i64 && body[body_len - 1i64] == 10u8) decreases body_len { body_len = body_len - 1i64; }
 
-    int64:line_buf = raw c_malloc(1280i64, h, @err.code);
-    if (line_buf != 0i64) {
-        wild uint8->:dst = #wild_ptr<uint8>(line_buf);
-        int64:at = 0i64;
-        at = raw put_bytes(dst, at, 1278i64, "<".ptr =>! wild uint8->, 1i64);
-        at = raw put_dec(dst, at, 1278i64, eff_pri => int64);
-        at = raw put_bytes(dst, at, 1278i64, ">".ptr =>! wild uint8->, 1i64);
-        int64:hdr_start = at;
-        bool:has_prefix = false;
-        if (st.ident != 0i64) {
-            wild uint8->:id = #wild_ptr<uint8>(st.ident);
-            int64:ilen = raw c_strnlen(id, 128u64);
-            if (ilen > 0i64) {
-                at = raw put_bytes(dst, at, 1278i64, id, ilen);
-                has_prefix = true;
-            }
-        }
-        if ((st.option & 1i32) != 0i32) { // LOG_PID
-            at = raw put_bytes(dst, at, 1278i64, "[".ptr =>! wild uint8->, 1i64);
-            at = raw put_dec(dst, at, 1278i64, sys(39i64) ?| 0i64);
-            at = raw put_bytes(dst, at, 1278i64, "]".ptr =>! wild uint8->, 1i64);
-            has_prefix = true;
-        }
-        if (has_prefix) {
-            at = raw put_bytes(dst, at, 1278i64, ": ".ptr =>! wild uint8->, 2i64);
-        }
-        at = raw put_bytes(dst, at, 1278i64, body, body_len);
-        dst[at] = 10u8;
-        at = at + 1i64;
-        if ((st.option & 32i32) != 0i32) { // LOG_PERROR
-            discard(sys(1i64, 2i64, line_buf + hdr_start, at - hdr_start) ?| 0i64);
-        }
-        if (st.sock <= 0i32) {
-            int32:sock = raw open_log_socket();
-            if (sock >= 0i32) { st.sock = sock + 1i32; }
-        }
-        if (st.sock > 0i32) {
-            Result<int64>:sr = sys(44i64, st.sock - 1i32, line_buf, at - 1i64, 16384i64, 0i64, 0i64);
-            if (sr.is_error) {
-                discard(sys(3i64, st.sock - 1i32) ?| 0i64);
-                st.sock = 0i32;
-            }
-        }
-        drop dispose(h, line_buf);
+    wild uint8->:id = #wild_ptr<uint8>(st.ident);
+    int64:ilen = is (st.ident != 0i64) : raw c_strlen(id) : 0i64;
+    // Priority, time, process ID and separators take less than 80 bytes.
+    int64:cap = body_len + ilen + 80i64;
+    int64:block = raw c_malloc(#size_of<Pending>() + cap, h, @err.code);
+    if (block == 0i64) { drop dispose(h, msg_buf); err.code = saved; pass 0i64; }
+    int64:line = block + #size_of<Pending>();
+    wild uint8->:dst = #wild_ptr<uint8>(line);
+    int64:at = 0i64;
+    at = raw put_bytes(dst, at, cap, "<".ptr =>! wild uint8->, 1i64);
+    at = raw put_dec(dst, at, cap, eff_pri => int64);
+    at = raw put_bytes(dst, at, cap, ">".ptr =>! wild uint8->, 1i64);
+    at = raw put_bytes(dst, at, cap, stamp, raw c_strlen(stamp));
+    int64:hdr_start = at;
+    at = raw put_bytes(dst, at, cap, id, ilen);
+    if ((st.option & 1i32) != 0i32) { // LOG_PID
+        at = raw put_bytes(dst, at, cap, "[".ptr =>! wild uint8->, 1i64);
+        at = raw put_dec(dst, at, cap, sys(39i64) ?| 0i64);
+        at = raw put_bytes(dst, at, cap, "]".ptr =>! wild uint8->, 1i64);
     }
+    if (at > hdr_start) { at = raw put_bytes(dst, at, cap, ": ".ptr =>! wild uint8->, 2i64); }
+    at = raw put_bytes(dst, at, cap, body, body_len);
+    dst[at] = 10u8;
+    at = at + 1i64;
     drop dispose(h, msg_buf);
+    if ((st.option & 32i32) != 0i32) { // LOG_PERROR
+        discard(sys(1i64, 2i64, line + hdr_start, at - hdr_start) ?| 0i64);
+    }
+    int32:why = raw deliver(st, path, line, at - 1i64, err);
     err.code = saved;
+    wild Pending->:left = #wild_ptr<Pending>(block);
+    left.sock = -1i64;
+    // F_DUPFD_CLOEXEC keeps the socket open if another thread closes the log.
+    if (why == 11i32) { left.sock = sys(72i64, st.sock - 1i32, 1030i64, 0i64) ?| -1i64; }
+    if (why == 0i32 || (left.sock < 0i64 && (st.option & 2i32) == 0i32)) { drop dispose(h, block); pass 0i64; }
+    left.option = st.option => int64;
+    left.body = hdr_start;
+    left.len = at;
+    pass block;
+};
+
+// Wait for a slow daemon, and fall back to the console for LOG_CONS. No
+// lock is held, so other threads can go on.
+pub func:c_log_finish = int32(int64:block, int64:path, int64:console, Heap->:h, Errors->:err) never fails {
+    wild Pending->:left = #wild_ptr<Pending>(block);
+    int64:line = block + #size_of<Pending>();
+    int32:why = 1i32;
+    if (left.sock >= 0i64) {
+        why = raw send_line(left.sock, line, left.len - 1i64, 16384i64, err);
+        discard(sys(3i64, left.sock) ?| 0i64);
+        int32:sock = is (why != 0i32) : raw open_log_socket(path) : -1i32;
+        if (sock >= 0i32) {
+            why = raw send_line(sock => int64, line, left.len - 1i64, 16384i64, err);
+            discard(sys(3i64, sock) ?| 0i64);
+        }
+    }
+    if (why != 0i32 && (left.option & 2i64) != 0i64) { // LOG_CONS
+        // O_WRONLY|O_NOCTTY|O_CLOEXEC
+        int64:tty = sys(257i64, -100i64, console, 524545i64, 0i64) ?| -1i64;
+        if (tty >= 0i64) {
+            discard(sys(1i64, tty, line + left.body, left.len - left.body) ?| 0i64);
+            discard(sys(3i64, tty) ?| 0i64);
+        }
+    }
+    drop dispose(h, block);
     pass 0i32;
 };

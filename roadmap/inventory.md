@@ -7,9 +7,9 @@ Generated from [inventory.json](inventory.json) by `scripts/inventory.py`. Every
 | Metric | Count |
 | --- | ---: |
 | Inventoried headers (present / unsupported / open) | 99 (98 / 1 / 0) |
-| Inventoried declarations (tested / unsupported / open) | 3977 (3948 / 29 / 0) |
-| Feature-guarded declarations with isolation checks | 545 |
-| Exported ABI symbols accounted for (public / private+startup) | 1465 (1383 / 82) |
+| Inventoried declarations (tested / unsupported / open) | 4009 (3980 / 29 / 0) |
+| Feature-guarded declarations with isolation checks | 570 |
+| Exported ABI symbols accounted for (public / private+startup) | 1477 (1390 / 87) |
 | Open items assigned to package 802 (C17 gaps) | 0 |
 | Open items assigned to package 803 (C23 delta) | 0 |
 | Open items assigned to package 804 (POSIX/GNU/BSD gaps) | 0 |
@@ -73,7 +73,7 @@ npklibc owns all 29 ISO C17 headers plus `<stdc-predef.h>` and the C23 headers `
 | `fcntl.h` | POSIX | npklibc | verified | 73 | 3 | 0 | - | open/openat/creat/fcntl/posix_fadvise/posix_fallocate, POSIX.1-2024 F_OFD_* and LFS64 aliases |
 | `fenv.h` | C17 | npklibc | verified | 27 | 0 | 0 | - | All 11 C17 functions plus C23 fesetexcept, fetestexceptflag and __STDC_VERSION_FENV_H__ |
 | `float.h` | C17 | shared-compiler | verified | 47 | 0 | 0 | - | All 40 C17 macros (dynamic FLT_ROUNDS) plus C23 *_NORM_MAX, *_SNAN and __STDC_VERSION_FLOAT_H__ |
-| `fmtmsg.h` | XSI | npklibc | verified | 26 | 0 | 0 | - | XSI formatted diagnostic message facility honoring MSGVERB |
+| `fmtmsg.h` | XSI | npklibc | verified | 26 | 0 | 0 | - | XSI formatted diagnostic message facility honoring MSGVERB for the standard error |
 | `fnmatch.h` | POSIX | npklibc | verified | 8 | 0 | 0 | - | fnmatch and POSIX flags |
 | `ftw.h` | POSIX | npklibc | verified | 15 | 0 | 0 | - | ftw and nftw with FTW_PHYS/MOUNT/CHDIR/DEPTH and bounded descriptor eviction |
 | `getopt.h` | BSD/GNU | npklibc | verified | 7 | 0 | 0 | - | getopt_long and getopt_long_only with permutation and BSD optreset |
@@ -82,11 +82,11 @@ npklibc owns all 29 ISO C17 headers plus `<stdc-predef.h>` and the C23 headers `
 | `iconv.h` | POSIX | npklibc | verified | 4 | 0 | 0 | - | iconv_open/iconv/iconv_close for ASCII, UTF-8/16/32 and 7 single-byte charsets |
 | `inttypes.h` | C17 | npklibc | verified | 203 | 0 | 0 | - | All C17 types, functions and 154 PRI/SCN macros plus all C23 PRIb/PRIB/SCNb binary macros |
 | `iso646.h` | C17 | shared-compiler | verified | 11 | 0 | 0 | - | All 11 C17 7.9 alternative operator macros reconciled across npkcee/GCC/Clang |
-| `langinfo.h` | POSIX | npklibc | verified | 61 | 0 | 0 | - | nl_langinfo and POSIX.1-2008 nl_langinfo_l across C, C.UTF-8 and en_US.UTF-8 |
+| `langinfo.h` | POSIX | npklibc | verified | 85 | 0 | 0 | - | nl_langinfo and nl_langinfo_l across C, C.UTF-8 and en_US.UTF-8, with the POSIX.1-2024 alternative month names |
 | `libgen.h` | POSIX | npklibc | verified | 2 | 0 | 0 | - | basename and dirname |
-| `libintl.h` | POSIX | npklibc | verified | 9 | 0 | 0 | - | POSIX.1-2024 message translation (gettext/dgettext/dcgettext/ngettext/dngettext/dcngettext/textdomain/bindtextdomain/bind_textdomain_codeset) with GNU .mo parser |
+| `libintl.h` | POSIX | npklibc | verified | 16 | 0 | 0 | - | POSIX.1-2024 message translation (gettext family with _l variants, textdomain, bindtextdomain, bind_textdomain_codeset) from GNU .mo files, with Plural-Forms, LANGUAGE and codeset conversion |
 | `limits.h` | C17 | shared-compiler | verified | 141 | 0 | 0 | - | All 19 C17 limits, C23 *_WIDTH macros and guarded POSIX limits |
-| `locale.h` | C17 | npklibc | verified | 24 | 0 | 0 | - | All C17 and POSIX.1-2008 locale_t APIs; built-in C, C.UTF-8 and en_US.UTF-8 profiles |
+| `locale.h` | C17 | npklibc | verified | 25 | 0 | 0 | - | All C17 and POSIX.1-2024 locale_t APIs; built-in C, C.UTF-8 and en_US.UTF-8 profiles; any other name selects message catalogs through LC_MESSAGES |
 | `math.h` | C17 | npklibc | verified | 247 | 0 | 0 | - | All 171 C17 real functions, classification macros, XSI Bessel functions, signgam and M_* constants, and C23 __STDC_VERSION_MATH_H__. The functions C23 adds are not provided |
 | `memory.h` | BSD/GNU | npklibc | verified | 0 | 0 | 0 | - | Compatibility alias forwarding to string.h |
 | `monetary.h` | POSIX | npklibc | verified | 2 | 0 | 0 | - | POSIX monetary formatting (strfmon and strfmon_l) |
@@ -96,12 +96,12 @@ npklibc owns all 29 ISO C17 headers plus `<stdc-predef.h>` and the C23 headers `
 | `netdb.h` | POSIX | npklibc | verified | 65 | 0 | 0 | - | getaddrinfo/getnameinfo/freeaddrinfo/gai_strerror plus host, service, protocol and network databases with enumeration |
 | `netinet/in.h` | POSIX | npklibc | verified | 63 | 0 | 0 | - | IPv4/IPv6 addresses, byte order, IN6_IS_ADDR_* and core socket options |
 | `netinet/tcp.h` | POSIX | npklibc | verified | 12 | 0 | 0 | - | TCP_NODELAY and core Linux TCP socket options |
-| `nl_types.h` | POSIX | npklibc | verified | 6 | 0 | 0 | - | POSIX message catalog interfaces (catopen, catgets, catclose) with binary catalog parser |
+| `nl_types.h` | POSIX | npklibc | verified | 6 | 0 | 0 | - | POSIX message catalog interfaces (catopen with NLSPATH, catgets, catclose) with binary catalog parser |
 | `paths.h` | BSD/GNU | npklibc | verified | 0 | 0 | 0 | - | Standard path macros (_PATH_BSHELL, _PATH_DEVNULL, _PATH_TTY, _PATH_TMP, etc.) |
 | `poll.h` | POSIX | npklibc | verified | 15 | 0 | 0 | - | poll, POSIX.1-2024 ppoll and GNU POLLRDHUP |
 | `pthread.h` | POSIX | npklibc | verified | 131 | 4 | 0 | - | Lifecycle, mutex/cond/rwlock/barrier/spin, cancellation, keys, sched; _POSIX_THREAD_PROCESS_SHARED/PRIO_* advertised -1 |
 | `pwd.h` | POSIX | npklibc | verified | 12 | 0 | 0 | - | Local /etc/passwd lookup, enumeration and guarded GNU helpers (local file backend; NSS out of scope) |
-| `regex.h` | POSIX | npklibc | verified | 28 | 0 | 0 | - | BRE/ERE regcomp/regexec/regerror/regfree with UTF-8 byte offsets and BSD REG_STARTEND |
+| `regex.h` | POSIX | npklibc | verified | 28 | 0 | 0 | - | BRE/ERE regcomp/regexec/regerror/regfree with UTF-8 byte offsets and BSD REG_STARTEND; no lazy repetition or REG_MINIMAL, and equal-length ties prefer the first alternative |
 | `sched.h` | POSIX | npklibc | verified | 38 | 1 | 0 | - | POSIX scheduling policy/priority/RR interval and guarded GNU CPU_SET/affinity |
 | `search.h` | XSI | npklibc | verified | 23 | 0 | 0 | - | XSI queues (insque/remque), linear search (lfind/lsearch), hash tables (hcreate/hdestroy/hsearch) and AVL binary trees (tsearch/tfind/tdelete/twalk/GNU tdestroy) |
 | `semaphore.h` | POSIX | npklibc | verified | 13 | 0 | 0 | - | Unnamed and named POSIX semaphores including POSIX.1-2024 sem_clockwait |

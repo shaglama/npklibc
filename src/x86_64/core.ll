@@ -259,6 +259,26 @@ define i32 @strfroml(ptr %s, i64 %n, ptr %fmt, x86_fp80 %fp) "split-stack" {
 @posix_spawn_file_actions_addchdir_np = alias i32 (ptr, ptr), ptr @posix_spawn_file_actions_addchdir
 @posix_spawn_file_actions_addfchdir_np = alias i32 (ptr, i32), ptr @posix_spawn_file_actions_addfchdir
 
+; The time zone data has the same lock as the log state, so the header's
+; time comes first. Waiting for the daemon comes last, without the lock.
+declare hidden void @__npk_log_time(ptr)
+define void @vsyslog(i32 %pri, ptr %fmt, ptr %ap) "split-stack" null_pointer_is_valid {
+  %stamp = alloca [17 x i8]
+  %on = call i32 @__npk_log_enabled(i32 %pri)
+  %masked = icmp eq i32 %on, 0
+  br i1 %masked, label %done, label %log
+log:
+  call void @__npk_log_time(ptr %stamp)
+  %pending = call ptr @__npk_vsyslog_at(i32 %pri, ptr %fmt, ptr %ap, ptr %stamp)
+  %sent = icmp eq ptr %pending, null
+  br i1 %sent, label %done, label %wait
+wait:
+  call void @__npk_log_finish(ptr %pending)
+  br label %done
+done:
+  ret void
+}
+
 ; Variadic syslog bridge (void return).
 define void @syslog(i32 %pri, ptr %fmt, ...) null_pointer_is_valid {
   %ap = alloca { i32, i32, ptr, ptr }, align 16
@@ -402,4 +422,68 @@ define void @psiginfo(ptr %info, ptr %message) "split-stack" {
   %signal = load i32, ptr %info
   call void @psignal(i32 %signal, ptr %message)
   ret void
+; Message lookups. The language unit names the catalog locale of the
+; category and the codeset before the process-data lock is taken.
+declare hidden ptr @__npk_locale_name(i32, ptr, ptr)
+define internal ptr @message(ptr %domain, ptr %m1, ptr %m2, i64 %n, i32 %category, ptr %locale) "split-stack" {
+  %utf8 = alloca i64
+  store i64 0, ptr %utf8
+  %name = call ptr @__npk_locale_name(i32 %category, ptr %locale, ptr %utf8)
+  %wide = load i64, ptr %utf8
+  %text = call ptr @__npk_message(ptr %domain, ptr %m1, ptr %m2, i64 %n, i32 %category, ptr %name, i64 %wide)
+  ret ptr %text
+}
+define ptr @gettext(ptr %a) "split-stack" {
+  %text = call ptr @message(ptr null, ptr %a, ptr null, i64 1, i32 5, ptr null)
+  ret ptr %text
+}
+define ptr @gettext_l(ptr %a, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr null, ptr %a, ptr null, i64 1, i32 5, ptr %l)
+  ret ptr %text
+}
+define ptr @dgettext(ptr %d, ptr %a) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr null, i64 1, i32 5, ptr null)
+  ret ptr %text
+}
+define ptr @dgettext_l(ptr %d, ptr %a, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr null, i64 1, i32 5, ptr %l)
+  ret ptr %text
+}
+define ptr @dcgettext(ptr %d, ptr %a, i32 %c) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr null, i64 1, i32 %c, ptr null)
+  ret ptr %text
+}
+define ptr @dcgettext_l(ptr %d, ptr %a, i32 %c, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr null, i64 1, i32 %c, ptr %l)
+  ret ptr %text
+}
+define ptr @ngettext(ptr %a, ptr %b, i64 %n) "split-stack" {
+  %text = call ptr @message(ptr null, ptr %a, ptr %b, i64 %n, i32 5, ptr null)
+  ret ptr %text
+}
+define ptr @ngettext_l(ptr %a, ptr %b, i64 %n, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr null, ptr %a, ptr %b, i64 %n, i32 5, ptr %l)
+  ret ptr %text
+}
+define ptr @dngettext(ptr %d, ptr %a, ptr %b, i64 %n) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr %b, i64 %n, i32 5, ptr null)
+  ret ptr %text
+}
+define ptr @dngettext_l(ptr %d, ptr %a, ptr %b, i64 %n, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr %b, i64 %n, i32 5, ptr %l)
+  ret ptr %text
+}
+define ptr @dcngettext(ptr %d, ptr %a, ptr %b, i64 %n, i32 %c) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr %b, i64 %n, i32 %c, ptr null)
+  ret ptr %text
+}
+define ptr @dcngettext_l(ptr %d, ptr %a, ptr %b, i64 %n, i32 %c, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr %b, i64 %n, i32 %c, ptr %l)
+  ret ptr %text
+}
+define ptr @catopen(ptr %name, i32 %flag) "split-stack" {
+  %utf8 = alloca i64
+  %locale = call ptr @__npk_locale_name(i32 5, ptr null, ptr %utf8)
+  %catalog = call ptr @__npk_catopen_at(ptr %name, i32 %flag, ptr %locale)
+  ret ptr %catalog
 }

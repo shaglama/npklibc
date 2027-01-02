@@ -891,7 +891,7 @@ static void check_syslog_fmtmsg_monetary_intl_utmpx(const char *dir)
     CHECK(strcmp(bindtextdomain("npkdemo", NULL), locroot) == 0);
     CHECK(strcmp(bind_textdomain_codeset("npkdemo", "UTF-8"), "UTF-8") == 0);
     CHECK(strcmp(textdomain("npkdemo"), "npkdemo") == 0);
-    CHECK(unsetenv("LC_ALL") == 0 && setenv("LC_MESSAGES", "fr_FR.UTF-8", 1) == 0);
+    CHECK(setlocale(LC_MESSAGES, "fr_FR.UTF-8") != NULL);
     CHECK(strcmp(gettext("hello"), "bonjour") == 0);
     CHECK(strcmp(dgettext("npkdemo", "hello"), "bonjour") == 0);
     CHECK(strcmp(dcgettext("npkdemo", "hello", LC_MESSAGES), "bonjour") == 0);
@@ -899,7 +899,7 @@ static void check_syslog_fmtmsg_monetary_intl_utmpx(const char *dir)
     CHECK(strcmp(dngettext("npkdemo", "cat", "cats", 3), "chats") == 0);
     CHECK(strcmp(dcngettext("npkdemo", "cat", "cats", 0, LC_MESSAGES), "chats") == 0);
     CHECK(strcmp(gettext("untranslated"), "untranslated") == 0);
-    CHECK(setenv("LC_MESSAGES", "C", 1) == 0);
+    CHECK(setlocale(LC_MESSAGES, "C") != NULL);
     CHECK(strcmp(gettext("hello"), "hello") == 0);
     CHECK(strcmp(ngettext("cat", "cats", 2), "cats") == 0);
     CHECK(strcmp(textdomain(""), "messages") == 0);

@@ -51,6 +51,7 @@ SIGNATURES = {
         "putgrent": "i32 ptr ptr:heap errno",
         "getgrouplist": "i32 addr i32 ptr ptr:heap current &__npk_group_path",
         "__npk_initial_groups": "addr addr i32 ptr:heap current &__npk_group_path",
+        "__npk_account_release": "void:heap &pwentry &grentry",
     },
     "legacy_db": {
         "gethostbyname": "addr addr:heap current &__npk_dbpaths work &dbhost db_herr",
@@ -173,14 +174,16 @@ SIGNATURES = {
         }.items()},
     },
     "locales": {
-        "setlocale": "addr i32 addr:lc_state lc_names lc_keys environ &lc_reply errno",
+        "setlocale": "addr i32 addr:lc_state lc_names lc_keys environ lc_slots &lc_reply errno",
         "localeconv": "addr:lc_state lc_conv",
         "__npk_mb_cur_max": "i64:lc_state", "__npk_format_locale": "i64:lc_state",
         "newlocale": "addr i32 addr addr:&lc_slots lc_names lc_keys environ errno",
         "duplocale": "addr addr:lc_state &lc_slots errno",
         "freelocale": "void addr",
         "uselocale": "addr addr:lc_state &lc_slots errno",
-        "nl_langinfo": "addr i32:lc_state lc_names lc_text lc_time",
+        "getlocalename_l": "addr i32 addr:lc_state &lc_slots lc_names lc_keys &lc_reply",
+        "__npk_locale_name": "addr i32 addr ptr:lc_state &lc_slots lc_names",
+        "nl_langinfo": "addr i32:lc_state lc_slots lc_names lc_text lc_time",
         "nl_langinfo_l": "addr i32 addr:&lc_slots lc_names lc_text lc_time",
     },
     "env": {
@@ -216,26 +219,23 @@ SIGNATURES = {
         "__npk_tdestroy_step": "i32 ptr addr i32:heap",
     },
     "syslog": {
-        "openlog": "void addr i32 i32:log_state",
+        "openlog": "void addr i32 i32:log_state &__npk_log_path",
         "closelog": "void:log_state",
         "setlogmask": "i32 i32:log_state",
-        "vsyslog": "void i32 addr ptr:log_state messages scratch encoding heap work fp errno",
+        "__npk_log_enabled": "i32 i32:log_state",
+        "__npk_vsyslog_at": "addr i32 addr ptr ptr:log_state messages scratch &__npk_log_path encoding heap work fp errno",
+        "__npk_log_finish": "void addr:&__npk_log_path &__npk_console_path heap errno",
     },
     "fmtmsg": {
-        "fmtmsg": "i32 i64 addr i32 addr addr addr:environ &msgverb_key heap errno",
+        "fmtmsg": "i32 i64 addr i32 addr addr addr:environ &msgverb_key &__npk_console_path heap errno",
     },
     "intl": {
         "textdomain": "addr addr:intl_state &intl_defaults heap errno",
         "bindtextdomain": "addr addr addr:intl_state &intl_default_dir heap errno",
         "bind_textdomain_codeset": "addr addr addr:intl_state heap errno",
-        "dcgettext": "addr addr addr i32:intl_state &intl_defaults environ &intl_keys heap errno",
-        "dgettext": "addr addr addr:intl_state &intl_defaults environ &intl_keys heap errno",
-        "gettext": "addr addr:intl_state &intl_defaults environ &intl_keys heap errno",
-        "dcngettext": "addr addr addr addr i64 i32:intl_state &intl_defaults environ &intl_keys heap errno",
-        "dngettext": "addr addr addr addr i64:intl_state &intl_defaults environ &intl_keys heap errno",
-        "ngettext": "addr addr addr i64:intl_state &intl_defaults environ &intl_keys heap errno",
-        "catopen": "addr addr i32:heap errno",
-        "catgets": "addr addr i32 i32 addr",
+        "__npk_message": "addr addr addr addr i64 i32 addr i64:intl_state &intl_defaults environ &intl_keys codepages heap errno",
+        "__npk_catopen_at": "addr addr i32 addr:environ &intl_keys &intl_defaults heap errno",
+        "catgets": "addr addr i32 i32 addr:errno",
         "catclose": "i32 addr:heap errno",
         "setutxent": "void",
         "endutxent": "void",
@@ -566,6 +566,7 @@ SIGNATURES = {
         "asctime": "ptr ptr:datebuf &dates errno",
         "ctime_r": "ptr ptr ptr:&dates &zone &tzkey environ &universal tzname timezone daylight errno",
         "ctime": "ptr ptr:datebuf &dates &zone &tzkey environ &universal tzname timezone daylight errno",
+        "__npk_log_time": "void ptr:&dates &zone &tzkey environ &universal tzname timezone daylight errno",
         "wcsftime": "i64 ptr i64 addr ptr:&dates &zone &tzkey environ &universal tzname timezone daylight __npk_shared errno",
         "strftime": "i64 ptr i64 addr ptr:&dates &zone &tzkey environ &universal tzname timezone daylight __npk_shared errno",
         "strptime": "ptr ptr addr ptr:&dates &zone &tzkey environ &universal tzname timezone daylight __npk_shared errno",
@@ -859,10 +860,11 @@ def wrapper(unit, module, name, sig, ir, explicit_locale=False, predicate=None, 
                 "__npk_lsearch_step", "__npk_tree_step", "__npk_twalk_step", "__npk_tdestroy_step",
                 "__npk_vstrfmon", "__npk_vstrfmon_l",
                 "__npk_spawn_begin", "__npk_spawn_end", "__npk_popen_begin", "__npk_popen_end", "__npk_system_begin", "__npk_system_end",
+                "__npk_message", "__npk_catopen_at", "__npk_log_enabled", "__npk_vsyslog_at", "__npk_log_finish", "__npk_account_release",
                 "__npk_getopt_long", "__npk_step48", "__npk_identity", "__npk_initial_groups", "__npk_resolve_clock", "__npk_clock_syscall", "__npk_gettimeofday", "__npk_strfrom"}
     private_ipc = module in {"async_io", "ipc", "timers"} and name.startswith("__npk_")
     scope = "internal " if name.startswith("vexec") or name in internal or private_ipc or module == "stdbit" else ""
-    if name in ("__npk_dl_pin", "__npk_tcache_flush", "__npk_vfork_child"):
+    if name in ("__npk_dl_pin", "__npk_tcache_flush", "__npk_vfork_child", "__npk_locale_name", "__npk_log_time"):
         scope = "hidden "
     # Specialize shared rounding and inline the completed-once check
     # at the C callback boundary, retaining the Nitpick checks.
@@ -905,7 +907,7 @@ pinned{index}:""")
             print(f"  %encoding = call i64 @__npk_{source}()")
             values.append("i64 %encoding")
         elif arg == "work":
-            size = {"async_io": 16, "execute": 1024, "ipc": 544, "render": 18944, "syslog": 18944, "monetary": 18432, "resolver": 3584, "legacy_db": 3584}.get(module, 12288)
+            size = {"async_io": 16, "execute": 1024, "ipc": 544, "render": 18944, "syslog": 18960, "monetary": 18432, "resolver": 3584, "legacy_db": 3584}.get(module, 12288)
             print(f"  %work = alloca [{size} x i8], align 16")
             print("  %addr = ptrtoint ptr %work to i64")
             values.append("i64 %addr")
@@ -934,6 +936,8 @@ pinned{index}:""")
             values.append(f"i64 ptrtoint (ptr @{arg[1:]} to i64)")
         else:
             values.append(f"ptr @{arg}")
+    if name != "__npk_account_release" and {"&pwentry", "&grentry"} & set(context.split()):
+        print("  store atomic ptr @__npk_account_release, ptr @__npk_account_hook release, align 8")
     pointer = shared_abi.stream(name, context.split())
     print(f'  %r = call {result} @{symbol}({", ".join(values)}){inline}')
     shared_abi.leave(name, context.split(), pointer)
@@ -1268,7 +1272,7 @@ def emit(unit, ir):
             "legacy_db.DbCursor": "i64, i64",
             "search.HTable": "i64, i64, i64",
             "syslog.LogState": "i64, i32, i32, i32, i32",
-            "intl.IntlState": "i64, i64, [96 x i64], i64, [64 x i64]",
+            "intl.IntlState": "i64, i64, i64, i64, i64",
             "resolver.Info": "i32, i32, i32, i32, i32, i64, i64, i64",
             "spawn.Attributes": "i32, i32, i64, i64, i32, i32",
             "spawn.Actions": "i64, i64, i64",
@@ -1292,7 +1296,11 @@ def emit(unit, ir):
                     scalar = ord(bytes([byte]).decode(codec))
                 except UnicodeDecodeError:
                     scalar = 0x110000
-                mappings.append(f"i32 {scalar}")
+                mappings.append(scalar)
+        # Reverse pages follow, sorted by scalar with the byte in the low bits.
+        for page in range(0, 640, 128):
+            mappings += sorted(scalar << 8 | 128 + i for i, scalar in enumerate(mappings[page:page+128]))
+        mappings = [f"i32 {value}" for value in mappings]
         print(f"@codepages = internal constant [{len(mappings)} x i32] [{', '.join(mappings)}]")
         db_table("regex_errors", ["Success", "No match", "Invalid regular expression",
                  "Invalid collating element", "Invalid character class", "Trailing backslash",
@@ -1306,12 +1314,13 @@ def emit(unit, ir):
         db_table("logname_key", ["LOGNAME"], 8)
         db_table("posix_key", ["POSIXLY_CORRECT"], 16)
         db_table("msgverb_key", ["MSGVERB"], 8)
-        db_table("intl_defaults", ["messages", "/usr/share/locale"], 32)
-        print("@intl_default_dir = internal alias [32 x i8], ptr getelementptr (i8, ptr @intl_defaults, i64 32)")
-        db_table("intl_keys", ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"], 16)
+        db_table("intl_defaults", ["messages", "/usr/share/locale", "/usr/share/locale/%L/LC_MESSAGES/%N.cat:"
+                                   "/usr/share/locale/%l/LC_MESSAGES/%N.cat"], 96)
+        print("@intl_default_dir = internal alias [96 x i8], ptr getelementptr (i8, ptr @intl_defaults, i64 96)")
+        db_table("intl_keys", ["LANGUAGE", "LANG", "NLSPATH", *locale_abi.CATEGORIES, "C"], 16)
         print("@htab = internal global { i64, i64, i64 } zeroinitializer")
         print("@log_state = internal global { i64, i32, i32, i32, i32 } zeroinitializer")
-        print("@intl_state = internal global { i64, i64, [96 x i64], i64, [64 x i64] } zeroinitializer")
+        print("@intl_state = internal global { i64, i64, i64, i64, i64 } zeroinitializer")
         db_table("__npk_proto_path", ["/etc/protocols"], 32, "weak hidden")
         db_table("__npk_net_path", ["/etc/networks"], 32, "weak hidden")
         for name in ("hostdb", "servdb", "protodb", "netdb_cur"):
@@ -1327,10 +1336,15 @@ def emit(unit, ir):
         print("@loginbuf = internal thread_local(initialexec) global [256 x i8] zeroinitializer")
         db_table("__npk_passwd_path", ["/etc/passwd"], 32, "weak hidden")
         db_table("__npk_group_path", ["/etc/group"], 32, "weak hidden")
+        db_table("__npk_log_path", ["/dev/log"], 32, "weak hidden")
+        db_table("__npk_console_path", ["/dev/console"], 32, "weak hidden")
         for name in ("pwdb", "grdb"):
             print(f"@{name} = internal global {{ i64, i64 }} zeroinitializer")
-        print("@grentry = internal thread_local(initialexec) global [4128 x i8] zeroinitializer, align 8")
-        print("@pwentry = internal thread_local(initialexec) global [4144 x i8] zeroinitializer, align 8")
+        # Thread exit calls the hook. Programs without these lookups leave it
+        # empty and need none of the storage.
+        print("@__npk_account_hook = hidden global ptr null, align 8")
+        print("@grentry = internal thread_local(initialexec) global [4144 x i8] zeroinitializer, align 8")
+        print("@pwentry = internal thread_local(initialexec) global [4160 x i8] zeroinitializer, align 8")
         db_table("__npk_dbpaths", ["/etc/hosts", "/etc/services", "/etc/resolv.conf"], 32, "weak hidden")
         db_table("gai_errors", ["Success", "Invalid flags", "Name or service not known",
                  "Temporary failure in name resolution", "Non-recoverable failure in name resolution",

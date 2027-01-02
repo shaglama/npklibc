@@ -23,7 +23,7 @@ func:spelling = bool(int64:name, string:alias) never fails {
 };
 
 // In the fixed-width pairs the low bit selects big endian.
-func:codec = int32(int64:name) never fails {
+pub func:codec = int32(int64:name) never fails {
     if (raw spelling(name,"UTF8")) { pass 1i32; }
     if ((raw spelling(name,"ASCII")) || (raw spelling(name,"USASCII")) ||
         (raw spelling(name,"ANSIX3.41968"))) { pass 2i32; }
@@ -46,8 +46,13 @@ pub func:c_iconv_open = int64(int64:to, int64:from, Heap->:h, int32->:err) never
     int32:a = raw codec(from);
     int32:b = raw codec(to);
     if (a == 0i32 || b == 0i32) { (<-err) = 22i32; pass -1i64; }
+    int64:p = raw converter(a,b,h,err);
+    pass is (p == 0i64) : -1i64 : p;
+};
+
+pub func:converter = int64(int32:a, int32:b, Heap->:h, int32->:err) never fails {
     int64:p = raw c_malloc(#size_of<Converter>(),h,err);
-    if (p == 0i64) { pass -1i64; }
+    if (p == 0i64) { pass 0i64; }
     wild Converter->:d = #wild_ptr<Converter>(p);
     d.source = a;
     d.target = b;
@@ -123,11 +128,14 @@ func:write_one = int64(int32:kind, int64:p, uint64:n, uint32:v, wild uint32->:pa
     }
     if (kind <= 3i32 || kind >= 10i32) {
         if (v >= 128u32 && kind >= 10i32) {
-            int64:start = ((kind-10i32) => int64)*128i64;
-            int64:i = 0i64;
-            while (i < 128i64 && pages[start+i] != v) unbounded { i = i+1i64; }
-            if (i == 128i64) { pass -1i64; }
-            v = 128u32+(i =>! uint32);
+            // The sorted reverse pages hold scalar * 256 + byte.
+            int64:at = 640i64+((kind-10i32) => int64)*128i64;
+            for (int64:half in 0i64...7i64) {
+                int64:step = 64i64 >> half;
+                if ((pages[at+step-1i64] >> 8u32) < v) { at = at+step; }
+            }
+            if ((pages[at] >> 8u32) != v) { pass -1i64; }
+            v = pages[at] & 255u32;
         }
         if (v > 255u32 || (kind == 2i32 && v >= 128u32)) { pass -1i64; }
         if (n == 0u64) { pass -2i64; }
@@ -208,4 +216,27 @@ pub func:c_iconv = int64(int64:cd, wild int64->:input, wild uint64->:left,
         space[0i64] = space[0i64]-(b =>! uint64);
     }
     pass 0i64;
+};
+
+// Convert one whole string into a block that starts with its length and
+// ends with a NUL. -1 means that it has no exact form in the target.
+pub func:convert_string = int64(int64:cd, int64:text, int64:len, wild uint32->:pages,
+                                Heap->:h, int32->:err) never fails {
+    // No character grows beyond four bytes per input byte, plus one mark.
+    int64:room = 4i64*len+4i64;
+    int64:p = raw c_malloc(room+9i64,h,err);
+    if (p == 0i64) { pass 0i64; }
+    int64:from = text;
+    uint64:left = len =>! uint64;
+    int64:to = p+8i64;
+    uint64:space = room =>! uint64;
+    discard(raw c_iconv(cd,NULL,NULL,NULL,NULL,pages,err));
+    if ((raw c_iconv(cd,(@from) =>! wild int64->,(@left) =>! wild uint64->,(@to) =>! wild int64->,
+                     (@space) =>! wild uint64->,pages,err)) != 0i64) { drop dispose(h,p); pass -1i64; }
+    wild int64->:size = #wild_ptr<int64>(p);
+    size[0i64] = to-p-8i64;
+    wild uint8->:stop = raw octets(to);
+    stop[0i64] = 0u8;
+    int64:fit = raw c_realloc(p,to-p+1i64,h,err);
+    pass is (fit == 0i64) : p : fit;
 };

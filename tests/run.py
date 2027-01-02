@@ -49,8 +49,8 @@ posix_close posix_devctl mknod mknodat prlimit prlimit64 sigqueue sockatmark
 if_nametoindex if_indextoname if_nameindex if_freenameindex
 ftok msgget msgsnd msgrcv msgctl semget semop semtimedop semctl __npk_semctl shmget shmat shmdt shmctl
 insque remque lfind lsearch hcreate hdestroy hsearch tsearch tfind tdelete twalk tdestroy
-openlog syslog vsyslog closelog setlogmask fmtmsg strfmon strfmon_l
-gettext dgettext dcgettext ngettext dngettext dcngettext textdomain bindtextdomain bind_textdomain_codeset
+openlog syslog vsyslog closelog setlogmask __npk_log_time __npk_log_path __npk_console_path fmtmsg strfmon strfmon_l
+gettext dgettext dcgettext ngettext dngettext dcngettext gettext_l dgettext_l dcgettext_l ngettext_l dngettext_l dcngettext_l textdomain bindtextdomain bind_textdomain_codeset
 catopen catgets catclose setutxent endutxent getutxent getutxid getutxline pututxline
 getprotobyname getprotobynumber getprotoent setprotoent endprotoent __npk_proto_path
 getnetbyname getnetbyaddr getnetent setnetent endnetent __npk_net_path
@@ -71,7 +71,7 @@ scandir alphasort ftw nftw getopt_long getopt_long_only
 ioctl __npk_ioctl mremap __npk_mremap utime utimes
 getpwuid_r getpwuid getpwnam_r getpwnam setpwent endpwent getpwent_r getpwent fgetpwent_r fgetpwent putpwent
 getgrgid_r getgrgid getgrnam_r getgrnam setgrent endgrent getgrent_r getgrent fgetgrent_r fgetgrent putgrent
-__npk_passwd_path __npk_group_path getgrouplist setgroups initgroups
+__npk_passwd_path __npk_group_path __npk_account_hook getgrouplist setgroups initgroups
 iconv_open iconv iconv_close
 regcomp regexec regerror regfree wordexp wordfree
 getaddrinfo freeaddrinfo getnameinfo gai_strerror __npk_dbpaths
@@ -144,7 +144,7 @@ wcpcpy wcscpy wcpncpy wcsncpy wcsncat wcscat wcsncmp wcscmp wcscoll wcscoll_l
 wcsxfrm wcsxfrm_l wcschrnul wcschr wcsrchr wcsspn wcscspn wcspbrk wcstok wcsstr wcswcs
 btowc wctob mbsinit mbrlen mbrtowc wcrtomb mbrtoc8 mbrtoc16 mbrtoc32 c8rtomb c16rtomb c32rtomb
 mblen mbtowc wctomb mbstowcs wcstombs mbsrtowcs wcsrtombs mbsnrtowcs wcsnrtombs
-setlocale localeconv __npk_mb_cur_max newlocale duplocale freelocale uselocale
+setlocale localeconv __npk_mb_cur_max newlocale duplocale freelocale uselocale getlocalename_l __npk_locale_name
 nl_langinfo nl_langinfo_l strcoll strxfrm strcoll_l strxfrm_l strerror_l
 strcasecmp_l strncasecmp_l strftime_l strptime_l
 strtol_l strtoul_l strtoll_l strtoull_l strtof_l strtod_l strtold_l
@@ -265,7 +265,8 @@ def artifacts(root):
         if unit in ("core", "io", "net"):
             allowed.add("pthread_testcancel")
         if unit == "core":
-            allowed.update(["__npk_mb_cur_max", "pthread_exit", "__npk_vfork", "__npk_format_locale", "__npk_secure", "__npk_signal_frame", "setgroups"])
+            allowed.update(["__npk_mb_cur_max", "pthread_exit", "__npk_vfork", "__npk_format_locale", "__npk_locale_name", "__npk_log_time",
+                            "__npk_secure", "__npk_signal_frame", "setgroups"])
         if unit == "advanced":
             allowed.update(name+s for name in ("hypot","atan2") for s in ("f","","l"))
         if unit == "io":
@@ -274,7 +275,7 @@ def artifacts(root):
             allowed.add("environ")
         if unit == "pthreads":
             allowed.update(["environ", "__npk_launch", "__npk_end", "exit", "__npk_fork_snapshot", "__npk_tcache_flush",
-                            "__npk_identity_change", "__npk_identity_signal"])
+                            "__npk_identity_change", "__npk_identity_signal", "__npk_account_hook"])
         if unit == "thread_entry":
             allowed.update(["__npk_start", "__npk_vfork_child"])
         if unit == "finish":

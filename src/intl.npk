@@ -7,16 +7,22 @@ use "./text.npk".*;
 use "./env.npk".*;
 use "./heap.npk".*;
 use "./files.npk".*;
+use "./netdb.npk".*;
+use "./convert.npk".*;
+use "./match.npk".*;
 
-// Binding entry: { domain, dirname, codeset } (3 x i64), up to 32 bindings.
-// Cached MO file: { path, data, size, swapped } (4 x i64), up to 16 loaded catalogs.
-pub struct:IntlState = {
-    int64:current_domain;
-    int64:bind_count;
-    int64[96]:bindings;
-    int64:mo_count;
-    int64[64]:mos;
-};
+// Every list is private to the process-data lock. Returned strings live in
+// catalogs and conversions, which are never freed.
+pub struct:IntlState = { int64:domain; int64:bindings; int64:catalogs; int64:routes; int64:route_count; };
+struct:Binding = { int64:next; int64:domain; int64:dir; int64:codeset; };
+// A catalog without data remembers a path that holds no usable file.
+struct:Catalog = { int64:next; int64:path; int64:data; int64:size; bool:big;
+                   int64:charset; int32:codec; uint64:forms; int64:rule; int64:conversions; };
+// One slot per string follows each conversion.
+struct:Conversion = { int64:next; int32:codec; int64:cd; };
+// The catalogs to try, in order, for one combination of the lookup keys.
+struct:Route = { int64:next; int64:domain; int64:locale; int64:language; int32:category;
+                 int64:codeset; int32:codec; int64:count; };
 
 func:be32 = uint32(wild uint8->:p, int64:off) never fails {
     pass ((p[off] => uint32) << 24u32) | ((p[off + 1i64] => uint32) << 16u32) |
@@ -28,334 +34,597 @@ func:le32 = uint32(wild uint8->:p, int64:off) never fails {
          ((p[off + 2i64] => uint32) << 16u32) | ((p[off + 3i64] => uint32) << 24u32);
 };
 
-func:mo_u32 = uint32(wild uint8->:p, int64:off, bool:be) never fails {
-    pass is (be) : raw be32(p, off) : raw le32(p, off);
+func:word_at = int64(wild Catalog->:c, int64:off) never fails {
+    wild uint8->:p = raw octets(c.data);
+    pass is (c.big) : (raw be32(p, off)) => int64 : (raw le32(p, off)) => int64;
 };
 
-func:read_file_all = int64(wild uint8->:path, int64->:out_size, Heap->:h, Errors->:err) never fails {
-    Result<int64>:file = sys(257i64, -100i64, path, 524288i64, 0i64);
-    if (file.is_error) { pass 0i64; }
+// Read a whole regular file and add a NUL. Set retry if the failure says
+// nothing about the file itself.
+func:read_file_all = int64(int64:path, int64->:out_size, bool->:retry, Heap->:h, Errors->:err) never fails {
+    Result<int64>:file = sys(257i64, -100i64, path, 526336i64, 0i64);
+    if (file.is_error) {
+        int32:why = err.kernel;
+        (<-retry) = why != 2i32 && why != 13i32 && why != 20i32 && why != 36i32 && why != 40i32;
+        pass 0i64;
+    }
     int64[18]:st = [0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64,0i64];
     Result<int64>:sr = sys(5i64, file.value, @st[0i64]);
     int64:sz = is (sr.is_error) : -1i64 : st[6i64];
-    if (sz <= 0i64 || sz > 4194304i64) {
-        discard(sys(3i64, file.value) ?| 0i64);
-        pass 0i64;
+    int64:buf = 0i64;
+    // Catalog offsets have 32 bits. Mode bits share a word with the owner.
+    if (sz > 0i64 && sz <= 4294967295i64 && (st[3i64] & 61440i64) == 32768i64) {
+        buf = raw c_malloc(sz + 1i64, h, @err.code);
+        (<-retry) = buf == 0i64;
     }
-    int64:buf = raw c_malloc(sz + 1i64, h, @err.code);
-    if (buf == 0i64) { discard(sys(3i64, file.value) ?| 0i64); pass 0i64; }
     int64:got = 0i64;
-    while (got < sz) unbounded {
+    while (buf != 0i64 && got < sz) unbounded {
         Result<int64>:r = sys(0i64, file.value, buf + got, sz - got);
         if (r.is_error) {
             if (err.kernel == 4i32) { continue; }
             drop dispose(h, buf);
-            discard(sys(3i64, file.value) ?| 0i64);
-            pass 0i64;
+            buf = 0i64;
+            break;
         }
         if (r.value == 0i64) { break; }
         got = got + r.value;
     }
     discard(sys(3i64, file.value) ?| 0i64);
-    wild uint8->:raw_b = #wild_ptr<uint8>(buf);
-    raw_b[got] = 0u8;
+    if (buf != 0i64) { drop put_byte(buf + got, 0u8); }
     (<-out_size) = got;
     pass buf;
 };
 
-func:find_binding = int64(IntlState->:st, wild uint8->:domain) never fails {
-    for (int64:i in 0i64...st.bind_count) {
-        int64:d = st.bindings[i * 3i64];
-        if (d != 0i64 && (raw c_strcmp(#wild_ptr<uint8>(d), domain)) == 0i32) { pass i; }
+func:put_byte = NIL(int64:p, uint8:c) never fails {
+    wild uint8->:s = raw octets(p);
+    s[0i64] = c;
+    pass NIL;
+};
+
+func:same = bool(int64:a, int64:b) never fails {
+    if (a == b) { pass true; }
+    pass a != 0i64 && b != 0i64 && (raw c_strcmp(raw octets(a), raw octets(b))) == 0i32;
+};
+
+func:find_binding = int64(IntlState->:st, int64:domain) never fails {
+    int64:p = st.bindings;
+    while (p != 0i64) unbounded {
+        wild Binding->:b = #wild_ptr<Binding>(p);
+        if (raw same(b.domain, domain)) { break; }
+        p = b.next;
     }
-    pass -1i64;
+    pass p;
+};
+
+func:forget_routes = NIL(IntlState->:st, Heap->:h) never fails {
+    while (st.routes != 0i64) unbounded {
+        wild Route->:r = #wild_ptr<Route>(st.routes);
+        int64:next = r.next;
+        drop dispose(h, r.domain);
+        drop dispose(h, r.language);
+        drop dispose(h, st.routes);
+        st.routes = next;
+    }
+    st.route_count = 0i64;
+    pass NIL;
 };
 
 pub func:c_textdomain = int64(int64:domain, IntlState->:st, int64:default_domain, Heap->:h, Errors->:err) never fails {
     if (domain == 0i64) {
-        pass is (st.current_domain != 0i64) : st.current_domain : default_domain;
+        pass is (st.domain != 0i64) : st.domain : default_domain;
     }
-    wild uint8->:s = #wild_ptr<uint8>(domain);
-    if (s[0i64] == 0u8) {
-        if (st.current_domain != 0i64) { drop dispose(h, st.current_domain); st.current_domain = 0i64; }
-        pass default_domain;
+    int64:copy = 0i64;
+    if ((raw octets(domain))[0i64] != 0u8) {
+        copy = raw save_text(raw octets(domain), h, @err.code);
+        if (copy == 0i64) { pass 0i64; }
     }
-    int64:copy = raw save_text(s, h, @err.code);
+    drop dispose(h, st.domain);
+    st.domain = copy;
+    pass is (copy != 0i64) : copy : default_domain;
+};
+
+// Replace one field of a domain's binding, or add a new binding.
+func:bind = int64(int64:domain, int64:value, bool:codeset, IntlState->:st, Heap->:h, Errors->:err) never fails {
+    int64:copy = raw save_text(raw octets(value), h, @err.code);
     if (copy == 0i64) { pass 0i64; }
-    if (st.current_domain != 0i64) { drop dispose(h, st.current_domain); }
-    st.current_domain = copy;
+    int64:p = raw find_binding(st, domain);
+    if (p == 0i64) {
+        int64:name = raw save_text(raw octets(domain), h, @err.code);
+        if (name != 0i64) { p = raw c_malloc(#size_of<Binding>(), h, @err.code); }
+        if (p == 0i64) {
+            drop dispose(h, name);
+            drop dispose(h, copy);
+            pass 0i64;
+        }
+        wild Binding->:fresh = #wild_ptr<Binding>(p);
+        fresh.next = st.bindings;
+        fresh.domain = name;
+        fresh.dir = 0i64;
+        fresh.codeset = 0i64;
+        st.bindings = p;
+    }
+    wild Binding->:b = #wild_ptr<Binding>(p);
+    drop dispose(h, is (codeset) : b.codeset : b.dir);
+    if (codeset) { b.codeset = copy; } else { b.dir = copy; }
+    drop forget_routes(st, h);
     pass copy;
 };
 
 pub func:c_bindtextdomain = int64(int64:domain, int64:dirname, IntlState->:st,
                                   int64:default_dir, Heap->:h, Errors->:err) never fails {
-    if (domain == 0i64) { pass 0i64; }
-    wild uint8->:ds = #wild_ptr<uint8>(domain);
-    if (ds[0i64] == 0u8) { pass 0i64; }
-    int64:idx = raw find_binding(st, ds);
-    if (dirname == 0i64) {
-        if (idx >= 0i64 && st.bindings[idx * 3i64 + 1i64] != 0i64) { pass st.bindings[idx * 3i64 + 1i64]; }
-        pass default_dir;
-    }
-    int64:dir_copy = raw save_text(#wild_ptr<uint8>(dirname), h, @err.code);
-    if (dir_copy == 0i64) { pass 0i64; }
-    if (idx < 0i64) {
-        if (st.bind_count >= 32i64) { drop dispose(h, dir_copy); err.code = 12i32; pass 0i64; }
-        int64:dom_copy = raw save_text(ds, h, @err.code);
-        if (dom_copy == 0i64) { drop dispose(h, dir_copy); pass 0i64; }
-        idx = st.bind_count;
-        st.bind_count = st.bind_count + 1i64;
-        st.bindings[idx * 3i64] = dom_copy;
-        st.bindings[idx * 3i64 + 1i64] = dir_copy;
-        st.bindings[idx * 3i64 + 2i64] = 0i64;
-        pass dir_copy;
-    }
-    if (st.bindings[idx * 3i64 + 1i64] != 0i64) { drop dispose(h, st.bindings[idx * 3i64 + 1i64]); }
-    st.bindings[idx * 3i64 + 1i64] = dir_copy;
-    pass dir_copy;
+    if (domain == 0i64 || (raw octets(domain))[0i64] == 0u8) { pass 0i64; }
+    if (dirname != 0i64) { pass raw bind(domain, dirname, false, st, h, err); }
+    int64:p = raw find_binding(st, domain);
+    if (p == 0i64) { pass default_dir; }
+    wild Binding->:b = #wild_ptr<Binding>(p);
+    pass is (b.dir != 0i64) : b.dir : default_dir;
 };
 
 pub func:c_bind_textdomain_codeset = int64(int64:domain, int64:codeset, IntlState->:st,
                                            Heap->:h, Errors->:err) never fails {
-    if (domain == 0i64) { pass 0i64; }
-    wild uint8->:ds = #wild_ptr<uint8>(domain);
-    if (ds[0i64] == 0u8) { pass 0i64; }
-    int64:idx = raw find_binding(st, ds);
-    if (codeset == 0i64) {
-        if (idx >= 0i64) { pass st.bindings[idx * 3i64 + 2i64]; }
+    if (domain == 0i64 || (raw octets(domain))[0i64] == 0u8) { pass 0i64; }
+    if (codeset != 0i64) { pass raw bind(domain, codeset, true, st, h, err); }
+    int64:p = raw find_binding(st, domain);
+    if (p == 0i64) { pass 0i64; }
+    wild Binding->:b = #wild_ptr<Binding>(p);
+    pass b.codeset;
+};
+
+// The plural rule stays in the catalog header and is evaluated in place.
+// Depth bounds the recursion, dead operands cannot divide by zero.
+struct:Rule = { int64:at; uint64:n; int64:depth; bool:bad; };
+
+func:peek = uint8(Rule->:x) never fails {
+    wild uint8->:s = raw octets(x.at);
+    while (s[0i64] == 32u8 || s[0i64] == 9u8) unbounded {
+        x.at = x.at + 1i64;
+        s = raw octets(x.at);
+    }
+    pass s[0i64];
+};
+
+func:operand = uint64(Rule->:x, bool:live) never fails {
+    uint8:c = raw peek(x);
+    if (x.depth == 64i64) { x.bad = true; }
+    if (x.bad) { pass 0u64; }
+    if (c == 110u8) { x.at = x.at + 1i64; pass x.n; }
+    if (c == 33u8 || c == 40u8) {
+        x.at = x.at + 1i64;
+        x.depth = x.depth + 1i64;
+        uint64:v = 0u64;
+        if (c == 33u8) { v = is ((raw operand(x, live)) == 0u64) : 1u64 : 0u64; }
+        else {
+            v = raw choice(x, live);
+            if ((raw peek(x)) != 41u8) { x.bad = true; }
+            x.at = x.at + 1i64;
+        }
+        x.depth = x.depth - 1i64;
+        pass v;
+    }
+    if (c < 48u8 || c > 57u8) { x.bad = true; pass 0u64; }
+    uint64:v = 0u64;
+    wild uint8->:s = raw octets(x.at);
+    int64:i = 0i64;
+    while (s[i] >= 48u8 && s[i] <= 57u8) unbounded {
+        v = v *% 10u64 +% ((s[i] - 48u8) => uint64);
+        i = i + 1i64;
+    }
+    x.at = x.at + i;
+    pass v;
+};
+
+// Precedence climbing: || is level 1 and the multiplying operators level 6.
+func:binary = uint64(Rule->:x, int64:level, bool:live) never fails {
+    uint64:a = raw operand(x, live);
+    while (!x.bad) unbounded {
+        uint8:c = raw peek(x);
+        uint8:d = is (c == 0u8) : 0u8 : (raw octets(x.at))[1i64];
+        int64:rank = 0i64;
+        int64:size = 1i64;
+        if (c == 42u8 || c == 47u8 || c == 37u8) { rank = 6i64; }
+        else if (c == 43u8 || c == 45u8) { rank = 5i64; }
+        else if (c == 60u8 || c == 62u8) { rank = 4i64; if (d == 61u8) { size = 2i64; } }
+        else if ((c == 61u8 || c == 33u8) && d == 61u8) { rank = 3i64; size = 2i64; }
+        else if (c == 38u8 && d == 38u8) { rank = 2i64; size = 2i64; }
+        else if (c == 124u8 && d == 124u8) { rank = 1i64; size = 2i64; }
+        if (rank == 0i64 || rank < level) { break; }
+        x.at = x.at + size;
+        bool:used = live && (rank != 2i64 || a != 0u64) && (rank != 1i64 || a == 0u64);
+        uint64:b = raw binary(x, rank + 1i64, used);
+        bool:test = false;
+        if (c == 42u8) { a = a *% b; }
+        else if (c == 43u8) { a = a +% b; }
+        else if (c == 45u8) { a = a -% b; }
+        else if (rank == 6i64) {
+            if (b == 0u64) { if (used) { x.bad = true; } b = 1u64; }
+            a = is (c == 47u8) : a / b : a % b;
+        }
+        else if (c == 60u8) { test = a < b || (size == 2i64 && a == b); }
+        else if (c == 62u8) { test = a > b || (size == 2i64 && a == b); }
+        else if (c == 61u8) { test = a == b; }
+        else if (c == 33u8) { test = a != b; }
+        else if (c == 38u8) { test = a != 0u64 && b != 0u64; }
+        else { test = a != 0u64 || b != 0u64; }
+        if (rank < 5i64) { a = is (test) : 1u64 : 0u64; }
+    }
+    pass a;
+};
+
+func:choice = uint64(Rule->:x, bool:live) never fails {
+    uint64:c = raw binary(x, 1i64, live);
+    if (x.bad || (raw peek(x)) != 63u8) { pass c; }
+    if (x.depth == 64i64) { x.bad = true; pass 0u64; }
+    x.depth = x.depth + 1i64;
+    x.at = x.at + 1i64;
+    uint64:a = raw choice(x, live && c != 0u64);
+    if (x.bad || (raw peek(x)) != 58u8) { x.bad = true; pass 0u64; }
+    x.at = x.at + 1i64;
+    uint64:b = raw choice(x, live && c == 0u64);
+    x.depth = x.depth - 1i64;
+    pass is (c != 0u64) : a : b;
+};
+
+// The form for n, or the number of forms if there is none.
+func:form_of = uint64(wild Catalog->:c, uint64:n) never fails {
+    if (c.rule == 0i64) { pass is (n == 1u64) : 0u64 : 1u64; }
+    Rule:x = Rule{at:c.rule, n:n, depth:0i64, bad:false};
+    uint64:k = raw choice(@x, true);
+    pass is (x.bad || k > c.forms) : c.forms : k;
+};
+
+// String idx of the original (12) or translation (16) table.
+func:string_at = int64(wild Catalog->:c, int64:table, int64:idx, int64->:len) never fails {
+    int64:row = (raw word_at(c, table)) + idx * 8i64;
+    int64:n = raw word_at(c, row);
+    int64:off = raw word_at(c, row + 4i64);
+    if (off + n >= c.size) { pass 0i64; }
+    (<-len) = n;
+    pass c.data + off;
+};
+
+// Originals are sorted. A plural entry is known by its singular alone.
+func:find_string = int64(wild Catalog->:c, int64:key) never fails {
+    int64:lo = 0i64;
+    int64:hi = raw word_at(c, 8i64);
+    while (lo < hi) decreases hi - lo {
+        int64:mid = lo + (hi - lo) / 2i64;
+        int64:len = 0i64;
+        int64:text = raw string_at(c, 12i64, mid, @len);
+        if (text == 0i64) { pass -1i64; }
+        int32:order = raw c_strcmp(raw octets(key), raw octets(text));
+        if (order == 0i32) { pass mid; }
+        if (order < 0i32) { hi = mid; } else { lo = mid + 1i64; }
+    }
+    pass -1i64;
+};
+
+// The address just after the first occurrence of word.
+func:after = int64(int64:text, string:word) never fails {
+    wild uint8->:s = raw octets(text);
+    int64:i = 0i64;
+    int64:k = 0i64;
+    while (k < word.len && s[i] != 0u8) unbounded {
+        if (s[i + k] == (word.ptr =>! wild uint8->)[k]) { k = k + 1i64; }
+        else { i = i + 1i64; k = 0i64; }
+    }
+    pass is (k == word.len) : text + i + k : 0i64;
+};
+
+// Take the codeset and plural rule from the translation of "".
+func:read_header = bool(wild Catalog->:c, Heap->:h, Errors->:err) never fails {
+    int64:idx = raw find_string(c, c.data + c.size);
+    if (idx < 0i64) { pass true; }
+    int64:len = 0i64;
+    int64:text = raw string_at(c, 16i64, idx, @len);
+    if (text == 0i64) { pass true; }
+    int64:name = raw after(text, "charset=");
+    if (name != 0i64) {
+        wild uint8->:s = raw octets(name);
+        int64:n = 0i64;
+        while (s[n] > 32u8 && s[n] != 59u8) unbounded { n = n + 1i64; }
+        // An unedited template says CHARSET.
+        if (n > 0i64 && !(n == 7i64 && (raw c_strncmp(s, "CHARSET".ptr =>! wild uint8->, 7u64)) == 0i32)) {
+            c.charset = raw c_strndup(s, n =>! uint64, h, @err.code);
+            if (c.charset == 0i64) { pass false; }
+            c.codec = raw codec(c.charset);
+        }
+    }
+    int64:forms = raw after(text, "nplurals=");
+    int64:rule = raw after(text, "plural=");
+    if (forms == 0i64 || rule == 0i64) { pass true; }
+    Rule:x = Rule{at:forms, n:0u64, depth:0i64, bad:false};
+    uint64:count = raw operand(@x, true);
+    Rule:y = Rule{at:rule, n:1u64, depth:0i64, bad:false};
+    discard(raw choice(@y, true));
+    uint8:stop = raw peek(@y);
+    if (x.bad || count == 0u64 || y.bad || (stop != 59u8 && stop != 10u8 && stop != 0u8)) { pass true; }
+    c.forms = count;
+    c.rule = rule;
+    pass true;
+};
+
+func:valid_mo = bool(wild Catalog->:c) never fails {
+    if (c.size < 28i64) { pass false; }
+    wild uint8->:b = raw octets(c.data);
+    c.big = (raw be32(b, 0i64)) == 2500072158u32; // 0x950412de
+    if (!c.big && (raw le32(b, 0i64)) != 2500072158u32) { pass false; }
+    int64:bytes = (raw word_at(c, 8i64)) * 8i64;
+    pass (raw word_at(c, 12i64)) + bytes <= c.size && (raw word_at(c, 16i64)) + bytes <= c.size;
+};
+
+// The catalog at a path, loaded once. Zero means try again another time.
+func:load_mo = int64(int64:path, IntlState->:st, Heap->:h, Errors->:err) never fails {
+    int64:p = st.catalogs;
+    while (p != 0i64) unbounded {
+        wild Catalog->:known = #wild_ptr<Catalog>(p);
+        if (raw same(known.path, path)) { pass p; }
+        p = known.next;
+    }
+    int64:size = 0i64;
+    bool:retry = false;
+    int64:data = raw read_file_all(path, @size, @retry, h, err);
+    if (retry) { pass 0i64; }
+    int64:name = raw save_text(raw octets(path), h, @err.code);
+    p = raw c_calloc(1i64, #size_of<Catalog>(), h, @err.code);
+    if (name == 0i64 || p == 0i64) {
+        drop dispose(h, name);
+        drop dispose(h, p);
+        drop dispose(h, data);
         pass 0i64;
     }
-    int64:cs_copy = raw save_text(#wild_ptr<uint8>(codeset), h, @err.code);
-    if (cs_copy == 0i64) { pass 0i64; }
-    if (idx < 0i64) {
-        if (st.bind_count >= 32i64) { drop dispose(h, cs_copy); err.code = 12i32; pass 0i64; }
-        int64:dom_copy = raw save_text(ds, h, @err.code);
-        if (dom_copy == 0i64) { drop dispose(h, cs_copy); pass 0i64; }
-        idx = st.bind_count;
-        st.bind_count = st.bind_count + 1i64;
-        st.bindings[idx * 3i64] = dom_copy;
-        st.bindings[idx * 3i64 + 1i64] = 0i64;
-        st.bindings[idx * 3i64 + 2i64] = cs_copy;
-        pass cs_copy;
-    }
-    if (st.bindings[idx * 3i64 + 2i64] != 0i64) { drop dispose(h, st.bindings[idx * 3i64 + 2i64]); }
-    st.bindings[idx * 3i64 + 2i64] = cs_copy;
-    pass cs_copy;
-};
-
-func:load_mo = int64(IntlState->:st, wild uint8->:path, Heap->:h, Errors->:err) never fails {
-    for (int64:i in 0i64...st.mo_count) {
-        int64:p = st.mos[i * 4i64];
-        if (p != 0i64 && (raw c_strcmp(#wild_ptr<uint8>(p), path)) == 0i32) { pass i; }
-    }
-    int64:sz = 0i64;
-    int64:data = raw read_file_all(path, @sz, h, err);
-    if (data == 0i64 || sz < 28i64) {
-        if (data != 0i64) { drop dispose(h, data); }
-        pass -1i64;
-    }
-    wild uint8->:b = #wild_ptr<uint8>(data);
-    uint32:m_le = raw le32(b, 0i64);
-    uint32:m_be = raw be32(b, 0i64);
-    bool:be = false;
-    if (m_le == 2500072158u32) { be = false; }       // 0x950412de
-    else if (m_be == 2500072158u32) { be = true; }
-    else { drop dispose(h, data); pass -1i64; }
-    int64:nstr = (raw mo_u32(b, 8i64, be)) => int64;
-    int64:orig = (raw mo_u32(b, 12i64, be)) => int64;
-    int64:tran = (raw mo_u32(b, 16i64, be)) => int64;
-    if (nstr < 0i64 || orig + nstr * 8i64 > sz || tran + nstr * 8i64 > sz) {
+    wild Catalog->:c = #wild_ptr<Catalog>(p);
+    c.path = name;
+    c.data = data;
+    c.size = size;
+    c.forms = 2u64;
+    if (data != 0i64 && !(raw valid_mo(c))) { drop dispose(h, data); c.data = 0i64; }
+    if (c.data != 0i64 && !(raw read_header(c, h, err))) {
         drop dispose(h, data);
-        pass -1i64;
+        drop dispose(h, name);
+        drop dispose(h, p);
+        pass 0i64;
     }
-    int64:slot = st.mo_count;
-    if (slot >= 16i64) {
-        // Evict slot 0 if cache full.
-        drop dispose(h, st.mos[0i64]);
-        drop dispose(h, st.mos[1i64]);
-        slot = 0i64;
-    } else { st.mo_count = st.mo_count + 1i64; }
-    int64:pcopy = raw save_text(path, h, @err.code);
-    if (pcopy == 0i64) { drop dispose(h, data); pass -1i64; }
-    st.mos[slot * 4i64] = pcopy;
-    st.mos[slot * 4i64 + 1i64] = data;
-    st.mos[slot * 4i64 + 2i64] = sz;
-    st.mos[slot * 4i64 + 3i64] = is (be) : 1i64 : 0i64;
-    pass slot;
+    c.next = st.catalogs;
+    st.catalogs = p;
+    pass p;
 };
 
-func:mo_lookup = int64(int64:data, int64:sz, bool:be, wild uint8->:key, int64:klen, int64->:out_len) never fails {
-    wild uint8->:b = #wild_ptr<uint8>(data);
-    int64:n = (raw mo_u32(b, 8i64, be)) => int64;
-    int64:orig = (raw mo_u32(b, 12i64, be)) => int64;
-    int64:tran = (raw mo_u32(b, 16i64, be)) => int64;
-    int64:lo = 0i64;
-    int64:hi = n;
-    while (lo < hi) unbounded {
-        int64:mid = lo + (hi - lo) / 2i64;
-        int64:olen = (raw mo_u32(b, orig + mid * 8i64, be)) => int64;
-        int64:ooff = (raw mo_u32(b, orig + mid * 8i64 + 4i64, be)) => int64;
-        if (ooff < 0i64 || olen < 0i64 || ooff + olen >= sz) { pass 0i64; }
-        int64:common = is (olen < klen) : olen : klen;
-        int32:c = raw c_memcmp(key, @b[ooff], common);
-        if (c == 0i32) {
-            if (klen < olen) { c = -1i32; }
-            else if (klen > olen) { c = 1i32; }
-        }
-        if (c == 0i32) {
-            int64:tlen = (raw mo_u32(b, tran + mid * 8i64, be)) => int64;
-            int64:toff = (raw mo_u32(b, tran + mid * 8i64 + 4i64, be)) => int64;
-            if (toff < 0i64 || tlen < 0i64 || toff + tlen >= sz) { pass 0i64; }
-            (<-out_len) = tlen;
-            pass data + toff;
-        }
-        if (c < 0i32) { hi = mid; } else { lo = mid + 1i64; }
-    }
-    pass 0i64;
+func:put = int64(int64:at, int64:text, int64:len) never fails {
+    discard(raw c_memcpy(raw octets(at), raw octets(text), len));
+    pass at + len;
+};
+func:put_word = int64(int64:at, string:word) never fails {
+    for (int64:i in 0i64...word.len) { drop put_byte(at + i, (word.ptr =>! wild uint8->)[i]); }
+    pass at + word.len;
 };
 
-func:resolve_locale = int64(int64->:env, int64:keys) never fails {
-    // keys packs 4 x 16-byte NUL-padded env names: LC_ALL, LC_MESSAGES, LANG, LANGUAGE.
-    for (int64:k in 0i64...3i64) {
-        int64:v = raw c_getenv(keys + k * 16i64, env);
-        if (v != 0i64 && (#wild_ptr<uint8>(v))[0i64] != 0u8) { pass v; }
+// The parts of language[_territory][.codeset][@modifier]. Each part keeps
+// its separator and ends where the next one starts.
+struct:Parts = { int64:territory; int64:codeset; int64:modifier; int64:len; };
+func:split = Parts(int64:name, int64:len) never fails {
+    wild uint8->:s = raw octets(name);
+    int64:t = -1i64;
+    int64:c = -1i64;
+    int64:m = -1i64;
+    for (int64:i in 0i64...len) {
+        if (m >= 0i64) { break; }
+        if (s[i] == 64u8) { m = i; }
+        else if (s[i] == 46u8 && c < 0i64) { c = i; }
+        else if (s[i] == 95u8 && c < 0i64 && t < 0i64) { t = i; }
     }
-    pass 0i64;
+    if (m < 0i64) { m = len; }
+    if (c < 0i64) { c = m; }
+    if (t < 0i64) { t = c; }
+    pass Parts{territory:t, codeset:c, modifier:m, len:len};
 };
 
-func:lookup_translation = int64(int64:domain, wild uint8->:key, int64:klen, int64->:out_len,
-                                IntlState->:st, int64:dflt, int64->:env, int64:keys,
-                                Heap->:h, Errors->:err) never fails {
-    int64:loc = raw resolve_locale(env, keys);
-    if (loc == 0i64) { pass 0i64; }
-    wild uint8->:ls = #wild_ptr<uint8>(loc);
-    if ((ls[0i64] == 67u8 && ls[1i64] == 0u8) ||
-        ((raw c_strncmp(ls, "POSIX".ptr =>! wild uint8->, 5u64)) == 0i32 && ls[5i64] == 0u8)) { pass 0i64; }
-    int64:dom = domain;
-    if (dom == 0i64) { dom = is (st.current_domain != 0i64) : st.current_domain : dflt; }
-    wild uint8->:ds = #wild_ptr<uint8>(dom);
-    if (ds[0i64] == 0u8) { pass 0i64; }
-    int64:dir = dflt + 32i64;
-    int64:bidx = raw find_binding(st, ds);
-    if (bidx >= 0i64 && st.bindings[bidx * 3i64 + 1i64] != 0i64) { dir = st.bindings[bidx * 3i64 + 1i64]; }
-    wild uint8->:dir_s = #wild_ptr<uint8>(dir);
-    int64:dlen = raw c_strlen(dir_s);
-    int64:llen = raw c_strlen(ls);
-    int64:nlen = raw c_strlen(ds);
-    // Try full locale name, then strip encoding (.UTF-8), then strip territory (_US).
-    int64:need = dlen + llen + nlen + 32i64;
-    int64:pbuf = raw c_malloc(need, h, @err.code);
-    if (pbuf == 0i64) { pass 0i64; }
-    wild uint8->:pb = #wild_ptr<uint8>(pbuf);
-    int64:try_len = llen;
-    int64:hit = 0i64;
-    for (int64:pass_n in 0i64...3i64) {
-        if (try_len <= 0i64) { break; }
-        int64:at = 0i64;
-        discard(raw c_memcpy(@pb[at], dir_s, dlen)); at = at + dlen;
-        pb[at] = 47u8; at = at + 1i64;
-        discard(raw c_memcpy(@pb[at], ls, try_len)); at = at + try_len;
-        discard(raw c_memcpy(@pb[at], "/LC_MESSAGES/".ptr =>! wild uint8->, 13i64)); at = at + 13i64;
-        discard(raw c_memcpy(@pb[at], ds, nlen)); at = at + nlen;
-        discard(raw c_memcpy(@pb[at], ".mo".ptr =>! wild uint8->, 3i64));
-        pb[at + 3i64] = 0u8;
-        int64:slot = raw load_mo(st, pb, h, err);
-        if (slot >= 0i64) {
-            hit = raw mo_lookup(st.mos[slot * 4i64 + 1i64], st.mos[slot * 4i64 + 2i64],
-                                st.mos[slot * 4i64 + 3i64] != 0i64, key, klen, out_len);
-            if (hit != 0i64) { break; }
+// Append the catalogs for one locale name, from the full name down to the
+// bare language. False means that a file could not be examined.
+func:add_locale = bool(wild Route->:r, wild int64->:list, int64:path, int64:dir, int64:name, int64:len, int64:keys,
+                       IntlState->:st, Heap->:h, Errors->:err) never fails {
+    Parts:p = raw split(name, len);
+    int64:dlen = raw c_strlen(raw octets(dir));
+    while (dlen > 1i64 && (raw octets(dir))[dlen - 1i64] == 47u8) decreases dlen { dlen = dlen - 1i64; }
+    int64:category = keys + 48i64 + 16i64 * (r.category => int64);
+    for (int64:without in 0i64...8i64) {
+        bool:no_codeset = (without & 1i64) != 0i64;
+        bool:no_territory = (without & 2i64) != 0i64;
+        bool:no_modifier = (without & 4i64) != 0i64;
+        if ((no_codeset && p.codeset == p.modifier) || (no_territory && p.territory == p.codeset) ||
+            (no_modifier && p.modifier == p.len)) { continue; }
+        int64:at = raw put(path, dir, dlen);
+        at = raw put_word(at, "/");
+        at = raw put(at, name, p.territory);
+        if (!no_territory) { at = raw put(at, name + p.territory, p.codeset - p.territory); }
+        if (!no_codeset) { at = raw put(at, name + p.codeset, p.modifier - p.codeset); }
+        if (!no_modifier) { at = raw put(at, name + p.modifier, p.len - p.modifier); }
+        at = raw put_word(at, "/");
+        at = raw put(at, category, raw c_strlen(raw octets(category)));
+        at = raw put_word(at, "/");
+        at = raw put(at, r.domain, raw c_strlen(raw octets(r.domain)));
+        at = raw put_word(at, ".mo");
+        drop put_byte(at, 0u8);
+        int64:found = raw load_mo(path, st, h, err);
+        if (found == 0i64) { pass false; }
+        wild Catalog->:c = #wild_ptr<Catalog>(found);
+        if (c.data != 0i64) { list[r.count] = found; r.count = r.count + 1i64; }
+    }
+    pass true;
+};
+
+// LANGUAGE names come first, then the locale's own name. Names that could
+// leave the directory are skipped.
+func:fill_route = bool(wild Route->:r, wild int64->:list, int64:path, int64:dir, int64:keys,
+                       IntlState->:st, Heap->:h, Errors->:err) never fails {
+    int64:name = r.language;
+    while (name != 0i64) unbounded {
+        wild uint8->:s = raw octets(name);
+        int64:n = 0i64;
+        bool:safe = true;
+        while (s[n] != 0u8 && s[n] != 58u8) unbounded {
+            if (s[n] == 47u8) { safe = false; }
+            n = n + 1i64;
         }
-        // Shorten locale at '.' then '_'.
-        int64:cut = -1i64;
-        uint8:sep = is (pass_n == 0i64) : 46u8 : 95u8;
-        for (int64:j in 0i64...try_len) {
-            if (ls[j] == sep) { cut = j; break; }
-        }
-        if (cut < 0i64) {
-            if (pass_n == 0i64) {
-                for (int64:j in 0i64...try_len) { if (ls[j] == 95u8) { cut = j; break; } }
+        if (n == 0i64 || (s[0i64] == 46u8 && (n == 1i64 || (n == 2i64 && s[1i64] == 46u8)))) { safe = false; }
+        if (safe && !(raw add_locale(r, list, path, dir, name, n, keys, st, h, err))) { pass false; }
+        name = is (s[n] == 0u8) : 0i64 : name + n + 1i64;
+    }
+    pass raw add_locale(r, list, path, dir, r.locale, raw c_strlen(raw octets(r.locale)), keys, st, h, err);
+};
+
+func:find_route = int64(int64:domain, int32:category, int64:locale, int64:language, IntlState->:st,
+                        int64:dflt, int64:keys, Heap->:h, Errors->:err) never fails {
+    int64:before = 0i64;
+    int64:p = st.routes;
+    while (p != 0i64) unbounded {
+        wild Route->:known = #wild_ptr<Route>(p);
+        // Locale names have one address each.
+        if (known.category == category && known.locale == locale && (raw same(known.domain, domain)) &&
+            (raw same(known.language, language))) {
+            if (before != 0i64) {
+                wild Route->:prior = #wild_ptr<Route>(before);
+                prior.next = known.next;
+                known.next = st.routes;
+                st.routes = p;
             }
-            if (cut < 0i64) { break; }
+            pass p;
         }
-        try_len = cut;
+        before = p;
+        p = known.next;
     }
-    drop dispose(h, pbuf);
-    pass hit;
+    if (st.route_count >= 64i64) { drop forget_routes(st, h); }
+    int64:names = 2i64;
+    int64:size = raw c_strlen(raw octets(locale));
+    if (language != 0i64) {
+        wild uint8->:s = raw octets(language);
+        int64:i = 0i64;
+        while (s[i] != 0u8) unbounded {
+            if (s[i] == 58u8) { names = names + 1i64; }
+            i = i + 1i64;
+        }
+        size = size + i;
+    }
+    int64:dir = dflt + 96i64;
+    int64:codeset = 0i64;
+    int64:bound = raw find_binding(st, domain);
+    if (bound != 0i64) {
+        wild Binding->:b = #wild_ptr<Binding>(bound);
+        if (b.dir != 0i64) { dir = b.dir; }
+        codeset = b.codeset;
+    }
+    size = size + (raw c_strlen(raw octets(dir))) + (raw c_strlen(raw octets(domain))) + 32i64;
+    p = raw c_calloc(1i64, #size_of<Route>() + names * 64i64, h, @err.code);
+    int64:path = raw c_malloc(size, h, @err.code);
+    if (p == 0i64 || path == 0i64) { drop dispose(h, p); drop dispose(h, path); pass 0i64; }
+    wild Route->:r = #wild_ptr<Route>(p);
+    r.domain = raw save_text(raw octets(domain), h, @err.code);
+    bool:ok = r.domain != 0i64;
+    if (language != 0i64) {
+        r.language = raw save_text(raw octets(language), h, @err.code);
+        ok = ok && r.language != 0i64;
+    }
+    r.category = category;
+    r.locale = locale;
+    r.codeset = codeset;
+    if (codeset != 0i64) { r.codec = raw codec(codeset); }
+    wild int64->:list = #wild_ptr<int64>(p + #size_of<Route>());
+    ok = ok && (raw fill_route(r, list, path, dir, keys, st, h, err));
+    drop dispose(h, path);
+    if (!ok) {
+        drop dispose(h, r.domain);
+        drop dispose(h, r.language);
+        drop dispose(h, p);
+        pass 0i64;
+    }
+    r.next = st.routes;
+    st.routes = p;
+    st.route_count = st.route_count + 1i64;
+    pass p;
 };
 
-pub func:c_dcgettext = int64(int64:domain, int64:msgid, int32:category,
-                             IntlState->:st, int64:dflt, int64->:env, int64:keys,
-                             Heap->:h, Errors->:err) never fails {
-    if (msgid == 0i64) { pass 0i64; }
+// Translation idx in the output codeset, and its length. A string that
+// cannot be converted exactly counts as missing.
+func:translation = int64(wild Catalog->:c, int64:idx, wild Route->:r, bool:utf8, int64->:len,
+                         wild uint32->:pages, Heap->:h, Errors->:err) never fails {
+    int64:text = raw string_at(c, 16i64, idx, len);
+    if (text == 0i64 || c.charset == 0i64) { pass text; }
+    int32:target = is (r.codeset != 0i64) : r.codec : (is (utf8) : 1i32 : 2i32);
+    if (target == c.codec && target != 0i32) { pass text; }
+    if (r.codeset != 0i64 && (raw c_strcasecmp(raw octets(c.charset), raw octets(r.codeset))) == 0i32) { pass text; }
+    if (target == 0i32 || c.codec == 0i32) { pass 0i64; }
+    int64:p = c.conversions;
+    while (p != 0i64) unbounded {
+        wild Conversion->:known = #wild_ptr<Conversion>(p);
+        if (known.codec == target) { break; }
+        p = known.next;
+    }
+    if (p == 0i64) {
+        int64:cd = raw converter(c.codec, target, h, @err.code);
+        if (cd == 0i64) { pass 0i64; }
+        p = raw c_calloc(1i64, #size_of<Conversion>() + 8i64 * (raw word_at(c, 8i64)), h, @err.code);
+        if (p == 0i64) { drop dispose(h, cd); pass 0i64; }
+        wild Conversion->:fresh = #wild_ptr<Conversion>(p);
+        fresh.next = c.conversions;
+        fresh.codec = target;
+        fresh.cd = cd;
+        c.conversions = p;
+    }
+    wild Conversion->:v = #wild_ptr<Conversion>(p);
+    wild int64->:slots = #wild_ptr<int64>(p + #size_of<Conversion>());
+    if (slots[idx] == 0i64) { slots[idx] = raw convert_string(v.cd, text, <-len, pages, h, @err.code); }
+    if (slots[idx] <= 0i64) { pass 0i64; }
+    (<-len) = (#wild_ptr<int64>(slots[idx]))[0i64];
+    pass slots[idx] + 8i64;
+};
+
+// All twelve lookups. Without m2 there is no plural. A null locale is C.
+pub func:c_message = int64(int64:domain, int64:m1, int64:m2, uint64:n, int32:category, int64:locale, int64:utf8,
+                           IntlState->:st, int64:dflt, int64->:env, int64:keys, wild uint32->:pages,
+                           Heap->:h, Errors->:err) never fails {
+    int64:fallback = is (m2 == 0i64 || n == 1u64) : m1 : m2;
+    if (m1 == 0i64 || locale == 0i64) { pass fallback; }
+    int64:name = domain;
+    if (name == 0i64) { name = st.domain; }
+    if (name == 0i64 || (raw octets(name))[0i64] == 0u8) { name = dflt; }
+    int64:language = raw c_getenv(keys, env);
+    if (language != 0i64 && (raw octets(language))[0i64] == 0u8) { language = 0i64; }
     int32:saved = err.code;
-    wild uint8->:ms = #wild_ptr<uint8>(msgid);
-    int64:tlen = 0i64;
-    int64:hit = raw lookup_translation(domain, ms, raw c_strlen(ms), @tlen, st, dflt, env, keys, h, err);
+    int64:found = raw find_route(name, category, locale, language, st, dflt, keys, h, err);
+    int64:answer = 0i64;
+    if (found != 0i64) {
+        wild Route->:r = #wild_ptr<Route>(found);
+        wild int64->:list = #wild_ptr<int64>(found + #size_of<Route>());
+        for (int64:i in 0i64...r.count) {
+            wild Catalog->:c = #wild_ptr<Catalog>(list[i]);
+            int64:idx = raw find_string(c, m1);
+            if (idx < 0i64) { continue; }
+            int64:len = 0i64;
+            int64:text = raw translation(c, idx, r, utf8 != 0i64, @len, pages, h, err);
+            uint64:form = is (m2 == 0i64) : 0u64 : raw form_of(c, n);
+            if (text == 0i64 || form >= c.forms) { continue; }
+            // Each form ends with a NUL inside the entry.
+            int64:at = 0i64;
+            while (form > 0u64 && at <= len) decreases form {
+                at = at + (raw c_strnlen(raw octets(text + at), (len - at) =>! uint64)) + 1i64;
+                form = form - 1u64;
+            }
+            if (at <= len) { answer = text + at; break; }
+        }
+    }
     err.code = saved;
-    pass is (hit != 0i64) : hit : msgid;
-};
-
-pub func:c_dgettext = int64(int64:domain, int64:msgid, IntlState->:st, int64:dflt,
-                            int64->:env, int64:keys, Heap->:h, Errors->:err) never fails {
-    pass raw c_dcgettext(domain, msgid, 5i32, st, dflt, env, keys, h, err);
-};
-
-pub func:c_gettext = int64(int64:msgid, IntlState->:st, int64:dflt,
-                           int64->:env, int64:keys, Heap->:h, Errors->:err) never fails {
-    pass raw c_dcgettext(0i64, msgid, 5i32, st, dflt, env, keys, h, err);
-};
-
-pub func:c_dcngettext = int64(int64:domain, int64:m1, int64:m2, uint64:n, int32:category,
-                              IntlState->:st, int64:dflt, int64->:env, int64:keys,
-                              Heap->:h, Errors->:err) never fails {
-    int64:fallback = is (n == 1u64) : m1 : m2;
-    if (m1 == 0i64 || m2 == 0i64) { pass fallback; }
-    int32:saved = err.code;
-    wild uint8->:s1 = #wild_ptr<uint8>(m1);
-    wild uint8->:s2 = #wild_ptr<uint8>(m2);
-    int64:l1 = raw c_strlen(s1);
-    int64:l2 = raw c_strlen(s2);
-    int64:klen = l1 + 1i64 + l2;
-    int64:kbuf = raw c_malloc(klen + 1i64, h, @err.code);
-    if (kbuf == 0i64) { err.code = saved; pass fallback; }
-    wild uint8->:kb = #wild_ptr<uint8>(kbuf);
-    discard(raw c_memcpy(kb, s1, l1));
-    kb[l1] = 0u8;
-    discard(raw c_memcpy(@kb[l1 + 1i64], s2, l2 + 1i64));
-    int64:tlen = 0i64;
-    int64:hit = raw lookup_translation(domain, kb, klen, @tlen, st, dflt, env, keys, h, err);
-    drop dispose(h, kbuf);
-    err.code = saved;
-    if (hit == 0i64) { pass fallback; }
-    if (n == 1u64) { pass hit; }
-    // Advance past first NUL to plural form 1.
-    wild uint8->:hb = #wild_ptr<uint8>(hit);
-    int64:p0 = raw c_strnlen(hb, tlen =>! uint64);
-    if (p0 + 1i64 < tlen) { pass hit + p0 + 1i64; }
-    pass hit;
-};
-
-pub func:c_dngettext = int64(int64:domain, int64:m1, int64:m2, uint64:n,
-                             IntlState->:st, int64:dflt, int64->:env, int64:keys,
-                             Heap->:h, Errors->:err) never fails {
-    pass raw c_dcngettext(domain, m1, m2, n, 5i32, st, dflt, env, keys, h, err);
-};
-
-pub func:c_ngettext = int64(int64:m1, int64:m2, uint64:n, IntlState->:st, int64:dflt,
-                            int64->:env, int64:keys, Heap->:h, Errors->:err) never fails {
-    pass raw c_dcngettext(0i64, m1, m2, n, 5i32, st, dflt, env, keys, h, err);
+    pass is (answer != 0i64) : answer : fallback;
 };
 
 // POSIX <nl_types.h>: big-endian 0xFF88FF89 binary message catalog reader.
-pub func:c_catopen = int64(int64:name, int32:flag, Heap->:h, Errors->:err) never fails {
-    if (name == 0i64 || (#wild_ptr<uint8>(name))[0i64] == 0u8) { err.code = 2i32; pass -1i64; }
+func:open_catalog = int64(int64:path, Heap->:h, Errors->:err) never fails {
     int64:sz = 0i64;
-    int64:data = raw read_file_all(#wild_ptr<uint8>(name), @sz, h, err);
-    if (data == 0i64) { err.code = 2i32; pass -1i64; }
-    wild uint8->:b = #wild_ptr<uint8>(data);
-    if (sz < 20i64 || (raw be32(b, 0i64)) != 4287168393u32) { // 0xFF88FF89
+    bool:retry = false;
+    int32:saved = err.code;
+    err.code = 2i32;
+    int64:data = raw read_file_all(path, @sz, @retry, h, err);
+    if (data == 0i64) { pass -1i64; }
+    if (sz < 20i64 || (raw be32(raw octets(data), 0i64)) != 4287168393u32) { // 0xFF88FF89
         drop dispose(h, data);
-        err.code = 22i32;
         pass -1i64;
     }
     int64:cat = raw c_malloc(16i64, h, @err.code);
@@ -363,21 +632,96 @@ pub func:c_catopen = int64(int64:name, int32:flag, Heap->:h, Errors->:err) never
     wild int64->:cp = #wild_ptr<int64>(cat);
     cp[0i64] = data;
     cp[1i64] = sz;
+    err.code = saved;
     pass cat;
 };
 
-pub func:c_catgets = int64(int64:catd, int32:set_id, int32:msg_id, int64:s) never fails {
-    if (catd == 0i64 || catd == -1i64) { pass s; }
+// Expand one NLSPATH template, or only measure it when out is zero.
+func:expand_path = int64(int64:out, int64:template, int64:len, int64:name, int64:locale) never fails {
+    wild uint8->:t = raw octets(template);
+    int64:size = raw c_strlen(raw octets(locale));
+    Parts:p = raw split(locale, size);
+    int64:at = 0i64;
+    int64:i = 0i64;
+    if (len == 0i64) { t = "%N".ptr =>! wild uint8->; }
+    int64:stop = is (len == 0i64) : 2i64 : len;
+    while (i < stop) decreases stop - i {
+        int64:from = 0i64;
+        int64:n = 0i64;
+        uint8:c = is (t[i] == 37u8 && i + 1i64 < stop) : t[i + 1i64] : 0u8;
+        if (c == 78u8) { from = name; n = raw c_strlen(raw octets(name)); }
+        else if (c == 76u8) { from = locale; n = size; }
+        else if (c == 108u8) { from = locale; n = p.territory; }
+        else if (c == 116u8 && p.codeset > p.territory) {
+            from = locale + p.territory + 1i64;
+            n = p.codeset - p.territory - 1i64;
+        }
+        else if (c == 99u8 && p.modifier > p.codeset) {
+            from = locale + p.codeset + 1i64;
+            n = p.modifier - p.codeset - 1i64;
+        }
+        else if (c == 0u8 || c == 37u8) {
+            if (out != 0i64) { drop put_byte(out + at, t[i]); }
+            at = at + 1i64;
+        }
+        if (n > 0i64 && out != 0i64) { discard(raw put(out + at, from, n)); }
+        at = at + n;
+        i = i + (is (c == 0u8) : 1i64 : 2i64);
+    }
+    if (out != 0i64) { drop put_byte(out + at, 0u8); }
+    pass at;
+};
+
+func:search_catalog = int64(int64:templates, int64:name, int64:locale, Heap->:h, Errors->:err) never fails {
+    int64:t = templates;
+    while (true) unbounded {
+        int64:n = 0i64;
+        while ((raw octets(t))[n] != 0u8 && (raw octets(t))[n] != 58u8) unbounded { n = n + 1i64; }
+        int64:path = raw c_malloc((raw expand_path(0i64, t, n, name, locale)) + 1i64, h, @err.code);
+        if (path == 0i64) { pass -1i64; }
+        discard(raw expand_path(path, t, n, name, locale));
+        int64:cat = raw open_catalog(path, h, err);
+        drop dispose(h, path);
+        if (cat != -1i64 || err.code == 12i32) { pass cat; }
+        if ((raw octets(t))[n] == 0u8) { break; }
+        t = t + n + 1i64;
+    }
+    pass -1i64;
+};
+
+// A process with borrowed privileges must not let its caller choose files.
+func:trusted = bool() never fails {
+    pass (sys(102i64) ?| -1i64) == (sys(107i64) ?| -2i64) && (sys(104i64) ?| -1i64) == (sys(108i64) ?| -2i64);
+};
+
+pub func:c_catopen_at = int64(int64:name, int32:flag, int64:messages, int64->:env, int64:keys, int64:dflt,
+                              Heap->:h, Errors->:err) never fails {
+    if (name == 0i64 || (raw octets(name))[0i64] == 0u8) { err.code = 2i32; pass -1i64; }
+    if ((raw c_strchr(raw octets(name), 47i32)) != NULL) { pass raw open_catalog(name, h, err); }
+    int64:locale = is (flag == 1i32) : messages : raw c_getenv(keys + 16i64, env);
+    // The string "C" closes the key table.
+    if (locale == 0i64 || (raw octets(locale))[0i64] == 0u8 ||
+        (raw c_strchr(raw octets(locale), 47i32)) != NULL) { locale = keys + 144i64; }
+    int64:templates = raw c_getenv(keys + 32i64, env);
+    int64:cat = -1i64;
+    if (templates != 0i64 && (raw octets(templates))[0i64] != 0u8 && (raw trusted())) {
+        cat = raw search_catalog(templates, name, locale, h, err);
+    }
+    if (cat != -1i64) { pass cat; }
+    pass raw search_catalog(dflt + 192i64, name, locale, h, err);
+};
+
+pub func:c_catgets = int64(int64:catd, int32:set_id, int32:msg_id, int64:s, int32->:err) never fails {
+    if (catd == 0i64 || catd == -1i64) { (<-err) = 9i32; pass s; }
     wild int64->:cp = #wild_ptr<int64>(catd);
     int64:data = cp[0i64];
     int64:sz = cp[1i64];
-    if (data == 0i64 || sz < 20i64) { pass s; }
-    wild uint8->:b = #wild_ptr<uint8>(data);
+    wild uint8->:b = raw octets(data);
     int64:nsets = (raw be32(b, 4i64)) => int64;
-    int64:text_off = 20i64 + (raw be32(b, 16i64) => int64);
+    int64:text_off = 20i64 + ((raw be32(b, 16i64)) => int64);
     int64:set_off = 20i64;
     int64:msg_base = 20i64 + nsets * 12i64;
-    if (msg_base > sz || text_off > sz) { pass s; }
+    if (msg_base > sz || text_off > sz) { (<-err) = 22i32; pass s; }
     for (int64:i in 0i64...nsets) {
         int64:sid = (raw be32(b, set_off + i * 12i64)) => int64;
         if (sid != (set_id => int64)) { continue; }
@@ -385,17 +729,21 @@ pub func:c_catgets = int64(int64:catd, int32:set_id, int32:msg_id, int64:s) neve
         int64:m_idx = (raw be32(b, set_off + i * 12i64 + 8i64)) => int64;
         for (int64:j in 0i64...nmsgs) {
             int64:mo = msg_base + (m_idx + j) * 12i64;
-            if (mo + 12i64 > sz) { pass s; }
+            if (mo + 12i64 > sz) { (<-err) = 22i32; pass s; }
             int64:mid = (raw be32(b, mo)) => int64;
             if (mid == (msg_id => int64)) {
+                // The stored length includes the NUL, so the last message
+                // ends exactly at the end of the file.
                 int64:mlen = (raw be32(b, mo + 4i64)) => int64;
                 int64:toff = text_off + ((raw be32(b, mo + 8i64)) => int64);
-                if (toff >= 0i64 && mlen >= 0i64 && toff + mlen < sz) { pass data + toff; }
+                if (toff + mlen <= sz) { pass data + toff; }
+                (<-err) = 22i32;
                 pass s;
             }
         }
         break;
     }
+    (<-err) = 42i32;
     pass s;
 };
 
