@@ -106,7 +106,8 @@ SIGNATURES = {
     "bessel": {"__npk_bessel": "i32 addr i32 i32:&constants &digits &deep fp errno"},
     "advanced": {"__npk_special": "i32 addr addr addr i64 i32:&constants &coeff &deep fp errno",
                  "__npk_plane": "i32 addr addr i64 i32:&constants &digits fp errno"},
-    "quick": {"__npk_quick": "i32 addr addr i32:&fast"},
+    "quick": {"__npk_quick": "i32 addr addr i32:&fast",
+              "__npk_single": "i32 addr addr i32:&fast"},
     "trans": {"__npk_trans": "i32 addr addr i64 i32:&constants &digits fp errno"},
     "math": {"__npk_whole": "i64 i64 i64 i32 i32",
              "__npk_element": "i64 addr i64 i32 i64 addr:fp errno"},
@@ -830,7 +831,7 @@ def wrapper(unit, module, name, sig, ir, explicit_locale=False, predicate=None, 
                 "__npk_flag_take", "__npk_create_result", "__npk_atomic_compare", "__npk_atomic_native",
                 "__npk_once_done", "__npk_once_enter", "__npk_once_complete", "__npk_cleanup_take", "__npk_cancel_finish",
                 "__npk_prepare", "__npk_publish", "__npk_begin", "__npk_retire", "__npk_key_pop",
-                "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_bessel", "__npk_plane", "__npk_quick", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
+                "__npk_tls_pop", "__npk_parse_wide", "__npk_fast_plane", "__npk_ordinary", "__npk_special", "__npk_bessel", "__npk_plane", "__npk_quick", "__npk_single", "__npk_trans", "__npk_whole", "__npk_element", "__npk_parse_real", "__npk_pop", "__npk_quotient", "__npk_sort_step",
                 "__npk_find_step", "__npk_glob_step", "__npk_scandir_step", "__npk_nftw_step",
                 "__npk_lsearch_step", "__npk_tree_step", "__npk_twalk_step", "__npk_tdestroy_step",
                 "__npk_vstrfmon", "__npk_vstrfmon_l",
@@ -841,7 +842,7 @@ def wrapper(unit, module, name, sig, ir, explicit_locale=False, predicate=None, 
         scope = "hidden "
     # Specialize shared rounding and inline the completed-once check
     # at the C callback boundary, retaining the Nitpick checks.
-    inline = " alwaysinline" if name in ("__npk_once_done", "__npk_whole", "__npk_quick", "__npk_ordinary", "__npk_fast_plane") or module == "stdbit" else ""
+    inline = " alwaysinline" if name in ("__npk_once_done", "__npk_whole", "__npk_quick", "__npk_single", "__npk_ordinary", "__npk_fast_plane") or module == "stdbit" else ""
     print(f'define {scope}{c_ret} @{name}({params(c_args)}) "split-stack" null_pointer_is_valid{inline} {{')
     if name in ("close", "posix_close", "mq_close", "system", "getaddrinfo", "getnameinfo"):
         print("  call void @pthread_testcancel()")

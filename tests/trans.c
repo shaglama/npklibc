@@ -62,6 +62,14 @@
     errno=0; feclearexcept(FE_ALL_EXCEPT); \
     CHECK((e) && !errno && !fetestexcept(FE_ALL_EXCEPT)); \
 } while (0)
+#define INEXACT(e) do { \
+    errno=0; feclearexcept(FE_ALL_EXCEPT); \
+    CHECK((e) && !errno && fetestexcept(FE_ALL_EXCEPT)==FE_INEXACT); \
+} while (0)
+#define TINY(e) do { \
+    errno=0; feclearexcept(FE_ALL_EXCEPT); \
+    CHECK((e) && errno==ERANGE && fetestexcept(FE_ALL_EXCEPT)==(FE_INEXACT|FE_UNDERFLOW)); \
+} while (0)
 #define HARDWARE(fn) do { \
     volatile long double none=0, one=1, inf=INFINITY, nan=NAN; \
     DOMAIN(fn(sqrt)(-one)); DOMAIN(fn(sqrt)(-inf)); DOMAIN(fn(fmod)(one,none)); DOMAIN(fn(fmod)(inf,one)); \
@@ -82,6 +90,20 @@ static int boundaries(void) {
         CLEAN(hypotf(a,b)==0x19p-149f && hypot(c,d)==13 && hypotl(c,d)==13 && hypot(c*0x1p-1074,d*0x1p-1074)==13*0x1p-1074);
     }
     CHECK(!fesetround(FE_TONEAREST));
+    /* A short kernel that gives up must leave no flags behind. */
+    volatile float one=1, three=3, eight=8, big=-0x1.4628acp+21f, near=0x1.004598p+0f;
+    volatile double two=2, ten=10, kilo=1000;
+    CLEAN(logf(one)==0 && log2f(eight)==3 && log10f(10*one)==1 && cbrtf(27*one)==3 && hypotf(three,4*one)==5);
+    CLEAN(powf(three,5*one)==243 && exp2f(-three)==0.125f && expf(0*one)==1 && asinf(0*one)==0 && acosf(one)==0);
+    CLEAN(sinhf(0*one)==0 && coshf(0*one)==1 && acoshf(one)==0 && erff(0*one)==0 && fmaf(three,eight,one)==25);
+    CLEAN(log2(0.125*two)==-2 && log2(two*0x1p1000)==1001 && log10(kilo)==3 && log10(1e22*one)==22 && log1p(0*two)==0);
+    CLEAN(pow(three,20)==3486784401 && pow(two,-30)==0x1p-30 && pow(1.5*one,11)==0x1.59fd8p+6);
+    INEXACT(sinf(three)!=0 && cosf(ten)!=0 && tanf(three)!=0 && logf(three)>1 && powf(three,0.3f)>1);
+    INEXACT(sin(ten)!=0 && cos(kilo)!=0 && tan(two)<-2 && log2(ten)>3 && log10(two)>0 && log1p(two)>1 && expm1(two)>6);
+    INEXACT(pow(two,kilo/3)>0 && pow(ten,-kilo/5)>0 && expm1(-50*one)==-1 && log1p(0x1p-60*two)>0);
+    TINY(powf(near,big)==0);
+    TINY(expf(-100*one)<FLT_MIN);
+    TINY(pow(two,-1100)==0);
     /* These results are normal, whatever the last correction was. */
     for (double x=-600; x>-708.3; x-=0x1.9p-5) {
         errno=0; feclearexcept(FE_ALL_EXCEPT);
