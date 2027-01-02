@@ -377,7 +377,20 @@ pub func:send = int64(wild Stream->:f, wild uint8->:src, int64:n, Heap->:h, Erro
         int64:count = is (room < want) : room : want;
         bool:line = false;
         if (f.policy == 1i64) {
+            uint64:ones = 72340172838076673u64;
+            uint64:highs = ones << 7u64;
+            uint64:mask = ones * 10u64;
             int64:i = count;
+            while (i >= 8i64) decreases i {
+                uint8[]:w = #wild_slice<uint8>((@src[done + i - 8i64]) =>! wild uint8->, 8i64);
+                uint64:v = (w[0i64] => uint64) | ((w[1i64] => uint64) << 8u64)
+                    | ((w[2i64] => uint64) << 16u64) | ((w[3i64] => uint64) << 24u64)
+                    | ((w[4i64] => uint64) << 32u64) | ((w[5i64] => uint64) << 40u64)
+                    | ((w[6i64] => uint64) << 48u64) | ((w[7i64] => uint64) << 56u64);
+                uint64:x = v ^ mask;
+                if (((x -% ones) & (~x) & highs) != 0u64) { break; }
+                i = i - 8i64;
+            }
             while (i > 0i64) decreases i {
                 if (src[done + i - 1i64] == 10u8) { count = i; line = true; break; }
                 i = i - 1i64;
@@ -440,8 +453,8 @@ pub func:seek = int32(wild Stream->:f, int64:offset, int32:whence, Errors->:err)
 };
 
 // Return the byte count through the first delimiter, or n. Only inspect
-// complete aligned words inside the readable part of this buffer. A zero
-// lane after XOR indicates a possible match. Check that word bytewise.
+// complete aligned words inside the readable part of this buffer. Unrolling
+// 4x8 bytes on a 32-byte boundary never crosses a 4096-byte page boundary.
 func:through = int64(int64:address, int64:n, uint8:sep) never fails {
     wild uint8->:data = #wild_ptr<uint8>(address);
     int64:i = 0i64;
@@ -449,14 +462,43 @@ func:through = int64(int64:address, int64:n, uint8:sep) never fails {
         if (data[i] == sep) { pass i + 1i64; }
         i = i + 1i64;
     }
+    uint64:ones = 72340172838076673u64;
+    uint64:highs = ones << 7u64;
+    uint64:mask = ones * (sep => uint64);
+    while (n - i >= 32i64 && ((address + i) & 31i64) != 0i64) unbounded {
+        uint64:x = (<-#wild_ptr<uint64>(address + i)) ^ mask;
+        if (((x -% ones) & (~x) & highs) != 0u64) {
+            while (i < n) decreases n - i {
+                if (data[i] == sep) { pass i + 1i64; }
+                i = i + 1i64;
+            }
+            pass n;
+        }
+        i = i + 8i64;
+    }
+    if (n - i >= 32i64) {
+        int64:groups = (n - i) / 32i64;
+        uint64[]:words = #wild_slice<uint64>(#wild_ptr<uint64>(address + i), groups * 4i64);
+        for (int64:g in 0i64...groups) {
+            int64:b = g * 4i64;
+            uint64:x0 = words[b] ^ mask;
+            uint64:x1 = words[b + 1i64] ^ mask;
+            uint64:x2 = words[b + 2i64] ^ mask;
+            uint64:x3 = words[b + 3i64] ^ mask;
+            uint64:h0 = (x0 -% ones) & (~x0);
+            uint64:h1 = (x1 -% ones) & (~x1);
+            uint64:h2 = (x2 -% ones) & (~x2);
+            uint64:h3 = (x3 -% ones) & (~x3);
+            if (((h0 | h1 | h2 | h3) & highs) != 0u64) { break; }
+            i = i + 32i64;
+        }
+    }
     if (n - i >= 8i64) {
-        uint64:ones = 72340172838076673u64;
-        uint64:mask = ones * (sep => uint64);
         int64:count = (n - i) / 8i64;
         uint64[]:words = #wild_slice<uint64>(#wild_ptr<uint64>(address + i), count);
         for (int64:j in 0i64...count) {
             uint64:x = words[j] ^ mask;
-            if (((x -% ones) & (~x) & (ones << 7u64)) != 0u64) { break; }
+            if (((x -% ones) & (~x) & highs) != 0u64) { break; }
             i = i + 8i64;
         }
     }
@@ -465,6 +507,101 @@ func:through = int64(int64:address, int64:n, uint8:sep) never fails {
         i = i + 1i64;
     }
     pass n;
+};
+
+// Page-safe aligned 32-byte SWAR string length for core modules (snprintf, etc.).
+pub func:strlen_addr = int64(int64:address) never fails {
+    wild uint8->:data = #wild_ptr<uint8>(address);
+    int64:i = 0i64;
+    while (((address + i) & 7i64) != 0i64) unbounded {
+        if (data[i] == 0u8) { pass i; }
+        i = i + 1i64;
+    }
+    uint64:ones = 72340172838076673u64;
+    uint64:highs = ones << 7u64;
+    while (((address + i) & 31i64) != 0i64) unbounded {
+        uint64:w = <-#wild_ptr<uint64>(address + i);
+        if (((w -% ones) & (~w) & highs) != 0u64) {
+            while (data[i] != 0u8) unbounded { i = i + 1i64; }
+            pass i;
+        }
+        i = i + 8i64;
+    }
+    // 32-byte aligned: all 4 words lie in the same 4096-byte page as data[i].
+    while (true) unbounded {
+        wild uint64->:p = #wild_ptr<uint64>(address + i);
+        uint64:w0 = p[0i64];
+        uint64:w1 = p[1i64];
+        uint64:w2 = p[2i64];
+        uint64:w3 = p[3i64];
+        uint64:h0 = (w0 -% ones) & (~w0);
+        uint64:h1 = (w1 -% ones) & (~w1);
+        uint64:h2 = (w2 -% ones) & (~w2);
+        uint64:h3 = (w3 -% ones) & (~w3);
+        if (((h0 | h1 | h2 | h3) & highs) != 0u64) { break; }
+        i = i + 32i64;
+    }
+    while (data[i] != 0u8) unbounded { i = i + 1i64; }
+    pass i;
+};
+
+pub func:strnlen_addr = int64(int64:address, int64:max_n) never fails {
+    if (max_n <= 0i64) { pass 0i64; }
+    wild uint8->:data = #wild_ptr<uint8>(address);
+    int64:i = 0i64;
+    while (i < max_n && ((address + i) & 7i64) != 0i64) decreases max_n - i {
+        if (data[i] == 0u8) { pass i; }
+        i = i + 1i64;
+    }
+    uint64:ones = 72340172838076673u64;
+    uint64:highs = ones << 7u64;
+    while (max_n - i >= 32i64 && ((address + i) & 31i64) != 0i64) unbounded {
+        uint64:w = <-#wild_ptr<uint64>(address + i);
+        if (((w -% ones) & (~w) & highs) != 0u64) {
+            while (i < max_n && data[i] != 0u8) decreases max_n - i { i = i + 1i64; }
+            pass i;
+        }
+        i = i + 8i64;
+    }
+    while (max_n - i >= 32i64) unbounded {
+        wild uint64->:p = #wild_ptr<uint64>(address + i);
+        uint64:w0 = p[0i64];
+        uint64:w1 = p[1i64];
+        uint64:w2 = p[2i64];
+        uint64:w3 = p[3i64];
+        uint64:h0 = (w0 -% ones) & (~w0);
+        uint64:h1 = (w1 -% ones) & (~w1);
+        uint64:h2 = (w2 -% ones) & (~w2);
+        uint64:h3 = (w3 -% ones) & (~w3);
+        if (((h0 | h1 | h2 | h3) & highs) != 0u64) { break; }
+        i = i + 32i64;
+    }
+    while (max_n - i >= 8i64) unbounded {
+        uint64:w = <-#wild_ptr<uint64>(address + i);
+        if (((w -% ones) & (~w) & highs) != 0u64) { break; }
+        i = i + 8i64;
+    }
+    while (i < max_n && data[i] != 0u8) decreases max_n - i { i = i + 1i64; }
+    pass i;
+};
+
+// Refill an established buffered input descriptor directly into f.buf so
+// getdelim/fgets keep f.at aligned at 0 instead of reading 1 byte via fgetc.
+pub func:refill_input = int64(wild Stream->:f, StreamList->:list, Errors->:err) never fails {
+    f.at = 0i64;
+    f.endpos = 0i64;
+    if (f.policy != 0i64) { drop prompts(list, err); }
+    while (true) unbounded {
+        Result<int64>:r = sys(4096i64 + 0i64, f.file, #wild_ptr<uint8>(f.buf), f.capacity);
+        if (r.is_error) {
+            if (err.kernel == 4i32) { continue; }
+            discard(raw bad(f, err, err.kernel));
+            pass -1i64;
+        }
+        if (r.value == 0i64) { f.eof = 1i64; pass 0i64; }
+        f.endpos = r.value;
+        pass r.value;
+    }
 };
 
 // Share the buffered path of fgets and getdelim. Refills, errors and

@@ -111,7 +111,13 @@ pub func:c_getdelim = int64(wild int64->:line, wild int64->:capacity, int32:sep,
         wild uint8->:data = #wild_ptr<uint8>(line[0i64]);
         int64:chunk = raw line_chunk(f, (@data[used]) =>! wild uint8->, cap - used - 1i64, sep =>! uint8);
         if (chunk > 0i64) { used = used + chunk; }
-        else {
+        else if (f.kind == 0i64 && f.direction == 1i64 && f.push_size == 0i64 && f.eof == 0i64 && f.policy != 2i64) {
+            int64:got = raw refill_input(f, list, err);
+            if (got > 0i64) { continue; }
+            if (got < 0i64 || used == 0i64) { pass 0i64 - 1i64; }
+            data[used] = 0u8;
+            break;
+        } else {
             int32:c = raw c_fgetc(f, list, err);
             if (c < 0i32) {
                 if (used == 0i64 || f.eof == 0i64) { pass 0i64 - 1i64; }

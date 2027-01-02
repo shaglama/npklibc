@@ -2,6 +2,7 @@
 // Negative offsets come from the static linker or interpreter.
 mod:tls;
 use "./start_tls.npk".*;
+use "./thread_lock.npk".*;
 
 pub struct:Image = {
     int64:source; int64:bytes; int64:distance; int64:alignment; uint64:canary; int64:templates;
@@ -25,7 +26,7 @@ pub struct:Thread = {
     int64:robust; int64:cleanup;
     int32:requested; int32:disabled;       // FS+160 and +164, npk_sys6
     int32:asynchronous; int32:exiting;     // FS+168 and +172, cancellation signal
-    int64[32]:local;                       // FS+176, libc scratch (scripts/abi.py)
+    int64[34]:local;                       // FS+176, libc scratch (scripts/abi.py)
 };
 
 // No source bytes for an all-.tbss program. The rest of PT_TLS can
@@ -134,7 +135,8 @@ pub func:make_record = int64(int64:stack_low, Image->:image, int64:spare) never 
     pass tp;
 };
 
-pub func:c_tls_create = int64(int64:stack_low, Image->:image) never fails {
+pub func:c_tls_create = int64(int64:stack_low, Image->:image, Shared->:shared) never fails {
+    atomic_from_ptr::<int32>((@shared.threaded) =>! wild int32->).store(1i32);
     pass raw make_record(stack_low, image, 0i64);
 };
 
@@ -155,7 +157,7 @@ pub func:c_tls_init = int64(wild int64->:aux, int64:bias, int64:templates, wild 
     if (image.distance == 0i64) {
         boot.canary = image.canary;
     } else {
-        tp = raw c_tls_create(boot.stack_low, image);
+        tp = raw make_record(boot.stack_low, image, 0i64);
         if (tp == 0i64) { pass 0i64; }
     }
     wild Thread->:main_record = #wild_ptr<Thread>(tp);

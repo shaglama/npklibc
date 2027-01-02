@@ -7,7 +7,7 @@ extern __npk_load, __ehdr_start
 
 section .bss
 align 16
-boot: resb 432
+boot: resb 448
 
 section .text
 _start:

@@ -1453,3 +1453,127 @@ Package 804 added 16 headers, 128 public symbols and 3 private helpers, closing 
 3. **GNU `strverscmp` integral vs non-digit boundary.** Comparing `"9"` against `"a1"` showed that the longest-digit-run tiebreaker must require BOTH strings to begin a non-zero digit run (`'1'..'9'`) at the digit-sequence start `dp`, not merely `!= '0'`. Verified against glibc 2.43 across all 24,336 pairs of 0–3 character strings over `{'0', '1', '9', 'a', '.'}` with zero sign mismatches.
 4. **Upstream `dash 0.5.12` LFS64 and `--enable-glob` behavior.** With `__NPK_LFS64` aliases and 72-byte `glob_t`/`glob64_t` (`gl_flags`, `GLOB_NOMAGIC`, `GLOB_NOCHECK`), `dash`'s self-hosted Autoconf `configure` detects `stat64`, `glob64` and `open64` natively as `yes` with zero `#define *64` fallbacks in `config.h`, leaving only 6 non-Linux/withdrawn `no` lines (`gawk`, cross-compiling, 3 `minix/config.h` checks, withdrawn `sigsetmask`). Building `dash --enable-glob` links native `glob64`/`globfree64` and passes the 157-byte POSIX shell corpus; upstream `dash/src/expand.c` gates its `GLOB_ALTDIRFUNC` callback setup behind `#ifdef __GLIBC__`, so npklibc's `GLOB_ALTDIRFUNC` trampoline is verified directly in [tests/posix_options.c](../tests/posix_options.c).
 5. **Linux `SIOCATMARK` OOB semantics.** On Linux TCP sockets, `recv(..., MSG_OOB)` reads the urgent byte without advancing `tp->copied_seq` past `tp->urg_seq`, so `sockatmark()` remains `1` until the following ordinary byte is consumed, transitioning `0 -> 1 -> 0` once stream reading crosses the mark.
+
+## N44 — Byte and string SIMD dispatch, allocator tcache and stream hot paths
+
+Paired measurements from January 2, 2027 on the Intel Xeon Gold 6146 guest (`3.20 GHz`, AVX2 + BMI1 + OSXSAVE), Linux `7.0.0-56-generic`, GCC `15.2.0`, LLVM/Clang `20.1.8`, [Nitpick 2ab8d2c4](https://github.com/alternative-intelligence-cp/nitpick/commit/2ab8d2c4b258d516400371dc8211d513b915d3cf), glibc `2.43` and musl `1.2.5-3build1`. Baseline `base-804` is the clean pre-805 build at `1d067b7`. All microbenchmarks compile statically at `-O2` with `-fno-builtin`, pin to a single logical CPU (`0` or `3`), rotate library order each round, discard one warm-up round and report the median of seven measured rounds.
+
+Raw CSV datasets: [CPU 0 microbenchmarks](2027-01-02-perf805-cpu0.csv), [CPU 3 microbenchmarks](2027-01-02-perf805-cpu3.csv), [isolated bulk byte ops](2027-01-02-perf805-bulk.csv), [SQLite 3.50.4](2027-01-02-perf805-sqlite.csv), [Lua 5.4.7](2027-01-02-perf805-lua.csv), [zlib 1.3.1 minigzip](2027-01-02-perf805-apps.csv).
+
+### Code size (`base-804` vs tuned `-O2`)
+
+Outlining cold allocator/stream slow paths with `--force-attribute` in [scripts/build.sh](../scripts/build.sh) shrank `core.o`, `libc.a`, `libc-pie.a` and `libnpkc.so.1` by ~35–53 KiB, more than offsetting the dual-path SSE2+AVX2 helpers in `bytes.o` (`+2,190 B`) and `strings.o` (`+1,313 B`).
+
+| Artifact | Metric | `base-804` | Tuned `O2` | Delta |
+| --- | --- | ---: | ---: | ---: |
+| `bytes.o` | `.text` (B) | 2,853 | 5,043 | +2,190 |
+| `strings.o` | `.text` (B) | 4,270 | 5,583 | +1,313 |
+| `core.o` | `.text` / `dec` (B) | 314,696 / 343,140 | 279,401 / 307,973 | −35,295 / −35,167 |
+| `pthreads.o` | `.text` (B) | 86,725 | 86,769 | +44 |
+| `libc.a` | archive size (B) | 1,503,328 | 1,455,522 | −47,806 |
+| `libc-pie.a` | archive size (B) | 1,511,622 | 1,459,016 | −52,606 |
+| `libnpkc.so.1` | `.text` / file (B) | 889,855 / 979,960 | 854,666 / 947,064 | −35,189 / −32,896 |
+| Static `minigzip` | ELF file (B) | 172,832 | 181,616 | +8,784 (musl 150,168; glibc 957,664) |
+
+### Paired microbenchmarks (median ns/op, 7 interleaved rounds)
+
+`npklibc-sse2` forces the baseline SSE2 fallback path (`__npk_cpu_caps = 1`) on the same binary without recompiling.
+
+| Operation | Bytes | CPU | `base-804` | `npklibc-avx2` | `npklibc-sse2` | `glibc` | `musl` | Speedup (`base/avx2`) |
+| --- | ---: | ---: | ---: | ---: | ---: | ---: | ---: | ---: |
+| `memcpy` | 64 | 0 | 6.55 | 5.26 | 5.45 | 4.98 | 8.85 | 1.24× |
+| `memcpy` | 2,048 | 0 | 45.01 | 22.08 | 44.80 | 22.67 | 24.11 | 2.04× |
+| `memcpy` | 4,096 | 0 | 95.16 | 38.91 | 88.88 | 43.83 | 33.15 | 2.45× |
+| `memcpy` | 65,536 | 0 | 2,103.81 | 1,218.42 | 1,702.52 | 2,402.91 | 2,493.72 | 1.73× |
+| `memcpy` | 65,536 | 3 | 2,596.23 | 1,636.51 | 2,389.23 | 2,987.51 | 2,564.28 | 1.59× |
+| `memmove-bwd` | 64 | 0 | 46.39 | 5.56 | 5.49 | 5.31 | 61.88 | 8.34× |
+| `memmove-bwd` | 2,048 | 0 | 1,151.30 | 35.06 | 52.31 | 23.41 | 725.78 | 32.84× |
+| `memmove-bwd` | 4,096 | 0 | 2,350.91 | 60.25 | 93.66 | 43.19 | 1,274.08 | 39.02× |
+| `memset` | 64 | 0 | 8.31 | 2.87 | 2.86 | 1.93 | 5.80 | 2.89× |
+| `memset` | 2,048 | 0 | 45.11 | 18.57 | 35.31 | 17.24 | 20.40 | 2.43× |
+| `memset` | 65,536 | 0 | 1,872.82 | 1,002.62 | 1,522.26 | 2,140.96 | 2,325.36 | 1.87× |
+| `memcmp` | 64 | 0 | 11.27 | 7.99 | 7.99 | 8.12 | 22.60 | 1.41× |
+| `memcmp` | 2,048 | 0 | 147.62 | 27.99 | 62.04 | 20.19 | 736.85 | 5.27× |
+| `memcmp` | 65,536 | 0 | 4,313.73 | 1,286.17 | 2,392.52 | 1,316.96 | 22,198.95 | 3.35× |
+| `memchr` | 64 | 0 | 35.09 | 4.55 | 5.95 | 3.13 | 12.61 | 7.72× |
+| `memchr` | 2,048 | 0 | 1,149.73 | 22.88 | 67.33 | 16.29 | 289.91 | 50.25× |
+| `memchr` | 65,536 | 0 | 35,759.02 | 689.04 | 1,628.34 | 599.14 | 8,738.11 | 51.90× |
+| `memrchr` | 2,048 | 0 | 1,180.30 | 46.58 | 61.73 | 17.56 | 712.42 | 25.34× |
+| `strlen` | 64 | 0 | 21.69 | 8.08 | 9.69 | 7.03 | 8.46 | 2.68× |
+| `strlen` | 2,048 | 0 | 606.59 | 21.63 | 37.71 | 17.25 | 134.64 | 28.04× |
+| `strlen` | 65,536 | 0 | 18,909.37 | 582.92 | 1,095.05 | 577.85 | 4,073.90 | 32.44× |
+| `strlen` | 65,536 | 3 | 19,502.15 | 584.71 | 1,265.94 | 760.48 | 4,812.29 | 33.35× |
+| `strchr` | 2,048 | 0 | 1,101.94 | 37.38 | 144.77 | 21.66 | 235.75 | 29.48× |
+| `strcmp` | 2,048 | 0 | 851.81 | 48.96 | 98.20 | 28.03 | 696.93 | 17.40× |
+| `strcmp` | 8,192 | 0 | 3,262.87 | 172.72 | 379.71 | 92.00 | 2,746.90 | 18.89× |
+| `strcpy` | 2,048 | 0 | 692.56 | 40.64 | 72.86 | 24.31 | 217.87 | 17.04× |
+| `alloc-st` | 64 | 0 | 35.34 | 19.22 | — | 6.27 | 295.31 | 1.84× |
+| `alloc-st` | 2,048 | 0 | 35.62 | 19.12 | — | 22.53 | 221.15 | 1.86× |
+| `alloc-st` | 65,536 | 0 | 35.22 | 19.12 | — | 23.64 | 14,835.90 | 1.84× |
+| `alloc-mt4` | 64 | 0 | 130.62 | 12.50 | — | 10.18 | 340.07 | 10.45× |
+| `alloc-mt4` | 2,049 | 0 | 125.14 | 12.34 | — | 147.29 | 390.25 | 10.14× |
+| `alloc-mt4` | 2,049 | 3 | 155.11 | 36.71 | — | 157.13 | 378.38 | 4.23× |
+| `alloc-mixed` | 0 | 0 | 43.60 | 49.25 | — | 44.29 | 654.83 | 0.89× |
+| `alloc-mixed` | 0 | 3 | 45.06 | 49.06 | — | 53.38 | 790.11 | 0.92× |
+| `realloc-grow` | 240 | 0 | 184.37 | 101.04 | — | 109.03 | 559.85 | 1.82× |
+| `fputc-st` | 1 | 0 | 18.77 | 7.90 | — | 3.10 | 3.10 | 2.38× |
+| `putc_unlocked` | 1 | 0 | 6.71 | 4.86 | — | 1.76 | 3.26 | 1.38× |
+| `fread-st` | 64 | 0 | 53.45 | 38.91 | — | 25.73 | 71.69 | 1.37× |
+| `fwrite-st` | 64 | 0 | 52.24 | 38.92 | — | 25.36 | 73.49 | 1.34× |
+| `getline-st` | 64 | 0 | 60.27 | 71.86 | — | 26.39 | 82.36 | 0.84× |
+| `snprintf` | 2,048 | 0 | 852.75 | 364.21 | — | 133.41 | 684.52 | 2.34× |
+
+**Transparently reported slower microbenchmark rows.** Two narrow single-threaded microbenchmarks slowed slightly compared to `base-804` while real applications improved across the board:
+- `alloc-mixed` (`43.60 -> 49.25 ns` on CPU 0; `45.06 -> 49.06 ns` on CPU 3, still ahead of glibc's `53.38 ns` on CPU 3) and the Lua allocator harness `mixed` (`71.11 -> 84.36 ns` vs glibc `70.58 ns` / musl `613.72 ns`): widening from 16 to 32 segregated bins with `nonempty` bitmask maintenance and the `__npk_shared[3]` threaded check adds a few instructions on short single-threaded mixed-size churn that already hit the first bin in `base-804`, in exchange for `1.84×` faster single-threaded `alloc-st` (beating glibc at `>= 2,048 B`), `1.82×` faster `realloc-grow` (beating glibc), and `10.1–10.5×` faster 4-thread `alloc-mt4` (`11.9×` faster than glibc at `2,049 B`).
+- `getline-st(64)` (`60.27 -> 71.86 ns` on CPU 0, still faster than musl `82.36 ns`): the 32-byte SWAR alignment prologue in `stream.npk:through` adds setup overhead on short 64-byte lines inside a pre-buffered stream, whereas longer lines and `snprintf(2048)` (`2.34×` faster on CPU 0, `2.48×` faster on CPU 3) benefit directly from the 32-byte SWAR loop.
+
+### 2,047 / 2,048 / 2,049 boundary check (isolated bulk byte ops)
+
+From [2027-01-02-perf805-bulk.csv](2027-01-02-perf805-bulk.csv) (median ns/op): every tuned byte operation is flat across the 2 KiB boundary (zero jump between 2,047, 2,048 and 2,049 bytes) and beats both glibc and musl on `memcpy` at 2 KiB–64 KiB and `memcmp` (`equal`/`last`) at 64 KiB.
+
+| Operation | 2,047 B (`base` -> `npk` / `glibc`) | 2,048 B (`base` -> `npk` / `glibc`) | 2,049 B (`base` -> `npk` / `glibc`) | 65,536 B (`base` -> `npk` / `glibc` / `musl`) |
+| --- | --- | --- | --- | --- |
+| `memcpy+0` | 49.90 -> 19.96 / 21.70 | 51.60 -> 19.41 / 21.43 | 49.80 -> 19.45 / 21.43 | 2,106.2 -> 1,264.4 / 1,451.7 / 1,284.0 |
+| `memcpy+1` | 50.74 -> 21.41 / 22.46 | 49.73 -> 21.25 / 21.99 | 48.17 -> 21.48 / 22.49 | 2,098.1 -> 1,201.6 / 1,391.5 / 1,462.9 |
+| `memset+0` | 49.63 -> 19.05 / 17.74 | 49.70 -> 18.34 / 17.05 | 47.91 -> 18.85 / 20.40 | 1,985.3 -> 1,113.1 / 2,328.1 / 2,348.3 |
+| `equal+0` | 98.85 -> 25.09 / 19.69 | 97.21 -> 24.02 / 19.27 | 96.09 -> 24.27 / 19.89 | 3,248.9 -> 1,274.6 / 1,306.6 / 21,445.5 |
+| `last+1` | 99.78 -> 26.53 / 25.43 | 105.44 -> 26.25 / 25.31 | 97.37 -> 26.48 / 25.79 | 4,036.9 -> 1,205.0 / 1,777.2 / 21,435.3 |
+
+### Paired real-application results
+
+| Application / workload | Metric | `base-804` | Tuned `npklibc` | `glibc` | `musl` | Change vs `base-804` |
+| --- | --- | ---: | ---: | ---: | ---: | ---: |
+| **SQLite 3.50.4** `insert` (64 B) | ns/row | 1,120.7 | 937.6 | 840.8 | 2,002.9 | −16.3% (2.14× faster than musl) |
+| **SQLite 3.50.4** `insert` (2,048 B) | ns/row | 7,573.3 | 6,317.4 | 3,369.6 | 21,807.8 | −16.6% (3.45× faster than musl) |
+| **SQLite 3.50.4** `insert` (2,049 B) | ns/row | 7,610.9 | 6,300.1 | 3,704.7 | 22,016.6 | −17.2% (3.49× faster than musl) |
+| **SQLite 3.50.4** `lookup` (8,193 B) | ns/op | 4,754.0 | 4,397.8 | 4,383.3 | 6,038.7 | −7.5% (within 0.3% of glibc) |
+| **SQLite 3.50.4** `rollback` (64 B) | ns/op | 271.6 | 249.6 | 256.5 | 407.8 | −8.1% (beats glibc by 2.7%) |
+| **SQLite 3.50.4** `rollback` (8,193 B) | ns/op | 4,891.4 | 4,189.0 | 4,170.2 | 7,637.0 | −14.4% (within 0.5% of glibc) |
+| **SQLite 3.50.4** `sort` (64 B) | ns/row | 277.3 | 245.8 | 211.2 | 363.8 | −11.4% |
+| **SQLite 3.50.4** `sort` (2,048 B) | ns/row | 285.7 | 264.1 | 212.9 | 368.8 | −7.5% |
+| **Lua 5.4.7** `concat` (2,047 / 2,048 / 2,049 B) | ns/op | 738.6 / 753.8 / 750.3 | 619.2 / 616.8 / 622.7 | 568.4 / 564.1 / 569.7 | 2,113 / 1,515 / 1,656 | −16.2% to −18.2% |
+| **Lua 5.4.7** `read-number` | ns/op | 347.7 | 259.5 | 232.8 | 260.8 | −25.4% (beats musl) |
+| **Lua 5.4.7** `constructs` | s | 1.706 | 1.593 | 1.355 | 2.152 | −6.6% (1.35× faster than musl) |
+| **zlib 1.3.1 `minigzip`** compress (2.52 MiB) | ms | 25.62 | 25.13 | 26.96 | 25.99 | −1.9% (beats glibc and musl) |
+| **zlib 1.3.1 `minigzip`** decompress (2.52 MiB) | ms | 4.75 | 4.04 | 3.87 | 8.65 | −14.9% (2.14× faster than musl) |
+
+### Architectural and compiler notes
+
+1. **`FS+424` vs `FS+432` separation.** `FS+424` (`local[31]`) is owned by [modules.npk](../src/modules.npk) for the runtime module page (`dlopen`/`dlerror`/late TLS). Growing `tls.Thread` from 432 to 448 bytes (`local[34]`) gave the multi-threaded allocator `tcache` dedicated `FS+432` (`local[32]`) with 16-byte alignment preserved.
+2. **Baseline `rep bsfl` encoding.** On baseline `x86-64` (`-bmi`), LLVM 20 lowers `llvm.cttz.i32(x, i1 true)` to `f3 0f bc` (`rep bsfl`), which executes as `bsf` on pre-BMI1 CPUs and is displayed as `tzcnt` by `objdump`. The static ISA audit in [tests/run.py](../tests/run.py) therefore permits `tzcnt` while rejecting all AVX/AVX2/BMI2/SSE4 mnemonics outside `*_avx2`.
+3. **`-Bsymbolic` and `__npk_cpu_caps`.** Because `libnpkc.so.1` links with `-Bsymbolic`, shared executables referencing `__npk_cpu_caps` directly (such as [tests/perf_guards.c](../tests/perf_guards.c)) must compile with `-fPIC` so they access the shared library's slot through the GOT rather than a copy relocation.
+4. **Compiler libcall attribute inference (`npkcee -O2 -fno-builtin`).** Because `npkcee -O2 -fno-builtin` omits `"no-builtins"` on external declarations (same root cause as [N39](#n39--shell-utilities-and-compiler-library-attributes) and [N41](#n41--c17-conformance-audit-and-compiler-header-reconciliation)), LLVM 20's `InferFunctionAttrs` marks `declare i64 @strlen(ptr)` as `memory(argmem: read)` (forwarding a non-volatile `__npk_cpu_caps = 0` store across `strlen("probe")`) and marks `malloc`/`free` as dead-allocation pairs (folding `trap_mt_double_free` to a bare `ret`). Declaring `extern volatile int __npk_cpu_caps;` and routing intentional trap calls through volatile function pointers in [tests/perf_guards.c](../tests/perf_guards.c) and [research/perf805.c](../research/perf805.c) prevents both optimizations on all compilers.
+
+### Reproduce Package 805 measurements
+
+```sh
+# Save a pre-805 snapshot into build/bench/base-804 before applying 805, then build -O2:
+scripts/build.sh -O2
+for cpu in 0 3; do
+    python3 research/perf805.py --base build/bench/base-804 --cpu "$cpu" \
+        --out "build/bench/perf805_cpu${cpu}.csv"
+done
+python3 research/sqlite_bench.py --base build/bench/base-804 --out build/bench/perf805_sqlite.csv
+python3 research/sqlite_bench.py --bytes --base build/bench/base-804 --out build/bench/perf805_bulk.csv
+python3 research/lua_bench.py --previous build/bench/base-804 --out build/bench/perf805_lua.csv
+```

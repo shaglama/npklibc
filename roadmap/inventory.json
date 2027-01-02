@@ -2342,6 +2342,7 @@
     "__npk_cleanup_pop": "pthread_cleanup_pop frame execution helper",
     "__npk_dbpaths": "Private resolver database path override for offline tests",
     "__npk_dl_pin": "Pin dynamic module containing registered exit/atfork/dtor callbacks",
+    "__npk_tcache_flush": "Drain per-thread allocator tcache back into shared heap on thread exit",
     "__npk_end": "Worker thread teardown hook",
     "__npk_fcntl": "Variadic fcntl backend adapter",
     "__npk_fork_snapshot": "Internal fork lock-ordering coordination hook",

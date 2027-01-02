@@ -15,6 +15,32 @@ compile_unit() {
     llvm-link --only-needed --internalize "$stem.abi.ll" "$stem.ll" -o "$stem.bc"
     # Keep the freestanding loops from turning into calls back to libc.
     local -a attributes=()
+    if [[ $unit == core && $level == -O2 ]]; then
+        # N44: inline hot allocator/stream fast paths while outlining cold
+        # syscalls, futex waits and fallback slow paths to avoid register spills.
+        attributes+=(--force-attribute=npk.heap.c_malloc_tc:alwaysinline
+                     --force-attribute=npk.heap.c_free_tc:alwaysinline
+                     --force-attribute=npk.heap.allocate_tc:alwaysinline
+                     --force-attribute=npk.heap.dispose_tc:alwaysinline
+                     --force-attribute=npk.heap.cache_or_release:alwaysinline
+                     --force-attribute=npk.heap.bin:alwaysinline
+                     --force-attribute=npk.heap.ctz32:alwaysinline
+                     --force-attribute=npk.heap.allocate_mmap:noinline
+                     --force-attribute=npk.heap.small_block_locked:noinline
+                     --force-attribute=npk.heap.release_block_locked:noinline
+                     --force-attribute=npk.heap.tcache_alloc:noinline
+                     --force-attribute=npk.heap.map_bytes:noinline
+                     --force-attribute=npk.heap.unmap_bytes:noinline
+                     --force-attribute=npk.heap.expand_in_place:noinline
+                     --force-attribute=npk.stdio.c_fputc:alwaysinline
+                     --force-attribute=npk.stdio.c_fgetc:alwaysinline
+                     --force-attribute=npk.stdio.flock_wait:noinline
+                     --force-attribute=npk.stream.send:noinline
+                     --force-attribute=npk.stream.receive:noinline
+                     --force-attribute=npk.stream.refill_input:noinline
+                     --force-attribute=npk.bytes.c_memcpy:noinline
+                     --force-attribute=npk.bytes.c_memset:noinline)
+    fi
     if [[ $unit == pthreads && $level == -O2 ]]; then
         # N36: the pinned Nitpick compiler accepts noinline but omits
         # the attribute. Keep all checks and outline first-use mapping.

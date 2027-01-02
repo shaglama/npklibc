@@ -3,6 +3,7 @@
 declare i64 @__npk_launch(ptr, ptr, ptr, i32)
 declare void @__npk_end(i32) noreturn
 declare void @exit(i32) noreturn
+declare void @__npk_tcache_flush()
 
 @thrd_current = alias i64 (), ptr @pthread_self
 @thrd_equal = alias i32 (i64, i64), ptr @pthread_equal
@@ -28,6 +29,8 @@ again:
   %error = call i32 @__npk_create_result(i32 %c11, i32 11, i64 -12)
   ret i32 %error
 launch:
+  %thr = getelementptr i32, ptr @__npk_shared, i64 3
+  store atomic i32 1, ptr %thr seq_cst, align 4
   %tid = call i64 @__npk_launch(ptr %tp, ptr %fn, ptr %arg, i32 %c11)
   %status = call i32 @__npk_publish(ptr %tp, i64 %tid, ptr %attr, ptr %out)
   %result = call i32 @__npk_create_result(i32 %c11, i32 %status, i64 %tid)
@@ -137,6 +140,7 @@ invoke:
   call void %fn(ptr %arg)
   br label %next
 retire:
+  call void @__npk_tcache_flush()
   %action = call i32 @__npk_retire(ptr %value)
   %last = icmp eq i32 %action, 2
   br i1 %last, label %process, label %task

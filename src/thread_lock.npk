@@ -19,7 +19,8 @@ pub func:unlock = NIL(wild int32->:word) never fails {
 
 // The environment, exit handlers and signal dispositions have separate
 // locks so application callbacks can run with all three released.
-pub struct:Shared = { int32:signals; int32:env; int32:handlers; };
+// threaded turns nonzero before any second thread starts.
+pub struct:Shared = { int32:signals; int32:env; int32:handlers; int32:threaded; };
 
 pub func:c_library_lock = int32(wild int32->:word) never fails {
     drop lock(word);
