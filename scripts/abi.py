@@ -219,14 +219,9 @@ SIGNATURES = {
         "textdomain": "addr addr:intl_state &intl_defaults heap errno",
         "bindtextdomain": "addr addr addr:intl_state &intl_default_dir heap errno",
         "bind_textdomain_codeset": "addr addr addr:intl_state heap errno",
-        "dcgettext": "addr addr addr i32:intl_state &intl_defaults environ &intl_keys heap errno",
-        "dgettext": "addr addr addr:intl_state &intl_defaults environ &intl_keys heap errno",
-        "gettext": "addr addr:intl_state &intl_defaults environ &intl_keys heap errno",
-        "dcngettext": "addr addr addr addr i64 i32:intl_state &intl_defaults environ &intl_keys heap errno",
-        "dngettext": "addr addr addr addr i64:intl_state &intl_defaults environ &intl_keys heap errno",
-        "ngettext": "addr addr addr i64:intl_state &intl_defaults environ &intl_keys heap errno",
-        "catopen": "addr addr i32:heap errno",
-        "catgets": "addr addr i32 i32 addr",
+        "__npk_message": "addr addr addr addr i64 i32 addr i64:intl_state &intl_defaults environ &intl_keys codepages heap errno",
+        "__npk_catopen_at": "addr addr i32 addr:environ &intl_keys &intl_defaults heap errno",
+        "catgets": "addr addr i32 i32 addr:errno",
         "catclose": "i32 addr:heap errno",
         "setutxent": "void",
         "endutxent": "void",
@@ -835,7 +830,7 @@ def wrapper(unit, module, name, sig, ir, explicit_locale=False, predicate=None, 
                 "__npk_find_step", "__npk_glob_step", "__npk_scandir_step", "__npk_nftw_step",
                 "__npk_lsearch_step", "__npk_tree_step", "__npk_twalk_step", "__npk_tdestroy_step",
                 "__npk_vstrfmon", "__npk_vstrfmon_l",
-                "__npk_getopt_long", "__npk_step48", "__npk_identity", "__npk_initial_groups", "__npk_resolve_clock", "__npk_clock_syscall", "__npk_strfrom"}
+                "__npk_message", "__npk_catopen_at", "__npk_getopt_long", "__npk_step48", "__npk_identity", "__npk_initial_groups", "__npk_resolve_clock", "__npk_clock_syscall", "__npk_strfrom"}
     private_ipc = module in {"async_io", "ipc", "timers"} and name.startswith("__npk_")
     scope = "internal " if name.startswith("vexec") or name in internal or private_ipc or module == "stdbit" else ""
     if name in ("__npk_dl_pin", "__npk_tcache_flush", "__npk_locale_name"):
@@ -1199,7 +1194,7 @@ def emit(unit, ir):
             "legacy_db.DbCursor": "i64, i64",
             "search.HTable": "i64, i64, i64",
             "syslog.LogState": "i64, i32, i32, i32, i32",
-            "intl.IntlState": "i64, i64, [96 x i64], i64, [64 x i64]",
+            "intl.IntlState": "i64, i64, i64, i64, i64",
             "resolver.Info": "i32, i32, i32, i32, i32, i64, i64, i64",
             "spawn.Attributes": "i32, i32, i64, i64",
             "spawn.Actions": "i64, i64, i64",
@@ -1238,12 +1233,13 @@ def emit(unit, ir):
         db_table("logname_key", ["LOGNAME"], 8)
         db_table("posix_key", ["POSIXLY_CORRECT"], 16)
         db_table("msgverb_key", ["MSGVERB"], 8)
-        db_table("intl_defaults", ["messages", "/usr/share/locale"], 32)
-        print("@intl_default_dir = internal alias [32 x i8], ptr getelementptr (i8, ptr @intl_defaults, i64 32)")
-        db_table("intl_keys", ["LC_ALL", "LC_MESSAGES", "LANG", "LANGUAGE"], 16)
+        db_table("intl_defaults", ["messages", "/usr/share/locale", "/usr/share/locale/%L/LC_MESSAGES/%N.cat:"
+                                   "/usr/share/locale/%l/LC_MESSAGES/%N.cat"], 96)
+        print("@intl_default_dir = internal alias [96 x i8], ptr getelementptr (i8, ptr @intl_defaults, i64 96)")
+        db_table("intl_keys", ["LANGUAGE", "LANG", "NLSPATH", *locale_abi.CATEGORIES, "C"], 16)
         print("@htab = internal global { i64, i64, i64 } zeroinitializer")
         print("@log_state = internal global { i64, i32, i32, i32, i32 } zeroinitializer")
-        print("@intl_state = internal global { i64, i64, [96 x i64], i64, [64 x i64] } zeroinitializer")
+        print("@intl_state = internal global { i64, i64, i64, i64, i64 } zeroinitializer")
         db_table("__npk_proto_path", ["/etc/protocols"], 32, "weak hidden")
         db_table("__npk_net_path", ["/etc/networks"], 32, "weak hidden")
         for name in ("protodb", "netdb_cur"):

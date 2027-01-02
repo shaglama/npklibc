@@ -335,3 +335,69 @@ apply:
   call void @free(ptr %list)
   ret i32 %rc
 }
+
+; Message lookups. The language unit names the catalog locale of the
+; category and the codeset before the process-data lock is taken.
+declare hidden ptr @__npk_locale_name(i32, ptr, ptr)
+define internal ptr @message(ptr %domain, ptr %m1, ptr %m2, i64 %n, i32 %category, ptr %locale) "split-stack" {
+  %utf8 = alloca i64
+  store i64 0, ptr %utf8
+  %name = call ptr @__npk_locale_name(i32 %category, ptr %locale, ptr %utf8)
+  %wide = load i64, ptr %utf8
+  %text = call ptr @__npk_message(ptr %domain, ptr %m1, ptr %m2, i64 %n, i32 %category, ptr %name, i64 %wide)
+  ret ptr %text
+}
+define ptr @gettext(ptr %a) "split-stack" {
+  %text = call ptr @message(ptr null, ptr %a, ptr null, i64 1, i32 5, ptr null)
+  ret ptr %text
+}
+define ptr @gettext_l(ptr %a, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr null, ptr %a, ptr null, i64 1, i32 5, ptr %l)
+  ret ptr %text
+}
+define ptr @dgettext(ptr %d, ptr %a) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr null, i64 1, i32 5, ptr null)
+  ret ptr %text
+}
+define ptr @dgettext_l(ptr %d, ptr %a, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr null, i64 1, i32 5, ptr %l)
+  ret ptr %text
+}
+define ptr @dcgettext(ptr %d, ptr %a, i32 %c) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr null, i64 1, i32 %c, ptr null)
+  ret ptr %text
+}
+define ptr @dcgettext_l(ptr %d, ptr %a, i32 %c, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr null, i64 1, i32 %c, ptr %l)
+  ret ptr %text
+}
+define ptr @ngettext(ptr %a, ptr %b, i64 %n) "split-stack" {
+  %text = call ptr @message(ptr null, ptr %a, ptr %b, i64 %n, i32 5, ptr null)
+  ret ptr %text
+}
+define ptr @ngettext_l(ptr %a, ptr %b, i64 %n, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr null, ptr %a, ptr %b, i64 %n, i32 5, ptr %l)
+  ret ptr %text
+}
+define ptr @dngettext(ptr %d, ptr %a, ptr %b, i64 %n) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr %b, i64 %n, i32 5, ptr null)
+  ret ptr %text
+}
+define ptr @dngettext_l(ptr %d, ptr %a, ptr %b, i64 %n, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr %b, i64 %n, i32 5, ptr %l)
+  ret ptr %text
+}
+define ptr @dcngettext(ptr %d, ptr %a, ptr %b, i64 %n, i32 %c) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr %b, i64 %n, i32 %c, ptr null)
+  ret ptr %text
+}
+define ptr @dcngettext_l(ptr %d, ptr %a, ptr %b, i64 %n, i32 %c, ptr %l) "split-stack" {
+  %text = call ptr @message(ptr %d, ptr %a, ptr %b, i64 %n, i32 %c, ptr %l)
+  ret ptr %text
+}
+define ptr @catopen(ptr %name, i32 %flag) "split-stack" {
+  %utf8 = alloca i64
+  %locale = call ptr @__npk_locale_name(i32 5, ptr null, ptr %utf8)
+  %catalog = call ptr @__npk_catopen_at(ptr %name, i32 %flag, ptr %locale)
+  ret ptr %catalog
+}

@@ -44,7 +44,7 @@ if_nametoindex if_indextoname if_nameindex if_freenameindex
 ftok msgget msgsnd msgrcv msgctl semget semop semtimedop semctl __npk_semctl shmget shmat shmdt shmctl
 insque remque lfind lsearch hcreate hdestroy hsearch tsearch tfind tdelete twalk tdestroy
 openlog syslog vsyslog closelog setlogmask fmtmsg strfmon strfmon_l
-gettext dgettext dcgettext ngettext dngettext dcngettext textdomain bindtextdomain bind_textdomain_codeset
+gettext dgettext dcgettext ngettext dngettext dcngettext gettext_l dgettext_l dcgettext_l ngettext_l dngettext_l dcngettext_l textdomain bindtextdomain bind_textdomain_codeset
 catopen catgets catclose setutxent endutxent getutxent getutxid getutxline pututxline
 getprotobyname getprotobynumber getprotoent setprotoent endprotoent __npk_proto_path
 getnetbyname getnetbyaddr getnetent setnetent endnetent __npk_net_path
