@@ -44,7 +44,7 @@ pub func:find = int64(Object->:obj, int64:name, int64:wanted, Hashes->:h) never 
             int64:info = candidate[0i64];
             int64:scope = (info >> 36i64) & 15i64;
             int64:visibility = (info >> 40i64) & 3i64;
-            if ((info >> 48i64) != 0i64 && (scope == 1i64 || scope == 2i64) &&
+            if ((info >> 48i64) != 0i64 && (scope == 1i64 || scope == 2i64 || scope == 10i64) &&
                 visibility != 1i64 && visibility != 2i64) {
                 int64:offset = info & 4294967295i64;
                 if (offset >= obj.strsize) { pass -1i64; }
@@ -74,7 +74,7 @@ func:lookup = bool(Graph->:g, Object->:obj, int64:index, bool:tls, Value->:out) 
         pass raw defined(obj,sym,tls,out);
     }
     int64:name = raw name_at(obj,sym[0i64] & 4294967295i64);
-    if (name == 0i64 || (binding != 1i64 && binding != 2i64)) { pass false; }
+    if (name == 0i64 || (binding != 1i64 && binding != 2i64 && binding != 10i64)) { pass false; }
     Hashes:h = Hashes{elf:0i64,gnu:5381i64};
     drop hashes(name,@h);
     int64:wanted = raw version_name(obj,index);
@@ -154,34 +154,59 @@ func:explicit = bool(Graph->:g, Object->:obj, int64:at, int64:size) never fails 
     pass true;
 };
 
-func:arrays = bool(Object->:obj) never fails {
-    int64[6]:bounds = [0i64,0i64,0i64,0i64,0i64,0i64];
+// A constructor with a global name can resolve to another object's code.
+func:callable = bool(Graph->:g, Image->:own, int64:fn) never fails {
+    if (fn >= own.base && (raw contains(own,fn-own.base,1i64,5i64,-1i64))) { pass true; }
+    for (int64:i in 0i64...g.count) {
+        Image->:im = @g.pool.objects[g.pool.live[i]].im;
+        if (fn >= im.base && (raw contains(im,fn-im.base,1i64,5i64,-1i64))) { pass true; }
+    }
+    pass false;
+};
+
+func:arrays = bool(Graph->:g, Object->:obj) never fails {
     for (int64:i in 0i64...3i64) {
         int64:loc = is (i == 0i64) : 32i64 : 24i64+i;
         int64:size = is (i == 0i64) : 33i64 : 26i64+i;
         if ((raw tagged(obj,loc)) != (raw tagged(obj,size)) ||
             obj.tags[loc] > 1073741824i64 || obj.tags[size] > 1073741824i64) { pass false; }
-        bounds[i*2i64] = obj.im.base+obj.tags[loc];
-        bounds[i*2i64+1i64] = bounds[i*2i64]+obj.tags[size];
+        int64:n = obj.tags[size];
+        if (n == 0i64) { continue; }
+        if (((obj.tags[loc] | n) & 7i64) != 0i64 ||
+            !(raw contains(@obj.im,obj.tags[loc],n,6i64,-1i64))) { pass false; }
+        wild int64->:fns = #wild_ptr<int64>(obj.im.base+obj.tags[loc]);
+        for (int64:j in 0i64...(n/8i64)) { if (!(raw callable(g,@obj.im,fns[j]))) { pass false; } }
     }
     for (int64:i in 12i64...14i64) {
         if ((raw tagged(obj,i)) && !(raw contains(@obj.im,obj.tags[i],1i64,5i64,-1i64))) { pass false; }
     }
-    pass raw callbacks(@obj.im,(@bounds[0i64]) =>! wild int64->);
+    pass true;
 };
 
 // Postorder visits dependencies before their users. Ignore a back edge
 // into the current path. A diamond or cycle schedules each object once.
-func:schedule = NIL(Graph->:g, Layout->:plan, int64:root) never fails {
+// Start with libraries marked INITFIRST and what they need.
+func:schedule = NIL(Graph->:g, Layout->:plan, int64:first) never fails {
     if (g.initial == 0i64) {
         Object->:app = @g.pool.objects[0i64];
         plan.order[0i64].before = app.im.base+app.tags[32i64];
         plan.order[0i64].starts = app.tags[33i64]/8i64;
     }
     int64:used = 1i64;
-    int64:depth = 1i64;
-    g.pool.pending[0i64] = root;
-    while (depth != 0i64) unbounded {
+    int64:depth = 0i64;
+    int64:next = first;
+    while (true) unbounded {
+        if (depth == 0i64) {
+            while (next < g.count && (g.pool.objects[g.pool.live[next]].flags & 32i64) == 0i64) unbounded { next = next+1i64; }
+            int64:top = g.pool.live[is (next < g.count) : next : first];
+            if (g.pool.objects[top].visit != 0i64) {
+                if (next >= g.count) { break; }
+                next = next+1i64;
+                continue;
+            }
+            g.pool.pending[0i64] = top;
+            depth = 1i64;
+        }
         Object->:obj = @g.pool.objects[g.pool.pending[depth-1i64]];
         obj.visit = obj.visit+1i64;
         if (obj.visit <= obj.edge_count) {
@@ -211,7 +236,7 @@ func:schedule = NIL(Graph->:g, Layout->:plan, int64:root) never fails {
 };
 
 pub func:bind_all = bool(Graph->:g, Layout->:plan, int64:first) never fails {
-    if (!(raw versions(g,first))) { pass false; }
+    if (!(raw versions(g,plan,first))) { pass false; }
     for (int64:i in first...g.count) {
         Object->:obj = @g.pool.objects[g.pool.live[i]];
         g.detail = obj.name;
@@ -219,8 +244,8 @@ pub func:bind_all = bool(Graph->:g, Layout->:plan, int64:first) never fails {
         if ((t.packed_size != 0i64 && (!(raw walk(@obj.im,@t,false)) || !(raw walk(@obj.im,@t,true)))) ||
             !(raw explicit(g,obj,obj.tags[7i64],obj.tags[8i64])) ||
             !(raw explicit(g,obj,obj.tags[23i64],obj.tags[2i64])) ||
-            !(raw arrays(obj)) || !(raw protect(@obj.im))) { pass false; }
+            !(raw arrays(g,obj)) || !(raw protect(@obj.im))) { pass false; }
     }
-    drop schedule(g,plan,g.pool.live[first]);
+    drop schedule(g,plan,first);
     pass true;
 };

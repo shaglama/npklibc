@@ -20,6 +20,7 @@ func:diagnose = NIL(Graph->:g) never fails {
     if (g.reason == 1i64) { drop message("ld-npk: not found: "); }
     else if (g.reason == 2i64) { drop message("ld-npk: undefined symbol: "); }
     else if (g.reason == 3i64) { drop message("ld-npk: version not found: "); }
+    else if (g.reason == 4i64) { drop message("ld-npk: too many objects: "); }
     else { drop message("ld-npk: invalid object: "); }
     wild uint8->:p = #wild_ptr<uint8>(g.detail);
     int64:i = 0i64;
@@ -66,13 +67,18 @@ func:start = bool(Graph->:g, Layout->:plan, wild int64->:initial, int64:base) ne
     g.detail = app.name;
     if (!(raw main_image(app,ph,n,plan.entry)) || !(raw segments(app,plan,true)) ||
         !(raw metadata(app,true)) || !(raw dependencies(g,plan,0i64))) { pass false; }
-    for (int64:i in 0i64...g.count) {
-        g.pool.objects[i].resident = 1i64;
-        g.pool.scope[i] = i;
-        g.pool.globals[i] = i;
+    // Libraries marked INTERPOSE come straight after the executable.
+    for (int64:part in 0i64...2i64) {
+        for (int64:i in 0i64...g.count) {
+            bool:ahead = i == 0i64 || (g.pool.objects[i].flags & 1024i64) != 0i64;
+            if (ahead != (part == 0i64)) { continue; }
+            g.pool.objects[i].resident = 1i64;
+            g.pool.scope[g.visible] = i;
+            g.pool.globals[g.visible] = i;
+            g.visible = g.visible+1i64;
+        }
     }
-    g.width = g.count;
-    g.visible = g.count;
+    g.width = g.visible;
     if (!(raw bind_all(g,plan,0i64))) { pass false; }
     g.initial = g.count;
     if (g.env != 0i64) {

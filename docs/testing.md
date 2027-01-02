@@ -365,6 +365,17 @@ The client opens a hard link, checks reference counts, looks up a dependency, ch
 
 **Two real extension consumers.** [The test program](../tests/modules/apps.c) links the pinned Lua and SQLite engines with exported host symbols at O2, using GCC and LLD in CI and npkcee and npkld locally. Enable `LUA_USE_DLOPEN` and omit `SQLITE_OMIT_LOAD_EXTENSION` in this build. Load [two small libraries](../tests/modules/bonus.c) via `package.loadlib` and `sqlite3_load_extension`. Disable SQLite loading again before running the query. Each extension returns 42 and then 43. Close both engines and repeat. Expect `LlSsLlSs` and the same values again. [Replay the binaries](../README.md#open-a-plugin-at-runtime) after the test run.
 
+**Uncommon libraries.** [The edge cases](../tests/loader_edges.py) use [one scripted driver](../tests/loader/edges.c) in which each argument opens, closes or calls something. Glibc runs every case with the same arguments and expected bytes, and musl runs those it agrees with. They cover:
+
+- a destructor that closes a library it still uses, and a library that closes its own last handle, by `dlclose` and at exit
+- constructors with the same global name, STB_GNU_UNIQUE symbols and a name whose SysV hash overflows 32 bits
+- an object with 30 versioned imports, no exports and only a GNU hash table
+- a versioned dependency reached through a second path without a SONAME
+- `RTLD_NEXT` within a local group, an empty `LD_LIBRARY_PATH`, `$ORIGIN` after `chdir` and file names containing `$`
+- each `DT_FLAGS_1` option in the [flag table](abi.md#shared-binding-and-lifecycle)
+
+Npklibc alone must also reject a dynamic tag with its top bit set, and name the reason when it refuses a `-z nodlopen` library or the 65th object.
+
 [N36](../research/findings.md#n36--runtime-modules) measures lookup, reopen, cached TLS access and full reload separately.
 
 ## Unix text and accounts
@@ -490,10 +501,17 @@ Package 805 adds static ISA auditing, guard-page coverage across both native and
 
 Package 806 adds [tests/release_checks.py](../tests/release_checks.py), executed at both `-O0` and `-O2` in [tests/run.py](../tests/run.py) and with the sister toolchain (`npkcee`/`npkld`) in [tests/suite.py](../tests/suite.py):
 
-- **Prefix and version safety.** Verifies [install.sh](../scripts/install.sh) and [uninstall.sh](../scripts/uninstall.sh) reject `/`, `/usr`, `/usr/local`, `/lib`, `/lib64`, `/usr/../usr`, relative prefixes and malformed semantic versions without touching disk.
+- **Prefix and version safety.** Verifies [install.sh](../scripts/install.sh) and [uninstall.sh](../scripts/uninstall.sh) reject `/`, `/usr`, `/usr/local`, `/lib`, `/lib64`, `/usr/../usr`, relative prefixes and malformed semantic versions without touching disk. The check function alone also gets `//usr`, `//etc` and symbolic links to `/usr`.
 - **Two-clean-build tarball reproducibility.** Stages release bundles from two clean builds into distinct temporary directories (`first-*` vs second clean build at `-O2`) via [release.sh](../scripts/release.sh) and requires byte-for-byte identical `.tar.gz`, `.sha256` and `.metadata` outputs. Inspects tar entries with Python `tarfile` for sorted order, zero absolute or `..` paths, `0:0` numeric ownership, fixed `mtime`, all 117 headers, all 7 binary artifacts, 4 empty POSIX stub archives and 4 `.pc` files.
 - **Temporary prefix install, `DESTDIR`, multi-version coexistence and tamper detection.** Verifies `MANIFEST.sha256` passes `sha256sum -c` and fails immediately if any installed file is modified. Tests `--destdir` staged installs, side-by-side multi-version installs (`0.7.9` + `0.8.0`) with `current` and `npklibc.pc` rollback when uninstalling the newer version, sentinel preservation for unrelated files in the prefix, empty-directory cleanup and clean repeat-uninstall diagnostics.
 - **`pkg-config` and out-of-tree sample rebuilds.** Exercises all four `.pc` files (`npklibc`, `npklibc-<VERSION>`, `npklibc-pie`, `npklibc-shared`) via both `npk-pkg-config` and raw `PKG_CONFIG_LIBDIR=... pkg-config` (verifying zero leaked `build/` paths). From an isolated working directory outside the repository tree, rebuilds and runs `shout`, `relocate`, `polar` (`-lm`), `neighbors`, `pcount` (`-pthread`), `manifest`, `xxh64`, shared `libprice.so` + `receipt` + `quote` (`-ldl`), freestanding C++ `tls.cpp` via `npk-c++`, direct `npk-ld` links, C23 (`<stdbit.h>`, `<stdckdint.h>`, `memset_explicit`), `--cc-includes` SIMD intrinsics (`<emmintrin.h>`) and direct `--sysroot` `<stdc-predef.h>` pre-inclusion across GCC, Clang and `npkcee`/`npkld`. Repeats `pkg-config` and sample builds from a freshly extracted release tarball in a relocated directory to prove full relocatability. See [N45](../research/findings.md#n45--relocatable-versioned-sysroot-pkg-config-and-reproducible-release-bundles).
+
+[tests/install_checks.py](../tests/install_checks.py) follows it at both levels and in the local suite. Every command of both files has a time limit and a 64 MiB output limit, because a broken wrapper can print gigabytes.
+
+- **Failed reinstall.** The copy of `libnpkc.so.1` fails, or sends `SIGTERM`, `SIGINT` or `SIGKILL` to the installer. Another run fails in the middle of the exchange. The installation must stay identical each time, including unrelated files. A good reinstall then keeps unrelated files and empty directories and removes a file that is no longer shipped.
+- **Side-by-side versions.** Installs `0.9.0`, `0.10.0` and `0.11.0` into a prefix with a comma and a space. Each version must still pass its own checksums, a program linked through `npklibc-shared` keeps its first version, and removing `0.11.0` selects `0.10.0`.
+- **Build level and failed builds.** `METADATA` must match the recorded build level, and a contradicting `--level` is refused. Stand-in tools run `build.sh` with one broken unit, and with signals to the script or its process group. Both must end and leave no artifacts.
+- **Wrappers as configure scripts use them.** Calls `npk-cc` and `npk-c++` with every supported compiler for version and path questions, each stage before linking, `-x` with standard input, response files, `-r`, `-static`, `-shared`, all three modes and invalid programs. Linker maps show that `-lm` never reaches a host library. `npk-ld` links in every mode, with `-r` and with `-shared`.
 
 ## Multi-target ABI and binary-compatibility probes
 

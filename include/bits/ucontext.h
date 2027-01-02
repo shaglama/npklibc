@@ -2,6 +2,7 @@
 #define NPKLIBC_BITS_UCONTEXT_H
 #include <bits/features.h>
 #include <bits/sigset.h>
+#include <bits/stack.h>
 /* What Linux passes to a SA_SIGINFO handler on x86-64. */
 #if __NPK_BSD
 typedef long long greg_t, gregset_t[23];

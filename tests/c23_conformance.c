@@ -734,7 +734,7 @@ int main(int argc, char **argv) {
         if (strcmp(argv[1], "trap-align-mismatch") == 0) {
             void *p = aligned_alloc(64, 64);
             if (!p) return 2;
-            free_aligned_sized(p, 128, 64);
+            free_aligned_sized(p, 2 * memalignment(p), 64); /* p may have more than 64 */
             return 3;
         }
         if (strcmp(argv[1], "trap-align-size") == 0) {

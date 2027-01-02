@@ -5,9 +5,10 @@ from pathlib import Path
 import re
 import shlex
 import shutil
+import signal
 import subprocess
 import tarfile
-from tempfile import TemporaryDirectory
+from tempfile import TemporaryDirectory, TemporaryFile
 
 ROOT = Path(__file__).resolve().parent.parent
 ARTIFACTS = ("crt1.o", "libc.a", "rcrt1.o", "libc-pie.a", "dcrt1.o", "ld-npk.so.1", "libnpkc.so.1")
@@ -15,6 +16,7 @@ STUBS = ("libm.a", "libpthread.a", "libdl.a", "librt.a")
 TARGET = "x86_64-linux-npk"
 ABI = "1"
 FIXED_EPOCH = "1704067200"
+LIMIT = 64 << 20
 
 
 def check(cond, msg):
@@ -22,15 +24,22 @@ def check(cond, msg):
         raise SystemExit(f"release_checks FAIL: {msg}")
 
 
-def run_cmd(cmd, *, cwd=None, env=None, input_bytes=None, expect_rc=0):
-    p = subprocess.run(
-        [str(c) for c in cmd],
-        cwd=cwd,
-        env=env,
-        input=input_bytes,
-        capture_output=True,
-        timeout=60,
-    )
+def run_cmd(cmd, *, cwd=None, env=None, input_bytes=b"", expect_rc=0):
+    """Run a command with limited time and output: a broken wrapper can print gigabytes."""
+    cmd = ["prlimit", f"--fsize={LIMIT}", *(str(c) for c in cmd)]
+    with TemporaryFile() as data, TemporaryFile() as out, TemporaryFile() as err:
+        data.write(input_bytes)
+        data.seek(0)
+        p = subprocess.Popen(cmd, cwd=cwd, env=env, stdin=data, stdout=out, stderr=err, start_new_session=True)
+        try:
+            p.wait(timeout=60)
+        except subprocess.TimeoutExpired:
+            os.killpg(p.pid, signal.SIGKILL)
+            p.wait()
+            raise SystemExit(f"release_checks FAIL: command {cmd!r} timed out")
+        for stream in (out, err):
+            stream.seek(0)
+        p = subprocess.CompletedProcess(cmd, p.returncode, out.read(1 << 20), err.read(1 << 20))
     if expect_rc is not None and p.returncode != expect_rc:
         raise SystemExit(
             f"release_checks FAIL: command {cmd!r} exited {p.returncode} (expected {expect_rc})\n"

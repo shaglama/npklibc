@@ -34,6 +34,7 @@ C23_KEYWORDS = {"bool", "true", "false", "static_assert", "thread_local"}
 
 # Tags/types that are opaque or forward-declared in a given header (check pointer size).
 OPAQUE_IN_HEADER = {
+    ("dirent.h", "DIR"),
     ("stdio.h", "FILE"),
     ("wchar.h", "struct tm"),
 }

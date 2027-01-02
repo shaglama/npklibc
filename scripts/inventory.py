@@ -47,6 +47,8 @@ def eval_guard(cond, prof):
     }
     pver = {"posix1995": 199506, "posix2001": 200112, "posix2008": 200809, "posix2024": 202405}.get(prof, 0)
     xver = {"xopen500": 500, "xopen600": 600, "xopen700": 700, "xopen800": 800}.get(prof, 0)
+    # _XOPEN_SOURCE selects the matching POSIX.1 issue, as in bits/features.h.
+    pver = pver or {500: 199506, 600: 200112, 700: 200809, 800: 202405}.get(xver, 0)
     expr = re.sub(r"__NPK_POSIX\((\d+)L?\)", lambda m: str(pver >= int(m.group(1))), cond)
     expr = re.sub(r"__NPK_XOPEN\((\d+)\)", lambda m: str(xver >= int(m.group(1))), expr)
     for k, v in vals.items():

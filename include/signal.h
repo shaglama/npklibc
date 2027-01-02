@@ -117,7 +117,7 @@ int pthread_sigmask(int, const sigset_t *restrict, sigset_t *restrict);
 #define SS_DISABLE 2
 #define SIGSTKSZ 32768
 #define MINSIGSTKSZ 2048
-typedef struct { void *ss_sp; int ss_flags; size_t ss_size; } stack_t;
+#include <bits/stack.h>
 #include <bits/ucontext.h>
 struct sigaction {
     union { __npk_handler sa_handler; void (*sa_sigaction)(int, siginfo_t *, void *); };

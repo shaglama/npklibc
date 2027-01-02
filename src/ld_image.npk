@@ -7,7 +7,7 @@ use "./start_tls.npk".*;
 pub struct:Object = {
     Image:im;
     int64:reservation; int64:extent;
-    int64:handle; int64:refs; int64:resident;
+    int64:handle; int64:refs; int64:resident; int64:flags;
     int64:rank; int64:started; int64:closing; int64:left;
     uint64:uses;
     int64:path; int64:name; int64:parent;
