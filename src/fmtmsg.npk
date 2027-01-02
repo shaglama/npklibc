@@ -1,0 +1,143 @@
+// XSI formatted diagnostic message facility (<fmtmsg.h>).
+mod:fmtmsg;
+use "./bytes.npk".*;
+use "./strings.npk".*;
+use "./env.npk".*;
+use "./heap.npk".*;
+use "./files.npk".*;
+
+func:parse_msgverb = int32(int64->:env, int64:key) never fails {
+    int64:v = raw c_getenv(key, env);
+    if (v == 0i64) { pass 31i32; }
+    wild uint8->:s = #wild_ptr<uint8>(v);
+    if (s[0i64] == 0u8) { pass 31i32; }
+    int32:mask = 0i32;
+    int64:i = 0i64;
+    while (s[i] != 0u8) unbounded {
+        int64:start = i;
+        while (s[i] != 0u8 && s[i] != 58u8) unbounded { i = i + 1i64; }
+        int64:n = i - start;
+        wild uint8->:tok = @s[start];
+        if (n == 5i64 && (raw c_strncmp(tok, "label".ptr =>! wild uint8->, 5u64)) == 0i32) { mask = mask | 1i32; }
+        else if (n == 8i64 && (raw c_strncmp(tok, "severity".ptr =>! wild uint8->, 8u64)) == 0i32) { mask = mask | 2i32; }
+        else if (n == 4i64 && (raw c_strncmp(tok, "text".ptr =>! wild uint8->, 4u64)) == 0i32) { mask = mask | 4i32; }
+        else if (n == 6i64 && (raw c_strncmp(tok, "action".ptr =>! wild uint8->, 6u64)) == 0i32) { mask = mask | 8i32; }
+        else if (n == 3i64 && (raw c_strncmp(tok, "tag".ptr =>! wild uint8->, 3u64)) == 0i32) { mask = mask | 16i32; }
+        else { pass 31i32; }
+        if (s[i] == 58u8) { i = i + 1i64; }
+    }
+    pass is (mask != 0i32) : mask : 31i32;
+};
+
+func:append_buf = bool(int64->:buf, int64->:len, int64->:cap, wild uint8->:src, int64:n, Heap->:h, Errors->:err) never fails {
+    if (n <= 0i64) { pass true; }
+    if ((<-len) + n + 1i64 > (<-cap)) {
+        int64:next_cap = (<-cap) * 2i64;
+        if (next_cap < (<-len) + n + 64i64) { next_cap = (<-len) + n + 64i64; }
+        int64:p = raw c_realloc(<-buf, next_cap, h, @err.code);
+        if (p == 0i64) { pass false; }
+        (<-buf) = p;
+        (<-cap) = next_cap;
+    }
+    wild uint8->:dst = #wild_ptr<uint8>((<-buf) + (<-len));
+    discard(raw c_memcpy(dst, src, n));
+    (<-len) = (<-len) + n;
+    wild uint8->:full = #wild_ptr<uint8>(<-buf);
+    full[<-len] = 0u8;
+    pass true;
+};
+
+func:write_all = bool(int64:file, int64:buf, int64:len, Errors->:err) never fails {
+    int64:at = 0i64;
+    while (at < len) unbounded {
+        Result<int64>:r = sys(1i64, file, buf + at, len - at);
+        if (r.is_error) {
+            if (err.kernel == 4i32) { continue; }
+            pass false;
+        }
+        if (r.value <= 0i64) { pass false; }
+        at = at + r.value;
+    }
+    pass true;
+};
+
+pub func:c_fmtmsg = int32(int64:cls, int64:label, int32:sev, int64:text, int64:action, int64:tag,
+                          int64->:env, int64:msgverb_key, Heap->:h, Errors->:err) never fails {
+    if (sev < 0i32 || sev > 4i32) { pass -1i32; }
+    // Validate label syntax when present: up to 10 chars before ':', up to 14 after ':'.
+    if (label != 0i64) {
+        wild uint8->:ls = #wild_ptr<uint8>(label);
+        int64:colon = -1i64;
+        int64:i = 0i64;
+        while (ls[i] != 0u8) unbounded {
+            if (ls[i] == 58u8 && colon < 0i64) { colon = i; }
+            i = i + 1i64;
+        }
+        if (colon < 0i64 || colon > 10i64 || (i - colon - 1i64) > 14i64) { pass -1i32; }
+    }
+    int32:verb = raw parse_msgverb(env, msgverb_key);
+    int64:buf = 0i64;
+    int64:len = 0i64;
+    int64:cap = 0i64;
+    bool:emitted = false;
+    bool:ok = true;
+    if ((verb & 1i32) != 0i32 && label != 0i64) {
+        wild uint8->:ls = #wild_ptr<uint8>(label);
+        ok = raw append_buf(@buf, @len, @cap, ls, raw c_strlen(ls), h, err);
+        emitted = true;
+    }
+    if (ok && (verb & 2i32) != 0i32 && sev != 0i32) {
+        if (emitted) { ok = raw append_buf(@buf, @len, @cap, ": ".ptr =>! wild uint8->, 2i64, h, err); }
+        if (ok) {
+            if (sev == 1i32) { ok = raw append_buf(@buf, @len, @cap, "HALT".ptr =>! wild uint8->, 4i64, h, err); }
+            else if (sev == 2i32) { ok = raw append_buf(@buf, @len, @cap, "ERROR".ptr =>! wild uint8->, 5i64, h, err); }
+            else if (sev == 3i32) { ok = raw append_buf(@buf, @len, @cap, "WARNING".ptr =>! wild uint8->, 7i64, h, err); }
+            else if (sev == 4i32) { ok = raw append_buf(@buf, @len, @cap, "INFO".ptr =>! wild uint8->, 4i64, h, err); }
+        }
+        emitted = true;
+    }
+    if (ok && (verb & 4i32) != 0i32 && text != 0i64) {
+        if (emitted) { ok = raw append_buf(@buf, @len, @cap, ": ".ptr =>! wild uint8->, 2i64, h, err); }
+        wild uint8->:ts = #wild_ptr<uint8>(text);
+        if (ok) { ok = raw append_buf(@buf, @len, @cap, ts, raw c_strlen(ts), h, err); }
+        emitted = true;
+    }
+    if (ok && (verb & 8i32) != 0i32 && action != 0i64) {
+        if (emitted) { ok = raw append_buf(@buf, @len, @cap, "\n".ptr =>! wild uint8->, 1i64, h, err); }
+        if (ok) { ok = raw append_buf(@buf, @len, @cap, "TO FIX: ".ptr =>! wild uint8->, 8i64, h, err); }
+        wild uint8->:as_p = #wild_ptr<uint8>(action);
+        if (ok) { ok = raw append_buf(@buf, @len, @cap, as_p, raw c_strlen(as_p), h, err); }
+        emitted = true;
+    }
+    if (ok && (verb & 16i32) != 0i32 && tag != 0i64) {
+        if (emitted) {
+            wild uint8->:sep = is ((verb & 8i32) != 0i32 && action != 0i64) : "  ".ptr =>! wild uint8-> : "\n".ptr =>! wild uint8->;
+            int64:slen = is ((verb & 8i32) != 0i32 && action != 0i64) : 2i64 : 1i64;
+            ok = raw append_buf(@buf, @len, @cap, sep, slen, h, err);
+        }
+        wild uint8->:gs = #wild_ptr<uint8>(tag);
+        if (ok) { ok = raw append_buf(@buf, @len, @cap, gs, raw c_strlen(gs), h, err); }
+        emitted = true;
+    }
+    if (ok && emitted) { ok = raw append_buf(@buf, @len, @cap, "\n".ptr =>! wild uint8->, 1i64, h, err); }
+    if (!ok) {
+        if (buf != 0i64) { drop dispose(h, buf); }
+        pass -1i32;
+    }
+    int32:rc = 0i32;
+    if ((cls & 256i64) != 0i64 && len > 0i64) { // MM_PRINT
+        if (!(raw write_all(2i64, buf, len, err))) { rc = rc | 1i32; }
+    }
+    if ((cls & 512i64) != 0i64 && len > 0i64) { // MM_CONSOLE
+        uint8[13]:devcon = [47u8,100u8,101u8,118u8,47u8,99u8,111u8,110u8,115u8,111u8,108u8,101u8,0u8];
+        Result<int64>:cfd = sys(257i64, -100i64, @devcon[0i64], 526337i64, 0i64);
+        if (cfd.is_error) { rc = rc | 4i32; }
+        else {
+            if (!(raw write_all(cfd.value, buf, len, err))) { rc = rc | 4i32; }
+            discard(sys(3i64, cfd.value) ?| 0i64);
+        }
+    }
+    if (buf != 0i64) { drop dispose(h, buf); }
+    if (rc == 5i32) { pass -1i32; }
+    pass rc;
+};

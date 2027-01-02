@@ -1,0 +1,399 @@
+// XSI search tables: queues, linear search, hash table, and AVL binary trees.
+// All foreign comparator/visitor callbacks execute through core.ll trampolines.
+mod:search;
+use "./heap.npk".*;
+use "./bytes.npk".*;
+use "./strings.npk".*;
+use "./files.npk".*;
+
+pub struct:HTable = { int64:entries; int64:cap; int64:used; };
+struct:TreeNode = { int64:key; int64:left; int64:right; int64:height; };
+
+pub func:c_insque = int32(int64:elem, int64:prev) never fails {
+    wild int64->:e = #wild_ptr<int64>(elem);
+    if (prev == 0i64) {
+        e[0i64] = 0i64;
+        e[1i64] = 0i64;
+        pass 0i32;
+    }
+    wild int64->:p = #wild_ptr<int64>(prev);
+    int64:next = p[0i64];
+    e[0i64] = next;
+    e[1i64] = prev;
+    p[0i64] = elem;
+    if (next != 0i64) {
+        wild int64->:n = #wild_ptr<int64>(next);
+        n[1i64] = elem;
+    }
+    pass 0i32;
+};
+
+pub func:c_remque = int32(int64:elem) never fails {
+    wild int64->:e = #wild_ptr<int64>(elem);
+    int64:next = e[0i64];
+    int64:prev = e[1i64];
+    if (prev != 0i64) { wild int64->:pp = #wild_ptr<int64>(prev); pp[0i64] = next; }
+    if (next != 0i64) { wild int64->:np = #wild_ptr<int64>(next); np[1i64] = prev; }
+    pass 0i32;
+};
+
+// State [4 x i64]: [0]=index, [1]=cur_elem, [2]=result, [3]=phase.
+pub func:c_lsearch_step = int32(wild int64->:st, int64:key, int64:base, wild int64->:nelp,
+                                int64:width, int32:insert, int32:cmp) never fails {
+    int64:n = nelp[0i64];
+    if (st[3i64] != 0i64) {
+        if (cmp == 0i32) {
+            st[2i64] = st[1i64];
+            pass 0i32;
+        }
+        st[0i64] = st[0i64] + 1i64;
+    }
+    if (st[0i64] < n) {
+        st[1i64] = base + st[0i64] * width;
+        st[3i64] = 1i64;
+        pass 1i32;
+    }
+    if (insert != 0i32) {
+        int64:dst = base + n * width;
+        if (width > 0i64) { discard(raw c_memcpy(#wild_ptr<uint8>(dst), #wild_ptr<uint8>(key), width)); }
+        nelp[0i64] = n + 1i64;
+        st[2i64] = dst;
+    } else {
+        st[2i64] = 0i64;
+    }
+    pass 0i32;
+};
+
+func:hash_str = uint64(wild uint8->:s) never fails {
+    uint64:h = (3421688097u64 << 32u64) | 2216829733u64; // 0xcbf29ce484222325
+    int64:i = 0i64;
+    while (s[i] != 0u8) unbounded {
+        h = (h ^ (s[i] => uint64)) *% 1099511628211u64;
+        i = i + 1i64;
+    }
+    pass h;
+};
+
+pub func:c_hcreate = int32(uint64:nel, HTable->:t, Heap->:h, Errors->:err) never fails {
+    if (t.entries != 0i64) { drop dispose(h, t.entries); t.entries = 0i64; t.cap = 0i64; t.used = 0i64; }
+    uint64:need = nel;
+    if (need > 67108864u64) { err.code = 12i32; pass 0i32; }
+    uint64:cap = 16u64;
+    uint64:target = need + (need / 2u64) + 2u64;
+    while (cap < target && cap < 134217728u64) unbounded { cap = cap * 2u64; }
+    int64:bytes = (cap =>! int64) * 16i64;
+    int64:p = raw c_malloc(bytes, h, @err.code);
+    if (p == 0i64) { pass 0i32; }
+    discard(raw c_memset(#wild_ptr<uint8>(p), 0i32, bytes));
+    t.entries = p;
+    t.cap = cap =>! int64;
+    t.used = 0i64;
+    pass 1i32;
+};
+
+pub func:c_hdestroy = int32(HTable->:t, Heap->:h) never fails {
+    if (t.entries != 0i64) { drop dispose(h, t.entries); }
+    t.entries = 0i64;
+    t.cap = 0i64;
+    t.used = 0i64;
+    pass 0i32;
+};
+
+pub func:c_hsearch = int64(int64:key, int64:data, int32:action, HTable->:t, Errors->:err) never fails {
+    if (t.entries == 0i64 || key == 0i64 || t.cap == 0i64) { pass 0i64; }
+    uint64:mask = (t.cap - 1i64) =>! uint64;
+    uint64:h = raw hash_str(#wild_ptr<uint8>(key));
+    wild int64->:slots = #wild_ptr<int64>(t.entries);
+    for (int64:step in 0i64...t.cap) {
+        int64:idx = ((h +% (step =>! uint64)) & mask) =>! int64;
+        int64:k = slots[idx * 2i64];
+        if (k == 0i64) {
+            if (action == 0i32) { pass 0i64; } // FIND
+            if (t.used + 1i64 >= t.cap) { err.code = 12i32; pass 0i64; }
+            slots[idx * 2i64] = key;
+            slots[idx * 2i64 + 1i64] = data;
+            t.used = t.used + 1i64;
+            pass t.entries + idx * 16i64;
+        }
+        if ((raw c_strcmp(#wild_ptr<uint8>(k), #wild_ptr<uint8>(key))) == 0i32) {
+            pass t.entries + idx * 16i64;
+        }
+    }
+    pass 0i64;
+};
+
+// AVL helpers for tsearch / tfind / tdelete.
+func:node_h = int64(int64:p) never fails {
+    if (p == 0i64) { pass 0i64; }
+    pass (#wild_ptr<TreeNode>(p)).height;
+};
+
+func:update_h = NIL(int64:p) never fails {
+    wild TreeNode->:n = #wild_ptr<TreeNode>(p);
+    int64:lh = raw node_h(n.left);
+    int64:rh = raw node_h(n.right);
+    n.height = (is (lh > rh) : lh : rh) + 1i64;
+    pass NIL;
+};
+
+func:rot_left = int64(int64:x) never fails {
+    wild TreeNode->:nx = #wild_ptr<TreeNode>(x);
+    int64:y = nx.right;
+    wild TreeNode->:ny = #wild_ptr<TreeNode>(y);
+    nx.right = ny.left;
+    ny.left = x;
+    drop update_h(x);
+    drop update_h(y);
+    pass y;
+};
+
+func:rot_right = int64(int64:y) never fails {
+    wild TreeNode->:ny = #wild_ptr<TreeNode>(y);
+    int64:x = ny.left;
+    wild TreeNode->:nx = #wild_ptr<TreeNode>(x);
+    ny.left = nx.right;
+    nx.right = y;
+    drop update_h(y);
+    drop update_h(x);
+    pass x;
+};
+
+func:balance_node = int64(int64:p) never fails {
+    drop update_h(p);
+    wild TreeNode->:n = #wild_ptr<TreeNode>(p);
+    int64:bf = (raw node_h(n.left)) - (raw node_h(n.right));
+    if (bf > 1i64) {
+        wild TreeNode->:lc = #wild_ptr<TreeNode>(n.left);
+        if ((raw node_h(lc.left)) < (raw node_h(lc.right))) { n.left = raw rot_left(n.left); }
+        pass raw rot_right(p);
+    }
+    if (bf < -1i64) {
+        wild TreeNode->:rc = #wild_ptr<TreeNode>(n.right);
+        if ((raw node_h(rc.right)) < (raw node_h(rc.left))) { n.right = raw rot_right(n.right); }
+        pass raw rot_left(p);
+    }
+    pass p;
+};
+
+// Rebalance ancestor path stored in st[8..8+depth-1] with directions in st[72..72+depth-1].
+func:rebalance = NIL(wild int64->:st, wild int64->:rootp, int64:child) never fails {
+    int64:d = st[3i64];
+    int64:cur = child;
+    while (d > 0i64) unbounded {
+        d = d - 1i64;
+        int64:parent = st[8i64 + d];
+        int64:dir = st[72i64 + d];
+        wild TreeNode->:pn = #wild_ptr<TreeNode>(parent);
+        if (dir == 0i64) { pn.left = cur; } else { pn.right = cur; }
+        cur = raw balance_node(parent);
+    }
+    rootp[0i64] = cur;
+    pass NIL;
+};
+
+// State [136 x i64]:
+// [0]=phase, [1]=cur_key (passed as arg1 to compar), [2]=result, [3]=depth,
+// [4]=cur_node, [5]=unused, [6]=unused, [7]=unused,
+// [8..71]=ancestor nodes (64 max), [72..135]=branch dirs (0=left,1=right).
+// op: 0=tfind, 1=tsearch, 2=tdelete.
+pub func:c_tree_step = int32(wild int64->:st, int64:key, wild int64->:rootp,
+                             int32:op, int32:cmp, Heap->:h, Errors->:err) never fails {
+    if (rootp == NULL) { st[2i64] = 0i64; pass 0i32; }
+    if (st[0i64] == 0i64) {
+        int64:r = rootp[0i64];
+        if (r == 0i64) {
+            if (op == 1i32) {
+                int64:node = raw c_malloc(32i64, h, @err.code);
+                if (node == 0i64) { st[2i64] = 0i64; pass 0i32; }
+                wild TreeNode->:tn = #wild_ptr<TreeNode>(node);
+                tn.key = key; tn.left = 0i64; tn.right = 0i64; tn.height = 1i64;
+                rootp[0i64] = node;
+                st[2i64] = node;
+                pass 0i32;
+            }
+            st[2i64] = 0i64;
+            pass 0i32;
+        }
+        st[4i64] = r;
+        st[1i64] = (#wild_ptr<TreeNode>(r)).key;
+        st[0i64] = 1i64;
+        pass 1i32;
+    }
+    int64:cur = st[4i64];
+    wild TreeNode->:cn = #wild_ptr<TreeNode>(cur);
+    if (cmp == 0i32) {
+        if (op != 2i32) {
+            st[2i64] = cur;
+            pass 0i32;
+        }
+        // tdelete: return parent pointer (or non-NULL sentinel when deleting root).
+        int64:ret_ptr = is (st[3i64] > 0i64) : st[8i64 + st[3i64] - 1i64] : 1i64;
+        int64:repl = 0i64;
+        if (cn.left == 0i64) {
+            repl = cn.right;
+            drop dispose(h, cur);
+            drop rebalance(st, rootp, repl);
+        } else if (cn.right == 0i64) {
+            repl = cn.left;
+            drop dispose(h, cur);
+            drop rebalance(st, rootp, repl);
+        } else {
+            // Splice in-order successor node (preserving every surviving node's address).
+            int64:base_depth = st[3i64];
+            int64:succ = cn.right;
+            wild TreeNode->:sn = #wild_ptr<TreeNode>(succ);
+            if (sn.left == 0i64) {
+                sn.left = cn.left;
+                drop dispose(h, cur);
+                drop rebalance(st, rootp, raw balance_node(succ));
+            } else {
+                // Push slot for successor at base_depth, then descend left to find min.
+                st[8i64 + base_depth] = 0i64;
+                st[72i64 + base_depth] = 1i64;
+                int64:d = base_depth + 1i64;
+                while ((#wild_ptr<TreeNode>(succ)).left != 0i64) unbounded {
+                    st[8i64 + d] = succ;
+                    st[72i64 + d] = 0i64;
+                    d = d + 1i64;
+                    succ = (#wild_ptr<TreeNode>(succ)).left;
+                }
+                wild TreeNode->:min_n = #wild_ptr<TreeNode>(succ);
+                int64:min_right = min_n.right;
+                min_n.left = cn.left;
+                min_n.right = cn.right;
+                st[8i64 + base_depth] = succ;
+                st[3i64] = d;
+                drop dispose(h, cur);
+                drop rebalance(st, rootp, min_right);
+            }
+        }
+        st[2i64] = ret_ptr;
+        pass 0i32;
+    }
+    int64:dir = is (cmp < 0i32) : 0i64 : 1i64;
+    int64:next = is (dir == 0i64) : cn.left : cn.right;
+    if (next != 0i64) {
+        if (op != 0i32 && st[3i64] < 64i64) {
+            st[8i64 + st[3i64]] = cur;
+            st[72i64 + st[3i64]] = dir;
+            st[3i64] = st[3i64] + 1i64;
+        }
+        st[4i64] = next;
+        st[1i64] = (#wild_ptr<TreeNode>(next)).key;
+        pass 1i32;
+    }
+    if (op == 1i32) {
+        int64:node = raw c_malloc(32i64, h, @err.code);
+        if (node == 0i64) { st[2i64] = 0i64; pass 0i32; }
+        wild TreeNode->:tn = #wild_ptr<TreeNode>(node);
+        tn.key = key; tn.left = 0i64; tn.right = 0i64; tn.height = 1i64;
+        if (st[3i64] < 64i64) {
+            st[8i64 + st[3i64]] = cur;
+            st[72i64 + st[3i64]] = dir;
+            st[3i64] = st[3i64] + 1i64;
+        }
+        drop rebalance(st, rootp, node);
+        st[2i64] = node;
+        pass 0i32;
+    }
+    st[2i64] = 0i64;
+    pass 0i32;
+};
+
+// State [132 x i64]: [0]=sp, [1]=emit_node, [2]=emit_visit, [3]=emit_level,
+// [4..67]=node stack, [68..131]=stage stack (0=enter,1=after-left,2=after-right).
+pub func:c_twalk_step = int32(wild int64->:st, int64:root) never fails {
+    if (st[0i64] == 0i64) {
+        if (st[1i64] != 0i64 || root == 0i64) { pass 0i32; }
+        st[4i64] = root;
+        st[68i64] = 0i64;
+        st[0i64] = 1i64;
+    }
+    while (st[0i64] > 0i64) unbounded {
+        int64:top = st[0i64] - 1i64;
+        int64:node = st[4i64 + top];
+        int64:stage = st[68i64 + top];
+        wild TreeNode->:tn = #wild_ptr<TreeNode>(node);
+        if (tn.left == 0i64 && tn.right == 0i64) {
+            st[0i64] = top;
+            st[1i64] = node;
+            st[2i64] = 3i64; // leaf
+            st[3i64] = top;
+            pass 1i32;
+        }
+        if (stage == 0i64) {
+            st[68i64 + top] = 1i64;
+            if (tn.left != 0i64 && st[0i64] < 64i64) {
+                st[4i64 + st[0i64]] = tn.left;
+                st[68i64 + st[0i64]] = 0i64;
+                st[0i64] = st[0i64] + 1i64;
+            }
+            st[1i64] = node;
+            st[2i64] = 0i64; // preorder
+            st[3i64] = top;
+            pass 1i32;
+        }
+        if (stage == 1i64) {
+            st[68i64 + top] = 2i64;
+            if (tn.right != 0i64 && st[0i64] < 64i64) {
+                st[4i64 + st[0i64]] = tn.right;
+                st[68i64 + st[0i64]] = 0i64;
+                st[0i64] = st[0i64] + 1i64;
+            }
+            st[1i64] = node;
+            st[2i64] = 1i64; // postorder
+            st[3i64] = top;
+            pass 1i32;
+        }
+        st[0i64] = top;
+        st[1i64] = node;
+        st[2i64] = 2i64; // endorder
+        st[3i64] = top;
+        pass 1i32;
+    }
+    pass 0i32;
+};
+
+// State [132 x i64]: [0]=sp, [1]=emit_key, [2]=started, [3]=unused,
+// [4..67]=node stack, [68..131]=stage stack.
+pub func:c_tdestroy_step = int32(wild int64->:st, int64:root, int32:has_free, Heap->:h) never fails {
+    if (st[2i64] == 0i64) {
+        st[2i64] = 1i64;
+        if (root == 0i64) { pass 0i32; }
+        st[4i64] = root;
+        st[68i64] = 0i64;
+        st[0i64] = 1i64;
+    }
+    while (st[0i64] > 0i64) unbounded {
+        int64:top = st[0i64] - 1i64;
+        int64:node = st[4i64 + top];
+        int64:stage = st[68i64 + top];
+        wild TreeNode->:tn = #wild_ptr<TreeNode>(node);
+        if (stage == 0i64) {
+            st[68i64 + top] = 1i64;
+            if (tn.left != 0i64 && st[0i64] < 64i64) {
+                st[4i64 + st[0i64]] = tn.left;
+                st[68i64 + st[0i64]] = 0i64;
+                st[0i64] = st[0i64] + 1i64;
+            }
+            continue;
+        }
+        if (stage == 1i64) {
+            st[68i64 + top] = 2i64;
+            if (tn.right != 0i64 && st[0i64] < 64i64) {
+                st[4i64 + st[0i64]] = tn.right;
+                st[68i64 + st[0i64]] = 0i64;
+                st[0i64] = st[0i64] + 1i64;
+            }
+            continue;
+        }
+        int64:k = tn.key;
+        st[0i64] = top;
+        drop dispose(h, node);
+        if (has_free != 0i32) {
+            st[1i64] = k;
+            pass 1i32;
+        }
+    }
+    pass 0i32;
+};

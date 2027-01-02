@@ -44,8 +44,9 @@ def slot(arg):
 
 
 def uses_process_gate(name, context):
-    # Enumeration cursors share the process-data lock and its fork protocol.
-    return ("environ" in context and name != "system") or "pwdb" in context or "grdb" in context
+    # Enumeration cursors and shared process tables use the process-data lock.
+    return (("environ" in context and name != "system") or
+            any(k in context for k in ("pwdb", "grdb", "protodb", "netdb_cur", "htab", "log_state", "intl_state")))
 
 
 def enter(name, context):

@@ -36,6 +36,11 @@
 #define F_GETLK 5
 #define F_SETLK 6
 #define F_SETLKW 7
+#if __NPK_GNU || __NPK_POSIX(202405L) || __NPK_XOPEN(800)
+#define F_OFD_GETLK 36
+#define F_OFD_SETLK 37
+#define F_OFD_SETLKW 38
+#endif
 #define F_DUPFD_CLOEXEC 1030
 #define FD_CLOEXEC 1
 #define F_RDLCK 0
@@ -59,6 +64,13 @@ int fcntl(int, int, ...);
 #define POSIX_FADV_NOREUSE 5
 int posix_fadvise(int, off_t, off_t, int);
 int posix_fallocate(int, off_t, off_t);
+#if __NPK_LFS64
+int open64(const char *, int, ...);
+int openat64(int, const char *, int, ...);
+int creat64(const char *, mode_t);
+int posix_fadvise64(int, off64_t, off64_t, int);
+int posix_fallocate64(int, off64_t, off64_t);
+#endif
 #define AT_SYMLINK_FOLLOW 0x400
 #define AT_EACCESS 0x200
 #if __NPK_GNU

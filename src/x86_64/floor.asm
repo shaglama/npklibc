@@ -131,13 +131,15 @@ section .note.GNU-stack noalloc noexec nowrite progbits
 ; calls without O_CREAT or __O_TMPFILE, or a third word for fcntl getters.
 section .text
 extern __npk_openat, __npk_fcntl
-global open:function, openat:function, fcntl:function
+global open:function, open64:function, openat:function, openat64:function, fcntl:function
 open:
+open64:
     mov ecx, edx
     mov edx, esi
     mov rsi, rdi
     mov edi, -100
 openat:
+openat64:
     test edx, 0x400040
     jnz .mode
     xor ecx, ecx
@@ -157,8 +159,8 @@ fcntl:
     jmp __npk_fcntl
 
 ; The optional mremap destination is in r8 only for MREMAP_FIXED.
-extern __npk_mremap, __npk_ioctl
-global mremap:function, ioctl:function
+extern __npk_mremap, __npk_ioctl, __npk_semctl
+global mremap:function, ioctl:function, semctl:function
 mremap:
     test ecx, 2
     jnz .forward
@@ -176,6 +178,32 @@ ioctl:
     xor edx, edx
 .forward:
     jmp __npk_ioctl
+
+; System V semctl takes an optional fourth union semun argument in rcx only for
+; IPC_SET(1), IPC_STAT(2), IPC_INFO(3), GETALL(13), SETVAL(16), SETALL(17),
+; SEM_STAT(18), SEM_INFO(19), SEM_STAT_ANY(20).
+semctl:
+    cmp edx, 1
+    je .arg
+    cmp edx, 2
+    je .arg
+    cmp edx, 3
+    je .arg
+    cmp edx, 13
+    je .arg
+    cmp edx, 16
+    je .arg
+    cmp edx, 17
+    je .arg
+    cmp edx, 18
+    je .arg
+    cmp edx, 19
+    je .arg
+    cmp edx, 20
+    je .arg
+    xor ecx, ecx
+.arg:
+    jmp __npk_semctl
 
 ; Linux passes the signal number, siginfo and ucontext in the first
 ; three argument registers. Preserve the private syscall error over calls

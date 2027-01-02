@@ -15,6 +15,9 @@
 #define TIOCSPTLCK 0x40045431U
 #define FIONCLEX 0x5450
 #define FIOCLEX 0x5451
+#define SIOCATMARK 0x8905
+#define SIOCGIFNAME 0x8910
+#define SIOCGIFINDEX 0x8933
 struct winsize { unsigned short ws_row, ws_col, ws_xpixel, ws_ypixel; };
 int ioctl(int, unsigned long, ...);
 #endif

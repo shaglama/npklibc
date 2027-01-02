@@ -155,4 +155,5 @@ int sendmmsg(int, struct mmsghdr *, unsigned int, int);
 int recvmmsg(int, struct mmsghdr *, unsigned int, int, struct timespec *);
 #endif
 int shutdown(int, int);
+int sockatmark(int);
 #endif

@@ -1,0 +1,213 @@
+// XSI system logging: openlog, closelog, setlogmask, vsyslog (and syslog via ABI).
+mod:syslog;
+use "./args.npk".*;
+use "./binary.npk".*;
+use "./bytes.npk".*;
+use "./strings.npk".*;
+use "./render.npk".*;
+use "./diagnostics.npk".*;
+use "./files.npk".*;
+use "./heap.npk".*;
+
+pub struct:LogState = { int64:ident; int32:option; int32:facility; int32:mask; int32:sock; };
+
+func:open_log_socket = int32() never fails {
+    Result<int64>:r = sys(41i64, 1i64, 526338i64, 0i64); // AF_UNIX, SOCK_DGRAM|SOCK_NONBLOCK|SOCK_CLOEXEC
+    if (r.is_error) { pass -1i32; }
+    int32:sock = r.value =>! int32;
+    uint8[110]:addr = [
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    addr[0i64] = 1u8; // AF_UNIX
+    discard(raw c_memcpy((@addr[2i64]) =>! wild uint8->, "/dev/log".ptr =>! wild uint8->, 8i64));
+    Result<int64>:c = sys(42i64, sock, @addr[0i64], 11i64);
+    if (c.is_error) {
+        discard(sys(3i64, sock) ?| 0i64);
+        pass -1i32;
+    }
+    pass sock;
+};
+
+pub func:c_openlog = int32(int64:ident, int32:option, int32:facility, LogState->:st) never fails {
+    st.ident = ident;
+    st.option = option;
+    st.facility = is (facility != 0i32) : facility : 8i32; // LOG_USER
+    if (st.mask == 0i32) { st.mask = 255i32; }
+    if ((option & 8i32) != 0i32 && st.sock <= 0i32) {
+        int32:sock = raw open_log_socket();
+        st.sock = is (sock >= 0i32) : sock + 1i32 : 0i32;
+    }
+    pass 0i32;
+};
+
+pub func:c_closelog = int32(LogState->:st) never fails {
+    if (st.sock > 0i32) {
+        discard(sys(3i64, st.sock - 1i32) ?| 0i64);
+        st.sock = 0i32;
+    }
+    st.ident = 0i64;
+    st.option = 0i32;
+    st.facility = 8i32;
+    pass 0i32;
+};
+
+pub func:c_setlogmask = int32(int32:mask, LogState->:st) never fails {
+    if (st.mask == 0i32) { st.mask = 255i32; }
+    int32:prev = st.mask;
+    if (mask != 0i32) { st.mask = mask; }
+    pass prev;
+};
+
+func:put_bytes = int64(wild uint8->:dst, int64:at, int64:cap, wild uint8->:src, int64:n) never fails {
+    int64:room = cap - at;
+    int64:take = is (n < room) : n : room;
+    if (take > 0i64) { discard(raw c_memcpy(@dst[at], src, take)); }
+    pass at + (is (take > 0i64) : take : 0i64);
+};
+
+func:put_dec = int64(wild uint8->:dst, int64:at, int64:cap, int64:val) never fails {
+    uint8[24]:tmp = [
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,
+        0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8,0u8];
+    int64:k = 24i64;
+    int64:v = val;
+    if (v < 0i64) { v = 0i64 - v; }
+    while (true) unbounded {
+        k = k - 1i64;
+        tmp[k] = 48u8 + ((v % 10i64) =>! uint8);
+        v = v / 10i64;
+        if (v == 0i64) { break; }
+    }
+    pass raw put_bytes(dst, at, cap, (@tmp[k]) =>! wild uint8->, 24i64 - k);
+};
+
+// Expand %m to strerror(saved_errno) with '%' doubled so vsnprintf emits it literally.
+func:expand_fmt = int64(wild uint8->:fmt, int32:saved, wild int64->:messages,
+                        wild uint8->:scratch, Heap->:h, Errors->:err) never fails {
+    int64:i = 0i64;
+    bool:has_m = false;
+    while (fmt[i] != 0u8) unbounded {
+        if (fmt[i] == 37u8) {
+            if (fmt[i + 1i64] == 109u8) { has_m = true; break; }
+            if (fmt[i + 1i64] != 0u8) { i = i + 2i64; continue; }
+        }
+        i = i + 1i64;
+    }
+    if (!has_m) { pass 0i64; }
+    wild uint8->:emsg = raw c_strerror(saved, messages, scratch);
+    int64:elen = raw c_strlen(emsg);
+    int64:flen = raw c_strlen(fmt);
+    int64:cap = flen + elen * 2i64 + 64i64;
+    int64:out = raw c_malloc(cap, h, @err.code);
+    if (out == 0i64) { pass 0i64; }
+    wild uint8->:dst = #wild_ptr<uint8>(out);
+    int64:at = 0i64;
+    i = 0i64;
+    while (fmt[i] != 0u8) unbounded {
+        if (at + elen * 2i64 + 4i64 >= cap) {
+            cap = cap * 2i64 + elen * 2i64 + 16i64;
+            int64:next = raw c_realloc(out, cap, h, @err.code);
+            if (next == 0i64) { drop dispose(h, out); pass 0i64; }
+            out = next;
+            dst = #wild_ptr<uint8>(out);
+        }
+        if (fmt[i] == 37u8 && fmt[i + 1i64] == 109u8) {
+            for (int64:j in 0i64...elen) {
+                if (emsg[j] == 37u8) { dst[at] = 37u8; at = at + 1i64; }
+                dst[at] = emsg[j];
+                at = at + 1i64;
+            }
+            i = i + 2i64;
+            continue;
+        }
+        if (fmt[i] == 37u8 && fmt[i + 1i64] == 37u8) {
+            dst[at] = 37u8; dst[at + 1i64] = 37u8; at = at + 2i64; i = i + 2i64;
+            continue;
+        }
+        dst[at] = fmt[i];
+        at = at + 1i64;
+        i = i + 1i64;
+    }
+    dst[at] = 0u8;
+    pass out;
+};
+
+pub func:c_vsyslog = int32(int32:pri, int64:fmt, Args->:ap, LogState->:st,
+                           wild int64->:messages, wild uint8->:scratch,
+                           int64:encoding, Heap->:h, int64:work, FP->:fp, Errors->:err) never fails {
+    int32:saved = err.code;
+    int32:mask = is (st.mask != 0i32) : st.mask : 255i32;
+    if ((mask & (1i32 << (pri & 7i32))) == 0i32 || fmt == 0i64) { pass 0i32; }
+    int32:eff_pri = pri;
+    if ((eff_pri & (~7i32)) == 0i32) {
+        int32:fac = is (st.facility != 0i32) : st.facility : 8i32;
+        eff_pri = eff_pri | fac;
+    }
+    int64:expanded = raw expand_fmt(#wild_ptr<uint8>(fmt), saved, messages, scratch, h, err);
+    int64:use_fmt = is (expanded != 0i64) : expanded : fmt;
+    int64:msg_buf = raw c_malloc(1024i64, h, @err.code);
+    if (msg_buf == 0i64) {
+        if (expanded != 0i64) { drop dispose(h, expanded); }
+        err.code = saved;
+        pass 0i32;
+    }
+    int32:mlen = raw c_vsnprintf(msg_buf, 1024u64, use_fmt, ap, encoding, h, work, fp, err);
+    if (expanded != 0i64) { drop dispose(h, expanded); }
+    if (mlen < 0i32) { drop dispose(h, msg_buf); err.code = saved; pass 0i32; }
+    int64:body_len = is (mlen > 1023i32) : 1023i64 : (mlen => int64);
+    wild uint8->:body = #wild_ptr<uint8>(msg_buf);
+    while (body_len > 0i64 && body[body_len - 1i64] == 10u8) decreases body_len { body_len = body_len - 1i64; }
+
+    int64:line_buf = raw c_malloc(1280i64, h, @err.code);
+    if (line_buf != 0i64) {
+        wild uint8->:dst = #wild_ptr<uint8>(line_buf);
+        int64:at = 0i64;
+        at = raw put_bytes(dst, at, 1278i64, "<".ptr =>! wild uint8->, 1i64);
+        at = raw put_dec(dst, at, 1278i64, eff_pri => int64);
+        at = raw put_bytes(dst, at, 1278i64, ">".ptr =>! wild uint8->, 1i64);
+        int64:hdr_start = at;
+        bool:has_prefix = false;
+        if (st.ident != 0i64) {
+            wild uint8->:id = #wild_ptr<uint8>(st.ident);
+            int64:ilen = raw c_strnlen(id, 128u64);
+            if (ilen > 0i64) {
+                at = raw put_bytes(dst, at, 1278i64, id, ilen);
+                has_prefix = true;
+            }
+        }
+        if ((st.option & 1i32) != 0i32) { // LOG_PID
+            at = raw put_bytes(dst, at, 1278i64, "[".ptr =>! wild uint8->, 1i64);
+            at = raw put_dec(dst, at, 1278i64, sys(39i64) ?| 0i64);
+            at = raw put_bytes(dst, at, 1278i64, "]".ptr =>! wild uint8->, 1i64);
+            has_prefix = true;
+        }
+        if (has_prefix) {
+            at = raw put_bytes(dst, at, 1278i64, ": ".ptr =>! wild uint8->, 2i64);
+        }
+        at = raw put_bytes(dst, at, 1278i64, body, body_len);
+        dst[at] = 10u8;
+        at = at + 1i64;
+        if ((st.option & 32i32) != 0i32) { // LOG_PERROR
+            discard(sys(1i64, 2i64, line_buf + hdr_start, at - hdr_start) ?| 0i64);
+        }
+        if (st.sock <= 0i32) {
+            int32:sock = raw open_log_socket();
+            if (sock >= 0i32) { st.sock = sock + 1i32; }
+        }
+        if (st.sock > 0i32) {
+            Result<int64>:sr = sys(44i64, st.sock - 1i32, line_buf, at - 1i64, 16384i64, 0i64, 0i64);
+            if (sr.is_error) {
+                discard(sys(3i64, st.sock - 1i32) ?| 0i64);
+                st.sock = 0i32;
+            }
+        }
+        drop dispose(h, line_buf);
+    }
+    drop dispose(h, msg_buf);
+    err.code = saved;
+    pass 0i32;
+};

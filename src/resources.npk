@@ -40,9 +40,22 @@ pub func:c_sysconf = int64(int32:key, Errors->:err) never fails {
     if (key == 2i32) { pass 100i64; }
     if (key == 3i32) { pass 65536i64; }
     if (key == 5i32) { pass 16i64; }
-    if (key == 10i32 || key == 12i32 || key == 15i32 ||
-        (key >= 20i32 && key <= 22i32) || key == 29i32) { pass 200809i64; }
-    if (key == 13i32 || key == 27i32) { pass -1i64; } // no priority deltas or fixed MQ limit
+    // Supported POSIX.1-2024 boolean options (JOB_CONTROL, SAVED_IDS, REGEXP, SHELL, 2_C_BIND)
+    if (key == 7i32 || key == 8i32 || key == 155i32 || key == 157i32) { pass 1i64; }
+    // Supported POSIX.1-2024 versioned option groups (202405L)
+    if (key == 9i32 || key == 10i32 || key == 12i32 || key == 15i32 ||
+        (key >= 16i32 && key <= 22i32) || key == 29i32 || key == 46i32 || key == 47i32 ||
+        key == 67i32 || key == 68i32 || key == 77i32 || key == 78i32 || key == 79i32 ||
+        key == 132i32 || key == 133i32 || key == 137i32 || key == 149i32 ||
+        key == 153i32 || key == 154i32 || key == 159i32 || key == 164i32 ||
+        key == 235i32 || key == 236i32) { pass 202405i64; }
+    // XSI option group values
+    if (key == 89i32) { pass 800i64; }
+    if (key == 91i32) { pass 1i64; }
+    // Explicitly unsupported POSIX / XSI option groups and unbounded limits (return -1, leave errno alone)
+    if (key == 11i32 || key == 13i32 || key == 27i32 ||
+        key == 80i32 || key == 81i32 || key == 82i32 ||
+        key == 92i32 || key == 165i32) { pass -1i64; }
     if (key == 23i32 || key == 24i32) { pass 256i64; }
     if (key == 25i32) { pass 0i64; }
     if (key == 28i32) { pass 32768i64; }

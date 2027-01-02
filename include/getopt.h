@@ -1,7 +1,11 @@
 #ifndef NPKLIBC_GETOPT_H
 #define NPKLIBC_GETOPT_H
+#include <bits/features.h>
 extern char *optarg;
 extern int optind, opterr, optopt;
+#if __NPK_BSD
+extern int optreset;
+#endif
 int getopt(int, char *const [], const char *);
 struct option {
     const char *name;

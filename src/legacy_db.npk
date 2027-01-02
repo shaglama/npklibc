@@ -4,6 +4,9 @@ mod:legacy_db;
 use "./resolver.npk".*;
 use "./netdb.npk".*;
 use "./heap.npk".*;
+use "./strings.npk".*;
+use "./bytes.npk".*;
+use "./match.npk".*;
 use "./inet.npk".*;
 use "./tls.npk".*;
 
@@ -87,4 +90,228 @@ pub func:c_getservbyport = int64(int32:port, int64:proto, Heap->:h, Thread->:sel
                                  int64:paths, int64:out) never fails {
     if (port < 0i32 || port > 65535i32) { pass 0i64; }
     pass raw lookup(0i64,(raw c_htons(port =>! uint16)) => int32,proto,h,self,paths,out);
+};
+
+// Package 804: POSIX protocol and network databases (/etc/protocols, /etc/networks).
+pub struct:DbCursor = { int64:buf; int64:at; };
+
+func:fill_proto_str = int64(int64:out, wild uint8->:name, int64:nlen, int32:num, int64:rest) never fails {
+    wild int64->:v = #wild_ptr<int64>(out);
+    v[0i64] = out + 24i64;  // p_name
+    v[1i64] = out + 280i64; // p_aliases
+    wild int32->:w = #wild_ptr<int32>(out + 16i64);
+    w[0i64] = num;          // p_proto
+    int64:clen = is (nlen > 255i64) : 255i64 : nlen;
+    wild uint8->:nb = #wild_ptr<uint8>(out + 24i64);
+    discard(raw c_memcpy(nb, name, clen));
+    nb[clen] = 0u8;
+    int64:pos = out + 416i64;
+    int64:i = 0i64;
+    int64:cur = rest;
+    while (cur != 0i64 && i < 16i64) unbounded {
+        int64:a = raw field(@cur);
+        if (a == 0i64) { break; }
+        int64:sz = (raw len8(a)) + 1i64;
+        if (pos + sz > out + 1024i64) { break; }
+        v[35i64 + i] = pos;
+        drop copy8(pos, a, sz);
+        pos = pos + sz;
+        i = i + 1i64;
+    }
+    v[35i64 + i] = 0i64;
+    pass out;
+};
+
+func:fill_proto = int64(int64:out, int64:name, int32:num, int64:rest) never fails {
+    wild uint8->:ns = #wild_ptr<uint8>(name);
+    pass raw fill_proto_str(out, ns, raw c_strlen(ns), num, rest);
+};
+
+func:eq_ci_lit = bool(wild uint8->:ks, wild uint8->:lit, int64:n) never fails {
+    if (ks == NULL) { pass false; }
+    pass (raw c_strncasecmp(ks, lit, n =>! uint64)) == 0i32 && ks[n] == 0u8;
+};
+
+func:proto_fallback = int64(int64:key, int32:num, int64:out) never fails {
+    wild uint8->:ks = is (key != 0i64) : #wild_ptr<uint8>(key) : NULL;
+    if ((raw eq_ci_lit(ks, "ip".ptr =>! wild uint8->, 2i64)) || (key == 0i64 && num == 0i32)) {
+        pass raw fill_proto_str(out, "ip".ptr =>! wild uint8->, 2i64, 0i32, 0i64);
+    }
+    if ((raw eq_ci_lit(ks, "icmp".ptr =>! wild uint8->, 4i64)) || (key == 0i64 && num == 1i32)) {
+        pass raw fill_proto_str(out, "icmp".ptr =>! wild uint8->, 4i64, 1i32, 0i64);
+    }
+    if ((raw eq_ci_lit(ks, "tcp".ptr =>! wild uint8->, 3i64)) || (key == 0i64 && num == 6i32)) {
+        pass raw fill_proto_str(out, "tcp".ptr =>! wild uint8->, 3i64, 6i32, 0i64);
+    }
+    if ((raw eq_ci_lit(ks, "udp".ptr =>! wild uint8->, 3i64)) || (key == 0i64 && num == 17i32)) {
+        pass raw fill_proto_str(out, "udp".ptr =>! wild uint8->, 3i64, 17i32, 0i64);
+    }
+    if ((raw eq_ci_lit(ks, "ipv6".ptr =>! wild uint8->, 4i64)) || (key == 0i64 && num == 41i32)) {
+        pass raw fill_proto_str(out, "ipv6".ptr =>! wild uint8->, 4i64, 41i32, 0i64);
+    }
+    pass 0i64;
+};
+
+func:proto_next = int64(int64->:cursor, int64:key, int32:want_num, int64:out) never fails {
+    while (true) unbounded {
+        int64:row = raw line(cursor);
+        if (row == 0i64) { pass 0i64; }
+        int64:name = raw field(@row);
+        int64:num_s = raw field(@row);
+        if (name == 0i64 || num_s == 0i64) { continue; }
+        int64:n = raw decimal(num_s, 65535i64);
+        if (n < 0i64) { continue; }
+        if (want_num >= 0i32 && n != (want_num => int64)) { continue; }
+        if (key != 0i64) {
+            int64:rest = row;
+            bool:matched = raw same_name(name, key);
+            while (!matched) unbounded {
+                int64:w = raw field(@rest);
+                if (w == 0i64) { break; }
+                matched = raw same_name(w, key);
+                int64:stop = w + (raw len8(w));
+                if (stop < rest) { wild uint8->:sp = #wild_ptr<uint8>(stop); sp[0i64] = 32u8; }
+            }
+            if (!matched) { continue; }
+        }
+        pass raw fill_proto(out, name, n =>! int32, row);
+    }
+    pass 0i64;
+};
+
+pub func:c_getprotobyname = int64(int64:key, Heap->:h, Thread->:self, int64:path, int64:out) never fails {
+    if (key == 0i64) { pass 0i64; }
+    int64:buf = raw snapshot(path, h, self);
+    if (buf <= 0i64) { pass raw proto_fallback(key, -1i32, out); }
+    int64:cur = buf;
+    int64:res = raw proto_next(@cur, key, -1i32, out);
+    drop dispose(h, buf);
+    pass res;
+};
+
+pub func:c_getprotobynumber = int64(int32:num, Heap->:h, Thread->:self, int64:path, int64:out) never fails {
+    if (num < 0i32) { pass 0i64; }
+    int64:buf = raw snapshot(path, h, self);
+    if (buf <= 0i64) { pass raw proto_fallback(0i64, num, out); }
+    int64:cur = buf;
+    int64:res = raw proto_next(@cur, 0i64, num, out);
+    drop dispose(h, buf);
+    pass res;
+};
+
+pub func:c_setprotoent = int32(int32:stay, DbCursor->:db, Heap->:h) never fails {
+    if (db.buf != 0i64) { drop dispose(h, db.buf); db.buf = 0i64; }
+    db.at = 0i64;
+    pass 0i32;
+};
+
+pub func:c_endprotoent = int32(DbCursor->:db, Heap->:h) never fails {
+    pass raw c_setprotoent(0i32, db, h);
+};
+
+pub func:c_getprotoent = int64(Heap->:h, Thread->:self, int64:path, DbCursor->:db, int64:out) never fails {
+    if (db.buf == 0i64) {
+        int64:b = raw snapshot(path, h, self);
+        if (b <= 0i64) { pass 0i64; }
+        db.buf = b;
+        db.at = b;
+    }
+    pass raw proto_next(@db.at, 0i64, -1i32, out);
+};
+
+func:fill_net = int64(int64:out, int64:name, uint32:net, int64:rest) never fails {
+    wild int64->:v = #wild_ptr<int64>(out);
+    v[0i64] = out + 24i64;  // n_name
+    v[1i64] = out + 280i64; // n_aliases
+    wild int32->:af = #wild_ptr<int32>(out + 16i64);
+    wild uint32->:nv = #wild_ptr<uint32>(out + 20i64);
+    af[0i64] = 2i32;        // AF_INET
+    nv[0i64] = net;
+    int64:nlen = raw len8(name);
+    if (nlen > 255i64) { nlen = 255i64; }
+    drop copy8(out + 24i64, name, nlen);
+    wild uint8->:nb = #wild_ptr<uint8>(out + 24i64);
+    nb[nlen] = 0u8;
+    int64:pos = out + 416i64;
+    int64:i = 0i64;
+    int64:cur = rest;
+    while (cur != 0i64 && i < 16i64) unbounded {
+        int64:a = raw field(@cur);
+        if (a == 0i64) { break; }
+        int64:sz = (raw len8(a)) + 1i64;
+        if (pos + sz > out + 1024i64) { break; }
+        v[35i64 + i] = pos;
+        drop copy8(pos, a, sz);
+        pos = pos + sz;
+        i = i + 1i64;
+    }
+    v[35i64 + i] = 0i64;
+    pass out;
+};
+
+func:net_next = int64(int64->:cursor, int64:key, bool:match_addr, uint32:want_net, int64:out) never fails {
+    while (true) unbounded {
+        int64:row = raw line(cursor);
+        if (row == 0i64) { pass 0i64; }
+        int64:name = raw field(@row);
+        int64:addr_s = raw field(@row);
+        if (name == 0i64 || addr_s == 0i64) { continue; }
+        uint32:net = raw c_inet_network(raw octets(addr_s));
+        if (net == 4294967295u32) { continue; }
+        if (match_addr && net != want_net) { continue; }
+        if (key != 0i64) {
+            int64:rest = row;
+            bool:matched = raw same_name(name, key);
+            while (!matched) unbounded {
+                int64:w = raw field(@rest);
+                if (w == 0i64) { break; }
+                matched = raw same_name(w, key);
+                int64:stop = w + (raw len8(w));
+                if (stop < rest) { wild uint8->:sp = #wild_ptr<uint8>(stop); sp[0i64] = 32u8; }
+            }
+            if (!matched) { continue; }
+        }
+        pass raw fill_net(out, name, net, row);
+    }
+    pass 0i64;
+};
+
+pub func:c_getnetbyname = int64(int64:key, Heap->:h, Thread->:self, int64:path, int64:out) never fails {
+    if (key == 0i64) { pass 0i64; }
+    int64:buf = raw snapshot(path, h, self);
+    if (buf <= 0i64) { pass 0i64; }
+    int64:cur = buf;
+    int64:res = raw net_next(@cur, key, false, 0u32, out);
+    drop dispose(h, buf);
+    pass res;
+};
+
+pub func:c_getnetbyaddr = int64(uint32:net, int32:type, Heap->:h, Thread->:self, int64:path, int64:out) never fails {
+    if (type != 2i32) { pass 0i64; }
+    int64:buf = raw snapshot(path, h, self);
+    if (buf <= 0i64) { pass 0i64; }
+    int64:cur = buf;
+    int64:res = raw net_next(@cur, 0i64, true, net, out);
+    drop dispose(h, buf);
+    pass res;
+};
+
+pub func:c_setnetent = int32(int32:stay, DbCursor->:db, Heap->:h) never fails {
+    if (db.buf != 0i64) { drop dispose(h, db.buf); db.buf = 0i64; }
+    db.at = 0i64;
+    pass 0i32;
+};
+
+pub func:c_endnetent = int32(DbCursor->:db, Heap->:h) never fails {
+    pass raw c_setnetent(0i32, db, h);
+};
+
+pub func:c_getnetent = int64(Heap->:h, Thread->:self, int64:path, DbCursor->:db, int64:out) never fails {
+    if (db.buf == 0i64) {
+        int64:b = raw snapshot(path, h, self);
+        if (b <= 0i64) { pass 0i64; }
+        db.buf = b;
+        db.at = b;
+    }
+    pass raw net_next(@db.at, 0i64, false, 0u32, out);
 };

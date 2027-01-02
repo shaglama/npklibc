@@ -1,5 +1,8 @@
 #define _GNU_SOURCE
 #include <dlfcn.h>
+#if !defined(NPK) && !defined(MUSL)
+#include <link.h>
+#endif
 #include <pthread.h>
 #include <stdlib.h>
 #include <string.h>
@@ -143,6 +146,24 @@ int main(int argc,char **argv)
     if (other!=plugin || strcmp(events,"LP")) return 7;
     call answer=(call)dlsym(plugin,"answer"),leaf=(call)dlsym(plugin,"leaf");
     if (!answer || answer()!=42 || !leaf || leaf()!=30) return 8;
+    {
+        Dl_info di={0}, main_di={0};
+        if (!dladdr((void *)answer,&di) || !di.dli_fname || !strstr(di.dli_fname,"plugin.so") ||
+            !di.dli_fbase || !di.dli_sname || strcmp(di.dli_sname,"answer") || di.dli_saddr!=(void *)answer) return 70;
+        if (!dladdr((void *)supply,&main_di) || !main_di.dli_fname || !main_di.dli_fbase ||
+            !main_di.dli_sname || strcmp(main_di.dli_sname,"supply") || main_di.dli_saddr!=(void *)supply) return 71;
+        if (dladdr((void *)0x1,&main_di)!=0) return 72;
+#ifndef MUSL
+        long lmid=-1;
+        if (dlinfo(plugin,RTLD_DI_LMID,&lmid)!=0 || lmid!=0) return 73;
+        char origin[512]={0};
+        if (dlinfo(plugin,RTLD_DI_ORIGIN,origin)!=0 || !origin[0]) return 74;
+        struct link_map *lm=NULL;
+        if (dlinfo(plugin,RTLD_DI_LINKMAP,&lm)!=0 || !lm || !lm->l_name ||
+            !strstr(lm->l_name,"plugin.so") || (void *)lm->l_addr!=di.dli_fbase) return 75;
+        if (dlinfo(plugin,999,&lmid)!=-1 || !dlerror() || dlerror()) return 76;
+#endif
+    }
     if (dlsym(RTLD_DEFAULT,"answer") || !problem("answer")) return 9;
     if (dlclose(other) || answer()!=42 || strcmp(events,"LP")) return 10;
     slot instance=(slot)dlsym(plugin,"instance");

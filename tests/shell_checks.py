@@ -88,9 +88,6 @@ CLASSIFIED_NO = {
     "checking minix/config.h presence... no",
     "checking for minix/config.h... no",
     "checking for sigsetmask... no",
-    "checking whether stat64 is declared... no",
-    "checking for glob64... no",
-    "checking for open64... no",
 }
 
 EXPECTED_HAVE = (
@@ -99,6 +96,25 @@ EXPECTED_HAVE = (
     "HAVE_KILLPG", "HAVE_MEMPCPY", "HAVE_STPCPY", "HAVE_STRCHRNUL",
     "HAVE_STRSIGNAL", "HAVE_STRTOD", "HAVE_STRTOIMAX", "HAVE_STRTOUMAX",
     "HAVE_SYSCONF", "HAVE_ST_MTIM",
+)
+
+EXPECTED_LFS64_YES = (
+    "checking whether stat64 is declared... yes",
+    "checking for stat64... yes",
+    "checking for glob64... yes",
+    "checking for open64... yes",
+)
+
+FORBIDDEN_LFS64_FALLBACKS = (
+    "#define stat64 stat",
+    "#define fstat64 fstat",
+    "#define lstat64 lstat",
+    "#define glob64 glob",
+    "#define glob64_t glob_t",
+    "#define globfree64 globfree",
+    "#define open64 open",
+    "#define readdir64 readdir",
+    "#define dirent64 dirent",
 )
 
 
@@ -411,13 +427,46 @@ def exercise_dash_and_configure(root, executable, suite):
     unexpected_no = no_lines - CLASSIFIED_NO
     if unexpected_no:
         raise SystemExit(f"unclassified configure 'no' results: {sorted(unexpected_no)}")
+    for yes_line in EXPECTED_LFS64_YES:
+        if yes_line not in cfg.stdout:
+            raise SystemExit(f"self-configured dash missing LFS64 probe {yes_line!r}")
     cfg_h = (self_dash / "config.h").read_text()
     for macro in EXPECTED_HAVE:
         if f"#define {macro} 1" not in cfg_h:
             raise SystemExit(f"self-configured dash config.h missing {macro}")
+    for fallback in FORBIDDEN_LFS64_FALLBACKS:
+        if fallback in cfg_h:
+            raise SystemExit(f"self-configured dash config.h unexpectedly fell back to {fallback!r}")
     if cfg_h != (dash_build / "config.h").read_text():
         raise SystemExit("self-configured dash config.h differs from host-shell configure")
-    print(f"{root} npklibc dash self-configured dash ({len(EXPECTED_HAVE)} HAVE_* verified, {len(no_lines)} gaps classified)", flush=True)
+    print(f"{root} npklibc dash self-configured dash ({len(EXPECTED_HAVE)} HAVE_* + 4 LFS64 verified, {len(no_lines)} gaps classified)", flush=True)
+
+    # At -O2, also verify upstream dash --enable-glob linking real glob64/globfree64 + GLOB_NOMAGIC.
+    if level == "O2" and not suite:
+        gbuild = (root / "dash-glob-build").absolute()
+        if gbuild.exists():
+            shutil.rmtree(gbuild)
+        gbuild.mkdir()
+        subprocess.run([str(primary_dash.absolute()), str(dash_src / "configure"), "--enable-glob", f"CC={cc_wrap}"],
+                       cwd=gbuild, env=cenv, capture_output=True, text=True, timeout=90, check=True)
+        gcfg_h = (gbuild / "config.h").read_text()
+        if "#define HAVE_GLOB 1" not in gcfg_h or "#define glob64 glob" in gcfg_h:
+            raise SystemExit("dash --enable-glob did not select native glob64")
+        subprocess.run(["make", "-j4"], cwd=gbuild, env=env, capture_output=True, text=True, timeout=90, check=True)
+        dash_glob = gbuild / "src/dash"
+        executable(dash_glob)
+        nm_syms = subprocess.check_output(["nm", str(dash_glob)], text=True)
+        if " glob64\n" not in nm_syms or " globfree64\n" not in nm_syms:
+            raise SystemExit("dash --enable-glob binary did not link glob64/globfree64")
+        if run_shell_corpus(dash_glob, root) != expected:
+            raise SystemExit("dash --enable-glob shell corpus differs from glibc")
+        gcheck = subprocess.run(
+            [str(dash_glob), "-c", "printf '%s|%s\n' no_such_lit_804 no_such_wild_*"],
+            cwd=gbuild, capture_output=True, text=True, timeout=15, env={"PATH": "/usr/bin:/bin", "LC_ALL": "C"},
+        )
+        if gcheck.returncode or gcheck.stdout != "no_such_lit_804|no_such_wild_*\n":
+            raise SystemExit(f"dash --enable-glob NOMAGIC check failed: {gcheck!r}")
+        print(f"{root} dash --enable-glob linked glob64/globfree64 and matched corpus", flush=True)
 
     # Run zlib's configure --static USING our npklibc-built dash inside the scratch sysroot and build minigzip!
     if suite:

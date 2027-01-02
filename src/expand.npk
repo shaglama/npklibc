@@ -6,8 +6,22 @@ use "./strings.npk".*;
 use "./bytes.npk".*;
 use "./heap.npk".*;
 use "./files.npk".*;
+use "./env.npk".*;
+use "./accounts.npk".*;
+use "./tls.npk".*;
 
-pub struct:Paths = { int64:count; int64:items; int64:offset; int64:capacity; };
+// Matches glibc's 72-byte LP64 glob_t / glob64_t layout.
+pub struct:Paths = {
+    int64:count; int64:items; int64:offset;
+    int32:flags; int32:capacity;
+    int64:fn_closedir; int64:fn_readdir; int64:fn_opendir;
+    int64:fn_lstat; int64:fn_stat;
+};
+
+pub func:empty_paths_val = Paths() never fails {
+    pass Paths{count:0i64, items:0i64, offset:0i64, flags:0i32, capacity:0i32,
+               fn_closedir:0i64, fn_readdir:0i64, fn_opendir:0i64, fn_lstat:0i64, fn_stat:0i64};
+};
 
 pub func:c_globfree = int32(Paths->:g, Heap->:h) never fails {
     if (g.items != 0i64) {
@@ -17,22 +31,24 @@ pub func:c_globfree = int32(Paths->:g, Heap->:h) never fails {
     }
     g.items = 0i64;
     g.count = 0i64;
-    g.capacity = 0i64;
+    g.capacity = 0i32;
     pass 0i32;
 };
 
 pub func:push_path = bool(Paths->:g, int64:p, Heap->:h, Errors->:err) never fails {
     if (p == 0i64) { pass false; }
-    if (g.offset < 0i64 || g.offset > 17592186044414i64 - g.count) { drop dispose(h, p); pass false; }
+    if (g.offset < 0i64 || g.offset > 1073741820i64 - g.count) { drop dispose(h, p); pass false; }
     int64:at = g.count + g.offset;
-    if (at + 2i64 > g.capacity) {
-        int64:n = g.capacity * 2i64;
+    int64:cap = g.capacity => int64;
+    if (at + 2i64 > cap) {
+        int64:n = cap * 2i64;
         if (n < at + 2i64) { n = at + 8i64; }
+        if (n > 2147483640i64) { drop dispose(h, p); pass false; }
         int64:q = raw c_realloc(g.items, n * 8i64, h, @err.code);
         if (q == 0i64) { drop dispose(h, p); pass false; }
         if (g.items == 0i64) { discard(raw c_memset(#wild_ptr<uint8>(q), 0i32, g.offset * 8i64)); }
         g.items = q;
-        g.capacity = n;
+        g.capacity = n =>! int32;
     }
     wild int64->:v = #wild_ptr<int64>(g.items);
     v[at] = p;
@@ -41,153 +57,418 @@ pub func:push_path = bool(Paths->:g, int64:p, Heap->:h, Errors->:err) never fail
     pass true;
 };
 
-func:join = int32(wild uint8->:prefix, wild uint8->:name, bool:directory, bool:literal, int32:flags,
-                  Paths->:out, Heap->:h, Errors->:err) never fails {
-    int64:n = raw c_strlen(prefix);
-    int64:m = raw c_strlen(name);
-    int64:p = raw c_malloc(n + m + 2i64, h, @err.code);
-    if (p == 0i64) { pass 1i32; }
-    wild uint8->:path = #wild_ptr<uint8>(p);
-    discard(raw c_memcpy(path, prefix, n));
-    discard(raw c_memcpy((@path[n]) =>! wild uint8->, name, m + 1i64));
-    if (literal || directory || (flags & 2i32) != 0i32) {
-        int64[18]:st = [0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64, 0i64];
-        if (literal && !directory) {
-            // lstat accepts a dangling symlink as a final match.
-            Result<int64>:exists = sys(262i64, -100i64, p, @st[0i64], 256i64);
-            if (exists.is_error) { drop dispose(h, p); pass 0i32; }
-            if ((flags & 2i32) == 0i32) {
-                if (!(raw push_path(out, p, h, err))) { pass 1i32; }
-                pass 0i32;
-            }
-        }
-        Result<int64>:r = sys(262i64, -100i64, p, @st[0i64], 0i64);
-        if (!r.is_error && (st[3i64] & 61440i64) == 16384i64) {
-            path[n + m] = 47u8;
-            path[n + m + 1i64] = 0u8;
-        } else if (directory) { drop dispose(h, p); pass 0i32; }
-    }
-    if (!(raw push_path(out, p, h, err))) { pass 1i32; }
-    pass 0i32;
-};
-
-func:expand_dir = int32(int64:base, wild uint8->:pat, bool:directory, int32:flags,
-                        Paths->:out, Heap->:h, Errors->:err) never fails {
-    wild uint8->:prefix = #wild_ptr<uint8>(base);
-    // A literal can traverse a search-only directory. Avoid readdir
-    // unless the pattern actually needs to enumerate the parent.
-    int64:i = 0i64;
-    while (pat[i] != 0u8) unbounded {
-        uint8:c = pat[i];
-        if (c == 42u8 || c == 63u8 || c == 91u8 || (c == 92u8 && (flags & 64i32) == 0i32)) { break; }
-        i = i + 1i64;
-    }
-    if (pat[i] == 0u8) { pass raw join(prefix, pat, directory, true, flags, out, h, err); }
-    int64:dir = 0i64;
-    if (prefix[0i64] == 0u8) {
-        uint8[2]:dot = [46u8, 0u8];
-        dir = raw c_opendir((@dot[0i64]) =>! wild uint8->, h, err);
-    } else { dir = raw c_opendir(prefix, h, err); }
-    if (dir == 0i64) {
-        if (err.code == 12i32) { pass 1i32; }
-        pass 2i32;
-    }
-    int32:how = is ((flags & 64i32) != 0i32) : 6i32 : 4i32;
-    int32:rc = 0i32;
-    while (true) unbounded {
-        err.code = 0i32;
-        int64:entry = raw c_readdir(dir, err);
-        if (entry == 0i64) {
-            if (err.code != 0i32) { rc = 2i32; }
-            break;
-        }
-        wild uint8->:name = #wild_ptr<uint8>(entry + 19i64);
-        if ((raw c_fnmatch(pat, name, how)) != 0i32) { continue; }
-        rc = raw join(prefix, name, directory, false, flags, out, h, err);
-        if (rc != 0i32) { break; }
-    }
-    discard(raw c_closedir(dir, h, err));
-    pass rc;
-};
-
-// Save the two sets of prefixes and the current component across an
-// error callback. The ABI bridge owns one zeroed cursor per glob call.
+// Save the two sets of prefixes, active component and optional ALTDIRFUNC
+// state across foreign callbacks. The ABI bridge owns one zeroed cursor per call.
 pub struct:Cursor = {
     int64:problem; int64:code; int64:pattern; int64:before;
     int64:i; int64:start; int64:j; int64:slash;
+    int64:phase; int64:dir; int64:cand; int64:cand_len;
+    int64:open_arg; int64:flags_eff; int64:meta; int64:read_err;
     Paths:cur; Paths:next;
+    int64[18]:st;
 };
 
-func:begin = int32(Cursor->:s, wild uint8->:pat, int32:flags, Paths->:out, Heap->:h, Errors->:err) never fails {
+func:has_magic = bool(wild uint8->:pat, int32:flags) never fails {
+    int64:i = 0i64;
+    bool:esc = (flags & 64i32) == 0i32;
+    while (pat[i] != 0u8) unbounded {
+        uint8:c = pat[i];
+        if (c == 42u8 || c == 63u8 || c == 91u8) { pass true; }
+        if (esc && c == 92u8 && pat[i + 1i64] != 0u8) { i = i + 2i64; continue; }
+        i = i + 1i64;
+    }
+    pass false;
+};
+
+func:component_is_literal = bool(wild uint8->:pat, int32:flags) never fails {
+    int64:i = 0i64;
+    while (pat[i] != 0u8) unbounded {
+        uint8:c = pat[i];
+        if (c == 42u8 || c == 63u8 || c == 91u8 || (c == 92u8 && (flags & 64i32) == 0i32)) { pass false; }
+        i = i + 1i64;
+    }
+    pass true;
+};
+
+func:expand_tilde = int64(wild uint8->:pat, int32:flags, wild int64->:env, int64:home_key,
+                          int64:pwpath, Heap->:h, wild Thread->:self, Errors->:err, int32->:fail_rc) never fails {
+    (<-fail_rc) = 0i32;
+    if ((flags & 20480i32) == 0i32 || pat[0i64] != 126u8 || env == NULL || self == NULL) {
+        int64:dup = raw c_strdup(pat, h, @err.code);
+        if (dup == 0i64) { (<-fail_rc) = 1i32; }
+        pass dup;
+    }
+    int64:end_user = 1i64;
+    while (pat[end_user] != 0u8 && pat[end_user] != 47u8) unbounded { end_user = end_user + 1i64; }
+    int64:home = 0i64;
+    int64:area = 0i64;
+    if (end_user == 1i64) {
+        int64:v = raw c_getenv(home_key, env =>! int64->);
+        if (v != 0i64 && (#wild_ptr<uint8>(v))[0i64] != 0u8) { home = v; }
+        else {
+            area = raw c_malloc(4144i64, h, @err.code);
+            if (area == 0i64) { (<-fail_rc) = 1i32; pass 0i64; }
+            int64:res = 0i64;
+            uint32:user_id = (sys(102i64) ?| 0i64) =>! uint32;
+            discard(raw c_getpwuid_r(user_id, area, area + 48i64, 4096i64, @res, h, self =>! Thread->, pwpath));
+            if (res != 0i64) {
+                wild Entry->:pw = #wild_ptr<Entry>(res);
+                if (pw.home != 0i64 && (#wild_ptr<uint8>(pw.home))[0i64] != 0u8) { home = pw.home; }
+            }
+        }
+    } else {
+        int64:uname = raw c_strndup(@pat[1i64], (end_user - 1i64) =>! uint64, h, @err.code);
+        if (uname == 0i64) { (<-fail_rc) = 1i32; pass 0i64; }
+        area = raw c_malloc(4144i64, h, @err.code);
+        if (area == 0i64) { drop dispose(h, uname); (<-fail_rc) = 1i32; pass 0i64; }
+        int64:res = 0i64;
+        discard(raw c_getpwnam_r(uname, area, area + 48i64, 4096i64, @res, h, self =>! Thread->, pwpath));
+        drop dispose(h, uname);
+        if (res != 0i64) {
+            wild Entry->:pw = #wild_ptr<Entry>(res);
+            if (pw.home != 0i64 && (#wild_ptr<uint8>(pw.home))[0i64] != 0u8) { home = pw.home; }
+        }
+    }
+    if (home == 0i64) {
+        if (area != 0i64) { drop dispose(h, area); }
+        if ((flags & 16384i32) != 0i32) { (<-fail_rc) = 3i32; pass 0i64; }
+        int64:dup = raw c_strdup(pat, h, @err.code);
+        if (dup == 0i64) { (<-fail_rc) = 1i32; }
+        pass dup;
+    }
+    wild uint8->:hs = #wild_ptr<uint8>(home);
+    int64:hlen = raw c_strlen(hs);
+    int64:rlen = raw c_strlen(@pat[end_user]);
+    int64:out = raw c_malloc(hlen + rlen + 1i64, h, @err.code);
+    if (out != 0i64) {
+        wild uint8->:dst = #wild_ptr<uint8>(out);
+        discard(raw c_memcpy(dst, hs, hlen));
+        discard(raw c_memcpy(@dst[hlen], @pat[end_user], rlen + 1i64));
+    } else { (<-fail_rc) = 1i32; }
+    if (area != 0i64) { drop dispose(h, area); }
+    pass out;
+};
+
+func:begin = int32(Cursor->:s, wild uint8->:pat, int32:flags, Paths->:out,
+                   wild int64->:env, int64:home_key, int64:pwpath, Heap->:h, wild Thread->:self, Errors->:err) never fails {
     if ((flags & 32i32) == 0i32) {
         out.count = 0i64;
         out.items = 0i64;
-        out.capacity = 0i64;
+        out.capacity = 0i32;
         if ((flags & 8i32) == 0i32) { out.offset = 0i64; }
     }
     s.before = out.count;
-    s.pattern = raw c_strdup(pat, h, @err.code);
-    if (s.pattern == 0i64) { pass 1i32; }
-    while (pat[s.i] == 47u8) unbounded { s.i = s.i + 1i64; }
-    if (pat[s.i] == 0u8) {
-        if (s.i != 0i64 && !(raw push_path(out, raw c_strdup(pat, h, @err.code), h, err))) { pass 1i32; }
-    } else if (!(raw push_path(@s.cur, raw c_strndup(pat, s.i =>! uint64, h, @err.code), h, err))) { pass 1i32; }
+    int32:trc = 0i32;
+    s.pattern = raw expand_tilde(pat, flags, env, home_key, pwpath, h, self, err, @trc);
+    if (s.pattern == 0i64) { pass is (trc != 0i32) : trc : 1i32; }
+    wild uint8->:ep = #wild_ptr<uint8>(s.pattern);
+    bool:magic = raw has_magic(ep, flags);
+    int32:eff = flags;
+    if (magic) { eff = eff | 256i32; }
+    else {
+        eff = eff & (~256i32);
+        if ((flags & 2048i32) != 0i32) { eff = eff | 16i32; } // GLOB_NOMAGIC without wildcards
+    }
+    s.flags_eff = eff => int64;
+    out.flags = eff;
+    while (ep[s.i] == 47u8) unbounded { s.i = s.i + 1i64; }
+    if (ep[s.i] == 0u8) {
+        if (s.i != 0i64 && !(raw push_path(out, raw c_strdup(ep, h, @err.code), h, err))) { pass 1i32; }
+    } else if (!(raw push_path(@s.cur, raw c_strndup(ep, s.i =>! uint64, h, @err.code), h, err))) { pass 1i32; }
     pass 0i32;
 };
 
-func:expand = int32(Cursor->:s, int32:flags, Paths->:out, int64:dot, Heap->:h, Errors->:err) never fails {
-    wild uint8->:pat = #wild_ptr<uint8>(s.pattern);
-    while (s.cur.count != 0i64) unbounded {
-        if (s.j == 0i64) {
-            s.start = s.i;
-            while (pat[s.i] != 0u8 && pat[s.i] != 47u8) unbounded { s.i = s.i + 1i64; }
-            s.slash = is (pat[s.i] == 47u8) : 1i64 : 0i64;
-            if (s.slash != 0i64) {
-                pat[s.i] = 0u8;
-                s.i = s.i + 1i64;
-                while (pat[s.i] == 47u8) unbounded { s.i = s.i + 1i64; }
-            }
+func:build_cand = bool(Cursor->:s, wild uint8->:prefix, wild uint8->:name, Heap->:h, Errors->:err) never fails {
+    int64:n = raw c_strlen(prefix);
+    int64:m = raw c_strlen(name);
+    int64:p = raw c_malloc(n + m + 2i64, h, @err.code);
+    if (p == 0i64) { pass false; }
+    wild uint8->:path = #wild_ptr<uint8>(p);
+    discard(raw c_memcpy(path, prefix, n));
+    discard(raw c_memcpy((@path[n]) =>! wild uint8->, name, m + 1i64));
+    s.cand = p;
+    s.cand_len = n + m;
+    pass true;
+};
+
+func:commit_cand = int32(Cursor->:s, Paths->:out, Heap->:h, Errors->:err) never fails {
+    int64:p = s.cand;
+    s.cand = 0i64;
+    Paths->:target = is ((s.meta & 4i64) != 0i64) : out : @s.next;
+    if (!(raw push_path(target, p, h, err))) { pass 1i32; }
+    pass 0i32;
+};
+
+func:finish_stat = int32(Cursor->:s, int32:status, int32:flags, Paths->:out, Heap->:h, Errors->:err) never fails {
+    bool:need_dir = (s.meta & 1i64) != 0i64;
+    bool:is_dir = status == 0i32 && (s.st[3i64] & 61440i64) == 16384i64;
+    bool:final_only_dir = (s.meta & 4i64) != 0i64 && (flags & 8192i32) != 0i32;
+    if (is_dir) {
+        if (need_dir || (flags & 2i32) != 0i32) {
+            wild uint8->:path = #wild_ptr<uint8>(s.cand);
+            path[s.cand_len] = 47u8;
+            path[s.cand_len + 1i64] = 0u8;
         }
-        wild int64->:v = #wild_ptr<int64>(s.cur.items);
-        wild uint8->:component = #wild_ptr<uint8>(s.pattern + s.start);
-        while (s.j < s.cur.count) unbounded {
+        pass raw commit_cand(s, out, h, err);
+    }
+    if (need_dir || final_only_dir) {
+        drop dispose(h, s.cand);
+        s.cand = 0i64;
+        pass 0i32;
+    }
+    pass raw commit_cand(s, out, h, err);
+};
+
+func:expand = int32(Cursor->:s, int32:flags, Paths->:out, int64:reply, int64:dot, Heap->:h, Errors->:err) never fails {
+    wild uint8->:pat = #wild_ptr<uint8>(s.pattern);
+    bool:alt = (flags & 512i32) != 0i32;
+    while (true) unbounded {
+        if (s.phase == 0i64) {
+            if (s.cur.count == 0i64) { pass 0i32; }
+            if (s.j == 0i64) {
+                s.start = s.i;
+                while (pat[s.i] != 0u8 && pat[s.i] != 47u8) unbounded { s.i = s.i + 1i64; }
+                s.slash = is (pat[s.i] == 47u8) : 1i64 : 0i64;
+                if (s.slash != 0i64) {
+                    pat[s.i] = 0u8;
+                    s.i = s.i + 1i64;
+                    while (pat[s.i] == 47u8) unbounded { s.i = s.i + 1i64; }
+                }
+            }
+            if (s.j >= s.cur.count) {
+                discard(raw c_globfree(@s.cur, h));
+                s.cur = s.next;
+                s.next = raw empty_paths_val();
+                s.j = 0i64;
+                continue;
+            }
+            wild int64->:v = #wild_ptr<int64>(s.cur.items);
             int64:base = v[s.j];
             s.j = s.j + 1i64;
-            int32:rc = 0i32;
-            if (pat[s.i] == 0u8) { rc = raw expand_dir(base, component, s.slash != 0i64, flags, out, h, err); }
-            else { rc = raw expand_dir(base, component, true, flags, @s.next, h, err); }
-            if (rc == 2i32) {
-                wild uint8->:prefix = #wild_ptr<uint8>(base);
-                s.problem = is (prefix[0i64] == 0u8) : dot : base;
+            wild uint8->:prefix = #wild_ptr<uint8>(base);
+            wild uint8->:component = #wild_ptr<uint8>(s.pattern + s.start);
+            bool:dest_out = pat[s.i] == 0u8;
+            bool:need_dir = is (dest_out) : (s.slash != 0i64) : true;
+            bool:lit = raw component_is_literal(component, flags);
+            s.meta = (is (need_dir) : 1i64 : 0i64) | (is (lit) : 2i64 : 0i64) | (is (dest_out) : 4i64 : 0i64);
+            if (lit) {
+                if (!(raw build_cand(s, prefix, component, h, err))) { pass 1i32; }
+                s.phase = 4i64;
+                continue;
+            }
+            s.open_arg = is (prefix[0i64] == 0u8) : dot : base;
+            if (alt) {
+                s.problem = s.open_arg;
+                s.phase = 1i64;
+                pass -2i32; // gl_opendir(s.problem)
+            }
+            int64:d = raw c_opendir(#wild_ptr<uint8>(s.open_arg), h, err);
+            if (d == 0i64) {
+                if (err.code == 12i32) { pass 1i32; }
+                s.problem = s.open_arg;
                 s.code = err.code => int64;
                 pass -1i32;
             }
-            if (rc != 0i32) { pass rc; }
+            s.dir = d;
+            s.phase = 2i64;
+            continue;
         }
-        discard(raw c_globfree(@s.cur, h));
-        s.cur = s.next;
-        s.next = Paths{count: 0i64, items: 0i64, offset: 0i64, capacity: 0i64};
-        s.j = 0i64;
+        if (s.phase == 1i64) {
+            if (reply == 0i64) {
+                if (err.code == 12i32) { pass 1i32; }
+                s.problem = s.open_arg;
+                s.code = err.code => int64;
+                s.phase = 0i64;
+                pass -1i32;
+            }
+            s.dir = reply;
+            s.phase = 2i64;
+            continue;
+        }
+        if (s.phase == 2i64) {
+            err.code = 0i32;
+            if (alt) {
+                s.problem = s.dir;
+                s.phase = 3i64;
+                pass -3i32; // gl_readdir(s.dir)
+            }
+            reply = raw c_readdir(s.dir, err);
+            s.phase = 3i64;
+            continue;
+        }
+        if (s.phase == 3i64) {
+            if (reply == 0i64) {
+                s.read_err = err.code => int64;
+                int64:d = s.dir;
+                s.dir = 0i64;
+                if (alt) {
+                    s.problem = d;
+                    s.phase = 6i64;
+                    pass -4i32; // gl_closedir(d)
+                }
+                discard(raw c_closedir(d, h, err));
+                s.phase = 0i64;
+                if (s.read_err != 0i64) {
+                    s.problem = s.open_arg;
+                    s.code = s.read_err;
+                    pass -1i32;
+                }
+                continue;
+            }
+            wild uint8->:name = #wild_ptr<uint8>(reply + 19i64);
+            wild uint8->:component = #wild_ptr<uint8>(s.pattern + s.start);
+            int32:how = (is ((flags & 64i32) != 0i32) : 2i32 : 0i32) | (is ((flags & 128i32) != 0i32) : 0i32 : 4i32);
+            if ((raw c_fnmatch(component, name, how)) != 0i32) {
+                s.phase = 2i64;
+                continue;
+            }
+            wild int64->:v = #wild_ptr<int64>(s.cur.items);
+            wild uint8->:prefix = #wild_ptr<uint8>(v[s.j - 1i64]);
+            if (!(raw build_cand(s, prefix, name, h, err))) {
+                if (alt) {
+                    s.problem = s.dir;
+                    s.dir = 0i64;
+                    s.read_err = 1i64;
+                    s.meta = s.meta | 8i64;
+                    s.phase = 6i64;
+                    pass -4i32;
+                }
+                discard(raw c_closedir(s.dir, h, err));
+                s.dir = 0i64;
+                pass 1i32;
+            }
+            s.phase = 4i64;
+            continue;
+        }
+        if (s.phase == 4i64) {
+            bool:need_dir = (s.meta & 1i64) != 0i64;
+            bool:lit = (s.meta & 2i64) != 0i64;
+            bool:want_stat = need_dir || (flags & 2i32) != 0i32 || ((s.meta & 4i64) != 0i64 && (flags & 8192i32) != 0i32);
+            if (lit && !need_dir) {
+                if (alt) {
+                    s.problem = s.cand;
+                    s.phase = 5i64;
+                    pass -5i32; // gl_lstat(s.cand, &s.st)
+                }
+                Result<int64>:ex = sys(262i64, -100i64, s.cand, @s.st[0i64], 256i64);
+                reply = is (ex.is_error) : -1i64 : 0i64;
+                s.phase = 5i64;
+                continue;
+            }
+            if (!want_stat) {
+                int32:prc = raw commit_cand(s, out, h, err);
+                if (prc != 0i32) {
+                    if (s.dir != 0i64 && alt) {
+                        s.problem = s.dir;
+                        s.dir = 0i64;
+                        s.read_err = prc => int64;
+                        s.meta = s.meta | 8i64;
+                        s.phase = 6i64;
+                        pass -4i32;
+                    }
+                    if (s.dir != 0i64) { discard(raw c_closedir(s.dir, h, err)); s.dir = 0i64; }
+                    pass prc;
+                }
+                s.phase = is (lit) : 0i64 : 2i64;
+                continue;
+            }
+            if (alt) {
+                s.problem = s.cand;
+                s.phase = 7i64;
+                pass -6i32; // gl_stat(s.cand, &s.st)
+            }
+            Result<int64>:sr = sys(262i64, -100i64, s.cand, @s.st[0i64], 0i64);
+            reply = is (sr.is_error) : -1i64 : 0i64;
+            s.phase = 7i64;
+            continue;
+        }
+        if (s.phase == 5i64) {
+            if (reply != 0i64) {
+                drop dispose(h, s.cand);
+                s.cand = 0i64;
+                s.phase = 0i64;
+                continue;
+            }
+            bool:want_stat = (flags & 2i32) != 0i32 || ((s.meta & 4i64) != 0i64 && (flags & 8192i32) != 0i32);
+            if (!want_stat) {
+                int32:prc = raw commit_cand(s, out, h, err);
+                if (prc != 0i32) { pass prc; }
+                s.phase = 0i64;
+                continue;
+            }
+            if (alt) {
+                s.problem = s.cand;
+                s.phase = 7i64;
+                pass -6i32;
+            }
+            Result<int64>:sr = sys(262i64, -100i64, s.cand, @s.st[0i64], 0i64);
+            reply = is (sr.is_error) : -1i64 : 0i64;
+            s.phase = 7i64;
+            continue;
+        }
+        if (s.phase == 6i64) {
+            if ((s.meta & 8i64) != 0i64) { pass s.read_err =>! int32; }
+            s.phase = 0i64;
+            if (s.read_err != 0i64) {
+                s.problem = s.open_arg;
+                s.code = s.read_err;
+                pass -1i32;
+            }
+            continue;
+        }
+        if (s.phase == 7i64) {
+            bool:lit = (s.meta & 2i64) != 0i64;
+            int32:frc = raw finish_stat(s, reply =>! int32, flags, out, h, err);
+            if (frc != 0i32) {
+                if (s.dir != 0i64 && alt) {
+                    s.problem = s.dir;
+                    s.dir = 0i64;
+                    s.read_err = frc => int64;
+                    s.meta = s.meta | 8i64;
+                    s.phase = 6i64;
+                    pass -4i32;
+                }
+                if (s.dir != 0i64) { discard(raw c_closedir(s.dir, h, err)); s.dir = 0i64; }
+                pass frc;
+            }
+            s.phase = is (lit) : 0i64 : 2i64;
+            continue;
+        }
     }
     pass 0i32;
 };
 
-pub func:c_glob_step = int32(Cursor->:s, wild uint8->:pat, int32:flags, Paths->:out, int32:stop,
-                             int64:dot, Heap->:h, Errors->:err) never fails {
+pub func:c_glob_step = int32(Cursor->:s, wild uint8->:pat, int32:flags, Paths->:out, int64:reply,
+                             int64:dot, wild int64->:env, int64:home_key, int64:pwpath,
+                             Heap->:h, wild Thread->:self, Errors->:err) never fails {
     int32:rc = 0i32;
-    if (s.pattern == 0i64) { rc = raw begin(s, pat, flags, out, h, err); }
-    else if (stop != 0i32 || (flags & 1i32) != 0i32) { rc = 2i32; }
-    if (rc == 0i32) { rc = raw expand(s, flags, out, dot, h, err); }
-    if (rc == -1i32) { pass rc; }
+    if (s.pattern == 0i64) {
+        rc = raw begin(s, pat, flags, out, env, home_key, pwpath, h, self, err);
+    } else if (s.phase == 0i64 && (reply != 0i64 || (flags & 1i32) != 0i32)) {
+        rc = 2i32;
+    }
+    if (rc == 0i32) { rc = raw expand(s, flags, out, reply, dot, h, err); }
+    if (rc < 0i32) { pass rc; }
+    if (s.cand != 0i64) { drop dispose(h, s.cand); s.cand = 0i64; }
     discard(raw c_globfree(@s.cur, h));
     discard(raw c_globfree(@s.next, h));
-    if (s.pattern != 0i64) { drop dispose(h, s.pattern); }
-    if (rc != 0i32) { pass rc; }
-    int64:old_count = s.before;
-    if (out.count == old_count) {
-        if ((flags & 16i32) == 0i32) { pass 3i32; }
-        if (!(raw push_path(out, raw c_strdup(pat, h, @err.code), h, err))) { pass 1i32; }
+    int64:pat_copy = s.pattern;
+    s.pattern = 0i64;
+    if (rc != 0i32) {
+        if (pat_copy != 0i64) { drop dispose(h, pat_copy); }
+        pass rc;
     }
+    int64:old_count = s.before;
+    int32:eff = s.flags_eff =>! int32;
+    if (out.count == old_count) {
+        if ((eff & 16i32) == 0i32) {
+            if (pat_copy != 0i64) { drop dispose(h, pat_copy); }
+            pass 3i32;
+        }
+        int64:fallback = raw c_strdup(pat, h, @err.code);
+        if (pat_copy != 0i64) { drop dispose(h, pat_copy); }
+        if (!(raw push_path(out, fallback, h, err))) { pass 1i32; }
+    } else if (pat_copy != 0i64) { drop dispose(h, pat_copy); }
     if ((flags & 4i32) == 0i32) {
         wild int64->:v = #wild_ptr<int64>(out.items);
         int64:base = out.offset + old_count;

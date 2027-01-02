@@ -7,6 +7,10 @@ int strncasecmp(const char *, const char *, size_t);
 #if __NPK_DEFAULT || __NPK_HAS_XOPEN
 int ffs(int);
 #endif
+#if __NPK_GNU
+int ffsl(long);
+int ffsll(long long);
+#endif
 #if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_XOPEN(700)
 #include <bits/locale.h>
 int strcasecmp_l(const char *, const char *, locale_t);

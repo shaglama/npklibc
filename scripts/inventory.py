@@ -77,18 +77,20 @@ def verify(data, check_doc=True):
 
     for hname, hmeta in headers.items():
         st = hmeta["status"]
-        if st not in ("verified", "partial", "open"):
+        if st not in ("verified", "partial", "open", "unsupported"):
             sys.exit(f"inventory error: header {hname} has invalid status {st!r}")
         if hmeta["owner"] not in ("npklibc", "shared-compiler"):
             sys.exit(f"inventory error: header {hname} has invalid owner {hmeta['owner']!r}")
         on_disk = (ROOT / "include" / hname).is_file()
-        if st == "open" and on_disk:
-            sys.exit(f"inventory error: header {hname} is marked open but exists on disk")
-        if st != "open" and not on_disk:
+        if st in ("open", "unsupported") and on_disk:
+            sys.exit(f"inventory error: header {hname} is marked {st} but exists on disk")
+        if st in ("verified", "partial") and not on_disk:
             sys.exit(f"inventory error: header {hname} is marked {st} but is missing from include/")
-        if st == "verified":
+        if st in ("verified", "unsupported"):
             if hmeta["open_row"] is not None:
-                sys.exit(f"inventory error: verified header {hname} should not have open_row {hmeta['open_row']!r}")
+                sys.exit(f"inventory error: {st} header {hname} should not have open_row {hmeta['open_row']!r}")
+            if st == "unsupported" and (not hmeta.get("option_group") or not hmeta.get("rationale")):
+                sys.exit(f"inventory error: unsupported header {hname} requires option_group and rationale")
         else:
             row = hmeta["open_row"]
             if row not in work or work[row] not in ("open", "active"):
@@ -117,8 +119,8 @@ def verify(data, check_doc=True):
             tpath = d.get("test")
             if not tpath or not (ROOT / tpath).is_file():
                 sys.exit(f"inventory error: tested declaration {hdr}:{name} has missing test file {tpath!r}")
-            if headers[hdr]["status"] == "open":
-                sys.exit(f"inventory error: tested declaration {hdr}:{name} belongs to open header {hdr}")
+            if headers[hdr]["status"] in ("open", "unsupported"):
+                sys.exit(f"inventory error: tested declaration {hdr}:{name} belongs to {headers[hdr]['status']} header {hdr}")
             if kind in ("function", "object") or name == "setjmp":
                 tested_exports.add(name)
             guard = d.get("guard")
@@ -130,6 +132,11 @@ def verify(data, check_doc=True):
                         sys.exit(f"inventory error: unknown hidden_in profile {hp!r} on {hdr}:{name}")
                     if eval_guard(guard, hp):
                         sys.exit(f"inventory error: guard {guard!r} exposes {hdr}:{name} in hidden_in profile {hp}")
+        elif st == "unsupported":
+            if d.get("open_row") is not None:
+                sys.exit(f"inventory error: unsupported declaration {hdr}:{name} should not set open_row")
+            if not d.get("option_group") or not d.get("rationale"):
+                sys.exit(f"inventory error: unsupported declaration {hdr}:{name} requires option_group and rationale")
         elif st == "open":
             row = d.get("open_row")
             if row not in work or work[row] not in ("open", "active"):
@@ -155,10 +162,12 @@ def verify(data, check_doc=True):
 
     return {
         "headers": len(headers),
-        "headers_present": sum(1 for h in headers.values() if h["status"] != "open"),
+        "headers_present": sum(1 for h in headers.values() if h["status"] in ("verified", "partial")),
+        "headers_unsupported": sum(1 for h in headers.values() if h["status"] == "unsupported"),
         "headers_open": sum(1 for h in headers.values() if h["status"] == "open"),
         "decls": len(decls),
         "tested": sum(1 for d in decls if d["status"] == "tested"),
+        "unsupported": sum(1 for d in decls if d["status"] == "unsupported"),
         "open": sum(1 for d in decls if d["status"] == "open"),
         "exports": len(exports),
         "private": len(private),
@@ -171,7 +180,7 @@ def render_markdown(data):
     decls = data["declarations"]
     private = data["private_exports"]
 
-    by_hdr = defaultdict(lambda: {"tested": 0, "open": 0})
+    by_hdr = defaultdict(lambda: {"tested": 0, "open": 0, "unsupported": 0})
     by_open_row = defaultdict(list)
     by_std = Counter()
     for hname, hmeta in headers.items():
@@ -182,9 +191,11 @@ def render_markdown(data):
             by_open_row[d["open_row"]].append(d)
 
     total_h = len(headers)
-    present_h = sum(1 for h in headers.values() if h["status"] != "open")
-    open_h = total_h - present_h
+    present_h = sum(1 for h in headers.values() if h["status"] in ("verified", "partial"))
+    unsup_h = sum(1 for h in headers.values() if h["status"] == "unsupported")
+    open_h = sum(1 for h in headers.values() if h["status"] == "open")
     tested_d = sum(1 for d in decls if d["status"] == "tested")
+    unsup_d = sum(1 for d in decls if d["status"] == "unsupported")
     open_d = sum(1 for d in decls if d["status"] == "open")
     guarded_d = sum(1 for d in decls if d.get("hidden_in"))
 
@@ -193,14 +204,16 @@ def render_markdown(data):
         "",
         "Generated from [inventory.json](inventory.json) by `scripts/inventory.py`. "
         "Every required header, macro, type, tag, enum constant, function and object "
-        "has either a verified test entry or an open row pointing to an active Stage 8 package.",
+        "has either a verified test entry, an explicit unsupported optional-group record, "
+        "or an open row pointing to an active Stage 8 package. See also the "
+        "[POSIX option-group, alias and consumer support matrix](../docs/posix-matrix.md).",
         "",
         "## Summary",
         "",
         "| Metric | Count |",
         "| --- | ---: |",
-        f"| Inventoried headers (present / open) | {total_h} ({present_h} / {open_h}) |",
-        f"| Inventoried declarations (tested / open) | {len(decls)} ({tested_d} / {open_d}) |",
+        f"| Inventoried headers (present / unsupported / open) | {total_h} ({present_h} / {unsup_h} / {open_h}) |",
+        f"| Inventoried declarations (tested / unsupported / open) | {len(decls)} ({tested_d} / {unsup_d} / {open_d}) |",
         f"| Feature-guarded declarations with isolation checks | {guarded_d} |",
         f"| Exported ABI symbols accounted for (public / private+startup) | {len(load_public_exports())} ({len(load_public_exports()) - len(private)} / {len(private)}) |",
         f"| Open items assigned to package 802 (C17 gaps) | {len(by_open_row['802'])} |",
@@ -240,16 +253,34 @@ def render_markdown(data):
         "",
         "## Header inventory",
         "",
-        "| Header | Standard | Owner | Status | Tested decls | Open decls | Open row | Notes |",
-        "| --- | --- | --- | --- | ---: | ---: | --- | --- |",
+        "| Header | Standard | Owner | Status | Tested decls | Unsupported | Open decls | Open row | Notes |",
+        "| --- | --- | --- | --- | ---: | ---: | ---: | --- | --- |",
     ]
     for hname, hmeta in sorted(headers.items()):
         counts = by_hdr[hname]
         orow = hmeta["open_row"] or "-"
         lines.append(
             f"| `{hname}` | {hmeta['standard']} | {hmeta['owner']} | {hmeta['status']} | "
-            f"{counts['tested']} | {counts['open']} | {orow} | {hmeta['notes']} |"
+            f"{counts['tested']} | {counts['unsupported']} | {counts['open']} | {orow} | {hmeta['notes']} |"
         )
+
+    lines += [
+        "",
+        "## Unsupported optional POSIX option groups",
+        "",
+        "| Item | Kind | Option group | Profile | Rationale |",
+        "| --- | --- | --- | --- | --- |",
+    ]
+    for hname, hmeta in sorted(headers.items()):
+        if hmeta["status"] == "unsupported":
+            lines.append(
+                f"| `{hname}` | header | {hmeta['option_group']} | `{hmeta['standard']}` | {hmeta['rationale']} |"
+            )
+    for d in sorted(decls, key=lambda x: (x["header"], x["name"])):
+        if d["status"] == "unsupported":
+            lines.append(
+                f"| `{d['header']}:{d['name']}` | {d['kind']} | {d['option_group']} | `{d['profile']}` | {d['rationale']} |"
+            )
 
     for pkg, title in (
         ("802", "Open C17 items (package 802)"),
@@ -279,9 +310,9 @@ def main():
     stats = verify(data, check_doc=not write_doc)
     print(
         f"Inventory verified: {stats['headers']} headers ({stats['headers_present']} present, "
-        f"{stats['headers_open']} open), {stats['decls']} declarations "
-        f"({stats['tested']} tested, {stats['open']} open), "
-        f"{stats['exports']} exports accounted for"
+        f"{stats['headers_unsupported']} unsupported, {stats['headers_open']} open), "
+        f"{stats['decls']} declarations ({stats['tested']} tested, {stats['unsupported']} unsupported, "
+        f"{stats['open']} open), {stats['exports']} exports accounted for"
     )
 
 

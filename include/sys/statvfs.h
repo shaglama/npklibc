@@ -1,5 +1,6 @@
 #ifndef NPKLIBC_SYS_STATVFS_H
 #define NPKLIBC_SYS_STATVFS_H
+#include <bits/features.h>
 #include <sys/types.h>
 struct statvfs {
     unsigned long f_bsize;
@@ -29,4 +30,22 @@ struct statvfs {
 #define ST_RELATIME 4096
 int statvfs(const char *restrict, struct statvfs *restrict);
 int fstatvfs(int, struct statvfs *);
+#if __NPK_LFS64
+struct statvfs64 {
+    unsigned long f_bsize;
+    unsigned long f_frsize;
+    fsblkcnt_t f_blocks;
+    fsblkcnt_t f_bfree;
+    fsblkcnt_t f_bavail;
+    fsfilcnt_t f_files;
+    fsfilcnt_t f_ffree;
+    fsfilcnt_t f_favail;
+    unsigned long f_fsid;
+    unsigned long f_flag;
+    unsigned long f_namemax;
+    int __f_spare[6];
+};
+int statvfs64(const char *restrict, struct statvfs64 *restrict);
+int fstatvfs64(int, struct statvfs64 *);
+#endif
 #endif
