@@ -27,8 +27,10 @@ pub func:c_pop = int64(Handlers->:list) never fails {
 func:send_abort = NIL() never fails {
     int64:mask = 32i64; // SIGABRT = 6
     discard(sys(14i64, 1i64, @mask, 0i64, 8i64) ?| 0i64);
+    // Like raise, so a handler runs on this thread before the call returns.
     int64:process_id = sys(39i64) ?| 0i64;
-    if (process_id > 0i64) { discard(sys(62i64, process_id, 6i64) ?| 0i64); }
+    int64:thread_id = sys(186i64) ?| 0i64;
+    if (process_id > 0i64 && thread_id > 0i64) { discard(sys(234i64, process_id, thread_id, 6i64) ?| 0i64); }
     pass NIL;
 };
 

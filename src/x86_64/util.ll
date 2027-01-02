@@ -24,9 +24,9 @@ define { i64, i64 } @ldiv(i64 %n, i64 %d) "split-stack" {
 ; two indirect calls use the foreign comparator's calling convention.
 define void @qsort_r(ptr %base, i64 %n, i64 %width, ptr %compare, ptr %arg) "split-stack" {
 entry:
-  %state = alloca [7 x i64]
+  %state = alloca [203 x i64]
   %right = getelementptr i64, ptr %state, i64 1
-  %phase = getelementptr i64, ptr %state, i64 6
+  %phase = getelementptr i64, ptr %state, i64 2
   store i64 0, ptr %phase
   br label %step
 step:

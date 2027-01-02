@@ -128,7 +128,7 @@ pub func:c_fputws = int32(wild int32->:s, wild Stream->:f, int64:encoding, Heap-
     if (!(raw orient(f,encoding,err))) { pass -1i32; }
     if (!(raw begin_io(f,2i64,err))) { pass -1i32; }
     if (f.kind == 3i64) {
-        int64:count = raw c_wcslen(s);
+        int64:count = raw wide_length(s);
         if ((raw store_units(f,s =>! wild uint8->,count,h,err)) != count) { pass -1i32; }
         pass 0i32;
     }

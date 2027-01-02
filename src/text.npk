@@ -8,7 +8,7 @@ pub func:c_strndup = int64(wild uint8->:s, uint64:n, Heap->:h, int32->:err) neve
     int64:p = raw c_malloc(len + 1i64, h, err);
     if (p != 0i64) {
         wild uint8->:out = #wild_ptr<uint8>(p);
-        for (int64:i in 0i64...len) { out[i] = s[i]; }
+        discard(raw c_memcpy(out, s, len));
         out[len] = 0u8;
     }
     pass p;
@@ -20,12 +20,9 @@ pub func:c_strdup = int64(wild uint8->:s, Heap->:h, int32->:err) never fails {
 
 pub func:c_strncat = wild uint8->(wild uint8->:dst, wild uint8->:src, uint64:n) never fails {
     int64:at = raw c_strlen(dst);
-    int64:i = 0i64;
-    while ((i =>! uint64) < n && src[i] != 0u8) unbounded {
-        dst[at + i] = src[i];
-        i = i + 1i64;
-    }
-    dst[at + i] = 0u8;
+    int64:len = raw c_strnlen(src, n);
+    discard(raw c_memcpy(@dst[at], src, len));
+    dst[at + len] = 0u8;
     pass dst;
 };
 
@@ -34,20 +31,30 @@ pub func:c_strcat = wild uint8->(wild uint8->:dst, wild uint8->:src) never fails
 };
 
 func:span = int64(wild uint8->:s, wild uint8->:group, bool:accept) never fails {
-    uint64[4]:bits = [0u64, 0u64, 0u64, 0u64];
+    if (!accept) {
+        if (group[0i64] == 0u8) { pass raw c_strlen(s); }
+        if (group[1i64] == 0u8) {
+            int64:c = group[0i64] => int64;
+            int64:found = 0i64;
+            while (s[found] != 0u8 && (s[found] => int64) != c) unbounded { found = found + 1i64; }
+            pass found;
+        }
+    }
+    // One byte per character. The terminator always ends the scan.
+    uint64[32]:words = [0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64,
+                        0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64, 0u64];
+    wild uint8->:table = (@words[0i64]) =>! wild uint8->;
     int64:j = 0i64;
     while (group[j] != 0u8) unbounded {
-        int64:c = group[j] => int64;
-        bits[c / 64i64] = bits[c / 64i64] | (1u64 << ((c & 63i64) =>! uint64));
+        table[group[j] => int64] = 1u8;
         j = j + 1i64;
     }
+    uint8:going = is (accept) : 1u8 : 0u8;
+    if (!accept) { table[0i64] = 1u8; }
     int64:i = 0i64;
-    while (s[i] != 0u8) unbounded {
-        int64:c = s[i] => int64;
-        uint64:bit = 1u64 << ((c & 63i64) =>! uint64);
-        if (((bits[c / 64i64] & bit) != 0u64) != accept) { break; }
-        i = i + 1i64;
-    }
+    while (table[s[i] => int64] == going) unbounded { i = i + 1i64; }
     pass i;
 };
 

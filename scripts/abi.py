@@ -133,8 +133,8 @@ SIGNATURES = {
         "ispunct isspace isupper isxdigit tolower toupper".split(), "i32 i32"),
     "wstrings": {
         "wmemcpy": "ptr ptr ptr i64", "wmempcpy": "ptr ptr ptr i64", "wmemmove": "ptr ptr ptr i64",
-        "wmemset": "ptr ptr i32 i64", "wmemchr": "ptr ptr i32 i64", "wmemcmp": "i32 ptr ptr i64",
-        "wcsnlen": "i64 ptr i64", "wcslen": "i64 ptr", "wcsdup": "addr ptr:heap errno",
+        "wmemset": "ptr ptr i32 i64", "wmemchr": "addr addr i32 i64", "wmemcmp": "i32 ptr ptr i64",
+        "wcsnlen": "i64 addr i64", "wcslen": "i64 addr", "wcsdup": "addr ptr:heap errno",
         "wcpcpy": "ptr ptr ptr", "wcscpy": "ptr ptr ptr", "wcpncpy": "ptr ptr ptr i64",
         "wcsncpy": "ptr ptr ptr i64", "wcsncat": "ptr ptr ptr i64", "wcscat": "ptr ptr ptr",
         "wcsncmp": "i32 ptr ptr i64", "wcscmp": "i32 ptr ptr", "wcscoll": "i32 ptr ptr",
@@ -1352,18 +1352,18 @@ def emit(unit, ir):
         values = sysconf_values()
         print(f"@sysconf_values = internal constant [{len(values)} x i64] [" +
               ", ".join(f"i64 {v}" for v in values) + "]")
-        for struct in ("Owned", "Environment"):
-            if f'%"npk.env.{struct}" = type {{ i64, i64 }}' not in ir:
+        for struct, shape in {"Owned": "i64, i64", "Environment": "i64, i64, i64"}.items():
+            if f'%"npk.env.{struct}" = type {{ {shape} }}' not in ir:
                 sys.exit(f"unexpected environment layout for {struct}")
-        print("@envstate = internal global { i64, i64 } zeroinitializer")
-        for struct, shape in {"Heap": "{ [32 x i64], i64, i64, i32, i32, i64 }",
+        print("@envstate = internal global { i64, i64, i64 } zeroinitializer")
+        for struct, shape in {"Heap": "{ [32 x i64], i64, i64, i32, i32, i64, [4 x i64], i64 }",
                               "Block": "{ i64, i64, i64, i64 }",
                               "Links": "{ i64, i64 }"}.items():
             if f'%"npk.heap.{struct}" = type {shape}' not in ir:
                 sys.exit(f"unexpected heap layout for {struct}")
-        print("@heap = internal global { [32 x i64], i64, i64, i32, i32, i64 } "
+        print("@heap = internal global { [32 x i64], i64, i64, i32, i32, i64, [4 x i64], i64 } "
               "{ [32 x i64] zeroinitializer, i64 0, i64 0, i32 0, i32 0, "
-              "i64 ptrtoint (ptr getelementptr (i32, ptr @__npk_shared, i64 3) to i64) }")
+              "i64 ptrtoint (ptr getelementptr (i32, ptr @__npk_shared, i64 3) to i64), [4 x i64] zeroinitializer, i64 0 }")
     if unit == "util":
         modules = ["util", "order", "stdbit", "prng"]
         for struct, shape in {"Rand48": "i64, i64, i64, [3 x i16]",

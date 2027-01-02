@@ -1365,8 +1365,7 @@ loop:
   %pa = phi ptr [ %a, %entry ], [ %pa64, %vec64_next ], [ %pa16, %vec_next ], [ %pa1, %byte_next ]
   %pb = phi ptr [ %b, %entry ], [ %pb64, %vec64_next ], [ %pb16, %vec_next ], [ %pb1, %byte_next ]
   %rem = phi i64 [ %n, %entry ], [ %rem64, %vec64_next ], [ %rem16, %vec_next ], [ %rem1, %byte_next ]
-  %ge16 = icmp uge i64 %rem, 16
-  br i1 %ge16, label %chk_page, label %byte_step
+  br label %chk_page
 
 chk_page:
   %ia = ptrtoint ptr %pa to i64
@@ -1438,13 +1437,18 @@ vec_next:
   %pa16 = getelementptr i8, ptr %pa, i64 16
   %pb16 = getelementptr i8, ptr %pb, i64 16
   %rem16 = sub i64 %rem, 16
-  %done16 = icmp eq i64 %rem16, 0
+  %done16 = icmp ule i64 %rem, 16
   br i1 %done16, label %equal, label %loop
 
+; The block never crosses a page. Bytes past the limit do not count.
 vec_stop:
   %bad = xor i32 %m, 65535
   %tz = call i32 @llvm.cttz.i32(i32 %bad, i1 true)
   %idx = zext i32 %tz to i64
+  %past = icmp uge i64 %idx, %rem
+  br i1 %past, label %equal, label %vec_diff
+
+vec_diff:
   %qa = getelementptr i8, ptr %pa, i64 %idx
   %qb = getelementptr i8, ptr %pb, i64 %idx
   %ca = load i8, ptr %qa, align 1
@@ -1487,8 +1491,7 @@ loop:
   %pa = phi ptr [ %a, %entry ], [ %pa128, %vec128_next ], [ %pa32, %vec_next ], [ %pa1, %byte_next ]
   %pb = phi ptr [ %b, %entry ], [ %pb128, %vec128_next ], [ %pb32, %vec_next ], [ %pb1, %byte_next ]
   %rem = phi i64 [ %n, %entry ], [ %rem128, %vec128_next ], [ %rem32, %vec_next ], [ %rem1, %byte_next ]
-  %ge32 = icmp uge i64 %rem, 32
-  br i1 %ge32, label %chk_page, label %byte_step
+  br label %chk_page
 
 chk_page:
   %ia = ptrtoint ptr %pa to i64
@@ -1560,13 +1563,18 @@ vec_next:
   %pa32 = getelementptr i8, ptr %pa, i64 32
   %pb32 = getelementptr i8, ptr %pb, i64 32
   %rem32 = sub i64 %rem, 32
-  %done32 = icmp eq i64 %rem32, 0
+  %done32 = icmp ule i64 %rem, 32
   br i1 %done32, label %equal, label %loop
 
+; The block never crosses a page. Bytes past the limit do not count.
 vec_stop:
   %bad = xor i32 %m, -1
   %tz = call i32 @llvm.cttz.i32(i32 %bad, i1 true)
   %idx = zext i32 %tz to i64
+  %past = icmp uge i64 %idx, %rem
+  br i1 %past, label %equal, label %vec_diff
+
+vec_diff:
   %qa = getelementptr i8, ptr %pa, i64 %idx
   %qb = getelementptr i8, ptr %pb, i64 %idx
   %ca = load i8, ptr %qa, align 1

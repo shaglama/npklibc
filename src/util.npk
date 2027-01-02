@@ -3,8 +3,9 @@ use "./order.npk".*;
 use "./stdbit.npk".*;
 use "./prng.npk".*;
 
-pub func:c_abs = int32(int32:n) never fails { pass is (n < 0i32) : 0i32 - n : n; };
-pub func:c_labs = int64(int64:n) never fails { pass is (n < 0i64) : 0i64 - n : n; };
+// The magnitude of the most negative value wraps, as on other x86-64 libraries.
+pub func:c_abs = int32(int32:n) never fails { pass is (n < 0i32) : 0i32 -% n : n; };
+pub func:c_labs = int64(int64:n) never fails { pass is (n < 0i64) : 0i64 -% n : n; };
 
 // div_t is two 32-bit words in rax. The wide forms use rax and rdx.
 pub func:c_div = uint64(int32:n, int32:d) never fails {
