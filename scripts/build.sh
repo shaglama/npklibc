@@ -5,9 +5,12 @@ cd "$(dirname "$0")/.."
 source scripts/common.sh
 level=${1:--O2}
 case "$level" in -O0|-O2) ;; *) die "usage: scripts/build.sh [-O0|-O2]" ;; esac
-scripts/toolchain.sh
 out=build/${level#-}
 mkdir -p "$out/pic"
+# A failed build must not leave the previous artifacts behind as if they were current.
+products=(crt1.o libc.a rcrt1.o libc-pie.a dcrt1.o ld-npk.so.1 libnpkc.so.1)
+rm -f "${products[@]/#/$out/}" "$out/build-level"
+scripts/toolchain.sh
 compile_unit() {
     local unit=$1 stem="$out/$1" source_dir=$2
     .tools/npk/npkc "$source_dir/$unit.npk" --extra-picky=no-wildx -o "$stem.ll"
@@ -67,14 +70,32 @@ done
 if [[ ${BUILD_VA_PROBE:-0} == 1 ]]; then queue+=("va_probe tests"); fi
 jobs=${BUILD_JOBS:-$(nproc)}
 [[ $jobs =~ ^[1-9][0-9]*$ ]] || die "BUILD_JOBS must be a positive integer"
+pids=()
 running=0
+stop=0
+# Units still running would write into the next build, so wait for them before leaving.
+# Bash can hang in a plain wait after a signal ends wait -n. Waiting for each PID is safe.
+trap 'stop=1' INT TERM
+reap() {
+    if wait -n && ((stop == 0)); then
+        running=$((running - 1))
+        return
+    fi
+    local pid
+    for pid in "${pids[@]}"; do wait "$pid" 2>/dev/null || true; done
+    ((stop == 0)) || exit 130
+    die "a unit failed to compile"
+}
 for item in "${queue[@]}"; do
-    if ((running == jobs)); then wait -n || die "a unit failed to compile"; running=$((running - 1)); fi
+    ((running < jobs)) || reap
     # A function called in a || list would ignore set -e, so each job is a plain subshell.
     (compile_unit ${item}) &
+    pids+=($!)
     running=$((running + 1))
 done
-while ((running > 0)); do wait -n || die "a unit failed to compile"; running=$((running - 1)); done
+while ((running > 0)); do reap; done
+trap - INT TERM
+((stop == 0)) || exit 130
 pic=("$out/pic/relocate.o")
 objects=()
 for unit in "${units[@]}"; do
@@ -88,7 +109,6 @@ done
 "${ASM:-nasm}" -f elf64 -DSHARED src/x86_64/crt1.asm -o "$out/dcrt1.o"
 "${ASM:-nasm}" -f elf64 src/x86_64/loader.asm -o "$out/loader_entry.o"
 floor=("$out/floor.o" "$out/fenv.o" "$out/thread_entry.o")
-rm -f "$out/libc.a" "$out/libc-pie.a"
 "${AR:-ar}" rcsD "$out/libc.a" "${objects[@]}" "${floor[@]}"
 "${AR:-ar}" rcsD "$out/libc-pie.a" "${pic[@]}" "${floor[@]}"
 shared=(-shared -Bsymbolic -z text -z now -z relro)
@@ -96,4 +116,5 @@ ld.lld "${shared[@]}" -z defs -e _start -soname ld-npk.so.1 -o "$out/ld-npk.so.1
     "$out/loader_entry.o" "$out/pic/loader.o"
 ld.lld "${shared[@]}" --hash-style=both -soname libnpkc.so.1 -o "$out/libnpkc.so.1" \
     "${pic[@]:1}" "${floor[@]}"
+echo "$level" > "$out/build-level"
 echo "Built $out/{crt1.o,libc.a,rcrt1.o,libc-pie.a,dcrt1.o,ld-npk.so.1,libnpkc.so.1}"
