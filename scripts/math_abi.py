@@ -21,12 +21,36 @@ normal:""")
     if width == 4:
         print("  %wide = zext i32 %b to i64")
         arg = "%wide"
-    print(f"  %val = call i64 @__npk_whole(i64 {arg}, i64 {width}, i32 {op})")
+    mode = "0"
+    if op == 6:
+        print("  %mode = call i32 @fegetround()")
+        mode = "%mode"
+    print(f"  %val = call i64 @__npk_whole(i64 {arg}, i64 {width}, i32 {op}, i32 {mode})")
     value = "%val"
     if width == 4:
         print("  %low = trunc i64 %val to i32")
         value = "%low"
     print(f"  %result = bitcast {bits} {value} to {t}\n  ret {t} %result\n}}")
+
+
+def split(t, kind, name, suffix):
+    # The fraction is exact. Give a zero the sign of the argument.
+    zero, inf = "0.0", "0x7FF0000000000000"
+    print(f"""define {t} @{name}{suffix}({t} %x, ptr %ptr) strictfp "split-stack" {{
+  %mag = call {t} @llvm.fabs.{kind}({t} %x)
+  %infinite = call i1 @llvm.experimental.constrained.fcmp.{kind}({t} %mag, {t} {inf}, metadata !"oeq", metadata !"fpexcept.strict") strictfp
+  br i1 %infinite, label %limit, label %other
+limit:
+  store {t} %x, ptr %ptr
+  %none = call {t} @llvm.copysign.{kind}({t} {zero}, {t} %x)
+  ret {t} %none
+other:
+  %whole = call {t} @trunc{suffix}({t} %x)
+  store {t} %whole, ptr %ptr
+  %part = call {t} @llvm.experimental.constrained.fsub.{kind}({t} %x, {t} %whole, metadata !"round.dynamic", metadata !"fpexcept.strict") strictfp
+  %r = call {t} @llvm.copysign.{kind}({t} %part, {t} %x)
+  ret {t} %r
+}}""")
 
 
 def emit():
@@ -37,10 +61,16 @@ def emit():
             print(f"declare {t} @llvm.experimental.constrained.{opcode}.{kind}({t}, {t}, metadata, metadata)")
         print(f"declare i1 @llvm.experimental.constrained.fcmp.{kind}({t}, {t}, metadata, metadata)")
         for op, name in enumerate(OPS, 1):
-            if op <= 4 and width < 16:
+            # Hardware conversions. See fenv.asm.
+            if name in ("rint", "lrint"):
+                continue
+            if name in ("ceil", "floor", "trunc", "round", "nearbyint") and width < 16:
                 whole(t, kind, name+suffix, width, op)
                 continue
-            ret = {"lround": "i64", "lrint": "i64", "ilogb": "i32"}.get(name, t)
+            if name == "modf" and width < 16:
+                split(t, kind, name, suffix)
+                continue
+            ret = {"lround": "i64", "ilogb": "i32"}.get(name, t)
             extra = {"scalbln": ", i64 %amount", "modf": ", ptr %ptr", "frexp": ", ptr %ptr",
                      "nextafter": ", x86_fp80 %toward"}.get(name, "")
             function = ("nexttoward" if name == "nextafter" else name) + suffix
@@ -84,8 +114,7 @@ result_pair:
             else:
                 print(f"  %result = load {t}, ptr %slot\n  ret {t} %result")
             print("}")
-        for name in ("lrint", "lround"):
-            print(f"@l{name}{suffix} = alias i64 ({t}), ptr @{name}{suffix}")
+        print(f"@llround{suffix} = alias i64 ({t}), ptr @lround{suffix}")
         print(f"""define {t} @scalbn{suffix}({t} %x, i32 %k) "split-stack" {{
   %n = sext i32 %k to i64
   %y = call {t} @scalbln{suffix}({t} %x, i64 %n)

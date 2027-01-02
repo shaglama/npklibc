@@ -7,9 +7,9 @@ Generated from [inventory.json](inventory.json) by `scripts/inventory.py`. Every
 | Metric | Count |
 | --- | ---: |
 | Inventoried headers (present / unsupported / open) | 99 (98 / 1 / 0) |
-| Inventoried declarations (tested / unsupported / open) | 3930 (3901 / 29 / 0) |
-| Feature-guarded declarations with isolation checks | 502 |
-| Exported ABI symbols accounted for (public / private+startup) | 1452 (1372 / 80) |
+| Inventoried declarations (tested / unsupported / open) | 3977 (3948 / 29 / 0) |
+| Feature-guarded declarations with isolation checks | 545 |
+| Exported ABI symbols accounted for (public / private+startup) | 1463 (1383 / 80) |
 | Open items assigned to package 802 (C17 gaps) | 0 |
 | Open items assigned to package 803 (C23 delta) | 0 |
 | Open items assigned to package 804 (POSIX/GNU/BSD gaps) | 0 |
@@ -87,7 +87,7 @@ npklibc owns all 29 ISO C17 headers plus `<stdc-predef.h>` and the C23 headers `
 | `libintl.h` | POSIX | npklibc | verified | 9 | 0 | 0 | - | POSIX.1-2024 message translation (gettext/dgettext/dcgettext/ngettext/dngettext/dcngettext/textdomain/bindtextdomain/bind_textdomain_codeset) with GNU .mo parser |
 | `limits.h` | C17 | shared-compiler | verified | 141 | 0 | 0 | - | All 19 C17 limits, C23 *_WIDTH macros and guarded POSIX limits |
 | `locale.h` | C17 | npklibc | verified | 24 | 0 | 0 | - | All C17 and POSIX.1-2008 locale_t APIs; built-in C, C.UTF-8 and en_US.UTF-8 profiles |
-| `math.h` | C17 | npklibc | verified | 201 | 0 | 0 | - | All 171 C17 real functions, classification macros and C23 __STDC_VERSION_MATH_H__ |
+| `math.h` | C17 | npklibc | verified | 247 | 0 | 0 | - | All 171 C17 real functions, classification macros, XSI Bessel functions, signgam and M_* constants, and C23 __STDC_VERSION_MATH_H__. The functions C23 adds are not provided |
 | `memory.h` | BSD/GNU | npklibc | verified | 0 | 0 | 0 | - | Compatibility alias forwarding to string.h |
 | `monetary.h` | POSIX | npklibc | verified | 2 | 0 | 0 | - | POSIX monetary formatting (strfmon and strfmon_l) |
 | `mqueue.h` | POSIX | npklibc | verified | 12 | 0 | 0 | - | All 10 POSIX message queue functions with priority and SIGEV_THREAD notifications |
@@ -121,7 +121,7 @@ npklibc owns all 29 ISO C17 headers plus `<stdc-predef.h>` and the C23 headers `
 | `stdlib.h` | C17 | npklibc | verified | 119 | 1 | 0 | - | All 39 C17 functions, C23 free_sized/free_aligned_sized/memalignment/strfrom*/QChar bsearch, plus POSIX/XSI/GNU |
 | `stdnoreturn.h` | C17 | shared-compiler | verified | 1 | 0 | 0 | - | C17 7.23 noreturn macro reconciled across npkcee/GCC/Clang in 802 |
 | `string.h` | C17 | npklibc | verified | 45 | 0 | 0 | - | All 22 C17 functions, C23 memset_explicit and QChar qualifiers, plus POSIX/GNU helpers |
-| `strings.h` | POSIX | npklibc | verified | 7 | 0 | 0 | - | strcasecmp/strncasecmp/*_l, guarded ffs and GNU ffsl/ffsll |
+| `strings.h` | POSIX | npklibc | verified | 8 | 0 | 0 | - | strcasecmp/strncasecmp/*_l, guarded ffs and GNU ffsl/ffsll |
 | `sys/epoll.h` | Linux | npklibc | verified | 27 | 0 | 0 | - | Linux epoll_create/create1/ctl/wait/pwait/pwait2 and packed epoll_event |
 | `sys/file.h` | BSD/GNU | npklibc | verified | 8 | 0 | 0 | - | BSD advisory file locking (flock and LOCK_* constants) |
 | `sys/ioctl.h` | Linux | npklibc | verified | 18 | 0 | 0 | - | ioctl and Linux descriptor, terminal, PTY and socket/interface requests (SIOCATMARK, SIOCGIFNAME, SIOCGIFINDEX) |

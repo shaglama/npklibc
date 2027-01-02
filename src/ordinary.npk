@@ -30,6 +30,9 @@ pub func:c_ordinary = int32(int64:p, int32:op, int64:lut) never fails {
     uint64:b = bits[0i64];
     uint64:m = b & 9223372036854775807u64;
     if (m < (1019u64 << 52u64) || m > (1024u64 << 52u64)) { pass 0i32; }
+    // In the first cells of an odd function the correction is large. The
+    // paired kernels do better there.
+    if (m < (1021u64 << 52u64) && (op == 0i32 || op == 2i32 || op >= 5i32)) { pass 0i32; }
     bool:neg = b != m;
     flt64:x = is (neg) : -v[0i64] : v[0i64];
     if (op == 4i32) {
@@ -37,9 +40,9 @@ pub func:c_ordinary = int32(int64:p, int32:op, int64:lut) never fails {
         x = x-1.0f64;
     } else if (x > 1.0f64 || (op == 5i32 && x > 0.75f64) ||
                (op >= 8i32 && (neg || x < 0.25f64))) { pass 0i32; }
-    // At the zero of log Gamma, the leading term itself vanishes.
-    // Use the factored extended calculation throughout that cell.
-    if (op == 9i32 && x >= 0.96875f64) { pass 0i32; }
+    // Towards the zero of log Gamma the leading term itself vanishes.
+    // Use the factored extended calculation in the last two cells.
+    if (op == 9i32 && x >= 0.90625f64) { pass 0i32; }
     Terms:t = raw terms(x,op,tab);
     flt64:y = t.hi;
     if (neg && op == 7i32) { y = 2.0f64-y; }

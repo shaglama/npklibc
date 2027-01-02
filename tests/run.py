@@ -15,6 +15,7 @@ import file_programs
 import floating
 import trans_oracle
 import advanced
+import bessel
 import locale_checks
 import wide_checks
 import lua_checks
@@ -54,6 +55,7 @@ catopen catgets catclose setutxent endutxent getutxent getutxid getutxline putut
 getprotobyname getprotobynumber getprotoent setprotoent endprotoent __npk_proto_path
 getnetbyname getnetbyaddr getnetent setnetent endnetent __npk_net_path
 dladdr dlinfo optreset
+j0 j1 jn y0 y1 yn signgam sincos sincosf sincosl bcmp
 posix_spawn_file_actions_addchdir posix_spawn_file_actions_addfchdir
 posix_spawn_file_actions_addchdir_np posix_spawn_file_actions_addfchdir_np
 open64 openat64 creat64 stat64 lstat64 fstat64 fstatat64 lseek64 truncate64 ftruncate64 lockf64
@@ -696,6 +698,6 @@ def feasibility(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, headers, rules, perf_guards, release, packaging, feasibility, profiles, shell, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, edges, pie, differential, sqlite, resolver, names, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, headers, rules, perf_guards, release, packaging, feasibility, profiles, shell, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, edges, pie, differential, sqlite, resolver, names, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, bessel.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

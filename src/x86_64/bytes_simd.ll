@@ -1263,6 +1263,9 @@ equal:
   ret i32 0
 }
 
+; Clang emits bcmp for an equality test. The name belongs to the program in ISO C.
+@bcmp = weak alias i32 (ptr, ptr, i64), ptr @memcmp
+
 define i32 @memcmp(ptr %a, ptr %b, i64 %n) "no-builtins" null_pointer_is_valid {
 entry:
   %gt32 = icmp ugt i64 %n, 32

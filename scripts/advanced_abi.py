@@ -5,6 +5,8 @@ from math import comb
 
 from math_abi import FORMATS
 from trans_abi import table, tables
+import deep_abi
+import fast_abi
 import series
 
 REAL = "sinh cosh tanh asinh acosh atanh erf erfc tgamma lgamma fma remquo".split()
@@ -33,10 +35,43 @@ def extra_tables(pi):
     g = coefficients(pi)
     table("coeff",128,[round(v*(1<<108)) for v in g])
     series.emit(g)
+    series.tails()
+    deep_abi.emit_table()
+
+
+def short(t, name, op):
+    # Near zero a table row is best. Further out, combine exact pieces.
+    body = f"""  %first = call i32 @__npk_ordinary(ptr %xd, i32 {op}) alwaysinline
+  %found = icmp ne i32 %first, 0
+  br i1 %found, label %picked, label %next
+next:"""
+    other = "null"
+    if name in ("asinh", "acosh"):
+        print("  %rootp = alloca double, align 8")
+        sign, other = "fadd" if name=="asinh" else "fsub", "%rootp"
+        v = "%x" if t=="double" else "%xw"
+        body += f"""
+  %square = fmul double {v}, {v}
+  %moved.one = {sign} double %square, 1.0
+  %root = call double @llvm.sqrt.f64(double %moved.one)
+  store double %root, ptr %rootp"""
+    body += f"""
+  %second = call i32 @__npk_paired(ptr %xd, ptr {other}, i32 {op}) alwaysinline
+  br label %picked
+picked:
+  %taken = phi i32 [ 1, %try ], [ %second, %next ]
+  %short = load double, ptr %xd"""
+    sign = "  store atomic i32 1, ptr @gamma_sign monotonic, align 4"
+    fast_abi.attempt(t, "x", body, finish=sign if name=="lgamma" else "")
 
 
 def emit():
     tables(extra_tables)
+    fast_abi.declare()
+    # Weak because strict ISO C leaves the name to the program. Then lgamma
+    # still writes its own object. Results never depend on it.
+    print("@gamma_sign = internal global i32 0, align 4")
+    print("@signgam = weak alias i32, ptr @gamma_sign")
     for t, _, suffix, width in FORMATS:
         for op,name in enumerate(REAL):
             args = "xyz" if name == "fma" else "xy" if name == "remquo" else "x"
@@ -47,25 +82,47 @@ def emit():
             for a in args:
                 print(f"  %{a}p = alloca {t}, align 16")
                 print(f"  store {t} %{a}, ptr %{a}p")
-            if width==8 and op<10:
-                print(f"""  %mode = call i32 @fegetround()
-  %nearest = icmp eq i32 %mode, 0
-  br i1 %nearest, label %try, label %full
-try:
-  %taken = call i32 @__npk_ordinary(ptr %xp, i32 {op}) alwaysinline
-  %ok = icmp ne i32 %taken, 0
-  br i1 %ok, label %finish, label %full
-finish:
-  %short = load double, ptr %xp
-  ret double %short
-full:""")
+            if width<16 and op<10:
+                short(t, name, op)
+            if name=="fma" and width==4:
+                fast_abi.attempt(t, args, """  %product = fmul double %xw, %yw
+  %short = fadd double %product, %zw
+  %taken = add i32 0, 1""", final=False)
             b = "%yp" if len(args)>1 else "null"
             z = {"fma":"%zp", "remquo":"%q"}.get(name,"null")
-            print(f"  call i32 @__npk_special(ptr %xp, ptr {b}, ptr {z}, i64 {width}, i32 {op})")
+            print(f"  %s = call i32 @__npk_special(ptr %xp, ptr {b}, ptr {z}, i64 {width}, i32 {op})")
+            if name == "lgamma":
+                print("  store atomic i32 %s, ptr @gamma_sign monotonic, align 4")
             print(f"  %r = load {t}, ptr %xp")
             print(f"  ret {t} %r\n}}")
         for op,name in enumerate(COMPLEX):
             plane(t,suffix,width,op,name)
+    deep_abi.emit()
+
+
+def halves(name):
+    # Three steps with a hardware root between them, or two for clog.
+    print("  %csr = alloca i32, align 4\n  %w = alloca [3 x double], align 8")
+    print("  %v = alloca { double, double }, align 8")
+    fast_abi.begin()
+    print("""  store double %ax, ptr %v
+  %vi = getelementptr double, ptr %v, i64 1
+  store double %ay, ptr %vi
+  %q = getelementptr double, ptr %w, i64 2""")
+    steps = (0,1,2) if name=="csqrt" else (0,3)
+    for i,step in enumerate(steps):
+        print(f"""  %t{i} = call i32 @__npk_halves(ptr %v, ptr %w, i32 {step}) alwaysinline
+  %ok{i} = icmp ne i32 %t{i}, 0
+  br i1 %ok{i}, label %after{i}, label %back
+after{i}:""")
+        if name=="csqrt" and i<2:
+            print(f"""  %s{i} = load double, ptr %w
+  %q{i} = call double @llvm.sqrt.f64(double %s{i})
+  store double %q{i}, ptr %q""")
+    if name=="clog":
+        print("  %angle = call double @atan2(double %ay, double %ax)\n  store double %angle, ptr %vi")
+    print("  %short = load { double, double }, ptr %v\n  ret { double, double } %short")
+    fast_abi.refuse()
 
 
 def plane(t,suffix,width,op,name):
@@ -110,6 +167,8 @@ finish:
   %short = load {pair}, ptr %a
   ret {pair} %short
 full:""")
+    if width==8 and name in ("csqrt","clog"):
+        halves(name)
     b = "%b" if name=="cpow" else "null"
     print(f"  call i32 @__npk_plane(ptr %a, ptr {b}, i64 {width}, i32 {op})")
     print(f"  %r = load {ret}, ptr %a")

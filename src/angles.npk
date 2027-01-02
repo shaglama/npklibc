@@ -7,9 +7,8 @@ use "./fixed_point.npk".*;
 // 244 fractional bits of x * 2/pi. Slide a five-word window over
 // floor(2/pi * 2^16768) before multiplying by the significand.
 // Discarding low table bits contributes less than 2^-180 to x * 2/pi.
-pub func:reduce = int128(Real->:x, int64:digits, wild int128->:c, int32->:quadrant,
-                      int64->:scale, bool->:minus) never fails {
-    if (x.e < -1i64) { pass (raw mant(x)) >> ((0i64-x.e) =>! int128); }
+// Return the distance to the closest quadrant boundary in those units.
+pub func:quarters = uint256(Real->:x, int64:digits, int32->:quadrant, bool->:minus) never fails {
     int64:index = 16768i64 - x.e - 181i64;
     int64:start = index / 64i64;
     wild uint64->:words = #wild_ptr<uint64>(digits);
@@ -28,6 +27,13 @@ pub func:reduce = int128(Real->:x, int64:digits, wild int128->:c, int32->:quadra
         (<-minus) = true;
     }
     (<-quadrant) = q;
+    pass r;
+};
+pub func:reduce = int128(Real->:x, int64:digits, wild int128->:c, int32->:quadrant,
+                      int64->:scale, bool->:minus) never fails {
+    if (x.e < -1i64) { pass (raw mant(x)) >> ((0i64-x.e) =>! int128); }
+    uint256:r = raw quarters(x,digits,quadrant,minus);
+    uint256:whole = 1u256 << 244u256;
     // Keep a separate exponent near a multiple of pi/2.
     while (r != 0u256 && r < (whole >> 20u256)) unbounded {
         r = r << 16u256;
@@ -104,14 +110,22 @@ pub func:octant = int128(int128:z, wild int128->:c) never fails {
 
 pub func:inverse = NIL(int64:p, int64:w, Real->:x, int32:op, wild int128->:c, FP->:fp, int32->:err) never fails {
     bool:cosine = op == 14i32;
-    if (x.e < -34i64 || x.m == 0u64) {
+    // pi/2-x still needs the linear term at the full table precision.
+    if (x.e < (is (cosine) : -107i64 : -34i64) || x.m == 0u64) {
         if (cosine) { drop finish_real(p,w,false,c[3i64],0i64,fp,err); }
         else if (x.m != 0u64) { drop finish_real(p,w,x.minus,(raw mant(x))+1i128,x.e,fp,err); }
         pass NIL;
     }
     int128:u = raw qone();
     int128:a = (raw mant(x)) >> ((0i64-x.e) =>! int128);
-    int128:b = raw root(raw mul(u-a,u+a));
+    int128:d = u-a;
+    int128:b = 0i128;
+    if (d != 0i128) {
+        // Keep every bit of a small 1-|x| through the square root.
+        int64:k = raw split(@d);
+        if ((k & 1i64) != 0i64) { d = d+d; k = k-1i64; }
+        b = (raw root(raw mul(d,u+a))) >> ((0i64-k/2i64) =>! int128);
+    }
     int128:angle = 0i128;
     if (a > b) { angle = raw octant(raw ratio(b,a),c); }
     else { angle = raw octant(raw ratio(a,b),c); }

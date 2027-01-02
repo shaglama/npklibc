@@ -66,6 +66,7 @@ func:inverse_limit = Pair(Real:x, Real:y, int32:op, wild int128->:c) never fails
         if (a || b) { pass raw pair(n,raw inf_part(y.minus != (op == 17i32))); }
         if (x.m == 0u64 && op == 16i32) { pass raw pair(raw zero(x.minus),n); }
         if (x.m == 0u64 && op == 17i32) { pass raw pair(half,n); }
+        if (x.m == 0u64 && op == 20i32) { pass raw pair(n,half); }
         pass raw pair(n,n);
     }
     W:t = is (a) : half : z;

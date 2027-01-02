@@ -6,6 +6,7 @@ import file_programs
 import floating
 import trans_oracle
 import advanced
+import bessel
 import locale_checks
 import wide_checks
 import lua_checks
@@ -60,6 +61,7 @@ wide_checks.exercise(root, suite=True)
 floating.exercise(root, suite=True)
 trans_oracle.exercise(root, suite=True)
 advanced.exercise(root, suite=True)
+bessel.exercise(root, suite=True)
 variadic(Path("build/O2"), ["npkcee"], root, newer="c23")
 check_diagnostics(root / "diagnostics")
 for name in ("compare", "numbers", "render", "pixels"):

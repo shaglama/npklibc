@@ -211,8 +211,15 @@ pub func:length = NIL(int64:p, int64:w, Real->:a, Real->:b, FP->:fp, int32->:err
     if (b.m == 0u64 || k > 40i64) {
         if (b.m != 0u64) { x = x + 1i128; }
     } else {
-        int128:y = (raw mant(b)) >> (k =>! int128);
-        x = raw root((raw mul(x,x)) + (raw mul(y,y)));
+        // Both squares are exact in 256 bits. Settle the last bits of the
+        // root against their sum, then mark any remainder in the low bit.
+        int256:y = ((raw mant(b)) >> (k =>! int128)) => int256;
+        int256:n = (x => int256)*(x => int256) + y*y;
+        int256:v = (raw root(((n + (1i256 << 107i256)) >> 108i256) =>! int128)) => int256;
+        while (v*v > n) decreases v { v = v-1i256; }
+        while ((v+1i256)*(v+1i256) <= n) unbounded { v = v+1i256; }
+        if (v*v != n) { v = v | 1i256; }
+        x = v =>! int128;
     }
     drop finish_real(p,w,false,x,a.e,fp,err);
     pass NIL;

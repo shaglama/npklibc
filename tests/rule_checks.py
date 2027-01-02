@@ -5,8 +5,9 @@ import os
 import subprocess
 from cc import compile_c, LOCAL
 
-TESTS = ("config", "format", "memory", "order", "process", "streams", "threads", "xsi")
+TESTS = ("config", "emitted", "format", "memory", "order", "process", "streams", "threads", "xsi")
 FLAGS = ["-D_GNU_SOURCE", "-DCHECK_NPK"]
+HOSTED = {"emitted": ["-fhosted", "-fbuiltin", "-O2"]}  # the compiler may call the library
 
 
 def check(path, name):
@@ -22,7 +23,7 @@ def check(path, name):
 
 def static(root, name, lib, cc):
     flags = ["-D_GNU_SOURCE", *(["-pthread"] if lib != "npklibc" else []),
-             "-DCHECK_" + {"npklibc": "NPK", "glibc": "GLIBC", "musl": "MUSL"}[lib]]
+             "-DCHECK_" + {"npklibc": "NPK", "glibc": "GLIBC", "musl": "MUSL"}[lib], *HOSTED.get(name, [])]
     path = root / f"rules-{name}-{lib}-{cc}"
     compile_c(f"tests/rules/{name}.c", path, lib, root.name, cc=cc, flags=flags)
     check(path, name)
@@ -33,7 +34,7 @@ def moved(root, name, cc, shared):
     path = root / f"rules-{name}-{cc}-{'shared' if shared else 'pie'}"
     obj = path.with_suffix(".o")
     subprocess.run([cc, "-std=c17", *LOCAL, "-Wall", "-Wextra", "-Werror", "-fno-builtin", "-U_FORTIFY_SOURCE",
-                    "-" + root.name, "-fPIC" if shared else "-fPIE", *FLAGS,
+                    "-" + root.name, "-fPIC" if shared else "-fPIE", *FLAGS, *HOSTED.get(name, []),
                     "-c", f"tests/rules/{name}.c", "-o", obj], check=True)
     link = ["ld.lld", "-pie", "-z", "text", "-z", "now", "-z", "relro", "--gc-sections", "-o", path]
     if shared:
