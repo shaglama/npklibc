@@ -1,5 +1,9 @@
 #ifndef NPKLIBC_FENV_H
 #define NPKLIBC_FENV_H
+#include <bits/features.h>
+#if __NPK_C23
+#define __STDC_VERSION_FENV_H__ 202311L
+#endif
 /* The 28-byte protected-mode x87 environment and the SSE control register. */
 typedef struct { unsigned __x87[7], __mxcsr; } fenv_t;
 typedef unsigned short fexcept_t;
@@ -23,6 +27,10 @@ int fetestexcept(int);
 int feraiseexcept(int);
 int fegetexceptflag(fexcept_t *, int);
 int fesetexceptflag(const fexcept_t *, int);
+#if __NPK_C23
+int fesetexcept(int);
+int fetestexceptflag(const fexcept_t *, int);
+#endif
 int fegetenv(fenv_t *);
 int feholdexcept(fenv_t *);
 int fesetenv(const fenv_t *);

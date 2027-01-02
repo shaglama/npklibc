@@ -9,7 +9,7 @@ Stages 0 through 5 cover the static, single-threaded Linux x86-64 target. The [e
 | Caller profile | What the headers expose |
 | --- | --- |
 | Strict C17 | Standard names from the available headers. Integer conversion uses the traditional prefixes. Includes compiler-backed `stdarg.h`, byte, integer and floating-point formatting and scanning, `strerror`, `perror`, `system`, signal and jump primitives, and calendar conversion. LP64 fast integer typedefs use the same widths as the exact types. |
-| C2x and C23 | Binary prefixes on integer conversion in base 0 or 2. C23 also declares `strdup`, `strndup`, `gmtime_r`, `localtime_r`, `timegm`, `char8_t`, `mbrtoc8` and `c8rtomb` with a C23 version macro. Full C23 qualifiers, types and macros remain open. |
+| C2x and C23 | Full hosted C23 library delta (`stdbit.h`, `stdckdint.h`, all 15 `__STDC_VERSION_*_H__` macros, `memset_explicit`, `free_sized`, `free_aligned_sized`, `memalignment`, `strfrom{f,d,l}`, `fesetexcept`, `fetestexceptflag`, `timespec_getres`, `TIME_{MONOTONIC,ACTIVE,THREAD_ACTIVE}`, `nullptr_t`, `unreachable`, `*_WIDTH`, `*_NORM_MAX`/`*_SNAN`, `atomic_char8_t`, `PRIb*`/`PRIB*`/`SCNb*`, binary `0b`/`0B` in `strto*`/`wcsto*` and `%i` scanning, variadic `assert(...)`, all 11 QChar const-preserving generics, `strdup`, `strndup`, `memccpy`, `gmtime_r`, `localtime_r`, `timegm`, `char8_t`, `mbrtoc8`, `c8rtomb`) with removed C17 macros hidden. |
 | `_POSIX_C_SOURCE=200809L` | Adds `setenv`, `unsetenv`, `posix_memalign`, `strtok_r`, `strnlen`, `strdup`, `strndup`, `SSIZE_MAX`, `mkstemp`, `mkdtemp`, `fdopen`, `fileno`, `fseeko`, `ftello`, `renameat`, `getline`, `getdelim`, `fmemopen`, `open_memstream`, `open_wmemstream`, `wcsftime_l`, `dprintf`, `vdprintf`, `popen`, `pclose`, recursive stream locks, unlocked byte I/O, signal actions, POSIX clocks and the integer-returning `strerror_r`. |
 | `_GNU_SOURCE` | Also exposes `putenv`, `clearenv`, `getpagesize`, `mkostemp`, `pipe2`, `dup3`, pipe sizing commands, anonymous mapping flags, `asprintf`, `vasprintf`, `execvpe`, `realpath`, `strptime`, `timegm` and the pointer-returning `strerror_r`. Other profiles have only partial support. |
 
@@ -84,21 +84,23 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 
 [Package 802](../docs/testing.md#c17-conformance-and-compiler-headers) completes ISO/IEC 9899:2018 (C17) hosted coverage with zero open C17 items across all 29 standard headers plus [stdc-predef.h](../include/stdc-predef.h). It adds [iso646.h](../include/iso646.h), [stdalign.h](../include/stdalign.h) (with C23 keyword transition), `L_tmpnam` and `tmpnam`, updates `aligned_alloc` to C17 DR 460, fixes SSE2 quiet-NaN `FE_INVALID` and signed-zero handling in `fmin*`/`fmax*`, hardens [tgmath.h](../include/tgmath.h) against `#undef complex`, names `enum memory_order` in [stdatomic.h](../include/stdatomic.h), verifies aggregate/complex/vector varargs in [stdarg.h](../include/stdarg.h), and reconciles compiler header ownership (`ours-then-cc` with compiler SIMD intrinsics and `--sysroot` `<stdc-predef.h>` pre-inclusion) across GCC, Clang and `npkcee`. See [N41](../research/findings.md#n41--c17-conformance-audit-and-compiler-header-reconciliation).
 
+[Package 803](../docs/testing.md#c23-conformance-retention-and-negative-compile-checks) closes all 98 open ISO/IEC 9899:2024 (C23) declarations across 16 headers (leaving zero open C23 items in [inventory.md](inventory.md)), adding [stdbit.h](../include/stdbit.h) (all 70 addressable typed functions and 14 generic macros), [stdckdint.h](../include/stdckdint.h), `memset_explicit` with hosted `-O2` optimizer-retention verification, trapping `free_sized`/`free_aligned_sized` and `memalignment`, `strfrom{f,d,l}`, `fesetexcept`/`fetestexceptflag`, `TIME_{MONOTONIC,ACTIVE,THREAD_ACTIVE}` and `timespec_getres`, all 15 `__STDC_VERSION_*_H__` macros, all `<limits.h>`/`<stdint.h>` `*_WIDTH` macros, `<float.h>` `*_NORM_MAX`/`*_SNAN`, `nullptr_t`, `unreachable()`, `atomic_char8_t` (hiding `ATOMIC_VAR_INIT` in C23), `PRIb*`/`PRIB*`/`SCNb*`, C23 `%i` binary scanning, variadic `assert(...)` and all 11 QChar const-preserving generics with 56 negative compile checks. See [N42](../research/findings.md#n42--c23-delta-qchar-generics-and-optimizer-retention).
+
 ## Remaining work
 
 | Area | First package | Remaining work and profiles |
 | --- | --- | --- |
 | Process startup, exit handlers, errno | 003, 006, 110, 204, 305, 405, 601, 602, 605, 701, 702, 703, 704 | 804 for POSIX startup and exit profile audit |
-| string.h, strings.h, memory.h | 004, 005, 108, 305, 506, 609 | 803, 804 for additional collation data and extensions |
+| string.h, strings.h, memory.h | 004, 005, 108, 305, 506, 609, 803 | C23 complete; 804 for additional collation data and extensions |
 | ctype.h, locale.h, langinfo.h | 007, 506, 507, 605, 705 | 804 for additional profiles, linguistic collation and runtime locale data |
-| stddef.h, stdint.h, limits.h, inttypes.h, assert.h, stdbool.h, stdlib.h | 101–110, 407, 409, 502, 507, 508 | 803 for remaining C23 changes |
-| float.h, stdarg.h, stdalign.h, stdnoreturn.h, iso646.h, stdatomic.h | 301, 501, 604, 802 | C17 complete and compiler-reconciled; C23 `*_NORM_MAX`/`*_SNAN`/`atomic_char8_t` in 803 |
+| stddef.h, stdint.h, limits.h, inttypes.h, assert.h, stdbool.h, stdlib.h | 101–110, 407, 409, 502, 507, 508, 803 | C17/C23 complete; 804 for POSIX/GNU extensions |
+| float.h, stdarg.h, stdalign.h, stdnoreturn.h, iso646.h, stdatomic.h, stdbit.h, stdckdint.h | 301, 501, 604, 802, 803 | C17/C23 complete and compiler-reconciled |
 | unistd.h, fcntl.h, sys/types.h, sys/stat.h, sys/mman.h, sys/uio.h | 006, 102, 201, 202, 401, 407, 408, 607, 609, 705, 706, 707 | 804 for remaining POSIX I/O, VM, metadata and process options |
-| stdio.h | 203–207, 302–305, 407, 503, 508, 509, 605, 707 | 803, 804 for C23 and positional arguments |
+| stdio.h | 203–207, 302–305, 407, 503, 508, 509, 605, 707, 803 | C23 complete; 804 for positional arguments and remaining POSIX options |
 | dirent.h, libgen.h, glob.h, fnmatch.h, sys/wait.h, spawn.h, sys/resource.h, termios.h | 401–408, 707 | 804 for remaining Unix and BSD/GNU options |
-| time.h, sys/time.h, utime.h, signal.h, setjmp.h | 403–406, 506, 605, 609, 706, 707 | TZif rule tails and remaining POSIX variants in 804 |
-| math.h, fenv.h, complex.h, tgmath.h | 501, 504, 505, 802 | C17 Annex F/G audited (optional `_Imaginary` omitted); C23 delta in 803 |
-| wchar.h, wctype.h, uchar.h | 507, 508, 705 | 803 for C23 qualifiers and 804 for further locale data |
+| time.h, sys/time.h, utime.h, signal.h, setjmp.h | 403–406, 506, 605, 609, 706, 707, 803 | C23 complete; TZif rule tails and remaining POSIX variants in 804 |
+| math.h, fenv.h, complex.h, tgmath.h | 501, 504, 505, 802, 803 | C17/C23 complete (optional `_Imaginary` omitted) |
+| wchar.h, wctype.h, uchar.h | 507, 508, 705, 803 | C23 complete; 804 for further locale data |
 | pthread.h, sched.h, threads.h, semaphore.h | 602–605, 706 | Priority protocols, shared mutexes and conditions and profile audit in 804 |
 | sys/socket.h, sys/un.h, netinet/in.h, netinet/tcp.h, arpa/inet.h | 606, 607 | More options and protocols in 804 |
 | poll.h, sys/poll.h, sys/select.h, sys/epoll.h | 606 | Additional Linux flags and profile audit in 804 |
@@ -109,4 +111,3 @@ The [file control header](../include/fcntl.h) covers opening, access and status 
 | iconv.h, regex.h, wordexp.h | 705 | 804 for more encodings, collating symbols, Unicode classes, capture ties and parameter operators |
 | aio.h, mqueue.h | 706 | Optional prioritized I/O, notification resource failure and extension profiles in 804 |
 | alloca.h, paths.h, getopt.h, ftw.h, sys/times.h, sys/utsname.h, sys/statvfs.h, sys/file.h, sys/param.h | 707 | 804 for BSD/GNU extensions (`optreset`, LFS64 aliases, `GLOB_ALTDIRFUNC`) and profile audit |
-| stdbit.h, stdckdint.h | 803 | Compiler coordination and C23 conformance |

@@ -4,6 +4,9 @@
 #include <bits/size_t.h>
 #include <bits/wchar_t.h>
 #include <bits/null.h>
+#if __NPK_C23
+#define __STDC_VERSION_STDLIB_H__ 202311L
+#endif
 
 size_t __npk_mb_cur_max(void);
 #define MB_CUR_MAX (__npk_mb_cur_max())
@@ -27,6 +30,12 @@ ldiv_t ldiv(long, long);
 lldiv_t lldiv(long long, long long);
 void qsort(void *, size_t, size_t, int (*)(const void *, const void *));
 void *bsearch(const void *, const void *, size_t, size_t, int (*)(const void *, const void *));
+#if __NPK_C23
+#define bsearch(k, b, n, s, c) \
+    _Generic((1 ? (b) : (void *)(int *)0), \
+        const void *: (const void *)(bsearch)((k), (b), (n), (s), (c)), \
+        default: (bsearch)((k), (b), (n), (s), (c)))
+#endif
 
 #define EXIT_SUCCESS 0
 #define EXIT_FAILURE 1
@@ -58,6 +67,11 @@ int clearenv(void);
 
 void *malloc(size_t);
 void free(void *);
+#if __NPK_C23
+void free_sized(void *, size_t);
+void free_aligned_sized(void *, size_t, size_t);
+size_t memalignment(const void *);
+#endif
 void *calloc(size_t, size_t);
 void *realloc(void *, size_t);
 void *aligned_alloc(size_t, size_t);
@@ -98,6 +112,11 @@ double atof(const char *);
 float strtof(const char *restrict, char **restrict);
 double strtod(const char *restrict, char **restrict);
 long double strtold(const char *restrict, char **restrict);
+#if __NPK_C23
+int strfromf(char *restrict, size_t, const char *restrict, float);
+int strfromd(char *restrict, size_t, const char *restrict, double);
+int strfroml(char *restrict, size_t, const char *restrict, long double);
+#endif
 #if __NPK_GNU
 #include <bits/locale.h>
 long strtol_l(const char *restrict, char **restrict, int, locale_t);

@@ -1,5 +1,10 @@
 #ifndef NPKLIBC_STDATOMIC_H
 #define NPKLIBC_STDATOMIC_H
+#include <bits/features.h>
+#if __NPK_C23
+#define __STDC_VERSION_STDATOMIC_H__ 202311L
+#define ATOMIC_CHAR8_T_LOCK_FREE 2
+#endif
 
 /* The x86-64 target has native aligned atomics through eight bytes. */
 #define ATOMIC_BOOL_LOCK_FREE 2
@@ -33,6 +38,9 @@ typedef _Atomic(long) atomic_long;
 typedef _Atomic(unsigned long) atomic_ulong;
 typedef _Atomic(long long) atomic_llong;
 typedef _Atomic(unsigned long long) atomic_ullong;
+#if __NPK_C23
+typedef _Atomic(unsigned char) atomic_char8_t;
+#endif
 typedef _Atomic(unsigned short) atomic_char16_t;
 typedef _Atomic(unsigned int) atomic_char32_t;
 typedef _Atomic(__WCHAR_TYPE__) atomic_wchar_t;
@@ -68,7 +76,9 @@ void atomic_flag_clear(volatile atomic_flag *);
 void atomic_flag_clear_explicit(volatile atomic_flag *, memory_order);
 
 #define ATOMIC_FLAG_INIT {0}
+#if !__NPK_C23
 #define ATOMIC_VAR_INIT(v) (v)
+#endif
 #define kill_dependency(v) (v)
 #define atomic_thread_fence(o) __atomic_thread_fence(o)
 #define atomic_signal_fence(o) __atomic_signal_fence(o)

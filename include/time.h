@@ -7,6 +7,12 @@
 #include <bits/clock.h>
 #define CLOCKS_PER_SEC 1000000L
 #define TIME_UTC 1
+#if __NPK_C23
+#define __STDC_VERSION_TIME_H__ 202311L
+#define TIME_MONOTONIC 2
+#define TIME_ACTIVE 3
+#define TIME_THREAD_ACTIVE 4
+#endif
 struct tm {
     int tm_sec, tm_min, tm_hour, tm_mday, tm_mon, tm_year;
     int tm_wday, tm_yday, tm_isdst;
@@ -20,6 +26,9 @@ struct tm {
 };
 clock_t clock(void);
 int timespec_get(struct timespec *, int);
+#if __NPK_C23
+int timespec_getres(struct timespec *, int);
+#endif
 time_t time(time_t *);
 double difftime(time_t, time_t);
 time_t mktime(struct tm *);

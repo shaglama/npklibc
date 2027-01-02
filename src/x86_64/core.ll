@@ -106,3 +106,26 @@ define i32 @getopt_long_only(i32 %argc, ptr %argv, ptr %spec, ptr %longopts, ptr
   %rc = tail call i32 @__npk_getopt_long(i32 %argc, ptr %argv, ptr %spec, ptr %longopts, ptr %longindex, i32 1)
   ret i32 %rc
 }
+
+; C23 7.24.1.3 floating-point to string conversions reuse the checked formatter.
+define i32 @strfromf(ptr %s, i64 %n, ptr %fmt, float %fp) "split-stack" {
+  %slot = alloca double, align 8
+  %d = fpext float %fp to double
+  store double %d, ptr %slot, align 8
+  %rc = call i32 @__npk_strfrom(ptr %s, i64 %n, ptr %fmt, ptr %slot, i64 8)
+  ret i32 %rc
+}
+
+define i32 @strfromd(ptr %s, i64 %n, ptr %fmt, double %fp) "split-stack" {
+  %slot = alloca double, align 8
+  store double %fp, ptr %slot, align 8
+  %rc = call i32 @__npk_strfrom(ptr %s, i64 %n, ptr %fmt, ptr %slot, i64 8)
+  ret i32 %rc
+}
+
+define i32 @strfroml(ptr %s, i64 %n, ptr %fmt, x86_fp80 %fp) "split-stack" {
+  %slot = alloca x86_fp80, align 16
+  store x86_fp80 %fp, ptr %slot, align 16
+  %rc = call i32 @__npk_strfrom(ptr %s, i64 %n, ptr %fmt, ptr %slot, i64 16)
+  ret i32 %rc
+}

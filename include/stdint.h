@@ -1,5 +1,9 @@
 #ifndef NPKLIBC_STDINT_H
 #define NPKLIBC_STDINT_H
+#include <bits/features.h>
+#if __NPK_C23
+#define __STDC_VERSION_STDINT_H__ 202311L
+#endif
 
 typedef signed char int8_t;
 typedef unsigned char uint8_t;
@@ -95,4 +99,39 @@ typedef unsigned long uintmax_t;
 #define UINT32_C(x) x##U
 #define UINT64_C(x) x##UL
 #define UINTMAX_C(x) x##UL
+#if __NPK_C23
+#define INT8_WIDTH 8
+#define UINT8_WIDTH 8
+#define INT_LEAST8_WIDTH 8
+#define UINT_LEAST8_WIDTH 8
+#define INT_FAST8_WIDTH 8
+#define UINT_FAST8_WIDTH 8
+#define INT16_WIDTH 16
+#define UINT16_WIDTH 16
+#define INT_LEAST16_WIDTH 16
+#define UINT_LEAST16_WIDTH 16
+#define INT_FAST16_WIDTH 16
+#define UINT_FAST16_WIDTH 16
+#define INT32_WIDTH 32
+#define UINT32_WIDTH 32
+#define INT_LEAST32_WIDTH 32
+#define UINT_LEAST32_WIDTH 32
+#define INT_FAST32_WIDTH 32
+#define UINT_FAST32_WIDTH 32
+#define INT64_WIDTH 64
+#define UINT64_WIDTH 64
+#define INT_LEAST64_WIDTH 64
+#define UINT_LEAST64_WIDTH 64
+#define INT_FAST64_WIDTH 64
+#define UINT_FAST64_WIDTH 64
+#define INTPTR_WIDTH 64
+#define UINTPTR_WIDTH 64
+#define INTMAX_WIDTH 64
+#define UINTMAX_WIDTH 64
+#define PTRDIFF_WIDTH 64
+#define SIZE_WIDTH 64
+#define SIG_ATOMIC_WIDTH 32
+#define WCHAR_WIDTH 32
+#define WINT_WIDTH 32
+#endif
 #endif

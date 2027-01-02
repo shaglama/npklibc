@@ -141,7 +141,7 @@ sigprocmask sigpending sigsuspend sigaltstack kill pause getpid getppid fork
 execve waitpid wait
 asctime_r asctime ctime_r ctime strftime strptime
 gmtime gmtime_r timegm tzset localtime localtime_r mktime
-clock_nanosleep sleep timespec_get clock difftime
+clock_nanosleep sleep timespec_get timespec_getres clock difftime
 time clock_gettime clock_getres nanosleep gettimeofday getitimer setitimer alarm
 glob globfree
 getopt fnmatch strcasecmp strncasecmp optarg optind opterr optopt
@@ -151,18 +151,20 @@ fchmodat
 chdir fchdir mkdirat link linkat symlinkat readlink readlinkat chmod
 fchmod chown fchown lchown fchownat utimensat futimens faccessat mkfifo
 mkfifoat fsync fdatasync
-memcpy memmove memset memchr memcmp strlen strnlen strcmp strncmp strchr strrchr strcpy strncpy
+memcpy memmove memset memset_explicit memchr memcmp strlen strnlen strcmp strncmp strchr strrchr strcpy strncpy
 isalnum isalpha isblank iscntrl isdigit isgraph islower isprint ispunct isspace isupper isxdigit
 abs labs llabs imaxabs div ldiv lldiv imaxdiv qsort bsearch rand srand
 __npk_assert_fail abort at_quick_exit atexit exit quick_exit
-atoi atol atoll strtold strtod strtof atof strtol strtoul strtoll strtoull strtoimax strtoumax
+atoi atol atoll strtold strtod strtof strfromf strfromd strfroml atof strtol strtoul strtoll strtoull strtoimax strtoumax
 __npk_binary_long __npk_binary_ulong __npk_binary_strtoll __npk_binary_strtoull
 __npk_binary_strtoimax __npk_binary_strtoumax
 getenv setenv putenv unsetenv clearenv
 strdup strndup strcat strncat strspn strcspn strpbrk strtok strtok_r strstr
-malloc calloc realloc free aligned_alloc posix_memalign
+malloc calloc realloc free free_sized free_aligned_sized memalignment aligned_alloc posix_memalign
 perror strerror strerror_r __xpg_strerror_r
 scanf fscanf sscanf vscanf vfscanf vsscanf
+__npk_c23_scanf __npk_c23_fscanf __npk_c23_sscanf __npk_c23_vscanf __npk_c23_vfscanf __npk_c23_vsscanf
+__npk_c23_wscanf __npk_c23_fwscanf __npk_c23_swscanf __npk_c23_vwscanf __npk_c23_vfwscanf __npk_c23_vswscanf
 printf fprintf snprintf sprintf dprintf asprintf vprintf vfprintf vsnprintf vsprintf vdprintf vasprintf
 tmpfile tmpnam getline getdelim open_memstream fmemopen
 stdin stdout stderr fopen fdopen freopen fileno fclose fflush setbuf setvbuf fread fwrite
@@ -173,9 +175,13 @@ open openat fcntl __npk_openat creat __npk_fcntl lseek dup dup2 dup3 pipe pipe2 
 tolower toupper read write close mmap mprotect munmap _exit _Exit __errno_location
 """.split()
 PUBLIC.extend("""
-fegetround fesetround __npk_rounds feclearexcept fetestexcept feraiseexcept fegetexceptflag
+fegetround fesetround __npk_rounds feclearexcept fetestexcept feraiseexcept fesetexcept fetestexceptflag fegetexceptflag
 fesetexceptflag fegetenv feholdexcept fesetenv feupdateenv
 """.split())
+for op in """leading_zeros leading_ones trailing_zeros trailing_ones
+first_leading_zero first_leading_one first_trailing_zero first_trailing_one
+count_zeros count_ones has_single_bit bit_width bit_floor bit_ceil""".split():
+    PUBLIC.extend([f"stdc_{op}_{sfx}" for sfx in ("uc", "us", "ui", "ul", "ull")])
 for name in """fabs copysign sqrt ceil floor trunc round rint nearbyint lrint llrint
 lround llround modf frexp ldexp scalbn scalbln ilogb logb
 nextafter nexttoward fmin fmax fdim fmod remainder nan

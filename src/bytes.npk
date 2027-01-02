@@ -48,6 +48,13 @@ pub func:c_memset = wild uint8->(wild uint8->:dst, int32:c, int64:n) never fails
     pass dst;
 };
 
+// The ABI wrapper follows this store with an opaque memory side-effect
+// barrier so the optimizer cannot elide explicit buffer clearing.
+pub func:c_memset_explicit = wild uint8->(wild uint8->:dst, int32:c, int64:n) never fails {
+    if (n == 0i64) { pass dst; }
+    pass raw c_memset(dst, c, n);
+};
+
 // Spell the eight-byte load as checked bytes. This permits any alignment
 // and folds to a single unaligned load on x86-64 at O2.
 func:load8 = uint64(wild uint8->:p) never fails {

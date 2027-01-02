@@ -201,6 +201,36 @@ pub func:c_free = int32(int64:data, Heap->:h) never fails {
     pass 0i32;
 };
 
+pub func:c_free_sized = int32(int64:data, int64:size, Heap->:h) never fails {
+    if (data == 0i64) { pass 0i32; }
+    if (data < HEADER || (data & 15i64) != 0i64 || size < 0i64) { !!! HeapBadRequest; }
+    drop lock((@h.gate) =>! wild int32->);
+    wild Block->:b = raw block(data - HEADER);
+    if (b.span <= 0i64 || b.used != size) { !!! HeapBadRequest; }
+    drop release_block(h, data);
+    drop unlock((@h.gate) =>! wild int32->);
+    pass 0i32;
+};
+
+pub func:c_free_aligned_sized = int32(int64:data, int64:alignment, int64:size, Heap->:h) never fails {
+    if (data == 0i64) { pass 0i32; }
+    if (data < HEADER || (data & 15i64) != 0i64 || size < 0i64
+        || !(raw power_two(alignment)) || (data & (alignment - 1i64)) != 0i64) {
+        !!! HeapBadRequest;
+    }
+    drop lock((@h.gate) =>! wild int32->);
+    wild Block->:b = raw block(data - HEADER);
+    if (b.span <= 0i64 || b.used != size) { !!! HeapBadRequest; }
+    drop release_block(h, data);
+    drop unlock((@h.gate) =>! wild int32->);
+    pass 0i32;
+};
+
+pub func:c_memalignment = uint64(int64:data) never fails {
+    uint64:u = data =>! uint64;
+    pass u & (0u64 -% u);
+};
+
 pub func:c_calloc = int64(int64:count, int64:width, Heap->:h, int32->:err) never fails {
     if (count == 0i64 || width == 0i64) { pass raw c_malloc(0i64, h, err); }
     if (count < 0i64 || width < 0i64 || count > LIMIT / width) {

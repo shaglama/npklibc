@@ -48,6 +48,17 @@ def compiler_supports_c23(cc):
     return p.returncode == 0 and "OK" in p.stdout
 
 
+def compiler_predeclares_nullptr_t(cc):
+    # GCC 13 (PR 111703) pre-declares nullptr_t inside cc1 even in strict -std=c17
+    # with no headers included; GCC 14+, Clang 20 and npkcee do not.
+    if cc == "npkcee":
+        cmd = [cc, "-std=c17", "-ffreestanding", "-nostdinc", "-c", "-o", "/dev/null", "-x", "c", "-"]
+    else:
+        cmd = [cc, "-std=c17", "-nostdinc", "-fsyntax-only", "-x", "c", "-"]
+    p = subprocess.run(cmd, input="extern int nullptr_t;\n", text=True, capture_output=True)
+    return p.returncode != 0
+
+
 def compile_stdin(cc, flags, source, label):
     if cc == "npkcee":
         cmd = [cc, *flags, "-ffreestanding", "-fno-builtin", "-nostdinc", "-Iinclude", "-c", "-o", "/dev/null", "-x", "c", "-"]
@@ -97,6 +108,10 @@ def check_header_order(data, compilers):
         h for h, m in data["headers"].items()
         if m["standard"] == "C17" and m["status"] != "open"
     )
+    c23_headers = sorted(
+        h for h, m in data["headers"].items()
+        if m["standard"] in ("C17", "C23") and m["status"] != "open"
+    )
     all_pub = sorted(h for h, m in data["headers"].items() if m["status"] != "open")
     for cc in compilers:
         for order_name, seq in (("forward", c17_headers), ("reverse", list(reversed(c17_headers)))):
@@ -107,6 +122,11 @@ def check_header_order(data, compilers):
             for order_name, seq in (("forward", all_pub), ("reverse", list(reversed(all_pub)))):
                 src = "".join(f"#include <{h}>\n" for h in seq) + "int __npk_order_ok;\n"
                 compile_stdin(cc, flags, src, f"{pname} {order_name} order")
+    c23_compilers = [cc for cc in ("clang", "npkcee", "gcc") if cc in compilers and compiler_supports_c23(cc)]
+    for cc in c23_compilers:
+        for order_name, seq in (("forward", c23_headers), ("reverse", list(reversed(c23_headers)))):
+            src = "".join(f"#include <{h}>\n" for h in seq) + "int __npk_order_ok;\n"
+            compile_stdin(cc, ["-std=c23"], src, f"c23 {order_name} order")
 
 
 def check_c17_macro_hygiene(data):
@@ -249,8 +269,9 @@ def check_negative_isolation(data, compilers):
 
     jobs = []
     has_c23 = {cc: compiler_supports_c23(cc) for cc in compilers}
+    predecl_nullptr = {cc: compiler_predeclares_nullptr_t(cc) for cc in compilers}
     for (hp, hdr), items in sorted(hidden.items()):
-        cc_order = [cc for cc in ("clang", "npkcee", "gcc") if cc in compilers] if hp == "c23" else list(compilers)
+        cc_order = [cc for cc in ("clang", "npkcee", "gcc") if cc in compilers] if (hp == "c23" or hdr == "stddef.h") else list(compilers)
         for cc in cc_order:
             if hp == "c23" and not has_c23[cc]:
                 continue
@@ -260,6 +281,8 @@ def check_negative_isolation(data, compilers):
             for d in items:
                 name, kind = d["name"], d["kind"]
                 if (name, kind) in seen:
+                    continue
+                if name == "nullptr_t" and predecl_nullptr[cc]:
                     continue
                 seen.add((name, kind))
                 if kind == "macro":
@@ -297,6 +320,19 @@ def check_compiler_headers(data, compilers):
     ]
     if open_c17_decls:
         raise SystemExit(f"open C17 declarations remain: {open_c17_decls}")
+    # Package 803 exit invariant: all C23 headers present, zero open C23 items.
+    open_c23_hdrs = [
+        h for h, m in data["headers"].items()
+        if m["standard"] == "C23" and m["status"] == "open"
+    ]
+    if open_c23_hdrs:
+        raise SystemExit(f"open C23 headers remain: {open_c23_hdrs}")
+    open_c23_decls = [
+        f"{d['header']}:{d['name']}" for d in data["declarations"]
+        if d["profile"] == "c23" and d["status"] != "tested"
+    ]
+    if open_c23_decls:
+        raise SystemExit(f"open C23 declarations remain: {open_c23_decls}")
 
     ours_inc = str((ROOT / "include").resolve())
     shared_probe = (
@@ -412,6 +448,177 @@ def check_compiler_headers(data, compilers):
         elif cc == "clang":
             run_compile(cc, ["-std=c17", *ours_then_cc, "-include", "stdc-predef.h"], auto_predef, "-include stdc-predef.h")
 
+    # 5. Reconcile C23 headers (<stdbit.h>, <stdckdint.h>) alongside compiler SIMD headers.
+    c23_probe = (
+        "#include <stdbit.h>\n#include <stdckdint.h>\n#include <stddef.h>\n"
+        "#include <float.h>\n#include <fenv.h>\n#include <string.h>\n#include <stdlib.h>\n"
+        "#include <time.h>\n#include <emmintrin.h>\n"
+        "int __npk_c23_reconcile(void) {\n"
+        "  int r = 0; bool ov = ckd_add(&r, 1, 2);\n"
+        "  nullptr_t np = nullptr; (void)np;\n"
+        "  unsigned c = stdc_count_ones(7u);\n"
+        "  __m128i v = _mm_setzero_si128(); (void)v;\n"
+        "  return (int)c + r + (int)ov + (int)memalignment(nullptr);\n"
+        "}\n"
+    )
+    for cc in [c for c in ("clang", "npkcee", "gcc") if c in compilers and compiler_supports_c23(c)]:
+        cinc = compiler_include_dir(cc)
+        ours_then_cc = ["-nostdinc", "-isystem", ours_inc, "-isystem", cinc]
+        cc_then_ours = ["-nostdinc", "-isystem", cinc, "-isystem", ours_inc]
+        run_compile(cc, ["-std=c23", "-mssse3", *ours_then_cc], c23_probe, "c23 ours-then-cc")
+        run_compile(cc, ["-std=c23", "-mssse3", *cc_then_ours], c23_probe, "c23 cc-then-ours")
+
+
+def check_c23_negative_compile(compilers):
+    c23_compilers = [cc for cc in ("clang", "npkcee", "gcc") if cc in compilers and compiler_supports_c23(cc)]
+    c23_cases = [
+        ("qchar memchr drops const",
+         "#include <string.h>\nvoid *f(const char *s) { void *p = memchr(s, 'a', 1); return p; }\n"),
+        ("qchar strchr drops const",
+         "#include <string.h>\nchar *f(const char *s) { char *p = strchr(s, 'a'); return p; }\n"),
+        ("qchar strrchr drops const",
+         "#include <string.h>\nchar *f(const char *s) { char *p = strrchr(s, 'a'); return p; }\n"),
+        ("qchar strpbrk drops const",
+         "#include <string.h>\nchar *f(const char *s) { char *p = strpbrk(s, \"a\"); return p; }\n"),
+        ("qchar strstr drops const",
+         "#include <string.h>\nchar *f(const char *s) { char *p = strstr(s, \"a\"); return p; }\n"),
+        ("qchar wmemchr drops const",
+         "#include <wchar.h>\nwchar_t *f(const wchar_t *s) { wchar_t *p = wmemchr(s, L'a', 1); return p; }\n"),
+        ("qchar wcschr drops const",
+         "#include <wchar.h>\nwchar_t *f(const wchar_t *s) { wchar_t *p = wcschr(s, L'a'); return p; }\n"),
+        ("qchar wcsrchr drops const",
+         "#include <wchar.h>\nwchar_t *f(const wchar_t *s) { wchar_t *p = wcsrchr(s, L'a'); return p; }\n"),
+        ("qchar wcspbrk drops const",
+         "#include <wchar.h>\nwchar_t *f(const wchar_t *s) { wchar_t *p = wcspbrk(s, L\"a\"); return p; }\n"),
+        ("qchar wcsstr drops const",
+         "#include <wchar.h>\nwchar_t *f(const wchar_t *s) { wchar_t *p = wcsstr(s, L\"a\"); return p; }\n"),
+        ("qchar bsearch drops const",
+         "#include <stdlib.h>\nint cmp(const void *, const void *);\n"
+         "void *f(const int *a, const int *k) { void *p = bsearch(k, a, 1, sizeof(int), cmp); return p; }\n"),
+        ("stdbit rejects signed int",
+         "#include <stdbit.h>\nunsigned f(void) { return stdc_leading_zeros(1); }\n"),
+        ("stdbit rejects signed char",
+         "#include <stdbit.h>\nunsigned f(void) { return stdc_count_ones((signed char)1); }\n"),
+        ("stdbit rejects bool",
+         "#include <stdbit.h>\nunsigned f(void) { return stdc_bit_width(true); }\n"),
+        ("stdbit rejects signed long",
+         "#include <stdbit.h>\nunsigned long f(void) { return stdc_bit_ceil(1L); }\n"),
+        ("stdckdint rejects double",
+         "#include <stdckdint.h>\nbool f(void) { int r = 0; return ckd_add(&r, 1.0, 2.0); }\n"),
+        ("stdckdint rejects non-pointer dest",
+         "#include <stdckdint.h>\nbool f(void) { int r = 0; return ckd_sub(r, 1, 2); }\n"),
+        ("stdatomic hides ATOMIC_VAR_INIT in C23",
+         "#include <stdatomic.h>\natomic_int x = ATOMIC_VAR_INIT(1);\n"),
+    ]
+    c17_cases = [
+        ("c17 rejects memset_explicit",
+         "#include <string.h>\nvoid *f(void *p) { return memset_explicit(p, 0, 1); }\n"),
+        ("c17 rejects free_sized",
+         "#include <stdlib.h>\nvoid f(void *p) { free_sized(p, 1); }\n"),
+        ("c17 rejects free_aligned_sized",
+         "#include <stdlib.h>\nvoid f(void *p) { free_aligned_sized(p, 16, 16); }\n"),
+        ("c17 rejects memalignment",
+         "#include <stdlib.h>\nsize_t f(const void *p) { return memalignment(p); }\n"),
+        ("c17 rejects strfromd",
+         "#include <stdlib.h>\nint f(char *b) { return strfromd(b, 8, \"%f\", 1.0); }\n"),
+        ("c17 rejects fesetexcept",
+         "#include <fenv.h>\nint f(void) { return fesetexcept(FE_INEXACT); }\n"),
+        ("c17 rejects fetestexceptflag",
+         "#include <fenv.h>\nint f(const fexcept_t *p) { return fetestexceptflag(p, FE_INEXACT); }\n"),
+        ("c17 rejects timespec_getres",
+         "#include <time.h>\nint f(struct timespec *t) { return timespec_getres(t, TIME_UTC); }\n"),
+        ("c17 rejects nullptr_t",
+         "#include <stddef.h>\nnullptr_t x;\n"),
+        ("c17 rejects unreachable",
+         "#include <stddef.h>\nvoid f(void) { unreachable(); }\n"),
+    ]
+
+    def must_fail(job):
+        cc, std, label, src = job
+        if cc == "npkcee":
+            cmd = [cc, f"-std={std}", "-Werror", "-ffreestanding", "-fno-builtin", "-nostdinc",
+                   "-Iinclude", "-c", "-o", "/dev/null", "-x", "c", "-"]
+        else:
+            cmd = [cc, f"-std={std}", "-Wall", "-Wextra", "-Werror", "-fno-builtin", "-nostdinc",
+                   "-Iinclude", "-fsyntax-only", "-x", "c", "-"]
+        p = subprocess.run(cmd, input=src, text=True, capture_output=True)
+        if p.returncode == 0:
+            raise SystemExit(f"negative compile check unexpectedly succeeded ({cc} {std}: {label})")
+
+    predecl_nullptr = {cc: compiler_predeclares_nullptr_t(cc) for cc in compilers}
+    jobs = [(cc, "c23", label, src) for cc in c23_compilers for label, src in c23_cases]
+    jobs += [
+        (cc, "c17", label, src)
+        for cc in compilers
+        for label, src in c17_cases
+        if not (label == "c17 rejects nullptr_t" and predecl_nullptr[cc])
+    ]
+    with ThreadPoolExecutor(max_workers=4) as pool:
+        for _ in pool.map(must_fail, jobs):
+            pass
+    return len(jobs)
+
+
+def check_memset_explicit_retention(root, compilers):
+    c23_compilers = [cc for cc in ("clang", "npkcee", "gcc") if cc in compilers and compiler_supports_c23(cc)]
+    probe_src = (
+        "#include <string.h>\n"
+        "void wipe_explicit(int seed) {\n"
+        "  unsigned char secret[64];\n"
+        "  for (int i = 0; i < 64; i++) secret[i] = (unsigned char)(seed + i);\n"
+        "  memset_explicit(secret, 0, sizeof secret);\n"
+        "}\n"
+        "void wipe_plain(int seed) {\n"
+        "  unsigned char secret[64];\n"
+        "  for (int i = 0; i < 64; i++) secret[i] = (unsigned char)(seed + i);\n"
+        "  memset(secret, 0, sizeof secret);\n"
+        "}\n"
+    )
+    with TemporaryDirectory(dir=root) as tmp:
+        src = Path(tmp) / "retain.c"
+        src.write_text(probe_src)
+        for cc in c23_compilers:
+            obj = Path(tmp) / f"retain-{cc}.o"
+            # Hosted -O2 WITHOUT -ffreestanding and WITHOUT -fno-builtin!
+            subprocess.run(
+                [cc, "-std=c23", "-O2", "-fno-stack-protector", "-nostdinc", "-Iinclude",
+                 "-c", str(src), "-o", str(obj)],
+                check=True,
+            )
+            asm = subprocess.check_output(["objdump", "-dr", str(obj)], text=True)
+            sections = {}
+            cur = None
+            for line in asm.splitlines():
+                m = re.match(r"^[0-9a-f]+ <([^>]+)>:", line)
+                if m:
+                    cur = m.group(1)
+                    sections[cur] = []
+                elif cur is not None:
+                    sections[cur].append(line)
+            exp_body = "\n".join(sections.get("wipe_explicit", ()))
+            plain_body = "\n".join(sections.get("wipe_plain", ()))
+            if "memset_explicit" not in exp_body:
+                raise SystemExit(f"memset_explicit call elided at -O2 ({cc})")
+            if "memset" in plain_body:
+                raise SystemExit(f"plain dead memset was not elided at -O2 ({cc}); retention control invalid")
+
+    # Verify the compiled library routine in bytes.o retains byte-store instructions.
+    bytes_obj = root / "bytes.o"
+    if bytes_obj.is_file():
+        lib_asm = subprocess.check_output(["objdump", "-dr", str(bytes_obj)], text=True)
+        in_fn = False
+        body = []
+        for line in lib_asm.splitlines():
+            if "<memset_explicit>:" in line:
+                in_fn = True
+            elif in_fn and re.match(r"^[0-9a-f]+ <", line):
+                break
+            elif in_fn:
+                body.append(line)
+        fn_text = "\n".join(body)
+        if not re.search(r"\b(movdqu|movd|mov)\b.*\(%(rdi|r8|r9|rax)\)", fn_text):
+            raise SystemExit(f"memset_explicit in {bytes_obj} lacks memory store instructions")
+
 
 def conformance(root, suite=False):
     level = "O2" if suite else root.name
@@ -451,6 +658,47 @@ def conformance(root, suite=False):
             ran += 1
     print(f"{root} c17 conformance passed ({ran} runs)", flush=True)
 
+    # Package 803: C23 conformance (pinned Clang first so GCC 13 vs GCC 15 never changes diagnostics).
+    c23_ccs = ["npkcee"] if suite else [c for c in ("clang", "gcc") if compiler_supports_c23(c)]
+    c23_ran = 0
+    traps = ("trap-size-small", "trap-size-large", "trap-align-bad", "trap-align-mismatch", "trap-align-size")
+    for cc in c23_ccs:
+        out = root / f"c23_conformance-{cc}"
+        flags = ["-DCHECK_NPK"] + ([] if cc == "npkcee" else ["-frounding-math"])
+        compile_c("tests/c23_conformance.c", out, "npklibc", level, cc=cc, standard="c23", flags=flags)
+        p = subprocess.run([out.absolute()], capture_output=True, timeout=20)
+        if p.returncode or p.stderr or p.stdout != b"c23 conformance ok\n":
+            raise SystemExit(f"{out} failed ({p.returncode}, {p.stdout!r}, {p.stderr[:160]!r})")
+        for mode in traps:
+            tp = subprocess.run([out.absolute(), mode], capture_output=True, timeout=10)
+            if tp.returncode != 125 or tp.stdout or tp.stderr:
+                raise SystemExit(f"{out} {mode} expected trap 125, got ({tp.returncode}, {tp.stdout!r}, {tp.stderr!r})")
+        c23_ran += 1
+        if level != "O2":
+            continue
+        ld = {"gcc": "ld.lld", "clang": "ld.bfd", "npkcee": "npkld"}[cc]
+        for mode in ("pie", "shared"):
+            exe = root / f"c23_conformance-{cc}-{mode}"
+            obj = exe.with_suffix(".o")
+            mflags = ["-fPIE"] if mode == "pie" else ["-fPIC", "-ftls-model=initial-exec"]
+            extra = [] if cc == "npkcee" else ["-frounding-math"]
+            subprocess.run(
+                [cc, "-std=c23", *LOCAL, "-fno-builtin", *extra, "-DCHECK_NPK", "-O2",
+                 *mflags, "-c", "tests/c23_conformance.c", "-o", obj],
+                check=True,
+            )
+            if mode == "pie":
+                link(root, obj, exe, ld, flags=PACK)
+            else:
+                program(root, ld, exe, obj, search=str(root.absolute()))
+            p = subprocess.run([exe.absolute()], capture_output=True, timeout=20)
+            if p.returncode or p.stderr or p.stdout != b"c23 conformance ok\n":
+                raise SystemExit(f"{exe} failed ({p.returncode}, {p.stdout!r}, {p.stderr[:160]!r})")
+            c23_ran += 1
+    if level == "O2":
+        check_memset_explicit_retention(root, ("npkcee",) if suite else ("clang", "gcc"))
+    print(f"{root} c23 conformance passed ({c23_ran} runs)", flush=True)
+
 
 def exercise(root, suite=False):
     data = inventory.load_inventory()
@@ -463,11 +711,13 @@ def exercise(root, suite=False):
     check_compiler_headers(data, compilers)
     pos_jobs = check_positive_declarations(data, compilers)
     neg_jobs = check_negative_isolation(data, compilers)
+    c23_neg = check_c23_negative_compile(compilers)
     conformance(root, suite=suite)
     print(
         f"{root} profiles ({'/'.join(compilers)}): {stats['headers']} headers, "
         f"{stats['tested']} tested/{stats['open']} open decls, "
-        f"{stand_jobs} standalone/-Wundef, {pos_jobs} positive, {neg_jobs} negative isolation checks passed",
+        f"{stand_jobs} standalone/-Wundef, {pos_jobs} positive, {neg_jobs} negative isolation, "
+        f"{c23_neg} C23 negative-compile checks passed",
         flush=True,
     )
 

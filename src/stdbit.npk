@@ -1,0 +1,99 @@
+// C23 7.18 bit utilities parameterized by unsigned operand width.
+mod:stdbit;
+
+func:mask = uint64(int32:bits) never fails {
+    if (bits >= 64i32) { pass 0u64 -% 1u64; }
+    pass (1u64 << (bits =>! uint64)) -% 1u64;
+};
+
+pub func:c_stdc_leading_zeros = uint32(uint64:x, int32:bits) never fails {
+    uint64:v = x & (raw mask(bits));
+    if (v == 0u64) { pass bits =>! uint32; }
+    int32:n = 0i32;
+    int32:pos = bits - 1i32;
+    while (pos >= 0i32) decreases pos + 1i32 {
+        if (((v >> (pos =>! uint64)) & 1u64) != 0u64) { break; }
+        n = n + 1i32;
+        pos = pos - 1i32;
+    }
+    pass n =>! uint32;
+};
+
+pub func:c_stdc_leading_ones = uint32(uint64:x, int32:bits) never fails {
+    pass raw c_stdc_leading_zeros((x ^ (0u64 -% 1u64)) & (raw mask(bits)), bits);
+};
+
+pub func:c_stdc_trailing_zeros = uint32(uint64:x, int32:bits) never fails {
+    uint64:v = x & (raw mask(bits));
+    if (v == 0u64) { pass bits =>! uint32; }
+    int32:n = 0i32;
+    while (n < bits && ((v & 1u64) == 0u64)) decreases bits - n {
+        v = v >> 1u64;
+        n = n + 1i32;
+    }
+    pass n =>! uint32;
+};
+
+pub func:c_stdc_trailing_ones = uint32(uint64:x, int32:bits) never fails {
+    pass raw c_stdc_trailing_zeros((x ^ (0u64 -% 1u64)) & (raw mask(bits)), bits);
+};
+
+pub func:c_stdc_first_leading_zero = uint32(uint64:x, int32:bits) never fails {
+    uint32:n = raw c_stdc_leading_ones(x, bits);
+    pass is (n == (bits =>! uint32)) : 0u32 : n + 1u32;
+};
+
+pub func:c_stdc_first_leading_one = uint32(uint64:x, int32:bits) never fails {
+    uint32:n = raw c_stdc_leading_zeros(x, bits);
+    pass is (n == (bits =>! uint32)) : 0u32 : n + 1u32;
+};
+
+pub func:c_stdc_first_trailing_zero = uint32(uint64:x, int32:bits) never fails {
+    uint32:n = raw c_stdc_trailing_ones(x, bits);
+    pass is (n == (bits =>! uint32)) : 0u32 : n + 1u32;
+};
+
+pub func:c_stdc_first_trailing_one = uint32(uint64:x, int32:bits) never fails {
+    uint32:n = raw c_stdc_trailing_zeros(x, bits);
+    pass is (n == (bits =>! uint32)) : 0u32 : n + 1u32;
+};
+
+pub func:c_stdc_count_ones = uint32(uint64:x, int32:bits) never fails {
+    uint64:v = x & (raw mask(bits));
+    uint32:n = 0u32;
+    int32:rem = bits;
+    while (v != 0u64 && rem > 0i32) decreases rem {
+        v = v & (v -% 1u64);
+        n = n + 1u32;
+        rem = rem - 1i32;
+    }
+    pass n;
+};
+
+pub func:c_stdc_count_zeros = uint32(uint64:x, int32:bits) never fails {
+    pass (bits =>! uint32) - (raw c_stdc_count_ones(x, bits));
+};
+
+pub func:c_stdc_has_single_bit = int32(uint64:x, int32:bits) never fails {
+    uint64:v = x & (raw mask(bits));
+    pass is (v != 0u64 && (v & (v -% 1u64)) == 0u64) : 1i32 : 0i32;
+};
+
+pub func:c_stdc_bit_width = uint32(uint64:x, int32:bits) never fails {
+    pass (bits =>! uint32) - (raw c_stdc_leading_zeros(x, bits));
+};
+
+pub func:c_stdc_bit_floor = uint64(uint64:x, int32:bits) never fails {
+    uint64:v = x & (raw mask(bits));
+    if (v == 0u64) { pass 0u64; }
+    uint32:w = raw c_stdc_bit_width(v, bits);
+    pass 1u64 << ((w - 1u32) => uint64);
+};
+
+pub func:c_stdc_bit_ceil = uint64(uint64:x, int32:bits) never fails {
+    uint64:v = x & (raw mask(bits));
+    if (v <= 1u64) { pass 1u64; }
+    uint32:w = raw c_stdc_bit_width(v -% 1u64, bits);
+    if (w >= (bits =>! uint32)) { pass 0u64; }
+    pass 1u64 << (w => uint64);
+};

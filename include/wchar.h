@@ -9,6 +9,9 @@
 #define WCHAR_MIN (-2147483647 - 1)
 #define WCHAR_MAX 2147483647
 #include <bits/file.h>
+#if __NPK_C23
+#define __STDC_VERSION_WCHAR_H__ 202311L
+#endif
 struct tm;
 
 int fwprintf(FILE *restrict, const wchar_t *restrict, ...);
@@ -17,6 +20,14 @@ int swprintf(wchar_t *restrict, size_t, const wchar_t *restrict, ...);
 int vfwprintf(FILE *restrict, const wchar_t *restrict, __builtin_va_list);
 int vwprintf(const wchar_t *restrict, __builtin_va_list);
 int vswprintf(wchar_t *restrict, size_t, const wchar_t *restrict, __builtin_va_list);
+#if __NPK_C23
+#define fwscanf __npk_c23_fwscanf
+#define wscanf __npk_c23_wscanf
+#define swscanf __npk_c23_swscanf
+#define vfwscanf __npk_c23_vfwscanf
+#define vwscanf __npk_c23_vwscanf
+#define vswscanf __npk_c23_vswscanf
+#endif
 int fwscanf(FILE *restrict, const wchar_t *restrict, ...);
 int wscanf(const wchar_t *restrict, ...);
 int swscanf(const wchar_t *restrict, const wchar_t *restrict, ...);
@@ -81,6 +92,28 @@ int wmemcmp(const wchar_t *, const wchar_t *, size_t);
 wchar_t *wmemcpy(wchar_t *restrict, const wchar_t *restrict, size_t);
 wchar_t *wmemmove(wchar_t *, const wchar_t *, size_t);
 wchar_t *wmemset(wchar_t *, wchar_t, size_t);
+#if __NPK_C23
+#define wcschr(s, c) \
+    _Generic((1 ? (s) : (void *)(int *)0), \
+        const void *: (const wchar_t *)(wcschr)((s), (c)), \
+        default: (wcschr)((s), (c)))
+#define wcsrchr(s, c) \
+    _Generic((1 ? (s) : (void *)(int *)0), \
+        const void *: (const wchar_t *)(wcsrchr)((s), (c)), \
+        default: (wcsrchr)((s), (c)))
+#define wcspbrk(s1, s2) \
+    _Generic((1 ? (s1) : (void *)(int *)0), \
+        const void *: (const wchar_t *)(wcspbrk)((s1), (s2)), \
+        default: (wcspbrk)((s1), (s2)))
+#define wcsstr(s1, s2) \
+    _Generic((1 ? (s1) : (void *)(int *)0), \
+        const void *: (const wchar_t *)(wcsstr)((s1), (s2)), \
+        default: (wcsstr)((s1), (s2)))
+#define wmemchr(s, c, n) \
+    _Generic((1 ? (s) : (void *)(int *)0), \
+        const void *: (const wchar_t *)(wmemchr)((s), (c), (n)), \
+        default: (wmemchr)((s), (c), (n)))
+#endif
 
 #if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_XOPEN(500)
 #include <bits/va_list.h>
