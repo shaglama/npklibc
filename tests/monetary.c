@@ -63,7 +63,16 @@ static void limits(void)
     }
     /* A positive value keeps the column of the closing parenthesis. */
     CHECK(gives("%(#5n|",123.45,"   123.45 |") && gives("%(#5n|",-123.45,"(  123.45)|") && gives("%(n|",1.0,"1.00|"));
+    /* C has no signs for the + flag, and ( excludes it. */
+    const char *const signs[]={"%+n","%+i","%-+12n","%+(n","%(+n"};
+    for (size_t i=0;i<sizeof signs/sizeof *signs;i++) {
+        errno=0;
+        CHECK(strfmon(buf,sizeof buf,signs[i],1.0)==-1 && errno==EINVAL);
+    }
     CHECK(setlocale(LC_ALL,"en_US.UTF-8"));
+    CHECK(gives("%+n",-2.5,"-$2.50") && gives("%+#3i",2.5," USD   2.50") && gives("%+.0n",-0.2,"-$0"));
+    errno=0;
+    CHECK(strfmon(buf,sizeof buf,"%(+n",1.0)==-1 && errno==EINVAL);
     CHECK(gives("%n",-1234567.891,"-$1,234,567.89") && gives("%i",5.0,"USD 5.00") && gives("%=*#6n",1234.5," $**1,234.50"));
     CHECK(gives("%(#6n|%%",1234.5," $  1,234.50 |%"));
     CHECK(strfmon(buf,sizeof buf,"%n",1e200)==1+200+66+3);
