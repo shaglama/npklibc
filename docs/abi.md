@@ -12,9 +12,19 @@ The generated wrappers cover integer and pointer signatures. [util.ll](../src/x8
 
 Never link the compiler's own `npkrt.o` into a C executable. That object brings a different main contract, startup and three competing memory functions. It is used to build npkc and the standalone language probe.
 
+## Link-time names
+
+ISO C reserves the external names of its own headers and leaves the others to the program. A C17 program may define `getline`, `index` or `read` for its own purpose, and the library must keep using its own functions. In the static archives [archive_names.py](../scripts/archive_names.py) arranges this after code generation:
+
+- Each of the 890 names that C17 does not reserve has a weak symbol. A definition in the program replaces it without an error.
+- Calls and data references within the library use a second, hidden symbol with the prefix `__npkc_`. Replacing `write` therefore does not affect `printf`.
+- C17 names stay strong. Defining your own `malloc` is a duplicate symbol, because the library would not know about it.
+
+The shared library binds its own references with `-Bsymbolic`, so a program can also define these names there. `environ` is the exception: the shared library reads the one in `dcrt1.o`, and a second definition is an error.
+
 ## Entry and failure
 
-[crt1.asm](../src/x86_64/crt1.asm) keeps the original argument and environment vectors on the kernel stack. It verifies a 4 KiB page size from `AT_PAGESZ` in the auxiliary vector and maps a separate 8 MiB read/write stack with an additional protected page below it. It installs a bootstrap thread record with `arch_prctl` before calling checked Nitpick code. LLVM's split-stack checks use the word at FS+112, one page above the guard. The aligned call passes argc, argv and envp. Returning calls `exit`, which drains this thread’s TLS destructors first. [finish.npk](../src/finish.npk) maintains separate lists of 64 normal and 64 quick handlers. Registration fails when full. [finish.ll](../src/x86_64/finish.ll) calls each popped function. Normal exit then runs the ELF finalizers and flushes pending output before `_Exit`. Popping first avoids replay on nested exit, a local policy outside the portable C guarantees. Quick and immediate exits skip flushing. Assertions write directly to fd 2. Abort unblocks SIGABRT, signals the process and retries with the default disposition if needed.
+[crt1.asm](../src/x86_64/crt1.asm) keeps the original argument and environment vectors on the kernel stack. It verifies a 4 KiB page size from `AT_PAGESZ` in the auxiliary vector and maps a separate 8 MiB read/write stack with an additional protected page below it. It installs a bootstrap thread record with `arch_prctl` before calling checked Nitpick code. LLVM's split-stack checks use the word at FS+112, one page above the guard. The aligned call passes argc, argv and envp. Returning calls `exit`, which drains this thread’s TLS destructors first. [finish.npk](../src/finish.npk) maintains separate lists of normal and quick [exit handlers](#runtime-modules). [finish.ll](../src/x86_64/finish.ll) calls each popped function. Normal exit then runs the ELF finalizers and flushes pending output before `_Exit`. Popping first avoids replay on nested exit, a local policy outside the portable C guarantees. Quick and immediate exits skip flushing. Assertions write directly to fd 2. Abort unblocks SIGABRT, signals the process and retries with the default disposition if needed.
 
 [floor.asm](../src/x86_64/floor.asm) uses FS for errno and the most recent Nitpick site, shuffles syscall registers and implements immediate exit and traps. The leaf routines fit within the stack reserve and carry the split-stack compatibility notes. Startup failure exits 126. A Nitpick trap, stack canary mismatch or exhausted checked frame exits 125 without trying to allocate or write. These codes may also be returned by the application. A debugger can stop on `npk_trap`. Ordinary C stack frames have no Nitpick limit checks. A hardware fault still receives the kernel's normal signal handling.
 
@@ -331,7 +341,7 @@ Running untouched `dash 0.5.12`, its Autoconf `configure` script, `zlib`'s `conf
 
 ## Profile boundaries and feature guards
 
-[bits/features.h](../include/bits/features.h) centralizes every feature-test predicate (`__NPK_C23`, `__NPK_C2X`, `__NPK_GNU`, `__NPK_DEFAULT`, `__NPK_LFS64`, `__NPK_POSIX(v)`, `__NPK_XOPEN(v)` and `__NPK_POSIX_ANY`) using only implementation-reserved names. Evaluating `(_XOPEN_SOURCE + 0)` and `(_POSIX_C_SOURCE + 0L)` behind explicit `defined(...)` checks keeps all 96 headers clean under `-Wundef -Werror`, including an empty `#define _XOPEN_SOURCE`. Define feature-test macros before including any library header.
+[bits/features.h](../include/bits/features.h) centralizes every feature-test predicate (`__NPK_C23`, `__NPK_C2X`, `__NPK_GNU`, `__NPK_DEFAULT`, `__NPK_LFS64`, `__NPK_POSIX(v)`, `__NPK_XOPEN(v)` and `__NPK_POSIX_ANY`) using only implementation-reserved names. Evaluating `(_XOPEN_SOURCE + 0)` and `(_POSIX_C_SOURCE + 0L)` behind explicit `defined(...)` checks keeps all 128 headers clean under `-Wundef -Werror`, including an empty `#define _XOPEN_SOURCE`. Define feature-test macros before including any library header.
 
 **Without feature-test macros** the choice follows the compiler, as in glibc and musl. Its GNU dialect, which GCC and Clang use unless told otherwise, selects `_DEFAULT_SOURCE`: POSIX.1-2008 and the common BSD and System V extensions. Strict `-std=c17` or `-std=c23` shows ISO C alone. Any POSIX or X/Open macro shows exactly that issue. `_BSD_SOURCE` is another name for `_DEFAULT_SOURCE`, and either can be added to a POSIX macro.
 
@@ -340,7 +350,7 @@ Strict `-std=c17` headers avoid pulling in `<stddef.h>`, `<limits.h>`, `<stdarg.
 - `<stdio.h>` and `<wchar.h>` declare `v*printf`/`v*scanf` with `__builtin_va_list` and expose `va_list` only under POSIX, XSI or GNU profiles; they do not leak `va_start` or `offsetof`.
 - `<threads.h>` aliases `thrd_t`, `tss_t`, `mtx_t`, `cnd_t` and `once_flag` to the same layout-identical `__npk_*` tags used by `<pthread.h>`, keeping `pthread_*` and `PTHREAD_*` out of strict C17.
 - `<signal.h>` gates `sigset_t` behind POSIX/XSI/DEFAULT/GNU; `<time.h>` names the extension fields `__tm_gmtoff` and `__tm_zone` in strict C17 and `tm_gmtoff`/`tm_zone` when POSIX, BSD, DEFAULT or GNU features are enabled; `<setjmp.h>` defines `setjmp` as a macro per C17 §7.13.
-- The complete 99-header (98 present, 1 explicitly `unsupported`), 4,008-declaration ledger in [roadmap/inventory.json](../roadmap/inventory.json) (rendered in [roadmap/inventory.md](../roadmap/inventory.md)) maps every tested declaration and every unsupported optional POSIX group with zero open rows remaining, including the 14 compiler-coordinated headers overlapping `npkcee`, GCC and Clang. See [N40](../research/findings.md#n40--compiler-predefined-macros-and-header-ownership), [N41](../research/findings.md#n41--c17-conformance-audit-and-compiler-header-reconciliation), [N42](../research/findings.md#n42--c23-delta-qchar-generics-and-optimizer-retention) and [N43](../research/findings.md#n43--posix-option-groups-lfs64-aliases-and-consumer-compatibility).
+- The complete 99-header (98 present, 1 explicitly `unsupported`), 4,018-declaration ledger in [roadmap/inventory.json](../roadmap/inventory.json) (rendered in [roadmap/inventory.md](../roadmap/inventory.md)) maps every tested declaration and every unsupported optional POSIX group with zero open rows remaining, including the 14 compiler-coordinated headers overlapping `npkcee`, GCC and Clang. See [N40](../research/findings.md#n40--compiler-predefined-macros-and-header-ownership), [N41](../research/findings.md#n41--c17-conformance-audit-and-compiler-header-reconciliation), [N42](../research/findings.md#n42--c23-delta-qchar-generics-and-optimizer-retention) and [N43](../research/findings.md#n43--posix-option-groups-lfs64-aliases-and-consumer-compatibility).
 
 ## C17 conformance and compiler headers
 
@@ -695,7 +705,7 @@ See [the measurements](../research/advanced-math.md) for tested inputs and limit
 
 Errors follow POSIX.1-2024. The second kind at zero is a pole: it raises division by zero, sets `ERANGE` and returns `-HUGE_VAL`, or `+HUGE_VAL` for a negative odd order. A negative argument of the second kind is a domain error with `EDOM`. Overflow and underflow set `ERANGE`. A Bessel function of an infinite argument is zero.
 
-`lgamma`, `lgammaf` and `lgammal` store the sign of gamma in `signgam`, also when a strict ISO program cannot see the name. The symbol is weak, so such a program can define its own `signgam`. The store is atomic and nothing reads it back, so concurrent calls cannot change each other's results. A threaded program still cannot tell whose sign it reads, because POSIX makes it one shared object.
+`lgamma`, `lgammaf` and `lgammal` store the sign of gamma in `signgam`, also when a strict ISO program cannot see the name. Such a program can define its own `signgam`, which the library [does not touch](#link-time-names). The store is atomic and nothing reads it back, so concurrent calls cannot change each other's results. A threaded program still cannot tell whose sign it reads, because POSIX makes it one shared object.
 
 ### Reading numbers
 

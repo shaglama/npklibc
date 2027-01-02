@@ -1,9 +1,14 @@
-/* Random families, radix-64 text, suboptions, sized copies and terminals. */
+/* Random families, radix-64 text, suboptions, sized copies, terminals and withdrawn names. */
 #include "check.h"
+#include <ctype.h>
 #include <fcntl.h>
 #include <pthread.h>
+#include <signal.h>
+#include <strings.h>
 #include <sys/ioctl.h>
+#include <sys/wait.h>
 #include <termios.h>
+#include <time.h>
 #include <wchar.h>
 
 static void rand48(void)
@@ -128,8 +133,56 @@ static void window(void)
     (void)TIOCGWINSZ;
 }
 
+static volatile sig_atomic_t rings;
+static void ring(int signal) { (void)signal; rings++; }
+
+static void withdrawn(void)
+{
+    char b[300], c[300];
+    for (int i = 0; i < 300; i++) { b[i] = c[i] = (char)(i | 1); }
+    for (size_t n = 0; n < 260; n += 13) {
+        memcpy(b, c, sizeof b);
+        bzero(b + 3, n);
+        CHECK(b[2] == c[2] && b[3 + n] == c[3 + n]);
+        for (size_t i = 0; i < n; i++) { CHECK(!b[3 + i]); }
+        /* The source comes first, and the areas may overlap. */
+        memcpy(b, c, sizeof b);
+        bcopy(b, b + 7, n);
+        CHECK(!memcmp(b + 7, c, n) && b[7 + n] == c[7 + n]);
+        memcpy(b, c, sizeof b);
+        bcopy(b + 7, b, n);
+        CHECK(!memcmp(b, c + 7, n) && b[n] == c[n]);
+    }
+    const char *t = "a/b/c";
+    CHECK(index(t, '/') == t + 1 && rindex(t, '/') == t + 3 && index(t, 0) == t + 5 && rindex(t, 0) == t + 5);
+    CHECK(!index(t, 'x') && !rindex(t, 'x') && index(t, 'b' + 256) == t + 2);
+    for (int i = -1; i < 512; i++) { CHECK(!!isascii(i) == (i >= 0 && i < 128)); }
+    CHECK(toascii('a') == 'a' && toascii(0x1e1) == 'a' && toascii(-1) == 127);
+
+    struct timespec from, to;
+    clock_gettime(CLOCK_MONOTONIC, &from);
+    CHECK(!usleep(0) && !usleep(20000) && !usleep(1100000));
+    clock_gettime(CLOCK_MONOTONIC, &to);
+    CHECK((to.tv_sec - from.tv_sec) * 1000000000LL + to.tv_nsec - from.tv_nsec >= 1120000000);
+    signal(SIGALRM, ring);
+    CHECK(ualarm(900000, 0) == 0);
+    unsigned left = ualarm(5000, 5000);
+    CHECK(left > 0 && left <= 900000);
+    errno = 0;
+    CHECK(usleep(900000) == -1 && errno == EINTR);
+    while (rings < 3) { pause(); }
+    left = ualarm(0, 0);
+    CHECK(left <= 5000 && ualarm(0, 0) == 0);
+
+    int status;
+    pid_t child = fork();
+    if (!child) { _exit(!(getpgrp() != getpid() && !setpgrp() && getpgrp() == getpid())); }
+    CHECK(waitpid(child, &status, 0) == child && !status);
+}
+
 int main(void)
 {
+    withdrawn();
     rand48();
     additive();
     text();

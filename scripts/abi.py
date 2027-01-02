@@ -141,7 +141,7 @@ SIGNATURES = {
     },
     "ctype": dict.fromkeys(
         "isalnum isalpha isblank iscntrl isdigit isgraph islower isprint "
-        "ispunct isspace isupper isxdigit tolower toupper".split(), "i32 i32"),
+        "ispunct isspace isupper isxdigit tolower toupper isascii toascii".split(), "i32 i32"),
     "wstrings": {
         "wmemcpy": "ptr ptr ptr i64", "wmempcpy": "ptr ptr ptr i64", "wmemmove": "ptr ptr ptr i64",
         "wmemset": "ptr ptr i32 i64", "wmemchr": "ptr ptr i32 i64", "wmemcmp": "i32 ptr ptr i64",
@@ -719,7 +719,7 @@ SIGNATURES = {
         "tcgetwinsize": "i32 i32 ptr", "tcsetwinsize": "i32 i32 ptr",
         "getpgrp": "i32",
         "getpgid": "i32 i32",
-        "setpgid": "i32 i32 i32",
+        "setpgid": "i32 i32 i32", "setpgrp": "i32",
         "getsid": "i32 i32",
         "setsid": "i32",
         "getrlimit": "i32 i32 ptr",
@@ -746,7 +746,7 @@ SIGNATURES = {
         "__npk_gettimeofday": "i32 ptr ptr",
         "getitimer": "i32 i32 ptr",
         "setitimer": "i32 i32 ptr ptr",
-        "alarm": "i32 i32",
+        "alarm": "i32 i32", "usleep": "i32 i32", "ualarm": "i32 i32 i32",
         "fchmodat": "i32 i32 ptr i32 i32",
         "chdir": "i32 ptr",
         "fchdir": "i32 i32",
@@ -979,7 +979,7 @@ normal:""")
     print("failed:")
     if module in ("io", "net"):
         if name in {"read", "write", "__npk_openat", "creat", "__npk_fcntl", "fsync", "fdatasync",
-                    "nanosleep", "pause", "sigsuspend", "tcdrain", "wait", "waitpid", "wait3", "wait4", "waitid", "msync",
+                    "nanosleep", "usleep", "pause", "sigsuspend", "tcdrain", "wait", "waitpid", "wait3", "wait4", "waitid", "msync",
                     "pread", "pwrite", "readv", "writev", "preadv", "pwritev", "preadv2", "pwritev2",
                     "mq_send", "mq_timedsend", "mq_receive", "mq_timedreceive",
                     "msgsnd", "msgrcv", "semop", "semtimedop",

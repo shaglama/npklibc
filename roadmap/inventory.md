@@ -7,9 +7,9 @@ Generated from [inventory.json](inventory.json) by `scripts/inventory.py`. Every
 | Metric | Count |
 | --- | ---: |
 | Inventoried headers (present / unsupported / open) | 99 (98 / 1 / 0) |
-| Inventoried declarations (tested / unsupported / open) | 4008 (3979 / 29 / 0) |
-| Feature-guarded declarations with isolation checks | 570 |
-| Exported ABI symbols accounted for (public / private+startup) | 1478 (1390 / 88) |
+| Inventoried declarations (tested / unsupported / open) | 4018 (3989 / 29 / 0) |
+| Feature-guarded declarations with isolation checks | 581 |
+| Exported ABI symbols accounted for (public / private+startup) | 1487 (1399 / 88) |
 | Open items assigned to package 802 (C17 gaps) | 0 |
 | Open items assigned to package 803 (C23 delta) | 0 |
 | Open items assigned to package 804 (POSIX/GNU/BSD gaps) | 0 |
@@ -64,7 +64,7 @@ npklibc owns all 29 ISO C17 headers plus `<stdc-predef.h>` and the C23 headers `
 | `assert.h` | C17 | npklibc | verified | 2 | 0 | 0 | - | C17 7.2 complete; C23 static_assert keyword transition guarded |
 | `complex.h` | C17 | shared-compiler | verified | 72 | 0 | 0 | - | All 66 C17 complex functions and CMPLX macros; optional imaginary omitted (reconciled in 802) |
 | `cpio.h` | POSIX | npklibc | verified | 21 | 0 | 0 | - | POSIX cpio archive format mode and MAGIC constants |
-| `ctype.h` | C17 | npklibc | verified | 28 | 0 | 0 | - | All 14 C17 functions plus POSIX.1-2008 *_l variants |
+| `ctype.h` | C17 | npklibc | verified | 30 | 0 | 0 | - | All 14 C17 functions plus POSIX.1-2008 *_l variants |
 | `devctl.h` | POSIX | npklibc | verified | 1 | 0 | 0 | - | POSIX.1-2024 posix_devctl interface |
 | `dirent.h` | POSIX | npklibc | verified | 33 | 0 | 0 | - | Directory streams, dirfd, scandir/alphasort, GNU versionsort and LFS64 aliases |
 | `dlfcn.h` | POSIX | npklibc | verified | 20 | 0 | 0 | - | dlopen/dlsym/dlclose/dlerror, RTLD_* guards and GNU dladdr/dlinfo extensions |
@@ -121,7 +121,7 @@ npklibc owns all 29 ISO C17 headers plus `<stdc-predef.h>` and the C23 headers `
 | `stdlib.h` | C17 | npklibc | verified | 119 | 1 | 0 | - | All 39 C17 functions, C23 free_sized/free_aligned_sized/memalignment/strfrom*/QChar bsearch, plus POSIX/XSI/GNU |
 | `stdnoreturn.h` | C17 | shared-compiler | verified | 1 | 0 | 0 | - | C17 7.23 noreturn macro reconciled across npkcee/GCC/Clang in 802 |
 | `string.h` | C17 | npklibc | verified | 45 | 0 | 0 | - | All 22 C17 functions, C23 memset_explicit and QChar qualifiers, plus POSIX/GNU helpers |
-| `strings.h` | POSIX | npklibc | verified | 8 | 0 | 0 | - | strcasecmp/strncasecmp/*_l, guarded ffs and GNU ffsl/ffsll |
+| `strings.h` | POSIX | npklibc | verified | 12 | 0 | 0 | - | strcasecmp/strncasecmp/*_l, guarded ffs and GNU ffsl/ffsll |
 | `sys/epoll.h` | Linux | npklibc | verified | 27 | 0 | 0 | - | Linux epoll_create/create1/ctl/wait/pwait/pwait2 and packed epoll_event |
 | `sys/file.h` | BSD/GNU | npklibc | verified | 8 | 0 | 0 | - | BSD advisory file locking (flock and LOCK_* constants) |
 | `sys/ioctl.h` | Linux | npklibc | verified | 18 | 0 | 0 | - | ioctl and Linux descriptor, terminal, PTY and socket/interface requests (SIOCATMARK, SIOCGIFNAME, SIOCGIFINDEX) |
@@ -139,7 +139,7 @@ npklibc owns all 29 ISO C17 headers plus `<stdc-predef.h>` and the C23 headers `
 | `sys/statvfs.h` | POSIX | npklibc | verified | 18 | 0 | 0 | - | statvfs, fstatvfs, Linux x86-64 struct statvfs and LFS64 statvfs64/fstatvfs64 aliases |
 | `sys/time.h` | POSIX | npklibc | verified | 13 | 0 | 0 | - | gettimeofday, getitimer/setitimer, utimes and BSD timeradd/timersub/timercmp helpers |
 | `sys/times.h` | POSIX | npklibc | verified | 2 | 0 | 0 | - | times and struct tms |
-| `sys/types.h` | POSIX | npklibc | verified | 8 | 0 | 0 | - | Core POSIX LP64 types including key_t, timer_t, guarded off64_t and pthread types |
+| `sys/types.h` | POSIX | npklibc | verified | 9 | 0 | 0 | - | Core POSIX LP64 types including key_t, timer_t, guarded off64_t and pthread types |
 | `sys/uio.h` | POSIX | npklibc | verified | 20 | 0 | 0 | - | readv/writev, guarded BSD preadv/pwritev, GNU preadv2/pwritev2 and LFS64 aliases |
 | `sys/un.h` | POSIX | npklibc | verified | 2 | 0 | 0 | - | struct sockaddr_un for Unix domain sockets and SUN_LEN |
 | `sys/utsname.h` | POSIX | npklibc | verified | 2 | 0 | 0 | - | uname and struct utsname with GNU-guarded domainname |
@@ -151,7 +151,7 @@ npklibc owns all 29 ISO C17 headers plus `<stdc-predef.h>` and the C23 headers `
 | `threads.h` | C17 | npklibc | verified | 43 | 0 | 0 | - | All 25 C17 thread/mutex/cond/tss functions, types and constants without pthread leaks |
 | `time.h` | C17 | npklibc | verified | 57 | 0 | 0 | - | All 10 C17 functions, C23 TIME_{MONOTONIC,ACTIVE,THREAD_ACTIVE}/timespec_getres/timegm, plus POSIX clocks/r-variants |
 | `uchar.h` | C17 | npklibc | verified | 12 | 0 | 0 | - | All C17 char16_t/char32_t and C23 char8_t UTF conversion APIs plus __STDC_VERSION_UCHAR_H__ |
-| `unistd.h` | POSIX | npklibc | verified | 360 | 2 | 0 | - | Core POSIX descriptors, processes, IDs, locks, confstr/pathconf/sysconf option groups, posix_close, swab, optreset and LFS64 aliases (crypt unsupported) |
+| `unistd.h` | POSIX | npklibc | verified | 363 | 2 | 0 | - | Core POSIX descriptors, processes, IDs, locks, confstr/pathconf/sysconf option groups, posix_close, swab, optreset and LFS64 aliases (crypt unsupported) |
 | `utime.h` | POSIX | npklibc | verified | 2 | 0 | 0 | - | POSIX.1-2008 utime and struct utimbuf (removed in POSIX.1-2024; kept for SQLite/legacy callers) |
 | `utmpx.h` | XSI | npklibc | verified | 17 | 0 | 0 | - | XSI user accounting interface (empty database matching musl 1.2.5) |
 | `wchar.h` | C17 | npklibc | verified | 97 | 0 | 0 | - | All 59 C17 wide functions, C23 QChar qualifiers and %i binary scanning, plus POSIX/XSI/GNU extensions |

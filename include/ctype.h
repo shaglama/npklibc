@@ -17,6 +17,11 @@ int isupper(int);
 int isxdigit(int);
 int tolower(int);
 int toupper(int);
+/* Withdrawn in 2024. */
+#if __NPK_DEFAULT || (__NPK_HAS_XOPEN && !__NPK_XOPEN(800))
+int isascii(int);
+int toascii(int);
+#endif
 
 #if __NPK_GNU || __NPK_POSIX(200809L) || __NPK_XOPEN(700)
 #include <bits/locale.h>

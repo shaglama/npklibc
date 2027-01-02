@@ -445,6 +445,25 @@ pub func:c_alarm = int32(int32:a0) {
     pass r.value =>! int32;
 };
 
+// Withdrawn in 2008 but common. The argument may exceed one second.
+pub func:c_usleep = int32(uint32:micro) {
+    int64:total = micro => int64;
+    int64[2]:time = [total / 1000000i64, total % 1000000i64 * 1000i64];
+    Result<int64>:r = sys(4096i64 + 35i64, @time[0], 0i64);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+// Returns the microseconds that were left on the previous alarm.
+pub func:c_ualarm = uint32(uint32:first, uint32:repeat) {
+    int64:f = first => int64; int64:n = repeat => int64;
+    int64[4]:next = [n / 1000000i64, n % 1000000i64, f / 1000000i64, f % 1000000i64];
+    int64[4]:last = [0i64, 0i64, 0i64, 0i64];
+    Result<int64>:r = sys(38i64, 0i64, @next[0], @last[0]);
+    if (r.is_error) { fail r.err; }
+    pass (last[2] * 1000000i64 + last[3]) =>! uint32;
+};
+
 pub func:c_sigprocmask = int32(int32:a0, wild int64->:a1, wild int64->:a2) {
     if (a1 == NULL) {
         Result<int64>:query = sys(14i64, a0, 0i64, a2, 8i64);
@@ -556,6 +575,12 @@ pub func:c_getpgid = int32(int32:a0) {
 
 pub func:c_setpgid = int32(int32:a0, int32:a1) {
     Result<int64>:r = sys(109i64, a0, a1);
+    if (r.is_error) { fail r.err; }
+    pass r.value =>! int32;
+};
+
+pub func:c_setpgrp = int32() {
+    Result<int64>:r = sys(109i64, 0i64, 0i64);
     if (r.is_error) { fail r.err; }
     pass r.value =>! int32;
 };

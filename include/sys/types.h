@@ -6,6 +6,9 @@
 #include <bits/clockid.h>
 #include <bits/pid.h>
 #include <bits/suseconds.h>
+#if __NPK_DEFAULT || (__NPK_XOPEN(500) && !__NPK_XOPEN(700))
+#include <bits/useconds.h>
+#endif
 typedef long ssize_t;
 typedef long off_t;
 #if __NPK_LFS64

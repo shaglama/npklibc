@@ -39,6 +39,7 @@ import resolver_checks
 import names_checks
 import rule_checks
 import cxx_checks
+import own_names
 import header_checks
 import sqlite_checks
 from cc import compile_c, LOCAL, WARNINGS
@@ -56,7 +57,8 @@ catopen catgets catclose setutxent endutxent getutxent getutxid getutxline putut
 getprotobyname getprotobynumber getprotoent setprotoent endprotoent __npk_proto_path
 getnetbyname getnetbyaddr getnetent setnetent endnetent __npk_net_path
 dladdr dlinfo optreset
-j0 j1 jn y0 y1 yn signgam sincos sincosf sincosl bcmp
+j0 j1 jn y0 y1 yn signgam sincos sincosf sincosl
+bcmp bcopy bzero index rindex isascii toascii usleep ualarm setpgrp
 posix_spawn_file_actions_addchdir posix_spawn_file_actions_addfchdir
 posix_spawn_file_actions_addchdir_np posix_spawn_file_actions_addfchdir_np
 open64 openat64 creat64 stat64 lstat64 fstat64 fstatat64 lseek64 truncate64 ftruncate64 lockf64
@@ -241,8 +243,10 @@ def output(*cmd):
 
 
 def symbols(path, flag):
-    return [line.split()[0] for line in output("nm", "-P", "-g", flag, path).splitlines()
-            if line and not line.endswith(":")]
+    """Skip the private twins. tests/own_names.py checks them."""
+    names = [line.split()[0] for line in output("nm", "-P", "-g", flag, path).splitlines()
+             if line and not line.endswith(":")]
+    return [name for name in names if not name.startswith(own_names.PREFIX)]
 
 
 def artifacts(root):
@@ -293,7 +297,9 @@ def artifacts(root):
         relocs = output("readelf", "-rW", obj)
         for line in relocs.splitlines():
             fields = line.split()
-            if len(fields) >= 5 and fields[2].startswith("R_X86_64_"):
+            if line.startswith("Relocation section"):
+                legacy = ".text.bzero'" in line or ".text.bcopy'" in line  # these call memset and memmove
+            elif len(fields) >= 5 and fields[2].startswith("R_X86_64_") and not legacy:
                 require(fields[4] not in PUBLIC, f"recursive libc relocation in {unit}: {line}")
         # Baseline x86-64 fallback functions must never contain AVX/AVX2/BMI2/SSE4 instructions.
         asm = output("objdump", "-d", obj)
@@ -703,6 +709,6 @@ def feasibility(root):
 if __name__ == "__main__":
     for level in ("O0", "O2"):
         folder = Path("build") / level
-        for test in (artifacts, headers, cxx_checks.exercise, rules, perf_guards, release, packaging, feasibility, profiles, shell, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, edges, pie, differential, sqlite, resolver, names, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, bessel.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
+        for test in (artifacts, headers, cxx_checks.exercise, own_names.exercise, rules, perf_guards, release, packaging, feasibility, profiles, shell, ipc_checks.exercise, unix_checks.exercise, locale_checks.exercise, modules, binding, loader, edges, pie, differential, sqlite, resolver, names, messages, network, primitives, synchronization, threads, tls, allocation, lua, wide_checks.exercise, floating.exercise, trans_oracle.exercise, advanced.exercise, bessel.exercise, variadic, smoke, services, termination, qoi, filesystem, formatting, diagnostics, applications, utilities, system):
             print(f"{level} {test.__name__}", flush=True)
             test(folder)

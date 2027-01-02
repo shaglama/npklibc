@@ -36,6 +36,18 @@ Every option macro in [unistd.h](../include/unistd.h) agrees numerically with `s
 | XSI Encryption (`crypt`) | `_XOPEN_CRYPT` | `_SC_XOPEN_CRYPT` | `-1` | Unsupported (`-1`) | External `libxcrypt` on modern Linux (removed from glibc 2.39+); classified `unsupported` in [inventory.md](../roadmap/inventory.md#unsupported-optional-posix-option-groups) |
 | XSI Legacy NDBM (`<ndbm.h>`) | — | — | absent | Unsupported | External `libgdbm-compat` on Linux; omitted by both glibc 2.43 and musl 1.2.5; classified `unsupported` in [inventory.md](../roadmap/inventory.md#unsupported-optional-posix-option-groups) |
 
+## Withdrawn interfaces
+
+npklibc targets POSIX.1-2024. Earlier issues of the standard had more interfaces. The common ones stay available to programs that ask for the older issue, or that use the default or GNU profile.
+
+| Withdrawn in | Provided | Not provided |
+| --- | --- | --- |
+| POSIX.1-2001 | `getpagesize`, `wait3` | `brk`, `sbrk`, `chroot`, `cuserid`, `getdtablesize`, `getpass`, `getw`, `putw`, `gamma`, `sigstack`, `ttyslot`, `valloc`, `<regexp.h>`, `<varargs.h>` |
+| POSIX.1-2008 | `bcmp`, `bcopy`, `bzero`, `index`, `rindex`, `usleep`, `ualarm`, `gethostbyname`, `gethostbyaddr`, `h_errno`, `vfork`, `wcswcs` | `bsd_signal`, `ecvt`, `fcvt`, `gcvt`, `ftime`, `getcontext`, `setcontext`, `makecontext`, `swapcontext`, `getwd`, `mktemp`, `pthread_attr_getstackaddr`, `pthread_attr_setstackaddr`, `scalb` |
+| POSIX.1-2024 | `asctime_r`, `ctime_r`, `ftw`, `getitimer`, `setitimer`, `gettimeofday`, `isascii`, `toascii`, `rand_r`, `setpgrp`, `siginterrupt`, `utime`, `_setjmp`, `_longjmp` | `gets`, `tempnam`, `_tolower`, `_toupper`, `pthread_getconcurrency`, `pthread_setconcurrency`, `sighold`, `sigignore`, `sigpause`, `sigrelse`, `sigset`, `ulimit`, the trace option, and STREAMS (`<stropts.h>`) |
+
+A missing name is an error when the program is compiled or linked. None of them has a stub. Each has a replacement in the current standard: `snprintf` for the `cvt` functions, `mkstemp` for `mktemp` and `tempnam`, `fgets` for `gets`, `sigaction` and `sigprocmask` for the signal functions, `pthread_attr_setstack` for `pthread_attr_setstackaddr`, `getrlimit` for `ulimit` and `getdtablesize`, and `scalbn` for `scalb`. Contexts have no replacement except threads. Linux never had STREAMS or the trace option.
+
 ## Transitional LFS64 and legacy aliases
 
 Because Linux x86-64 LP64 already uses 64-bit `off_t`, `ino_t`, `blkcnt_t`, `rlim_t`, `fsblkcnt_t` and `fsfilcnt_t`, every transitional `*64` API is a zero-overhead ABI alias of its 64-bit base symbol and is isolated behind `#if __NPK_LFS64` (`_LARGEFILE64_SOURCE` or `_GNU_SOURCE`):
@@ -75,7 +87,7 @@ Legacy non-LFS64 aliases and compatibility layers:
 | `optreset` | [getopt.h](../include/getopt.h), [unistd.h](../include/unistd.h) | `__NPK_DEFAULT` | Resets `getopt` / `getopt_long` / `getopt_long_only` scan state on the next call |
 | `posix_spawn_file_actions_addchdir`, `addfchdir` (`_np` aliases) | [spawn.h](../include/spawn.h) | `__NPK_GNU \|\| __NPK_POSIX(202405L) \|\| __NPK_XOPEN(800)` (`_np`: `__NPK_GNU`) | Runs `chdir`/`fchdir` inside the child before `exec`, in order with the other actions |
 | `strverscmp`, `versionsort` / `versionsort64` | [string.h](../include/string.h), [dirent.h](../include/dirent.h) | `__NPK_GNU` (`versionsort64`: `__NPK_GNU && __NPK_LFS64`) | GNU natural version comparison matching glibc and musl |
-| `ffsl`, `ffsll` | [strings.h](../include/strings.h) | `__NPK_GNU` | 64-bit find-first-set bit |
+| `ffsl`, `ffsll` | [strings.h](../include/strings.h) | `__NPK_DEFAULT \|\| __NPK_XOPEN(800)` | 64-bit find-first-set bit |
 | `prlimit` / `prlimit64` | [sys/resource.h](../include/sys/resource.h) | `__NPK_GNU` | Direct Linux `prlimit64(2)` wrapper |
 | `semtimedop` | [sys/sem.h](../include/sys/sem.h) | `__NPK_GNU` | Timed System V semaphore wait (cancellation point) |
 | `tdestroy` | [search.h](../include/search.h) | `__NPK_GNU` | Iterative post-order tree destruction with optional key callback |

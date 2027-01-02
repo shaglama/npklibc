@@ -8,8 +8,13 @@ int strncasecmp(const char *, const char *, size_t);
 #if __NPK_DEFAULT || __NPK_HAS_XOPEN
 int ffs(int);
 #endif
-#if __NPK_DEFAULT
+/* Withdrawn in 2008. */
+#if __NPK_DEFAULT || (__NPK_XOPEN(500) && !__NPK_XOPEN(700))
 int bcmp(const void *, const void *, size_t);
+void bcopy(const void *, void *, size_t);
+void bzero(void *, size_t);
+char *index(const char *, int);
+char *rindex(const char *, int);
 #endif
 #if __NPK_DEFAULT || __NPK_XOPEN(800)
 int ffsl(long);

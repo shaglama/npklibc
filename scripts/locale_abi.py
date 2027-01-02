@@ -55,7 +55,7 @@ def tables(words):
 # These operations have identical data in C and C.UTF-8. Call the
 # same Nitpick entry without consulting or changing the active locale.
 def invariant(module, name):
-    return module=="ctype" or name in {
+    return (module=="ctype" and name not in {"isascii", "toascii"}) or name in {
         "wctype", "wctrans", "wcscoll", "wcsxfrm",
         "strcoll", "strxfrm", "strcasecmp", "strncasecmp", "strerror",
         "strftime", "wcsftime", "strptime", "strtol", "strtoul",

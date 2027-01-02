@@ -2,7 +2,7 @@
 ; and environ. Give the C program its own stack with a guard page.
 bits 64
 default rel
-global _start:function, environ:data, getpagesize:function, __npk_vdso:data, __npk_secure:data, __npk_signal_frame:data
+global _start:function, environ:data, getpagesize:function weak, __npk_vdso:data, __npk_secure:data, __npk_signal_frame:data
 global __npk_fini:function
 global __dso_handle:data weak hidden
 extern main, _Exit, exit, __npk_tls_init, __ehdr_start

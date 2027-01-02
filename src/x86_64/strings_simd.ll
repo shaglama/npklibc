@@ -1155,6 +1155,9 @@ entry:
   ret ptr %r
 }
 
+; The BSD names belong to the program in ISO C and POSIX.
+@index = weak alias ptr (ptr, i32), ptr @strchr
+@rindex = weak alias ptr (ptr, i32), ptr @strrchr
 define ptr @strchr(ptr %s, i32 %c) "no-builtins" null_pointer_is_valid {
 entry:
   %b = trunc i32 %c to i8

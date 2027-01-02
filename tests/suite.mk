@@ -11,8 +11,13 @@ $(OUT)/shout: $(OUT)/shout.o $(OUT)/crt1.o $(OUT)/libc.a
 $(OUT)/shout.o: examples/shout.c $(wildcard include/*.h)
 	npkcee -std=c17 -O2 -ffreestanding -fno-builtin -fno-stack-protector -nostdinc -Iinclude -c $< -o $@
 
+# The static objects keep the library's names apart from the program's.
+NAMES := python3 scripts/archive_names.py
+
 $(OUT)/crt1.o: src/x86_64/crt1.asm
-	npkasm -f elf64 $< -o $@
+	mkdir -p $(OUT)/startup
+	npkasm -f elf64 $< -o $(OUT)/startup/crt1.o
+	$(NAMES) $(OUT) $(OUT)/startup/crt1.o
 
 $(OUT)/floor.o: src/x86_64/floor.asm
 	npkasm -f elf64 $< -o $@
@@ -25,14 +30,18 @@ $(OUT)/thread_entry.o: src/x86_64/thread_entry.asm
 
 $(OUT)/libc.a: $(CORE) $(OUT)/floor.o $(OUT)/fenv.o $(OUT)/thread_entry.o
 	rm -f $@
-	npkar rcsD $@ $^
+	$(NAMES) $(OUT)/static $^
+	npkar rcsD $@ $(addprefix $(OUT)/static/,$(notdir $^))
 
 $(OUT)/rcrt1.o: src/x86_64/crt1.asm
-	npkasm -f elf64 -DSTATIC_PIE $< -o $@
+	mkdir -p $(OUT)/startup
+	npkasm -f elf64 -DSTATIC_PIE $< -o $(OUT)/startup/rcrt1.o
+	$(NAMES) $(OUT) $(OUT)/startup/rcrt1.o
 
 $(OUT)/libc-pie.a: $(PIC) $(OUT)/floor.o $(OUT)/fenv.o $(OUT)/thread_entry.o
 	rm -f $@
-	npkar rcsD $@ $^
+	$(NAMES) $(OUT)/static/pic $^
+	npkar rcsD $@ $(addprefix $(OUT)/static/pic/,$(notdir $^))
 
 $(OUT)/dcrt1.o: src/x86_64/crt1.asm
 	npkasm -f elf64 -DSHARED $< -o $@

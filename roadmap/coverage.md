@@ -11,6 +11,7 @@ Stages 0 through 5 cover the static, single-threaded Linux x86-64 target. The [e
 | Strict C17 | Standard names from the available headers. Integer conversion uses the traditional prefixes. Includes compiler-backed `stdarg.h`, byte, integer and floating-point formatting and scanning, `strerror`, `perror`, `system`, signal and jump primitives, and calendar conversion. LP64 fast integer typedefs use the same widths as the exact types. |
 | C2x and C23 | Hosted C23 library delta without the [C23 math additions](../docs/abi.md#c23-math-that-is-not-provided) (`stdbit.h`, `stdckdint.h`, all 15 `__STDC_VERSION_*_H__` macros, `memset_explicit`, `free_sized`, `free_aligned_sized`, `memalignment`, `strfrom{f,d,l}`, `fesetexcept`, `fetestexceptflag`, `timespec_getres`, `TIME_{MONOTONIC,ACTIVE,THREAD_ACTIVE}`, `nullptr_t`, `unreachable`, `*_WIDTH`, `*_NORM_MAX`/`*_SNAN`, `atomic_char8_t`, `PRIb*`/`PRIB*`/`SCNb*`, binary `0b`/`0B` in `strto*`/`wcsto*` and `%i` scanning, variadic `assert(...)`, all 11 QChar const-preserving generics, `strdup`, `strndup`, `memccpy`, `gmtime_r`, `localtime_r`, `timegm`, `char8_t`, `mbrtoc8`, `c8rtomb`) with removed C17 macros hidden. |
 | `_POSIX_C_SOURCE=200809L` | Adds `setenv`, `unsetenv`, `posix_memalign`, `strtok_r`, `strnlen`, `strdup`, `strndup`, `SSIZE_MAX`, `mkstemp`, `mkdtemp`, `fdopen`, `fileno`, `fseeko`, `ftello`, `renameat`, `getline`, `getdelim`, `fmemopen`, `open_memstream`, `open_wmemstream`, `wcsftime_l`, `dprintf`, `vdprintf`, `popen`, `pclose`, recursive stream locks, unlocked byte I/O, signal actions, POSIX clocks and the integer-returning `strerror_r`. |
+| No macro with a GNU dialect, or `_DEFAULT_SOURCE` | POSIX.1-2008 and the common BSD and System V additions, such as `bzero`, `usleep`, `wait3`, `strlcpy` and `getpagesize` |
 | `_GNU_SOURCE` | Also exposes `putenv`, `clearenv`, `getpagesize`, `mkostemp`, `pipe2`, `dup3`, pipe sizing commands, anonymous mapping flags, `asprintf`, `vasprintf`, `execvpe`, `realpath`, `strptime`, `timegm` and the pointer-returning `strerror_r`. Other profiles have only partial support. |
 
 Define feature macros before any include. The compiler supplies fundamental type macros and `__builtin_offsetof`. The library supplies the headers. Neither a complete hosted profile nor a drop-in replacement for a system sysroot is available yet.
@@ -102,13 +103,16 @@ A review of all 75 packages in January 2027 compared every interface with the st
 - XSI functions such as `random`, `drand48`, `a64l` and the [Bessel functions](../docs/abi.md#bessel-functions-and-signgam), per-process timers, process-wide changes of user and group IDs, positional `printf` arguments and host and service enumeration were missing.
 - Half of the headers did not compile as C++, although package 806 installs `npk-c++`. They now work in [C++ programs](../docs/abi.md#c-programs).
 - The wrappers could not link programs that call the compiler's support library, such as complex multiplication.
+- Without feature-test macros the headers showed only ISO C names. They now show [the default interfaces](../docs/abi.md#profile-boundaries-and-feature-guards), as with glibc and musl.
+- A C17 program could not define its own `getline` or `index` in a static link. [Those names now belong to the program](../docs/abi.md#link-time-names).
+- Interfaces withdrawn from POSIX had no recorded decision. The [support matrix](../docs/posix-matrix.md#withdrawn-interfaces) now lists them, and the common ones were added.
 
 Deliberate differences stay in the [support matrix](../docs/posix-matrix.md) and the [ABI notes](../docs/abi.md).
 
 ## Roadmap status
 
 All **75 of 75** packages in [roadmap/work.md](work.md) (Stages 0–8) are complete:
-- Zero open headers and zero open declarations in [inventory.md](inventory.md) (99 headers, 4,008 declarations, 1,478 exports accounted for; unsupported optional POSIX groups explicitly classified in [docs/posix-matrix.md](../docs/posix-matrix.md)).
+- Zero open headers and zero open declarations in [inventory.md](inventory.md) (99 headers, 4,018 declarations, 1,487 exports accounted for; unsupported optional POSIX groups explicitly classified in [docs/posix-matrix.md](../docs/posix-matrix.md)).
 - Tuned byte/string SIMD dispatch, allocator `tcache` and stream hot paths verified across guards, fallback CPU and real applications ([N44](../research/findings.md#n44--byte-and-string-simd-dispatch-allocator-tcache-and-stream-hot-paths)).
 - Reproducible versioned sysroot, `pkg-config` metadata and release scripts ([docs/abi.md](../docs/abi.md#versioned-sysroot-pkg-config-and-release-packaging)).
 - Explicit multi-target (`i386`, `time64`, `x32`, `aarch64`, `riscv64`) and binary-compatibility (`glibc`/`musl`) feasibility verdicts, tool gaps, runnable probes and revisit criteria ([docs/feasibility.md](../docs/feasibility.md)).

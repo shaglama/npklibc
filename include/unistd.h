@@ -157,6 +157,11 @@ extern int optreset;
 int getopt(int, char *const [], const char *);
 unsigned sleep(unsigned);
 unsigned alarm(unsigned);
+#if __NPK_DEFAULT || (__NPK_XOPEN(500) && !__NPK_XOPEN(700))
+#include <bits/useconds.h>
+int usleep(useconds_t);
+useconds_t ualarm(useconds_t, useconds_t);
+#endif
 pid_t getpid(void);
 pid_t getppid(void);
 pid_t fork(void);
@@ -199,6 +204,9 @@ int setresgid(gid_t, gid_t, gid_t);
 pid_t getpgrp(void);
 pid_t getpgid(pid_t);
 int setpgid(pid_t, pid_t);
+#if __NPK_DEFAULT || (__NPK_HAS_XOPEN && !__NPK_XOPEN(800))
+pid_t setpgrp(void);
+#endif
 pid_t getsid(pid_t);
 pid_t setsid(void);
 pid_t tcgetpgrp(int);

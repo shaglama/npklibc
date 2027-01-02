@@ -1266,6 +1266,16 @@ equal:
 ; Clang emits bcmp for an equality test. The name belongs to the program in ISO C.
 @bcmp = weak alias i32 (ptr, ptr, i64), ptr @memcmp
 
+; The BSD names of memset and memmove, also free for programs to define.
+define weak void @bzero(ptr %p, i64 %n) "no-builtins" null_pointer_is_valid {
+  %r = tail call ptr @memset(ptr %p, i32 0, i64 %n)
+  ret void
+}
+define weak void @bcopy(ptr %src, ptr %dst, i64 %n) "no-builtins" null_pointer_is_valid {
+  %r = tail call ptr @memmove(ptr %dst, ptr %src, i64 %n)
+  ret void
+}
+
 define i32 @memcmp(ptr %a, ptr %b, i64 %n) "no-builtins" null_pointer_is_valid {
 entry:
   %gt32 = icmp ugt i64 %n, 32

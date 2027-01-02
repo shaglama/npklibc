@@ -108,15 +108,24 @@ for unit in "${units[@]}"; do
     objects+=("$out/$unit.o")
     pic+=("$out/pic/$unit.o")
 done
-for unit in crt1 floor fenv thread_entry; do
+for unit in floor fenv thread_entry; do
     "${ASM:-nasm}" -f elf64 "src/x86_64/$unit.asm" -o "$out/$unit.o"
 done
-"${ASM:-nasm}" -f elf64 -DSTATIC_PIE src/x86_64/crt1.asm -o "$out/rcrt1.o"
+mkdir -p "$out/startup"
+"${ASM:-nasm}" -f elf64 src/x86_64/crt1.asm -o "$out/startup/crt1.o"
+"${ASM:-nasm}" -f elf64 -DSTATIC_PIE src/x86_64/crt1.asm -o "$out/startup/rcrt1.o"
 "${ASM:-nasm}" -f elf64 -DSHARED src/x86_64/crt1.asm -o "$out/dcrt1.o"
 "${ASM:-nasm}" -f elf64 src/x86_64/loader.asm -o "$out/loader_entry.o"
 floor=("$out/floor.o" "$out/fenv.o" "$out/thread_entry.o")
-"${AR:-ar}" rcsD "$out/libc.a" "${objects[@]}" "${floor[@]}"
-"${AR:-ar}" rcsD "$out/libc-pie.a" "${pic[@]}" "${floor[@]}"
+# In a static link, names that ISO C leaves to the program must not clash with it.
+python3 scripts/archive_names.py "$out" "$out/startup/"{crt1.o,rcrt1.o}
+python3 scripts/archive_names.py "$out/static" "${objects[@]}" "${floor[@]}"
+python3 scripts/archive_names.py "$out/static/pic" "${pic[@]}" "${floor[@]}"
+archived() { local dir=$1; shift; printf '%s\n' "${@/#*\//$dir/}"; }
+mapfile -t members < <(archived "$out/static" "${objects[@]}" "${floor[@]}")
+"${AR:-ar}" rcsD "$out/libc.a" "${members[@]}"
+mapfile -t members < <(archived "$out/static/pic" "${pic[@]}" "${floor[@]}")
+"${AR:-ar}" rcsD "$out/libc-pie.a" "${members[@]}"
 shared=(-shared -Bsymbolic -z text -z now -z relro)
 ld.lld "${shared[@]}" -z defs -e _start -soname ld-npk.so.1 -o "$out/ld-npk.so.1" \
     "$out/loader_entry.o" "$out/pic/loader.o"

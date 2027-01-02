@@ -177,6 +177,9 @@ def building(work):
         (work/name).parent.mkdir(parents=True, exist_ok=True)
         shutil.copy(ROOT/name, work/name)
     (work/"scripts/abi.py").write_text("")
+    (work/"scripts/archive_names.py").write_text(
+        "import pathlib, sys\nout = pathlib.Path(sys.argv[1])\nout.mkdir(parents=True, exist_ok=True)\n"
+        "for name in sys.argv[2:]: (out/pathlib.Path(name).name).touch()\n")
     tool = work/".tools/npk/npkc"
     tool.parent.mkdir(parents=True)
     tool.write_text('#!/bin/sh\ncase "$1" in */"$BAD".npk) exit 1;; esac\nsleep "${PAUSE:-0}"\n'

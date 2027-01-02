@@ -35,3 +35,5 @@ pub func:c_tolower = int32(int32:c) never fails {
 pub func:c_toupper = int32(int32:c) never fails {
     pass is (raw lower(c)) : c - 32i32 : c;
 };
+pub func:c_isascii = int32(int32:c) never fails { pass raw flag(c >= 0i32 && c <= 127i32); };
+pub func:c_toascii = int32(int32:c) never fails { pass c & 127i32; };
