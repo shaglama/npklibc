@@ -31,15 +31,24 @@ func:origin = int64(int64:path, wild uint8->:out, int64:n) never fails {
     pass n+last;
 };
 
+// A longer name such as $ORIGINAL is a different token.
+func:token = int64(int64:addr) never fails {
+    if (raw prefix(addr,"${ORIGIN}")) { pass 9i64; }
+    if (!(raw prefix(addr,"$ORIGIN"))) { pass 0i64; }
+    uint8:c = (#wild_ptr<uint8>(addr))[7i64];
+    uint8:lower = c | 32u8;
+    pass is ((lower >= 97u8 && lower <= 122u8) || (c >= 48u8 && c <= 57u8) || c == 95u8) : 0i64 : 7i64;
+};
+
+// Only the origin is substituted. Any other dollar sign is a plain character.
 func:expand = int64(int64:owner, int64:addr, int64:size, wild uint8->:out) never fails {
     wild uint8->:src = #wild_ptr<uint8>(addr);
     int64:n = 0i64;
     int64:i = 0i64;
     while (i < size) unbounded {
-        if (src[i] == 36u8) {
-            if (raw prefix(addr+i,"$ORIGIN")) { i = i+7i64; }
-            else if (raw prefix(addr+i,"${ORIGIN}")) { i = i+9i64; }
-            else { pass -1i64; }
+        int64:skip = is (src[i] == 36u8) : raw token(addr+i) : 0i64;
+        if (skip != 0i64) {
+            i = i+skip;
             n = raw origin(owner,out,n);
             if (n < 0i64) { pass -1i64; }
         } else {
@@ -57,6 +66,7 @@ func:search = int64(int64:list, int64:owner, int64:name, int64:path) never fails
     wild uint8->:out = #wild_ptr<uint8>(path);
     wild uint8->:lib = #wild_ptr<uint8>(name);
     int64:start = 0i64;
+    if (dirs[0i64] == 0u8) { pass -1i64; } // An empty list has no components.
     while (true) unbounded {
         int64:stop = start;
         while (dirs[stop] != 0u8 && dirs[stop] != 58u8) unbounded { stop = stop+1i64; }
@@ -127,6 +137,25 @@ func:save = bool(int64:dst, int64:src) never fails {
     pass false;
 };
 
+// The origin must survive a later chdir. Keep a relative path only if
+// the working directory has no usable name or the result does not fit.
+func:settle = bool(int64:dst, int64:src) never fails {
+    wild uint8->:out = #wild_ptr<uint8>(dst);
+    wild uint8->:input = #wild_ptr<uint8>(src);
+    if (input[0i64] != 47u8) {
+        int64:n = sys(79i64,dst,4096i64) ?| 0i64; // counts the final NUL
+        if (n > 1i64 && out[0i64] == 47u8) {
+            n = n-1i64;
+            if (out[n-1i64] != 47u8) { out[n] = 47u8; n = n+1i64; }
+            for (int64:i in 0i64...(4096i64-n)) {
+                out[n+i] = input[i];
+                if (input[i] == 0u8) { pass true; }
+            }
+        }
+    }
+    pass raw save(dst,src);
+};
+
 func:admit = bool(Graph->:g, int64:file, int64:parent, int64:name, Layout->:plan, bool:existing) never fails {
     if ((sys(5i64,file,g.temp) ?| -1i64) != 0i64) { pass false; }
     wild int64->:stat = #wild_ptr<int64>(g.temp);
@@ -139,7 +168,8 @@ func:admit = bool(Graph->:g, int64:file, int64:parent, int64:name, Layout->:plan
         }
     }
     if (existing) { g.reason = 1i64; pass false; }
-    if (g.count >= 64i64 || g.serial == 9223372036854775807i64) { pass false; }
+    if (g.count >= 64i64) { g.reason = 4i64; pass false; }
+    if (g.serial == 9223372036854775807i64) { pass false; }
     int64:k = 1i64;
     while (g.pool.objects[k].handle != 0i64) unbounded { k = k+1i64; }
     Object->:obj = @g.pool.objects[k];
@@ -151,13 +181,14 @@ func:admit = bool(Graph->:g, int64:file, int64:parent, int64:name, Layout->:plan
     obj.handle = g.serial;
     obj.path = g.paths+k*4096i64;
     obj.name = obj.path+65i64*4096i64;
-    if (!(raw save(obj.path,g.paths+64i64*4096i64)) || !(raw save(obj.name,name))) { pass false; }
+    if (!(raw settle(obj.path,g.paths+64i64*4096i64)) || !(raw save(obj.name,name))) { pass false; }
     if (g.initial != 0i64) { obj.module_id = k+65i64; }
     obj.parent = parent;
     obj.dev = stat[0i64];
     obj.ino = stat[1i64];
     if (!(raw map_file(obj,file,stat[6i64],g.temp)) || !(raw segments(obj,plan,false)) ||
         !(raw metadata(obj,false))) { pass false; }
+    if (g.initial != 0i64 && (obj.flags & 64i64) != 0i64) { g.reason = 5i64; pass false; } // NOOPEN
     g.match_id = k;
     pass true;
 };

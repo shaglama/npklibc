@@ -147,6 +147,21 @@ func:scope = NIL(Graph->:g, int64:root, bool:global_first) never fails {
     pass NIL;
 };
 
+func:shown = bool(Graph->:g, int64:k) never fails {
+    for (int64:i in 0i64...g.visible) { if (g.pool.globals[i] == k) { pass true; } }
+    pass false;
+};
+
+// A recursive dlopen during teardown must preserve the slots queued
+// for removal by its enclosing transaction.
+func:publish = NIL(Graph->:g, int64:k) never fails {
+    if (!(raw shown(g,k))) {
+        g.pool.globals[g.visible] = k;
+        g.visible = g.visible+1i64;
+    }
+    pass NIL;
+};
+
 func:symbol = int64(Graph->:g, int64:h, int64:name, int64:pc, wild Thread->:t, Image->:image) never fails {
     int64:root = -1i64;
     int64:first = 0i64;
@@ -157,7 +172,15 @@ func:symbol = int64(Graph->:g, int64:h, int64:name, int64:pc, wild Thread->:t, I
     if (name == 0i64) { drop failure(t,"missing symbol name",0i64); pass 0i64; }
     if (h == -1i64) {
         int64:owner = raw caller(g,pc);
-        drop scope(g,owner,true);
+        bool:global = raw shown(g,owner);
+        root = owner;
+        // A local caller is followed by the rest of the group that loaded it.
+        while (!global) unbounded {
+            int64:parent = g.pool.objects[root].parent;
+            if ((g.pool.objects[parent].uses & (raw bit(root))) == 0u64) { break; }
+            root = parent;
+        }
+        drop scope(g,root,global);
         while (first < g.width && g.pool.scope[first] != owner) unbounded { first = first+1i64; }
         first = first+1i64;
     } else { drop scope(g,root,root <= 0i64); }
@@ -220,6 +243,8 @@ func:open_image = int64(Graph->:g, int64:name, int64:mode, int64:pc, wild Thread
             if (g.reason == 1i64) { drop failure(t,"not found: ",g.detail); }
             else if (g.reason == 2i64) { drop failure(t,"undefined symbol: ",g.detail); }
             else if (g.reason == 3i64) { drop failure(t,"version not found: ",g.detail); }
+            else if (g.reason == 4i64) { drop failure(t,"too many objects: ",g.detail); }
+            else if (g.reason == 5i64) { drop failure(t,"not available to dlopen: ",g.detail); }
             else { drop failure(t,"invalid object: ",g.detail); }
             while (g.count > first) unbounded {
                 g.count = g.count-1i64;
@@ -229,18 +254,11 @@ func:open_image = int64(Graph->:g, int64:name, int64:mode, int64:pc, wild Thread
         }
         if ((mode & 256i64) != 0i64) {
             drop scope(g,root,true);
-            // A recursive dlopen during teardown must preserve the slots
-            // queued for removal by its enclosing transaction.
-            for (int64:i in 0i64...g.width) {
-                bool:known = false;
-                for (int64:j in 0i64...g.visible) {
-                    if (g.pool.globals[j] == g.pool.scope[i]) { known = true; break; }
-                }
-                if (!known) {
-                    g.pool.globals[g.visible] = g.pool.scope[i];
-                    g.visible = g.visible+1i64;
-                }
-            }
+            for (int64:i in 0i64...g.width) { drop publish(g,g.pool.scope[i]); }
+        }
+        for (int64:i in first...g.count) { // marked GLOBAL
+            int64:k = g.pool.live[i];
+            if ((g.pool.objects[k].flags & 2i64) != 0i64) { drop publish(g,k); }
         }
     }
     Object->:obj = @g.pool.objects[root];
@@ -251,17 +269,14 @@ func:open_image = int64(Graph->:g, int64:name, int64:mode, int64:pc, wild Thread
 
 // Trace live roots through both needed edges and actual relocation
 // providers. A cycle without an outside reference can be collected.
-func:collect = bool(Graph->:g, int64:h, int64:token) never fails {
-    int64:k = raw handle(g,h);
-    if (k < 0i64) { pass false; }
-    Object->:target = @g.pool.objects[k];
-    target.refs = target.refs-1i64;
-    if (target.refs != 0i64 || target.resident != 0i64) { pass true; }
+// An object queued by an enclosing dlclose still has finalizers to run.
+func:trace = bool(Graph->:g, int64:token) never fails {
+    bool:marked = false;
     uint64:keep = 0u64;
     for (int64:i in 0i64...g.count) {
         int64:index = g.pool.live[i];
         Object->:obj = @g.pool.objects[index];
-        if (obj.refs != 0i64 || obj.resident != 0i64) { keep = keep | (raw bit(index)); }
+        if (obj.refs != 0i64 || obj.resident != 0i64 || obj.closing != 0i64) { keep = keep | (raw bit(index)); }
     }
     while (true) unbounded {
         uint64:prior = keep;
@@ -274,12 +289,25 @@ func:collect = bool(Graph->:g, int64:h, int64:token) never fails {
     for (int64:i in g.initial...g.count) {
         int64:index = g.pool.live[i];
         Object->:obj = @g.pool.objects[index];
-        if ((keep & (raw bit(index))) == 0u64 && obj.closing == 0i64) { obj.closing = token; }
+        if ((keep & (raw bit(index))) == 0u64) {
+            obj.closing = token;
+            marked = true;
+        }
     }
+    pass marked;
+};
+
+func:unref = bool(Graph->:g, int64:h, int64:token) never fails {
+    int64:k = raw handle(g,h);
+    if (k < 0i64) { pass false; }
+    Object->:target = @g.pool.objects[k];
+    target.refs = target.refs-1i64;
+    if (target.refs == 0i64 && target.resident == 0i64) { discard(raw trace(g,token)); }
     pass true;
 };
 
-func:unmap_closed = NIL(Graph->:g, int64:token, wild Thread->:t) never fails {
+func:unmap_closed = bool(Graph->:g, int64:token, wild Thread->:t) never fails {
+    int64:before = g.count;
     int64:n = g.initial;
     for (int64:i in g.initial...g.count) {
         int64:k = g.pool.live[i];
@@ -304,7 +332,7 @@ func:unmap_closed = NIL(Graph->:g, int64:token, wild Thread->:t) never fails {
         }
     }
     g.visible = n;
-    pass NIL;
+    pass g.count != before;
 };
 
 // Advance before each callback, including callbacks that reenter or exit.
@@ -347,6 +375,8 @@ pub func:finalize = int64(Graph->:g, int64:token) never fails {
         }
         if (k == 0i64) { pass 0i64; }
         Object->:obj = @g.pool.objects[k];
+        // Its own finalizer may close the last handle to it at exit.
+        if (token == 0i64) { obj.resident = 1i64; }
         if (obj.left != 0i64) {
             wild int64->:fns = #wild_ptr<int64>(obj.im.base+obj.tags[26i64]);
             obj.left = obj.left-1i64;
@@ -394,7 +424,7 @@ pub func:c_dl_step = int64(int64:op, int64:arg, int64:extra, int64:pc,
             f.rank = g.sequence+1i64;
             f.answer = raw open_image(g,arg,extra,pc,t,(#wild_ptr<Layout>(image.templates)) =>! Layout->);
             f.last = g.sequence;
-        } else if (!(raw collect(g,arg,f.token))) {
+        } else if (!(raw unref(g,arg,f.token))) {
             drop failure(t,"invalid handle",0i64);
             f.answer = -1i64;
         }
@@ -404,9 +434,12 @@ pub func:c_dl_step = int64(int64:op, int64:arg, int64:extra, int64:pc,
         if (fn != 0i64) { pass fn; }
     }
     if (op == 3i64 && f.answer == 0i64) {
-        int64:fn = raw finalize(g,f.token);
-        if (fn != 0i64) { pass fn; }
-        drop unmap_closed(g,f.token,t);
+        while (true) unbounded {
+            int64:fn = raw finalize(g,f.token);
+            if (fn != 0i64) { pass fn; }
+            // Unmapping can free a library closed by one of those finalizers.
+            if (!(raw unmap_closed(g,f.token,t)) || !(raw trace(g,f.token))) { break; }
+        }
     }
     drop leave(g);
     atomic_from_ptr::<int32>(@t.disabled).store(f.prior =>! int32);
@@ -458,7 +491,7 @@ pub func:c_dladdr = int32(int64:addr, wild int64->:out, wild Thread->:t, Image->
         int64:kind = info & 15i64;
         int64:shndx = (head >> 48i64) & 65535i64;
         if (st_name == 0i64 || shndx == 0i64 || shndx == 65521i64 || kind == 6i64 ||
-            (bind != 1i64 && bind != 2i64)) { continue; }
+            (bind != 1i64 && bind != 2i64 && bind != 10i64)) { continue; }
         int64:saddr = obj.im.base + sym[1i64];
         int64:ssize = sym[2i64];
         if (saddr > addr) { continue; }

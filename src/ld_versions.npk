@@ -3,7 +3,9 @@
 mod:ld_versions;
 use "./ld_image.npk".*;
 use "./ld_dynamic.npk".*;
+use "./ld_paths.npk".*;
 use "./relocate.npk".*;
+use "./start_tls.npk".*;
 
 // Both hashes fit in a wider accumulator. This keeps overflow checks
 // enabled even when the 32-bit GNU recurrence would wrap.
@@ -14,7 +16,7 @@ pub func:hashes = NIL(int64:name, Hashes->:h) never fails {
     int64:i = 0i64;
     while (s[i] != 0u8) unbounded {
         int64:c = s[i] => int64;
-        int64:v = h.elf*16i64+c;
+        int64:v = (h.elf*16i64+c) & 4294967295i64;
         h.elf = (v & 268435455i64) ^ ((v >> 28i64) << 4i64);
         h.gnu = (h.gnu*33i64+c) & 4294967295i64;
         i = i+1i64;
@@ -67,12 +69,24 @@ func:definitions = bool(Object->:obj) never fails {
     pass true;
 };
 
-func:dependency = int64(Graph->:g, Object->:obj, int64:name) never fails {
+func:dependency = int64(Graph->:g, Layout->:plan, int64:owner, int64:name) never fails {
+    Object->:obj = @g.pool.objects[owner];
     for (int64:i in 0i64...obj.edge_count) {
         int64:k = obj.edges[i];
         Object->:lib = @g.pool.objects[k];
         if ((raw same(lib.name,name)) || ((raw tagged(lib,14i64)) &&
             (raw same(lib.strings+lib.tags[14i64],name)))) { pass k; }
+    }
+    // The file may be loaded under another path. Resolve its DT_NEEDED
+    // entry again to find the same image.
+    wild int64->:tags = #wild_ptr<int64>(obj.im.base+obj.im.dynamic);
+    for (int64:i in 0i64...(obj.im.bytes/16i64)) {
+        if (tags[2i64*i] == 0i64) { break; }
+        if (tags[2i64*i] == 1i64 && (raw same(obj.strings+tags[2i64*i+1i64],name))) {
+            if (!(raw needed(g,owner,name,plan,true))) { pass -1i64; }
+            g.detail = obj.name;
+            pass g.match_id;
+        }
     }
     pass -1i64;
 };
@@ -93,7 +107,8 @@ func:provided = bool(Object->:lib, int64:name) never fails {
 
 // Verneed is a requirement on a specific dependency, even when a
 // definition earlier in global scope wins the actual relocation.
-func:requirements = bool(Graph->:g, Object->:obj) never fails {
+func:requirements = bool(Graph->:g, Layout->:plan, int64:owner) never fails {
+    Object->:obj = @g.pool.objects[owner];
     int64:at = obj.needs;
     wild int64->:names = #wild_ptr<int64>(obj.versions);
     for (int64:i in 0i64...obj.needed_count) {
@@ -106,7 +121,7 @@ func:requirements = bool(Graph->:g, Object->:obj) never fails {
         int64:next = d[3i64] => int64;
         if (v[0i64] != 1u16 || n == 0i64 || file == 0i64 || aux < 16i64 ||
             (next == 0i64) != (i+1i64 == obj.needed_count)) { pass false; }
-        int64:provider = raw dependency(g,obj,file);
+        int64:provider = raw dependency(g,plan,owner,file);
         if (provider < 0i64) { pass false; }
         for (int64:j in 0i64...n) {
             if ((next != 0i64 && aux+16i64 > next) || !(raw record(obj,at+aux,16i64))) { pass false; }
@@ -145,7 +160,7 @@ func:indices = bool(Object->:obj) never fails {
     pass true;
 };
 
-pub func:versions = bool(Graph->:g, int64:first) never fails {
+pub func:versions = bool(Graph->:g, Layout->:plan, int64:first) never fails {
     for (int64:i in first...g.count) {
         Object->:obj = @g.pool.objects[g.pool.live[i]];
         g.detail = obj.name;
@@ -166,7 +181,7 @@ pub func:versions = bool(Graph->:g, int64:first) never fails {
         Object->:obj = @g.pool.objects[g.pool.live[i]];
         if (obj.versym == 0i64) { continue; }
         g.detail = obj.name;
-        if (!(raw requirements(g,obj)) || !(raw indices(obj))) { pass false; }
+        if (!(raw requirements(g,plan,g.pool.live[i])) || !(raw indices(obj))) { pass false; }
     }
     pass true;
 };

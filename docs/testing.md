@@ -362,6 +362,17 @@ The client opens a hard link, checks reference counts, looks up a dependency, ch
 
 **Two real extension consumers.** [The test program](../tests/modules/apps.c) links the pinned Lua and SQLite engines with exported host symbols at O2, using GCC and LLD in CI and npkcee and npkld locally. Enable `LUA_USE_DLOPEN` and omit `SQLITE_OMIT_LOAD_EXTENSION` in this build. Load [two small libraries](../tests/modules/bonus.c) via `package.loadlib` and `sqlite3_load_extension`. Disable SQLite loading again before running the query. Each extension returns 42 and then 43. Close both engines and repeat. Expect `LlSsLlSs` and the same values again. [Replay the binaries](../README.md#open-a-plugin-at-runtime) after the test run.
 
+**Uncommon libraries.** [The edge cases](../tests/loader_edges.py) use [one scripted driver](../tests/loader/edges.c) in which each argument opens, closes or calls something. Glibc runs every case with the same arguments and expected bytes, and musl runs those it agrees with. They cover:
+
+- a destructor that closes a library it still uses, and a library that closes its own last handle, by `dlclose` and at exit
+- constructors with the same global name, STB_GNU_UNIQUE symbols and a name whose SysV hash overflows 32 bits
+- an object with 30 versioned imports, no exports and only a GNU hash table
+- a versioned dependency reached through a second path without a SONAME
+- `RTLD_NEXT` within a local group, an empty `LD_LIBRARY_PATH`, `$ORIGIN` after `chdir` and file names containing `$`
+- each `DT_FLAGS_1` option in the [flag table](abi.md#shared-binding-and-lifecycle)
+
+Npklibc alone must also reject a dynamic tag with its top bit set, and name the reason when it refuses a `-z nodlopen` library or the 65th object.
+
 [N36](../research/findings.md#n36--runtime-modules) measures lookup, reopen, cached TLS access and full reload separately.
 
 ## Unix text and accounts

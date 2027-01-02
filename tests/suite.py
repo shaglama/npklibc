@@ -12,6 +12,7 @@ import lua_checks
 import tls_checks
 import pie_checks
 import loader_checks
+import loader_edges
 import binding_checks
 import module_checks
 import unix_checks
@@ -40,6 +41,7 @@ unix_checks.exercise(root, suite=True)
 module_checks.exercise(root, suite=True)
 binding_checks.exercise(root, suite=True)
 loader_checks.exercise(root, suite=True)
+loader_edges.exercise(root, suite=True)
 pie_checks.exercise(root, suite=True)
 sqlite_checks.exercise(root, executable, suite=True)
 resolver_checks.exercise(root, executable, run, suite=True)

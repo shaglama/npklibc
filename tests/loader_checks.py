@@ -74,7 +74,7 @@ def inspect(root):
         dyn = subprocess.check_output(["readelf", "-dW", path], text=True)
         check("(NEEDED)" not in dyn and "(TEXTREL)" not in dyn and f"[{file}]" in dyn, f"{file} host dependency")
         imports = subprocess.check_output(["nm", "-Du", path], text=True)
-        expected = [] if file == LOADER else ["__npk_fini", "__npk_vdso", "environ"]
+        expected = [] if file == LOADER else ["__npk_fini", "__npk_secure", "__npk_vdso", "environ"]
         check(sorted(line.split()[-1] for line in imports.splitlines()) == expected, f"{file} unexpected imports")
     check("R_X86_64" not in subprocess.check_output(["readelf", "-rW", root/LOADER], text=True),
           "bootstrap needs relocation")
